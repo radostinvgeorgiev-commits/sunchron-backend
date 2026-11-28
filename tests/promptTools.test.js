@@ -75,3 +75,45 @@ test("every specialist lists its tools, and the role knows about them", async ()
   assert.match(resolveAssistantPreset("chef").instruction, /Моите задачи/u);
   assert.match(resolveAssistantPreset("accountant").instruction, /Gmail/u);
 });
+
+test("the programmer specialist follows an engineering workflow, keeps full tools, and translates /код", () => {
+  const programmer = listAssistantPresets().find(({ id }) => id === "programmer");
+  assert.equal(programmer?.hint, "Планира, пише и проверява сигурен код");
+  assert.deepEqual(
+    programmer.tools.map(({ id }) => id),
+    ["book", "files", "drive", "todos", "web", "youtube"],
+  );
+  assert.equal(programmer.tools[0].label, "Паметта на проекта");
+  const resolved = resolveAssistantPreset("programmer");
+  for (const pattern of [
+    /софтуерен архитект/u,
+    /кратък план/u,
+    /Паметта на проекта/u,
+    /променливи на средата/u,
+    /една ясна следваща стъпка/u,
+    /Google Drive/u,
+    /Моите задачи/u,
+  ]) {
+    assert.match(resolved.instruction, pattern);
+  }
+  const tools = readFileSync(new URL("../public/prompt-tools.js", import.meta.url), "utf8");
+  assert.match(tools, /name:\s*"код",\s*label:\s*"Провери и поправи код"/u);
+  const english = new Map(
+    readFileSync(new URL("../public/locale-en.js", import.meta.url), "utf8")
+      .split("\n")
+      .filter((line) => line.includes("|") && !line.startsWith("window."))
+      .map((line) => line.split("|")),
+  );
+  const requiredBg = [
+    "Планира, пише и проверява сигурен код",
+    "Провери и поправи код",
+    "Провери този код за грешки, сигурност и гранични случаи, кажи какво засяга и дай точна поправка:",
+  ];
+  for (const bg of requiredBg) assert.ok(english.has(bg), `English missing: ${bg}`);
+  for (const code of ["de", "es", "fr", "it", "ro"]) {
+    const catalog = JSON.parse(readFileSync(new URL(`../public/locales/${code}.json`, import.meta.url), "utf8"));
+    for (const bg of requiredBg) {
+      assert.equal(typeof catalog[english.get(bg)], "string", `${code} missing: ${bg}`);
+    }
+  }
+});

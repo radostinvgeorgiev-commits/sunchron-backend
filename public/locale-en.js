@@ -1375,5 +1375,8 @@ NovariumAI генерира ограничена кодова промяна и 
 Проверява ядрото и Google Cloud runtime настройките без техните стойности.|Checks the core and the Google Cloud runtime settings without their values.
 Проверява текущия Cloud Run runtime, Firestore режима и активната revision без стойности на secrets.|Checks the current Cloud Run runtime, the Firestore mode and the active revision without secret values.
 Google Cloud Memory: постоянната памет на NovariumAI в Firestore.|Google Cloud Memory: NovariumAI's lasting memory in Firestore.
+Планира, пише и проверява сигурен код|Plans, writes and checks secure code
+Провери и поправи код|Check and fix code
+Провери този код за грешки, сигурност и гранични случаи, кажи какво засяга и дай точна поправка:|Check this code for bugs, security and edge cases, state what it affects and give an exact fix:
 `.trim().split("\n").map((line) => line.split("|")),
 );

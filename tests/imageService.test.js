@@ -50,31 +50,6 @@ test("vision uses OpenAI with text, context, and image", async () => {
     },
   });
 
-  test("vision uses Gemini first when configured", async () => {
-    let request;
-    const answer = await analyzeImage({
-      image: tinyPng,
-      prompt: "Какво виждаш?",
-      context: "Отговаряй на български.",
-      geminiAccessKey: "g-key",
-      geminiApiUrl: "https://gemini.test/v1beta",
-      geminiModel: "gemini-3.8-flash",
-      fetchImpl: async (url, options) => {
-        request = { url, options };
-        return new Response(
-          JSON.stringify({
-            candidates: [{ content: { parts: [{ text: "Виждам снимка." }] } }],
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      },
-    });
-
-    assert.equal(answer, "Виждам снимка.");
-    assert.equal(request.url, "https://gemini.test/v1beta/models/gemini-3.8-flash:generateContent");
-    assert.equal(request.options.headers["x-goog-api-key"], "g-key");
-  });
-
   assert.equal(answer, "Виждам тестова снимка.");
   assert.equal(request.url, "https://api.openai.com/v1/chat/completions");
   assert.equal(request.options.headers.Authorization, "Bearer test-key");
@@ -86,4 +61,29 @@ test("vision uses OpenAI with text, context, and image", async () => {
   assert.match(body.messages[0].content[0].text, /Отговаряй на български/u);
   assert.equal(body.messages[0].content[1].type, "image_url");
   assert.equal(body.messages[0].content[1].image_url.url, tinyPng.dataUrl);
+});
+
+test("vision uses Gemini first when configured", async () => {
+  let request;
+  const answer = await analyzeImage({
+    image: tinyPng,
+    prompt: "Какво виждаш?",
+    context: "Отговаряй на български.",
+    geminiAccessKey: "g-key",
+    geminiApiUrl: "https://gemini.test/v1beta",
+    geminiModel: "gemini-3.8-flash",
+    fetchImpl: async (url, options) => {
+      request = { url, options };
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "Виждам снимка." }] } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    },
+  });
+
+  assert.equal(answer, "Виждам снимка.");
+  assert.equal(request.url, "https://gemini.test/v1beta/models/gemini-3.8-flash:generateContent");
+  assert.equal(request.options.headers["x-goog-api-key"], "g-key");
 });

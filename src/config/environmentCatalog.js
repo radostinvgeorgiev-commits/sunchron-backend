@@ -51,7 +51,7 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
     general(
       "AI_CORE_PROVIDER",
       "AI ядро",
-      "Разговорен доставчик: claude, openai, gemini, grok или vertex-gemini. По подразбиране е claude (Claude Haiku 5.5); остави го празно, за да важи изборът в кода.",
+      "Google Vertex AI Gemini за production; локалната среда използва Gemini API. Backend заявките не използват OpenAI, Claude или Grok.",
       { hasDefault: true },
     ),
     general("OPENAI_CHAT_MODEL", "AI ядро", "Модел за основния разговор.", {
@@ -438,6 +438,12 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
     general("OAUTH_RATE_LIMIT", "Сигурност", "OAuth заявки за 15 минути.", {
       hasDefault: true,
     }),
+    general(
+      "SESSION_READ_RATE_LIMIT",
+      "Сигурност",
+      "Проверки дали човек е влязъл и на връзката с GitHub (отваряне на страницата, Работният център), от един адрес за 15 минути.",
+      { hasDefault: true },
+    ),
     general(
       "PRIVATE_API_RATE_LIMIT",
       "Сигурност",

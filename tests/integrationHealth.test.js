@@ -100,6 +100,10 @@ test("every tool a person can switch has its own state, so none shows as not set
   process.env.PERSISTENCE_BACKEND = "firestore";
   process.env.GOOGLE_CLOUD_PROJECT = "novarium-test-project";
   process.env.NODE_ENV = "production";
+  process.env.VERTEX_AI_ENABLED = "true";
+  process.env.VERTEX_AI_PROJECT_ID = "novarium-test-project";
+  process.env.VERTEX_AI_LOCATION = "us-central1";
+  process.env.VERTEX_AI_MODEL = "gemini-2.5-flash";
   resetToolRegistryForTests();
   try {
     const status = getIntegrationStatus({ githubAuthenticated: true });

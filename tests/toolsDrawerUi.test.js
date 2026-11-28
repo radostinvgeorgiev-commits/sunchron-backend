@@ -36,6 +36,10 @@ const SITE = {
   MEMORY_BACKEND: "firestore",
   PERSISTENCE_BACKEND: "firestore",
   GOOGLE_CLOUD_PROJECT: "novarium-test-project",
+  VERTEX_AI_ENABLED: "true",
+  VERTEX_AI_PROJECT_ID: "novarium-test-project",
+  VERTEX_AI_LOCATION: "us-central1",
+  VERTEX_AI_MODEL: "gemini-2.5-flash",
 };
 
 // What /health/integrations answers on a site with its stores set up.

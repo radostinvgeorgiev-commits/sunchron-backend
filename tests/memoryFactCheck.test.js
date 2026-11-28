@@ -22,9 +22,15 @@ const VERTEX_ENV = Object.freeze({
 });
 
 const answer = (text) => async () => ({ text });
-const mustNotAsk = async () => {
-  throw new Error("this model must not be asked");
-};
+// A model that would answer yes and writes down that it was asked. A model
+// that throws would be caught as a failure and could hide a wrong call, so
+// the tests check the record of who was asked, in order.
+function yesModel(name, asked) {
+  return async () => {
+    asked.push(name);
+    return { text: '{"onlyFacts": true}' };
+  };
+}
 
 test("the check reads the whole message and the words that would be saved", () => {
   const input = buildMemoryFactCheckInput({ message: MESSAGE, facts: ["пия чай без захар", "обичам джаз"] });
@@ -105,6 +111,7 @@ test("with no model to ask, nothing is written at once", async () => {
 });
 
 test("an empty message or no words to save is never sent to a model", async () => {
+  const asked = [];
   for (const [message, facts] of [
     ["", FACTS],
     ["   ", FACTS],
@@ -114,15 +121,23 @@ test("an empty message or no words to save is never sent to a model", async () =
     [undefined, FACTS],
   ]) {
     assert.equal(
-      await confirmPlainMemoryFacts({ message, facts, env: VERTEX_ENV, vertex: mustNotAsk }),
+      await confirmPlainMemoryFacts({
+        message,
+        facts,
+        env: VERTEX_ENV,
+        vertex: yesModel("vertex", asked),
+      }),
       false,
     );
   }
+  assert.deepEqual(asked, []);
 });
 
 test("Vertex Gemini is asked with a strict JSON schema and the configured model", async () => {
   const seen = [];
+  const asked = [];
   const vertex = async (options) => {
+    asked.push("vertex");
     seen.push(options);
     return { text: '{"onlyFacts": true}' };
   };
@@ -130,6 +145,7 @@ test("Vertex Gemini is asked with a strict JSON schema and the configured model"
     await confirmPlainMemoryFacts({ message: MESSAGE, facts: FACTS, env: VERTEX_ENV, vertex }),
     true,
   );
+  assert.deepEqual(asked, ["vertex"]);
   assert.equal(seen.length, 1);
   assert.equal(seen[0].provider, "vertex-gemini");
   assert.equal(seen[0].model, "gemini-2.5-flash");
@@ -139,39 +155,42 @@ test("Vertex Gemini is asked with a strict JSON schema and the configured model"
   assert.deepEqual(seen[0].input, buildMemoryFactCheckInput({ message: MESSAGE, facts: FACTS }));
 
   seen.length = 0;
+  asked.length = 0;
   await confirmPlainMemoryFacts({
     message: MESSAGE,
     facts: FACTS,
     env: { ...VERTEX_ENV, GEMINI_MEMORY_CHECK_MODEL: "gemini-check-model" },
     vertex,
   });
+  assert.deepEqual(asked, ["vertex"]);
   assert.equal(seen[0].model, "gemini-check-model");
 });
 
 test("a clear „no“ from the first model is final", async () => {
+  const asked = [];
   assert.equal(
     await confirmPlainMemoryFacts({
       message: "Запомни: искам такси за летището",
       facts: ["искам такси за летището"],
       env: VERTEX_ENV,
-      vertex: answer('{"onlyFacts": false}'),
+      vertex: async () => {
+        asked.push("vertex");
+        return { text: '{"onlyFacts": false}' };
+      },
     }),
     false,
   );
+  assert.deepEqual(asked, ["vertex"]);
 });
 
 test("a missing or invalid Vertex configuration never falls back to external keys", async () => {
-  let calls = 0;
-  const vertex = async () => {
-    calls += 1;
-    return { text: '{"onlyFacts": true}' };
-  };
+  const asked = [];
   assert.equal(
     await confirmPlainMemoryFacts({
       message: MESSAGE,
       facts: FACTS,
       env: { OPENAI_API_KEY: "test-openai", ANTHROPIC_API_KEY: "test-claude" },
-      vertex,
+      vertex: yesModel("vertex", asked),
     }),
     false,
   );
@@ -180,11 +199,11 @@ test("a missing or invalid Vertex configuration never falls back to external key
       message: MESSAGE,
       facts: FACTS,
       env: { ...VERTEX_ENV, VERTEX_AI_PROJECT_ID: "bad project" },
-      vertex,
+      vertex: yesModel("vertex", asked),
     }),
     false,
   );
-  assert.equal(calls, 0);
+  assert.deepEqual(asked, []);
 });
 
 test("when every model fails or is unclear, the confirmation stays", async () => {
@@ -294,20 +313,27 @@ test("the daily count is asked once, before any model, and only when one would b
   );
   assert.equal(counted, 1);
   // No key, an empty message or no words: nothing to ask, nothing counted.
+  const asked = [];
   for (const options of [
     { message: MESSAGE, facts: FACTS, env: {} },
     { message: " ", facts: FACTS, env: VERTEX_ENV },
     { message: MESSAGE, facts: [], env: VERTEX_ENV },
   ]) {
     assert.equal(
-      await confirmPlainMemoryFacts({ ...options, vertex: mustNotAsk, allowCheck }),
+      await confirmPlainMemoryFacts({
+        ...options,
+        vertex: yesModel("vertex", asked),
+        allowCheck,
+      }),
       false,
     );
   }
   assert.equal(counted, 1);
+  assert.deepEqual(asked, []);
 });
 
 test("a used-up or failed daily count keeps the confirmation and asks no model", async () => {
+  const asked = [];
   for (const allowCheck of [
     async () => false,
     async () => "yes",
@@ -321,12 +347,13 @@ test("a used-up or failed daily count keeps the confirmation and asks no model",
         message: MESSAGE,
         facts: FACTS,
         env: VERTEX_ENV,
-        vertex: mustNotAsk,
+        vertex: yesModel("vertex", asked),
         allowCheck,
       }),
       false,
     );
   }
+  assert.deepEqual(asked, []);
 });
 
 test("the Vertex request has a small output cap and structured output schema", async () => {
@@ -371,6 +398,7 @@ test("the Vertex check ends within its time limit", async () => {
 // yes that comes after it does not count.
 test("the person's stop ends the check, and a yes after it does not count", async () => {
   const stop = new AbortController();
+  const asked = [];
   let aborted = false;
   const vertex = ({ signal }) =>
     new Promise((resolve) => {
@@ -399,7 +427,7 @@ test("the person's stop ends the check, and a yes after it does not count", asyn
       message: MESSAGE,
       facts: FACTS,
       env: VERTEX_ENV,
-      vertex: mustNotAsk,
+      vertex: yesModel("vertex", asked),
       signal: AbortSignal.abort(),
       allowCheck: async () => {
         counted += 1;
@@ -409,4 +437,5 @@ test("the person's stop ends the check, and a yes after it does not count", asyn
     false,
   );
   assert.equal(counted, 0);
+  assert.deepEqual(asked, []);
 });

@@ -39,6 +39,7 @@ import {
 } from "../config/replyLanguage.js";
 import {
   buildMemoryContext,
+  countMemoryCommands,
   extractForgetMemoryCommand,
   extractPersistentMemoryCommands,
   isConfirmedForgetAllCommand,
@@ -46,6 +47,7 @@ import {
   isOwnMemoryCommand,
   listConversationMessages,
   listProfileMemories,
+  PROPOSAL_MEMORY_FORM,
   saveConversationTurn,
 } from "../services/memoryService.js";
 import { confirmPlainMemoryFacts } from "../services/memoryFactCheck.js";
@@ -204,6 +206,7 @@ import {
   isMemberIdentity,
   isMemberOwnGoogleWrite,
 } from "../services/memberCapabilityPolicy.js";
+import { getToolSwitchService } from "../services/toolSwitchService.js";
 import {
   AiCouncilError,
   formatAiCouncilReply,
@@ -1450,6 +1453,22 @@ const TAKEN_FOR_SEARCH = Object.freeze(
   new Set(["contacts.read", "contacts.create", "calendar.read", "todos.read", "todos.add"]),
 );
 const NO_PLAIN_WORDS = Object.freeze({ type: "none" });
+// The capability behind each of the reader's actions, for the switches in
+// „Инструменти“: an action on a tool the person turned off is not read or
+// asked about here (no „На кой адрес?“ for a Gmail that is off); the message
+// goes on to the model, which says the tool is off.
+const PLAIN_ACTION_CAPABILITY = Object.freeze({
+  "mail.send": "mail.send",
+  "mail.read": "mail.read",
+  "calendar.write": "calendar.write",
+  "calendar.reminder": "calendar.write",
+  "calendar.read": "calendar.read",
+  "files.read": "files.read",
+  "contacts.read": "contacts.read",
+  "contacts.create": "contacts.create",
+  "todos.read": "todos.read",
+  "todos.add": "todos.add",
+});
 
 // „Какво ми е деня днес“, „моят ден“: the day's events, the open tasks and,
 // for today, the day's mail, all at once (the coordinator's check 28.11
@@ -1500,6 +1519,9 @@ export async function readPlainWordsPlan({
   // False for someone whose Google cannot be reached here (a member without
   // their own connection): a Google request goes on as before.
   allowGoogle = true,
+  // What the person turned off with „Разкачи“ (toolSwitchService.js
+  // capabilitiesOff); see PLAIN_ACTION_CAPABILITY.
+  capabilitiesOff = null,
   read = readPlainIntent,
 } = {}) {
   const text = typeof message === "string" ? message.trim() : "";
@@ -1521,6 +1543,7 @@ export async function readPlainWordsPlan({
   });
   if (!intent || !PLAIN_WORDS_ACTIONS.has(intent.action)) return NO_PLAIN_WORDS;
   if (!allowGoogle && isGooglePlainAction(intent.action)) return NO_PLAIN_WORDS;
+  if (capabilitiesOff?.has?.(PLAIN_ACTION_CAPABILITY[intent.action])) return NO_PLAIN_WORDS;
   const plan = planPlainIntent(intent, {
     personTexts: personTextsOf(conversation),
     english,
@@ -1607,6 +1630,46 @@ export function ownCommandWriteOf(requests = [], personTexts = []) {
       (request) => OWN_COMMAND_WRITES.has(request?.capability) || isOwnCommandEmail(request, personTexts),
     ) || null
   );
+}
+
+// A calendar event, a code task or a GitHub change prepared before the
+// person turned its tool off with „Разкачи“ in „Инструменти“ does not run
+// when „Потвърди“ is pressed later, as over MCP (confirm_calendar_event and
+// the other confirm_* tools). Its confirmation stays, for when the tool is
+// on again. When the switches cannot be read, nothing runs either, and the
+// answer says so instead of calling it the person's choice. Null when the
+// step may run.
+const GITHUB_CHANGE_CAPABILITIES = Object.freeze([
+  "github.branch.create",
+  "github.file.create",
+  "github.file.update",
+  "github.pull-request.create",
+  "github.pull-request.merge",
+  "github.issue.close",
+]);
+
+export function switchedOffConfirmation(
+  { calendar = false, codeTask = false, githubChange = false } = {},
+  capabilitiesOff = null,
+  english = false,
+) {
+  const off = (capabilities) => capabilities.some((capability) => capabilitiesOff?.has?.(capability));
+  const blocked =
+    (calendar && off(["calendar.write"])) ||
+    (codeTask && off(["code.write"])) ||
+    (githubChange && off(GITHUB_CHANGE_CAPABILITIES));
+  if (!blocked) return null;
+  const unavailable = Boolean(capabilitiesOff?.unavailable);
+  return Object.freeze({
+    code: "TOOL_SWITCHED_OFF",
+    error: english
+      ? unavailable
+        ? "The switches in “Tools” could not be read, so nothing was done. Confirm again in a moment."
+        : "This step uses a tool turned off in “Tools”, so nothing was done. Turn it on with “Connect” there and confirm again."
+      : unavailable
+        ? "Превключвателите в „Инструменти“ не се прочетоха, затова нищо не е изпълнено. Потвърди пак след малко."
+        : "Тази стъпка ползва инструмент, разкачен в „Инструменти“, затова нищо не е изпълнено. Пусни го със „Свържи“ там и потвърди пак.",
+  });
 }
 
 // „29.11.2026 в 10:00, 60 мин.“: when the event is, from its exact record.
@@ -2641,9 +2704,11 @@ router.post("/chat", async (req, res) => {
   let memoryAction = null;
   const autoMemoryCount = 0;
   let memoryAvailable = true;
-  // Which memory command this message prepares, for the reply to a fact or
-  // text over 500 characters (INVALID_MEMORY below).
+  // Which memory command this message prepares, and for which memory, for
+  // the reply to a fact or text over 500 characters (INVALID_MEMORY below).
   let memoryCommandKind = null;
+  let memoryCommandScope = null;
+  let memoryCommandForm = "list";
   const memoryWriteConfirmationId =
     extractMemoryWriteConfirmationId(cleanMessage);
   const memoryDeleteConfirmationId =
@@ -2692,6 +2757,16 @@ router.post("/chat", async (req, res) => {
         // the council the answer is about them, so the command keeps the
         // confirmation, shown under that answer.
         memoryCommandKind = "write";
+        memoryCommandScope = memoryCommands[0]?.scope || null;
+        // Two commands in one message can run into one fact, or the parser
+        // keeps only one of them, and „Не записвай нищо още:“ only proposes:
+        // the advice for a fact over 500 characters keeps each in its own
+        // form (INVALID_MEMORY below).
+        memoryCommandForm = PROPOSAL_MEMORY_FORM.test(cleanMessage)
+          ? "proposal"
+          : countMemoryCommands(cleanMessage) > 1
+            ? "mixed"
+            : "list";
         const prepared = await prepareMemoryWrite({
           sessionId: cleanSessionId,
           ownerId,
@@ -2816,14 +2891,29 @@ router.post("/chat", async (req, res) => {
       });
     }
     // A fact over 500 characters (a pasted paragraph after „Запомни:“) is
-    // not an outage: say what to do instead of „памет не е достъпна“. A
-    // forget command that long deletes nothing and says so.
+    // not an outage: say what to do instead of „памет не е достъпна“, in the
+    // words the chat reads as a list for the same memory („Запомни за
+    // проекта:“ for the project, „Запомни следното:“ for the person), a dash
+    // per line or „;“ on one line, which a phone can type. Two commands sent
+    // together go one per message, so neither lands in the other's memory;
+    // „Не записвай нищо още:“ keeps its own form, so nothing is written
+    // before the person says so. A forget command that long deletes nothing
+    // and says so.
     if (error?.code === "INVALID_MEMORY") {
+      const listCommand =
+        memoryCommandScope === "project" ? "„Запомни за проекта:“" : "„Запомни следното:“";
+      const tooLong = "Фактът за паметта трябва да бъде между 1 и 500 знака. Нищо не беше записано.";
+      const advice =
+        memoryCommandForm === "proposal"
+          ? "Изпрати по-кратки части, всяка с „Не записвай нищо още:“."
+          : memoryCommandForm === "mixed"
+            ? "Изпрати всяка команда в отделно съобщение, с по-кратки точки."
+            : `Напиши ${listCommand} и след него по-кратки точки: всяка на нов ред с тире или всички на един ред, разделени с „;“.`;
       return res.status(400).json({
         error:
           memoryCommandKind === "delete"
             ? "Текстът за забравяне трябва да бъде между 1 и 500 знака. Нищо не беше изтрито."
-            : "Фактът за паметта трябва да бъде между 1 и 500 знака. Нищо не беше записано. Раздели дългия текст на по-кратки точки, например списък с тирета.",
+            : `${tooLong} ${advice}`,
         code: "INVALID_MEMORY",
       });
     }
@@ -2899,6 +2989,9 @@ router.post("/chat", async (req, res) => {
   // The tools this account can use now, by the checks above: its role, the
   // site's settings, its own Google and GitHub connections and this request's
   // memory read. The model is told them, so it names them truthfully.
+  // The tools this person turned off with „Разкачи“ in „Инструменти“: left
+  // out of every step below and named as theirs to turn on again.
+  const capabilitiesOff = await getToolSwitchService().capabilitiesOff(ownerId);
   const toolInventory = buildToolInventory({
     identity: req.owner,
     connections: { google: googleConnection, githubSessionId },
@@ -2906,6 +2999,7 @@ router.post("/chat", async (req, res) => {
     mode: interactionMode,
     memory: memoryAvailable,
     media: chatMedia || { images: false, video: false },
+    capabilitiesOff,
   });
   let messages = buildAvatarMessages(
     memories,
@@ -2967,6 +3061,18 @@ router.post("/chat", async (req, res) => {
       code: "OWNER_ONLY",
     });
   }
+  // A step on a tool the person turned off (a task's steps are checked in
+  // confirmTaskWrite, with the same switches).
+  const switchedOff = switchedOffConfirmation(
+    {
+      calendar: Boolean(calendarConfirmationId),
+      codeTask: Boolean(codeTaskConfirmationId),
+      githubChange: Boolean(githubChangeConfirmationId),
+    },
+    capabilitiesOff,
+    useEnglishReplyFallback(language),
+  );
+  if (switchedOff) return res.status(409).json(switchedOff);
 
   startEventStream(res);
   const sendEvent = (event, data) => writeEvent(res, event, data);
@@ -3323,6 +3429,7 @@ router.post("/chat", async (req, res) => {
         githubSessionId,
         googleSessionId,
         language,
+        capabilitiesOff,
         ...(ownerToolsAllowed
           ? {}
           : { allowItem: (item) => Boolean(googleSessionId) && isMemberOwnGoogleWrite(item.capability) }),
@@ -3362,7 +3469,7 @@ router.post("/chat", async (req, res) => {
       sendEvent("error", {
         status: error?.status || 500,
         message:
-          error?.status === 207 || error?.code === "OWNER_ONLY"
+          error?.status === 207 || error?.code === "OWNER_ONLY" || error?.code === "TOOL_SWITCHED_OFF"
             ? error.message
             : useEnglishReplyFallback(language)
               ? "The confirmed NovariumAI task could not be completed."
@@ -3522,8 +3629,9 @@ router.post("/chat", async (req, res) => {
     return;
   }
 
-  // A member reads their own Google here only with their own connection.
-  const memberToolOptions = { ownGoogle: Boolean(googleSessionId) };
+  // A member reads their own Google here only with their own connection; the
+  // tools the person turned off are left out for everyone.
+  const memberToolOptions = { ownGoogle: Boolean(googleSessionId), capabilitiesOff };
   // Every tool in the person's own words (item 3). A short yes reads the
   // whole turns, with the step it answers. Google is read only for someone
   // whose Google can be reached here: the owner, or a member with their own
@@ -3538,7 +3646,10 @@ router.post("/chat", async (req, res) => {
         apiKey: openAiApiKey,
         geminiApiKey,
         allowGoogle:
-          filterCapabilityRequestsForIdentity([{ capability: "mail.read" }], req.owner, memberToolOptions).length > 0,
+          filterCapabilityRequestsForIdentity([{ capability: "mail.read" }], req.owner, {
+            ownGoogle: memberToolOptions.ownGoogle,
+          }).length > 0,
+        capabilitiesOff,
       })
     : NO_PLAIN_WORDS;
   // One detail is missing (the text, or whom to send it to): one short
@@ -3797,6 +3908,7 @@ router.post("/chat", async (req, res) => {
         githubSessionId,
         googleSessionId,
         language,
+        capabilitiesOff,
         allowItem: (item) => item.capability === ownCapability,
       });
       sent = true;

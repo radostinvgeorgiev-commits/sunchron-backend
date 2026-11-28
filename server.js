@@ -11,6 +11,7 @@ import {
 import {
   createApiRateLimiter,
   createRateLimiters,
+  limitReadsApart,
 } from "./src/middleware/rateLimits.js";
 import { startMemoryStartupVerification } from "./src/services/memoryStartupVerificationService.js";
 import { executeCapability } from "./src/tools/capabilityEngine.js";
@@ -45,6 +46,7 @@ import publicConfigRouter from "./src/routes/publicConfigRouter.js";
 import userAuthRouter, { handleGoogleSignInCallback } from "./src/routes/userAuthRouter.js";
 import { startOnCallbackOrigin } from "./src/middleware/startOnCallbackOrigin.js";
 import { signInFirst } from "./src/middleware/signInFirst.js";
+import { redirectOldSiteName } from "./src/middleware/redirectOldSiteName.js";
 import { returnToConnectStart } from "./src/middleware/returnToConnectStart.js";
 import { isGoogleSignInCallback } from "./src/services/googleSignInService.js";
 import { getActivityService } from "./src/services/activityService.js";
@@ -72,6 +74,8 @@ import { getDailyPlanService } from "./src/services/dailyPlanService.js";
 import { getCausesService } from "./src/services/causesService.js";
 import { getAvatarProfileService } from "./src/services/avatarProfileService.js";
 import { createPersonalTodoRouter } from "./src/routes/personalTodoRouter.js";
+import { createToolSwitchRouter } from "./src/routes/toolSwitchRouter.js";
+import { getToolSwitchService } from "./src/services/toolSwitchService.js";
 import { createBookMemoryRouter } from "./src/routes/bookMemoryRouter.js";
 import { createFreeChapterCheckRouter } from "./src/routes/freeChapterCheckRouter.js";
 import { createAddonRouter } from "./src/routes/addonRouter.js";
@@ -101,7 +105,7 @@ import mcpRouter, { mcpJsonParseErrorHandler } from "./src/routes/mcpRouter.js";
 import { createChatGptMcpRouter, getChatGptMcpResourceMetadata } from "./src/routes/chatGptMcpRouter.js";
 import { createMcpOAuthRouter } from "./src/routes/mcpOAuthRouter.js";
 
-const { oauthRateLimiter, paidAiRateLimiter, privateApiRateLimiter } =
+const { oauthRateLimiter, paidAiRateLimiter, privateApiRateLimiter, sessionReadRateLimiter } =
   createRateLimiters();
 const mcpOAuthRouter = createMcpOAuthRouter({ oauthRateLimiter });
 
@@ -151,6 +155,9 @@ app.use((_req, res, next) => {
   res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
   next();
 });
+// A page opened on the old name, cloudaicore.com, moves for good to
+// novariumai.com (src/middleware/redirectOldSiteName.js).
+app.use(redirectOldSiteName());
 app.post(
   "/api/product/webhook",
   express.raw({ type: "application/json", limit: "128kb" }),
@@ -209,7 +216,11 @@ app.use(
 
 app.use("/health", healthRouter);
 app.use("/api/public-config", publicConfigRouter);
-app.use("/api/auth", oauthRateLimiter, userAuthRouter);
+app.use(
+  "/api/auth",
+  limitReadsApart({ readPaths: ["/session"], readLimiter: sessionReadRateLimiter, otherLimiter: oauthRateLimiter }),
+  userAuthRouter,
+);
 app.use(
   "/api/early-access",
   createApiRateLimiter({ limit: 10 }),
@@ -303,7 +314,19 @@ app.get(
     }
   },
 );
-app.use("/api/github", oauthRateLimiter, githubOAuthRouter);
+// „Разкачи“ and „Свържи“ on every card in „Инструменти“: each person's own
+// switches for the tools their account can use.
+app.use(
+  "/api/tools/switches",
+  requireOwnerSession,
+  privateApiRateLimiter,
+  createToolSwitchRouter({ service: getToolSwitchService() }),
+);
+app.use(
+  "/api/github",
+  limitReadsApart({ readPaths: ["/status"], readLimiter: sessionReadRateLimiter, otherLimiter: oauthRateLimiter }),
+  githubOAuthRouter,
+);
 const chatGptMcpRouter = createChatGptMcpRouter();
 app.use("/mcp/chatgpt", mcpJsonParseErrorHandler, privateApiRateLimiter, chatGptMcpRouter);
 app.get("/.well-known/oauth-protected-resource/mcp/chatgpt", (_req, res) => {

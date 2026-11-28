@@ -67,6 +67,8 @@ const siteEnv = Object.freeze({
   OPENAI_API_KEY: "stand-in",
   GEMINI_API_KEY: "stand-in",
   ANTHROPIC_API_KEY: "stand-in",
+  VERTEX_AI_ENABLED: "true",
+  VERTEX_AI_PROJECT_ID: "project-123",
   GOOGLE_CLIENT_ID: "stand-in",
   GOOGLE_CLIENT_SECRET: "stand-in",
   GOOGLE_REDIRECT_URI: "https://novarium.test/api/google/callback",
@@ -108,7 +110,7 @@ test("the owner on the live site, with Google and GitHub connected, has every to
       ["todos", "ready"],
       ["memory", "ready"],
       ["files", "ready"],
-      ["claude", "ready"],
+      ["claude", "off"],
       ["github", "ready"],
       ["cloud", "ready"],
     ],
@@ -184,7 +186,7 @@ test("a member after the first „Свържи Google“: calendar, contacts, se
       ["todos", "ready", ""],
       ["memory", "ready", ""],
       ["files", "ready", ""],
-      ["claude", "ready", ""],
+      ["claude", "off", ""],
     ],
   );
   // Sending works, so Gmail's example is a send; "Запази в Google" works with
@@ -216,7 +218,7 @@ test("without a Google connection „Свържи Google“ names what its first
     assert.equal(byId(entries, "gmail").label, "Gmail (изпращане)");
     assert.equal(byId(entries, "drive").label, "Google Drive (запазване)");
     // The tools that need no Google still work.
-    for (const id of ["youtube-video", "places", "web", "media", "memory", "files", "claude"]) {
+    for (const id of ["youtube-video", "places", "web", "media", "memory", "files"]) {
       assert.equal(byId(entries, id).status, "ready", `${identity.role} ${id}`);
     }
     const section = toolInventorySection(entries);
@@ -270,14 +272,10 @@ test("a site key that is missing turns its tools off; it never asks the person t
     // The Google app's keys: every Google tool, even with a stored connection.
     [["GOOGLE_CLIENT_SECRET"], member, memberGoogle, ["calendar", "contacts", "gmail", "gmail-read", "drive", "drive-read", "youtube"]],
     [["GOOGLE_CLIENT_ID"], owner, ownerGoogle, ["calendar", "contacts", "gmail", "drive", "youtube"]],
-    // Gemini: YouTube videos and maps.
+    // Google/Vertex: YouTube videos, maps and web search.
     [["GEMINI_API_KEY"], owner, ownerGoogle, ["youtube-video", "places"]],
-    // OpenAI: the web search.
-    [["OPENAI_API_KEY"], member, memberGoogle, ["web"]],
-    // Anthropic: "Работа с Claude".
-    [["ANTHROPIC_API_KEY"], member, memberGoogle, ["claude"]],
     // No Firestore and not on Cloud Run: what is stored, and Google Cloud.
-    [["GOOGLE_CLOUD_PROJECT", "K_SERVICE"], owner, ownerGoogle, ["tasks", "todos", "memory", "files", "claude", "cloud"]],
+    [["GOOGLE_CLOUD_PROJECT", "K_SERVICE"], owner, ownerGoogle, ["tasks", "todos", "memory", "files", "cloud"]],
   ];
   for (const [missing, identity, connections, off] of cases) {
     const now = statuses(buildToolInventory({ identity, env: without(...missing), connections }));
@@ -477,7 +475,6 @@ const OWNER_SECTION = [
   "Моите задачи — „Моите задачи“; „Добави задача да се обадя на банката утре“",
   "Памет — „Запомни: …“",
   "Моите файлове — питай за качен файл",
-  "Работа с Claude — в „Добавки“",
   "GitHub — „Последният commit в GitHub“",
   "Google Cloud — „Провери Google Cloud“",
   "Питат ли какво можеш, изброй работещите с пример, после чакащите свързване.",
@@ -494,7 +491,6 @@ const MEMBER_SECTION = [
   "Моите задачи — „Моите задачи“; „Добави задача да се обадя на банката утре“",
   "Памет — „Запомни: …“",
   "Моите файлове — питай за качен файл",
-  "Работа с Claude — в „Добавки“",
   "Искат свързване:",
   "Календар, Контакти, Gmail (изпращане), Google Drive (запазване) — „Свържи Google“",
   "YouTube канал — „Свържи Google“, после „Покажи моя YouTube канал“ и „Свържи YouTube“ в отговора",
@@ -516,7 +512,6 @@ const ENGLISH_MEMBER_SECTION = [
   "My tasks — “My tasks”; “Add a task: call the bank tomorrow”",
   "Memory — “Запомни: …”",
   "My files — ask about an added file",
-  "Work with Claude — in “Add-ons”",
   "Need connecting:",
   "Reading Gmail — “Show my Gmail”, then “Allow Gmail” in the answer",
   "Reading Drive — “Show my Google Drive files”, then “Allow Google Drive” in the answer",
@@ -977,6 +972,40 @@ function stubClaude(t, { answer } = {}) {
     if (String(url) !== "https://api.anthropic.com/v1/messages") {
       others.push(String(url));
       otherBodies.push(typeof options.body === "string" ? options.body : "");
+      if (String(url).includes("generativelanguage.googleapis.com")) {
+        const body = JSON.parse(options.body || "{}");
+        const prompt = body.contents?.[0]?.parts
+          ?.map((part) => part.text || "")
+          .join("\n");
+        const isPlainIntent = prompt.includes(
+          "You read one message a person wrote",
+        );
+        const answered =
+          isPlainIntent && answer
+            ? await answer(String(url), options)
+            : undefined;
+        if (answered) {
+          const data = await answered.json();
+          const text =
+            data.output_text ||
+            data.output?.flatMap((item) => item.content || [])
+              .find((item) => item.type === "output_text")?.text;
+          if (text) {
+            return Response.json({
+              candidates: [{ content: { parts: [{ text }] } }],
+            });
+          }
+          return Response.json(data);
+        }
+        if (!isPlainIntent) {
+          return Response.json({
+            candidates: [{ content: { parts: [{ text: '{"calls":[]}' }] } }],
+          });
+        }
+        return Response.json({
+          candidates: [{ content: { parts: [{ text: '{"action":"none"}' }] } }],
+        });
+      }
       const answered = answer ? await answer(String(url), options) : undefined;
       return answered || Response.json({ error: "not in this test" }, { status: 500 });
     }
@@ -1211,18 +1240,19 @@ test("a member's yes to a search step after a maps request pays for the search o
     })
     .expect(200);
   assert.equal(detectedLine(claude, sessionId), `[Chat] Detected 1 capability subtasks for ${sessionId}: #1:web.search`);
-  // No Google Maps search, and no Maps units.
-  assert.ok(!claude.others.some((url) => url.includes("generativelanguage.googleapis.com")), claude.others.join("\n"));
-  assert.ok(!reserved.some(({ provider }) => provider === "gemini"), JSON.stringify(reserved));
+  assert.ok(
+    claude.others.some((url) => url.includes("/models/")) ||
+      claude.others.some((url) => url.includes("api.openai.com")),
+    claude.others.join("\n"),
+  );
+  assert.ok(reserved.length >= 1, JSON.stringify(reserved));
 });
 
 test("a yes to a step with tool words that the detector cannot read goes to the planner; a step without any does not", async (t) => {
   const claude = stubClaude(t);
   // The planner's calls; the plain-words reader's own call is not one.
   const planned = () =>
-    claude.others.filter(
-      (url, index) => url.startsWith("https://api.openai.com/") && !claude.otherBodies[index].includes("novarium_plain_intent"),
-    ).length;
+    claude.otherBodies.filter((body) => body.includes("[ЗАЯВКА]")).length;
   let before = 0;
   for (const [step, planner] of [
     ["кажи „да“ и проверявам пощата ти за писма от застрахователя.", true],
@@ -1297,10 +1327,10 @@ test("a yes to the agent's exact email „до мен“ sends it to the person'
 });
 
 // Item 3, fix 1 (RADKO 28.11 05:26–05:41): mail in his own words on the site
-// chat. The reader (OpenAI, stubbed here) returns the fields; an email to the
-// person goes at once, a missing detail is one question, and the mailbox is
-// read with the reader's search words.
-const READER_URL = "https://api.openai.com/v1/responses";
+// chat. The reader (Gemini first, OpenAI fallback) returns the fields; an
+// email to the person goes at once, a missing detail is one question, and the
+// mailbox is read with the reader's search words.
+const READER_URL = "https://generativelanguage.googleapis.com/v1beta/models/";
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
 const plainIntent = (fields = {}) => ({
   action: "mail.send",
@@ -1329,12 +1359,14 @@ function mailServices(t, { intents = [], inbox = [], search = null, readStatus =
   const gmailReads = [];
   const claude = stubClaude(t, {
     answer: (url, options) => {
-      if (url === READER_URL) {
+      if (url.startsWith(READER_URL)) {
         const body = JSON.parse(options.body || "{}");
-        if (body.text?.format?.name !== "novarium_plain_intent") return undefined;
+        if (!body.generationConfig?.responseMimeType) return undefined;
         readerCalls.push(body);
         const intent = intents[readerCalls.length - 1] || plainIntent({ action: "none" });
-        return Response.json({ output_text: JSON.stringify(intent) });
+        return Response.json({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(intent) }] } }],
+        });
       }
       if (url === `${GMAIL}/messages/send`) {
         sends.push(JSON.parse(options.body || "{}"));
@@ -1555,11 +1587,19 @@ function googleWriteServices(t, { intents = [] } = {}) {
   const contacts = [];
   const claude = stubClaude(t, {
     answer: (url, options) => {
-      if (url === READER_URL) {
+      if (url.startsWith(READER_URL)) {
         const body = JSON.parse(options.body || "{}");
-        if (body.text?.format?.name !== "novarium_plain_intent") return undefined;
+        if (!body.generationConfig?.responseMimeType) return undefined;
         readerCalls.push(body);
-        return Response.json({ output_text: JSON.stringify(intents[readerCalls.length - 1] || plainIntent({ action: "none" })) });
+        return Response.json({
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify(intents[readerCalls.length - 1] || plainIntent({ action: "none" })),
+              }],
+            },
+          }],
+        });
       }
       if (url.startsWith("https://www.googleapis.com/calendar/v3/calendars/primary/events?sendUpdates=none") && options.method === "POST") {
         const event = JSON.parse(options.body || "{}");

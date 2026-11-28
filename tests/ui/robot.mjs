@@ -215,14 +215,14 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     await page.waitForTimeout(300);
     await page.click("#modelPickerBtn");
     let menu = await page.locator("#modelPickerMenu").innerText();
-    expect(menu.includes("GPT-5.6 Sol") && !menu.includes("Gemini 3.5 Flash Lite"), `в „Работа“ се виждат чат модели: ${menu}`);
-    await page.locator("#modelPickerMenu button", { hasText: "GPT-5.6 Sol" }).click();
-    expect((await page.textContent("#modelPickerLabel")).includes("GPT-5.6 Sol"), "моделът за работа не се избра");
+    expect(menu.includes("Vertex Gemini") && !menu.includes("Gemini 3.5 Flash Lite"), `в „Работа“ се виждат чат модели: ${menu}`);
+    await page.locator("#modelPickerMenu button", { hasText: "Vertex Gemini" }).click();
+    expect((await page.textContent("#modelPickerLabel")).includes("Vertex Gemini"), "моделът за работа не се избра");
     await page.click("#chatModeBtn");
     await page.waitForTimeout(300);
     await page.click("#modelPickerBtn");
     menu = await page.locator("#modelPickerMenu").innerText();
-    expect(menu.includes("Gemini 3.5 Flash Lite") && !menu.includes("GPT-5.6 Sol"), `в „Чат“ се виждат модели за работа: ${menu}`);
+    expect(menu.includes("Gemini 3.5 Flash Lite") && !menu.includes("Vertex Gemini"), `в „Чат“ се виждат модели за работа: ${menu}`);
     await page.keyboard.press("Escape");
   });
   await step(`${label}: обикновен акаунт няма превключвател „Чат/Работа“`, async () => {

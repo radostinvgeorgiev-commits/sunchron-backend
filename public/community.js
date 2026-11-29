@@ -367,8 +367,8 @@
     await loadRoomMessages();
     clearInterval(pollTimer);
     pollTimer = setInterval(() => {
-      if (!dialog.hidden && activeTab === "chat" && activePeer) void loadRoomMessages();
-    }, 5000);
+      if (!document.hidden && !dialog.hidden && activeTab === "chat" && activePeer) void loadRoomMessages();
+    }, 8000);
   };
 
   const closeRoom = () => {
@@ -809,6 +809,7 @@
   let seenLastAt = new Map();
   let bgInitialized = false;
   const checkIncoming = async () => {
+    if (document.hidden || (!dialog.hidden && activeTab === "chat" && activePeer)) return;
     try {
       const res = await fetch("/api/dm", { credentials: "same-origin" });
       if (!res.ok) return;
@@ -875,8 +876,8 @@
       }
     } catch {}
   };
-  setTimeout(() => void checkIncoming(), 3000);
-  setInterval(() => void checkIncoming(), 8000);
+  setTimeout(() => void checkIncoming(), 5000);
+  setInterval(() => void checkIncoming(), 20000);
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", mountToolbarButton);

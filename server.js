@@ -424,7 +424,7 @@ app.use(
 app.use(
   "/api/dm",
   requireOwnerSession,
-  privateApiRateLimiter,
+  sessionReadRateLimiter,
   createDirectMessageRouter(),
 );
 app.use(

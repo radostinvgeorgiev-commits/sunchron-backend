@@ -81,6 +81,8 @@ export function normalizeAvatarProfile(value) {
   const wellnessNotes = wellnessConsent
     ? clean(value?.wellnessNotes, AVATAR_UPGRADE_LIMITS.wellnessMax)
     : "";
+  const preferredCauseId = clean(value?.preferredCauseId, 80);
+  const preferredCauseTitle = clean(value?.preferredCauseTitle, 160);
 
   return {
     ...textFields,
@@ -88,6 +90,8 @@ export function normalizeAvatarProfile(value) {
     addedRoles,
     wellnessConsent,
     wellnessNotes,
+    preferredCauseId,
+    preferredCauseTitle,
   };
 }
 

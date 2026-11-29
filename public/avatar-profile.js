@@ -1,8 +1,9 @@
 (() => {
   // "Моят аватар": the person tells their avatar who they are, how they speak,
-  // their goals, habits and limits, and upgrades their avatar with a primary
-  // role/profession plus up to 4 additional specialist modules/interests.
-  // Saved per account and used in every answer.
+  // their goals, habits and limits, upgrades their avatar with a primary
+  // role/profession plus up to 4 additional specialist modules/interests, and
+  // tracks their avatar level, closed-loop Stars ("Звезди"), missions, and
+  // chosen social cause ("Игра за добро").
   const text = (value) => globalThis.NovariumLocale?.text?.(value) ?? value;
   const HINTS = {
     about: "Например: казвам се Мария, счетоводител съм, живея в Пловдив, имам две деца.",
@@ -34,7 +35,7 @@
   const $ = (selector) => dialog.querySelector(selector);
   $("h2").textContent = text("Моят аватар");
   $(".share-note").textContent = text(
-    "Сглоби и настрой своя личен аватар: избери основна роля, добави модули по твоите интереси и му разкажи за себе си. Виждаш го само ти и можеш да го промениш или изтриеш по всяко време.",
+    "Сглоби и настрой своя личен аватар: избери основна роля, добави модули по твоите интереси и избери кауза. Виждаш го само ти и можеш да го промениш или изтриеш по всяко време.",
   );
   $(".avatar-save").textContent = text("Запази");
   $(".avatar-clear").textContent = text("Изтрий всичко");
@@ -42,6 +43,7 @@
 
   let selectedAddedRoles = [];
   let maxAddedRoles = 4;
+  let communityCauses = [];
 
   const call = async (method, body) => {
     const response = await fetch("/api/avatar-profile", {
@@ -55,11 +57,134 @@
     return data;
   };
 
-  const render = ({ profile = {}, fields = [], roles = [], limits = {} }) => {
+  const loadCauses = async () => {
+    try {
+      const response = await fetch("/api/causes", { credentials: "same-origin" });
+      if (!response.ok) return [];
+      const data = await response.json().catch(() => ({}));
+      return Array.isArray(data?.causes)
+        ? data.causes
+            .filter((item) => item?.id && item?.title)
+            .map((item) => ({ id: String(item.id), title: String(item.title) }))
+        : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const render = ({
+    profile = {},
+    fields = [],
+    roles = [],
+    limits = {},
+    game = null,
+    defaultCauses = [],
+  }) => {
     maxAddedRoles = Number(limits?.maxAddedRoles) || 4;
     selectedAddedRoles = Array.isArray(profile.addedRoles) ? [...profile.addedRoles] : [];
 
     const nodes = [];
+
+    if (game) {
+      const gameCard = document.createElement("section");
+      gameCard.className = "avatar-game-card";
+
+      const head = document.createElement("div");
+      head.className = "avatar-game-head";
+      const levelBadge = document.createElement("strong");
+      levelBadge.className = "avatar-level-badge";
+      levelBadge.textContent = `${text("Ниво")} ${game.level} · ${text(game.levelTitle)}`;
+      const starsBadge = document.createElement("span");
+      starsBadge.className = "avatar-stars-badge";
+      starsBadge.textContent = `⭐ ${game.stars} ${text("Звезди")}`;
+      head.append(levelBadge, starsBadge);
+
+      const track = document.createElement("div");
+      track.className = "avatar-progress-track";
+      track.setAttribute("role", "progressbar");
+      track.setAttribute("aria-valuemin", "0");
+      track.setAttribute("aria-valuemax", "100");
+      track.setAttribute("aria-valuenow", String(game.progressPercent || 0));
+      const fill = document.createElement("div");
+      fill.className = "avatar-progress-fill";
+      fill.style.width = `${game.progressPercent || 0}%`;
+      track.appendChild(fill);
+
+      const causeWrap = document.createElement("label");
+      causeWrap.className = "avatar-cause-wrap";
+      const causeLabel = document.createElement("span");
+      causeLabel.textContent = text("Твоята кауза (80% от печалбата отива за каузи с публичен отчет)");
+      const causeSelect = document.createElement("select");
+      causeSelect.name = "preferredCause";
+      causeSelect.className = "avatar-role-select";
+      const emptyCause = document.createElement("option");
+      emptyCause.value = "";
+      emptyCause.textContent = text("Избери кауза, която подкрепяш…");
+      causeSelect.appendChild(emptyCause);
+
+      const allCauses = [];
+      const seenCauseIds = new Set();
+      for (const item of [...communityCauses, ...(Array.isArray(defaultCauses) ? defaultCauses : [])]) {
+        if (!item?.id || seenCauseIds.has(item.id)) continue;
+        seenCauseIds.add(item.id);
+        allCauses.push(item);
+      }
+      if (profile.preferredCauseId && !seenCauseIds.has(profile.preferredCauseId)) {
+        allCauses.unshift({
+          id: profile.preferredCauseId,
+          title: profile.preferredCauseTitle || profile.preferredCauseId,
+        });
+      }
+      for (const item of allCauses) {
+        const opt = document.createElement("option");
+        opt.value = item.id;
+        opt.dataset.title = item.title;
+        opt.textContent = text(item.title);
+        causeSelect.appendChild(opt);
+      }
+      causeSelect.value = profile.preferredCauseId || "";
+      causeWrap.append(causeLabel, causeSelect);
+
+      const impactLine = document.createElement("p");
+      impactLine.className = "avatar-cause-impact";
+      const syncImpact = () => {
+        const opt = causeSelect.selectedOptions[0];
+        const chosenTitle = opt && opt.value ? opt.textContent : "";
+        impactLine.textContent = chosenTitle
+          ? `${text("Твоят принос подкрепя:")} ${chosenTitle} · ⭐ ${game.stars} ${text("Звезди")}`
+          : text("Избери кауза, за да получиш +30 ⭐ бонус Звезди и личен брояч на приноса.");
+      };
+      causeSelect.addEventListener("change", syncImpact);
+      syncImpact();
+
+      const missionsDetails = document.createElement("details");
+      missionsDetails.className = "avatar-missions";
+      const summary = document.createElement("summary");
+      summary.textContent = `${text("Мисии за бонус Звезди")} (${game.completedCount} / ${game.totalMissions})`;
+      const list = document.createElement("ul");
+      for (const mission of game.missions || []) {
+        const li = document.createElement("li");
+        li.className = mission.done ? "is-done" : "";
+        const mark = document.createElement("span");
+        mark.textContent = mission.done ? "✓" : "○";
+        const title = document.createElement("span");
+        title.textContent = text(mission.title);
+        const reward = document.createElement("strong");
+        reward.textContent = `+${mission.stars} ⭐`;
+        li.append(mark, title, reward);
+        list.appendChild(li);
+      }
+      missionsDetails.append(summary, list);
+
+      const closedLoopNote = document.createElement("small");
+      closedLoopNote.className = "avatar-stars-note";
+      closedLoopNote.textContent = text(
+        "Звездите са затворени вътрешни точки за игра и напредък — не се прехвърлят и нямат парична стойност.",
+      );
+
+      gameCard.append(head, track, causeWrap, impactLine, missionsDetails, closedLoopNote);
+      nodes.push(gameCard);
+    }
 
     if (Array.isArray(roles) && roles.length) {
       const upgrades = document.createElement("section");
@@ -188,10 +313,15 @@
         .map((area) => [area.name, area.value]),
     );
     const baseSelect = dialog.querySelector('select[name="baseRole"]');
+    const causeSelect = dialog.querySelector('select[name="preferredCause"]');
     const consentCheck = dialog.querySelector('input[name="wellnessConsent"]');
     const wellnessArea = dialog.querySelector('textarea[name="wellnessNotes"]');
+    const chosenCauseOpt = causeSelect?.selectedOptions?.[0];
     out.baseRole = baseSelect ? baseSelect.value : "";
     out.addedRoles = [...selectedAddedRoles];
+    out.preferredCauseId = causeSelect ? causeSelect.value : "";
+    out.preferredCauseTitle =
+      chosenCauseOpt && chosenCauseOpt.value ? chosenCauseOpt.dataset.title || chosenCauseOpt.textContent : "";
     out.wellnessConsent = Boolean(consentCheck?.checked);
     out.wellnessNotes = out.wellnessConsent && wellnessArea ? wellnessArea.value : "";
     return out;
@@ -208,7 +338,7 @@
   };
 
   $(".avatar-save").addEventListener("click", () =>
-    save(values(), text("Записано. Аватарът вече е обновен с твоите модули и профил.")),
+    save(values(), text("Записано. Аватарът и Звездите ти са обновени.")),
   );
   $(".avatar-clear").addEventListener("click", () => save({}, text("Профилът е изтрит.")));
   const close = () => (dialog.hidden = true);
@@ -223,7 +353,9 @@
     dialog.hidden = false;
     status(text("Зареждане…"));
     try {
-      render(await call("GET"));
+      const [profileData, causesList] = await Promise.all([call("GET"), loadCauses()]);
+      communityCauses = causesList;
+      render(profileData);
       status("");
     } catch (error) {
       status(error.message);

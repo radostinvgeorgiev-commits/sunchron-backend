@@ -462,7 +462,10 @@
   const startCall = async (video) => {
     if (!activePeer) return;
     const room = `NovariumAI-${Math.random().toString(36).slice(2, 10)}`;
-    const url = `https://meet.jit.si/${room}${video ? "" : "#config.startWithVideoMuted=true"}`;
+    const flags = video
+      ? "#config.disableDeepLinking=true&config.prejoinPageEnabled=false"
+      : "#config.disableDeepLinking=true&config.prejoinPageEnabled=false&config.startWithVideoMuted=true";
+    const url = `https://meet.jit.si/${room}${flags}`;
     const label = video ? text("📹 Започнах видео разговор — присъедини се:") : text("📞 Започнах гласово обаждане — присъедини се:");
     await fetch("/api/dm", {
       method: "POST",

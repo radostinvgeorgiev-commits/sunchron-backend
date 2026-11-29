@@ -108,19 +108,19 @@ if ("serviceWorker" in navigator) {
 
   const mountButton = () => {
     if (isStandalone()) return;
-    const body = document.querySelector("#rightRail .nv-rail-body");
-    if (!body || body.querySelector("#installPwaBtn")) return;
+    const rail = document.getElementById("rightRail");
+    if (!rail || rail.querySelector("#installPwaBtn")) return;
     const btn = document.createElement("button");
     btn.id = "installPwaBtn";
     btn.type = "button";
-    btn.className = "nv-rail-item";
+    btn.className = "nv-rail-link";
     btn.innerHTML = `<i class="fa-solid fa-mobile-screen-button" aria-hidden="true"></i><span>${text("Инсталирай приложението")}</span>`;
     btn.addEventListener("click", () => {
       void install();
     });
-    const logoutBtn = body.querySelector("#logoutBtn, [data-rail-for='logoutBtn']");
-    if (logoutBtn) body.insertBefore(btn, logoutBtn);
-    else body.appendChild(btn);
+    const logoutBtn = rail.querySelector(".nv-rail-logout, [data-rail-for='sidebarLogoutBtn']");
+    if (logoutBtn) rail.insertBefore(btn, logoutBtn);
+    else rail.appendChild(btn);
   };
 
   if (document.readyState === "loading") {

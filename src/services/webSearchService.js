@@ -104,6 +104,7 @@ export async function searchWeb(
     model = env.WEB_SEARCH_MODEL || resolveVertexAiModel(env) || DEFAULT_GEMINI_MODEL,
     signal = AbortSignal.timeout(60000),
     authClient,
+    roleInstruction = "",
   } = {},
 ) {
   const cleanQuery = typeof query === "string" ? query.trim() : "";
@@ -128,6 +129,7 @@ export async function searchWeb(
       "WEB_SEARCH_NOT_CONFIGURED",
     );
   }
+  const cleanRole = typeof roleInstruction === "string" ? roleInstruction.trim().slice(0, 1000) : "";
   try {
     const response = await requestAiResponse({
       provider: "vertex-gemini",
@@ -136,6 +138,7 @@ export async function searchWeb(
       input: [{
         role: "user",
         content: [
+          ...(cleanRole ? [cleanRole] : []),
           "Отговори на български език.",
           "Направи актуално интернет търсене и дай ясен, практичен отговор.",
           "Не измисляй факти. Използвай видими и проверими източници.",

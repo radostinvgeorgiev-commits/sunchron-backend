@@ -11,24 +11,26 @@ export const ASSISTANT_TOOLS = Object.freeze({
   gmail: { label: "Gmail", icon: "fa-envelope", needs: "google" },
   youtube: { label: "YouTube видео", icon: "fa-brands fa-youtube", needs: "" },
   maps: { label: "Карти и места", icon: "fa-map-location-dot", needs: "" },
+  image: { label: "Нарисувай картинка", icon: "fa-image", needs: "" },
+  video: { label: "Направи видео", icon: "fa-film", needs: "" },
   book: { label: "Паметта на проекта", icon: "fa-book-open", needs: "" },
 });
 
 const TOOLS_BY_ASSISTANT = Object.freeze({
   lawyer: ["web", "files", "drive"],
-  marketing: ["web", "youtube", "files", "drive", "todos"],
-  teacher: ["web", "youtube", "files"],
+  marketing: ["web", "image", "video", "youtube", "files", "drive", "todos"],
+  teacher: ["web", "image", "youtube", "files"],
   translator: ["files", "drive"],
   programmer: ["book", "files", "drive", "todos", "web", "youtube"],
   editor: ["files", "drive", "gmail"],
   business: ["web", "calendar", "maps", "drive", "gmail", "todos"],
-  architect: ["web", "maps", "files", "todos"],
+  architect: ["web", "image", "maps", "files", "todos"],
   doctor: ["web", "maps", "files"],
   accountant: ["web", "drive", "gmail", "files"],
   coach: ["calendar", "todos", "youtube", "maps", "web"],
-  chef: ["todos", "youtube", "maps", "web"],
+  chef: ["image", "todos", "youtube", "maps", "web"],
   listener: ["files"],
-  writer: ["book", "files", "drive"],
+  writer: ["book", "image", "files", "drive"],
 });
 
 // Ready-made roles a person can pick for a conversation, like GPTs in

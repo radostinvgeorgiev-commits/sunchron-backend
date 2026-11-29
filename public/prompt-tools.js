@@ -133,6 +133,8 @@
     files: "novarium:knowledge-files",
     todos: "novarium:todos",
     book: "novarium:book",
+    image: "novarium:draw-image",
+    video: "novarium:make-video",
   };
   // These need the person's own words (a link, a place), so the box is
   // filled and focused instead of sent.
@@ -328,8 +330,19 @@
       .catch(() => {});
   loadAssistants();
   // Before sign-in the list is refused; load it again once the person is in.
+  const refreshGoogleTools = () => {
+    googleConnected = null;
+    if (current?.tools?.some((tool) => tool.needs === "google")) {
+      void renderTools(current);
+    }
+  };
   document.addEventListener("novarium:signed-in", () => {
     if (!assistants.length) loadAssistants();
+    refreshGoogleTools();
+  });
+  document.addEventListener("novarium:google-changed", refreshGoogleTools);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") refreshGoogleTools();
   });
 
   // ---- "/" prompts --------------------------------------------------------

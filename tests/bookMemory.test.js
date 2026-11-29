@@ -151,7 +151,7 @@ test("Писател is a specialist with the book memory tool, and the page ope
   assert.equal(writer.label, "Писател");
   assert.deepEqual(
     writer.tools.map((tool) => tool.id),
-    ["book", "files", "drive"],
+    ["book", "image", "files", "drive"],
   );
   assert.match(resolveAssistantPreset("writer").instruction, /само когато авторът ги запази/u);
   const page = readFileSync("public/index.html", "utf8");

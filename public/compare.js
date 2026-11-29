@@ -30,11 +30,16 @@
     chat.setBusy(true);
     const bubble = chat.append("agent", text("🔎 Търся в интернет…"));
     try {
+      const assistant = globalThis.SynchronUi?.assistant?.() || "";
       const response = await fetch("/chat/search", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: question, sessionId: chat.sessionId() }),
+        body: JSON.stringify({
+          message: question,
+          sessionId: chat.sessionId(),
+          ...(assistant ? { assistant } : {}),
+        }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || text("Търсенето не успя. Опитай пак."));

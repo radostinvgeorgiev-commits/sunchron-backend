@@ -117,3 +117,84 @@ test("the programmer specialist follows an engineering workflow, keeps full tool
     }
   }
 });
+
+test("specialists wire project memory into chat, pass their role to web search, and expose image/video tools", async () => {
+  const { buildSpecialistMemoryContext } = await import("../src/services/bookMemoryService.js");
+  const { createWebSearchChatHandler } = await import("../src/routes/chat.js");
+  const books = [
+    {
+      id: "p1",
+      domain: "programmer",
+      title: "NovariumAPI",
+      facts: [
+        { id: "f1", kind: "character", name: "Auth", text: "Използва се Firebase Auth." },
+        { id: "f2", kind: "place", name: "/api/items", text: "Връща JSON масив items." },
+        { id: "f3", kind: "rule", name: "Secrets", text: "Никакви ключове в кода." },
+      ],
+    },
+    {
+      id: "b1",
+      domain: "writer",
+      title: "Сивата роба",
+      facts: [{ id: "f9", kind: "character", name: "Мила", text: "Има зелени очи." }],
+    },
+  ];
+  const context = buildSpecialistMemoryContext(books, "programmer");
+  assert.match(context, /Паметта на проекта/u);
+  assert.match(context, /NovariumAPI/u);
+  assert.match(context, /\[Интерфейс\] \/api\/items/u);
+  assert.doesNotMatch(context, /Мила/u);
+  // Priority kinds (place, rule) come before character for programmer.
+  assert.ok(context.indexOf("/api/items") < context.indexOf("Firebase Auth"));
+  assert.equal(buildSpecialistMemoryContext(books, "custom:123"), "");
+
+  const [system] = buildAvatarMessages([], [], "Какъв е маршрутът?", undefined, {
+    mode: "chat",
+    workContext: null,
+    assistant: resolveAssistantPreset("programmer"),
+    specialistMemory: context,
+  });
+  assert.match(system.content, /NovariumAPI/u);
+  assert.match(system.content, /\/api\/items/u);
+
+  const searchCalls = [];
+  const handler = createWebSearchChatHandler({
+    search: async (...args) => {
+      searchCalls.push(args);
+      return { text: "Отговор", sources: [] };
+    },
+    reserve: async () => {},
+    saveTurn: async () => {},
+  });
+  let status = 200;
+  let body;
+  await handler(
+    {
+      owner: { memoryOwnerId: "ana" },
+      body: { message: "Node 22 LTS", sessionId: "sess-1", assistant: "programmer" },
+    },
+    {
+      status(code) {
+        status = code;
+        return this;
+      },
+      json(value) {
+        body = value;
+      },
+    },
+  );
+  assert.equal(status, 200);
+  assert.equal(body.text, "Отговор");
+  assert.equal(searchCalls.length, 1);
+  assert.match(searchCalls[0][1]?.roleInstruction || "", /софтуерен архитект/u);
+
+  const byId = Object.fromEntries(listAssistantPresets().map((item) => [item.id, item.tools.map(({ id }) => id)]));
+  assert.ok(byId.marketing.includes("image") && byId.marketing.includes("video"));
+  assert.ok(byId.writer.includes("image") && byId.architect.includes("image"));
+  const promptTools = readFileSync(new URL("../public/prompt-tools.js", import.meta.url), "utf8");
+  assert.match(promptTools, /image:\s*"novarium:draw-image"/u);
+  assert.match(promptTools, /video:\s*"novarium:make-video"/u);
+  assert.match(promptTools, /visibilitychange/u);
+  const compare = readFileSync(new URL("../public/compare.js", import.meta.url), "utf8");
+  assert.match(compare, /SynchronUi\?\.assistant\?\.\(\)/u);
+});

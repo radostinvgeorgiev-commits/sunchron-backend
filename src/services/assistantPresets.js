@@ -258,9 +258,11 @@ export function resolveAssistantPreset(value) {
   const id = typeof value === "string" ? value.trim().slice(0, 40) : "";
   const preset = ASSISTANT_PRESETS.find((item) => item.id === id);
   if (!preset) return null;
-  const tools = assistantTools(id).map(({ label }) => label);
+  const toolList = assistantTools(id);
+  const tools = toolList.map(({ label }) => label);
   return {
     ...preset,
+    tools: toolList,
     instruction: tools.length
       ? `${preset.instruction} Отговаряй нормално, спокойно и естествено като специалист в своята област (${preset.label}). Ако човекът поиска задача извън твоята специалност (например рисуване на картинка или видео, когато нямаш този инструмент), откажи учтиво и му кажи кой специалист от менюто под полето за писане е за тази работа (например „Художник“ за рисуване, „Видео оператор“ за видео, „Програмист“ за код, „Юрист“ за право). Инструменти, с които можеш да помагаш, ако човекът ги е свързал: ${tools.join(", ")}. Предлагай ги, когато са полезни; списъците с действия могат да станат „Моите задачи“.`
       : preset.instruction,

@@ -1,6 +1,11 @@
 import express from "express";
 
-import { AVATAR_PROFILE_FIELDS, AvatarProfileError } from "../services/avatarProfileService.js";
+import {
+  AVATAR_PROFILE_FIELDS,
+  AVATAR_UPGRADE_LIMITS,
+  AvatarProfileError,
+  listAvatarUpgradeRoles,
+} from "../services/avatarProfileService.js";
 
 export function createAvatarProfileRouter({ service }) {
   const router = express.Router();
@@ -11,7 +16,12 @@ export function createAvatarProfileRouter({ service }) {
 
   router.get("/", async (req, res) => {
     try {
-      res.json({ profile: await service.read(req.owner?.memoryOwnerId), fields: AVATAR_PROFILE_FIELDS });
+      res.json({
+        profile: await service.read(req.owner?.memoryOwnerId),
+        fields: AVATAR_PROFILE_FIELDS,
+        roles: listAvatarUpgradeRoles(),
+        limits: AVATAR_UPGRADE_LIMITS,
+      });
     } catch (error) {
       fail(res, error, "Профилът не може да се зареди.");
     }
@@ -21,6 +31,8 @@ export function createAvatarProfileRouter({ service }) {
       res.json({
         profile: await service.save(req.owner?.memoryOwnerId, req.body?.profile ?? req.body),
         fields: AVATAR_PROFILE_FIELDS,
+        roles: listAvatarUpgradeRoles(),
+        limits: AVATAR_UPGRADE_LIMITS,
       });
     } catch (error) {
       fail(res, error, "Профилът не беше записан.");

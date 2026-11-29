@@ -347,9 +347,20 @@
 .knowledge-empty { color: #3a3a3a; background: transparent !important; }
 
 /* "Моят аватар": the person's own profile for their avatar. */
-.avatar-form { display: flex; flex-direction: column; gap: 10px; max-height: 52vh; overflow-y: auto; }
+.avatar-form { display: flex; flex-direction: column; gap: 10px; max-height: 58vh; overflow-y: auto; padding-right: 2px; }
 .avatar-form label { display: flex; flex-direction: column; gap: 4px; font-weight: 700; }
-.avatar-form textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #d9d8ea; border-radius: 10px; font: inherit; font-weight: 400; resize: vertical; }
+.avatar-form textarea,
+.avatar-role-select { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #d9d8ea; border-radius: 10px; font: inherit; font-weight: 400; resize: vertical; background: #fff; color: #161626; }
+.avatar-upgrades { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; background: rgba(74, 47, 201, 0.08); border: 1px solid rgba(74, 47, 201, 0.22); }
+.avatar-modules-head { display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 0.92rem; }
+.avatar-modules-count { font-weight: 700; color: #4a2fc9; }
+.avatar-role-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.avatar-role-chip { border: 1px solid #c9c7e2; background: #fff; color: #1f1f33; border-radius: 999px; padding: 5px 11px; font: inherit; font-size: 0.84rem; font-weight: 600; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
+.avatar-role-chip.is-active { background: #4a2fc9; border-color: #4a2fc9; color: #fff; }
+.avatar-role-chip:disabled { opacity: 0.42; cursor: not-allowed; }
+.avatar-wellness { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; background: rgba(15, 118, 110, 0.07); border: 1px solid rgba(15, 118, 110, 0.22); }
+.avatar-form label.avatar-consent-row { flex-direction: row; align-items: flex-start; gap: 8px; font-weight: 500; font-size: 0.88rem; cursor: pointer; }
+.avatar-consent-row input[type="checkbox"] { margin-top: 3px; flex-shrink: 0; }
 .avatar-clear { border: 0; background: transparent; color: #a3261c; font-weight: 800; }
 
 /* "Каузи": proposed causes and likes. */

@@ -14,7 +14,16 @@ import {
   getBookMemoryService,
 } from "../services/bookMemoryService.js";
 import { getUserLibraryService } from "../services/userLibraryService.js";
-import { getAvatarProfileService } from "../services/avatarProfileService.js";
+import {
+  avatarRolesHaveMediaTool,
+  buildAvatarProfileContext,
+  getAvatarProfileService,
+  getAvatarRoleIds,
+} from "../services/avatarProfileService.js";
+import {
+  buildSkillsContext,
+  selectRelevantSkills,
+} from "../services/skillCatalogService.js";
 import { searchWeb } from "../services/webSearchService.js";
 import {
   formatMeetingNotes,
@@ -478,6 +487,7 @@ export function buildAvatarMessages(
       : "",
     interaction.avatarProfile || "",
     interaction.assistant?.instruction || "",
+    interaction.skillsContext || "",
     interaction.specialistMemory || "",
     interaction.fileContext || "",
     interaction.projectReference
@@ -3023,14 +3033,34 @@ router.post("/chat", async (req, res) => {
     interactionMode === "work" || image
       ? []
       : await getKnowledgeFilesService().search(ownerId, cleanMessage);
-  // What the person told their avatar about themselves (every account).
-  const avatarProfile = await getAvatarProfileService().contextFor(ownerId);
+  // What the person told their avatar about themselves (every account),
+  // including their modular avatar upgrades (base role + added specialist modules).
+  const avatarProfileData = await getAvatarProfileService().readSafe(ownerId);
+  const explicitSpecialistChosen = Boolean(assistant && chatAssistant);
+  const avatarProfile = buildAvatarProfileContext(avatarProfileData, {
+    includeRoles: !explicitSpecialistChosen,
+  });
+  const activeSkillRoleIds = explicitSpecialistChosen
+    ? [chatAssistant.id]
+    : [
+        ...new Set([
+          ...getAvatarRoleIds(avatarProfileData),
+          ...(chatAssistant?.id ? [chatAssistant.id] : []),
+        ]),
+      ];
+  const skillsContext = buildSkillsContext(
+    selectRelevantSkills({
+      specialistIds: activeSkillRoleIds,
+      message: cleanMessage,
+      limit: 2,
+    }),
+  );
   // Pictures and video the answer may offer:
   // - If the user explicitly chose a specialist without image/video tools
   //   (e.g. Lawyer, Programmer, Accountant), keep them strictly in their domain.
-  // - Otherwise allow media offers in Work mode, for media-capable specialists,
-  //   or when the user explicitly asks for media.
-  const explicitSpecialistChosen = Boolean(assistant && chatAssistant);
+  // - Otherwise allow media offers in Work mode, for media-capable specialists
+  //   or modular avatar roles (e.g. Designer + Artist), or when the user
+  //   explicitly asks for media.
   const assistantHasMediaTool = Boolean(
     chatAssistant?.tools?.some((tool) => tool.id === "image" || tool.id === "video"),
   );
@@ -3038,6 +3068,7 @@ router.post("/chat", async (req, res) => {
     ? assistantHasMediaTool
     : interactionMode === "work" ||
       assistantHasMediaTool ||
+      avatarRolesHaveMediaTool(avatarProfileData) ||
       hasExplicitMediaIntent(cleanMessage);
   const chatMedia = image || !allowChatMediaOffer ? null : mediaAvailable;
   // A short yes, or a yes with something added, to the previous answer's
@@ -3082,6 +3113,7 @@ router.post("/chat", async (req, res) => {
       workContext: cleanWorkContext,
       language,
       assistant: chatAssistant,
+      skillsContext,
       specialistMemory,
       avatarProfile,
       fileContext: buildFileContext(filePassages),

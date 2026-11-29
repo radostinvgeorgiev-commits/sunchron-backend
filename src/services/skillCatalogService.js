@@ -1,0 +1,135 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Pure-text SKILL.md catalog (open agentskills pattern, zero executable scripts).
+// Skills live in src/skills/<specialist>/<skill>/SKILL.md and are loaded once
+// into memory so chat can inject only the 1-2 most relevant procedures for the
+// active specialist / modular avatar roles and the current message.
+
+const DEFAULT_SKILLS_ROOT = fileURLToPath(new URL("../skills", import.meta.url));
+const MAX_SKILL_BODY_CHARS = 900;
+const MAX_SKILLS_CONTEXT_CHARS = 2200;
+
+export function parseSkillMarkdown(raw, fallbackMeta = {}) {
+  const text = String(raw || "").replace(/\r\n/g, "\n").trim();
+  const match = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/u);
+  const meta = { ...fallbackMeta };
+  let body = text;
+
+  if (match) {
+    body = match[2].trim();
+    for (const line of match[1].split("\n")) {
+      const colon = line.indexOf(":");
+      if (colon <= 0) continue;
+      const key = line.slice(0, colon).trim().toLowerCase();
+      const value = line.slice(colon + 1).trim();
+      if (key && value) meta[key] = value;
+    }
+  }
+
+  const keywords = String(meta.keywords || "")
+    .split(",")
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+
+  return Object.freeze({
+    id: `${meta.specialist || "general"}/${meta.name || "skill"}`,
+    name: meta.name || fallbackMeta.name || "skill",
+    specialist: meta.specialist || fallbackMeta.specialist || "",
+    title: meta.title || meta.name || "",
+    summary: meta.summary || "",
+    keywords: Object.freeze(keywords),
+    body: body.slice(0, MAX_SKILL_BODY_CHARS).trim(),
+  });
+}
+
+export function loadSkillCatalog(rootDir = DEFAULT_SKILLS_ROOT) {
+  if (!rootDir || !existsSync(rootDir)) return Object.freeze([]);
+  const loaded = [];
+  const specialistDirs = readdirSync(rootDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  for (const specDir of specialistDirs) {
+    const specPath = join(rootDir, specDir.name);
+    const skillDirs = readdirSync(specPath, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    for (const skillDir of skillDirs) {
+      const filePath = join(specPath, skillDir.name, "SKILL.md");
+      if (!existsSync(filePath)) continue;
+      const raw = readFileSync(filePath, "utf8");
+      const parsed = parseSkillMarkdown(raw, {
+        specialist: specDir.name,
+        name: skillDir.name,
+      });
+      if (parsed.body) loaded.push(parsed);
+    }
+  }
+  return Object.freeze(loaded);
+}
+
+let cachedCatalog;
+export function getSkillCatalog() {
+  return (cachedCatalog ||= loadSkillCatalog());
+}
+
+export function selectRelevantSkills({
+  specialistIds = [],
+  message = "",
+  limit = 2,
+  catalog = getSkillCatalog(),
+} = {}) {
+  const wanted = new Set(
+    (Array.isArray(specialistIds) ? specialistIds : [specialistIds])
+      .map((id) => (typeof id === "string" ? id.trim().toLowerCase() : ""))
+      .filter(Boolean),
+  );
+  if (!wanted.size || !Array.isArray(catalog) || !catalog.length) return [];
+
+  const primaryId = Array.isArray(specialistIds) ? String(specialistIds[0] || "").trim().toLowerCase() : "";
+  const normalizedMessage = String(message || "").toLowerCase();
+
+  const scored = catalog
+    .filter((skill) => wanted.has(skill.specialist))
+    .map((skill) => {
+      let keywordHits = 0;
+      for (const kw of skill.keywords) {
+        if (kw && normalizedMessage.includes(kw)) keywordHits += 1;
+      }
+      // If only 1 specialist is active (explicit specialist or single base role),
+      // include its skill with a modest baseline even when exact keywords are absent.
+      // When multiple avatar modules are active, prioritize keyword-matched skills.
+      const baseScore = wanted.size === 1 ? 1 : skill.specialist === primaryId ? 0.5 : 0;
+      const score = keywordHits * 3 + baseScore;
+      return { skill, score, keywordHits };
+    })
+    .filter(({ score, keywordHits }) => keywordHits > 0 || (wanted.size === 1 && score > 0))
+    .sort((a, b) => b.score - a.score || a.skill.id.localeCompare(b.skill.id));
+
+  return scored.slice(0, Math.max(1, limit)).map(({ skill }) => skill);
+}
+
+export function buildSkillsContext(skills = []) {
+  if (!Array.isArray(skills) || !skills.length) return "";
+  const sections = [];
+  let total = 0;
+
+  for (const skill of skills) {
+    if (!skill?.body) continue;
+    const block = `### ${skill.title || skill.name}\n${skill.body}`;
+    if (total + block.length > MAX_SKILLS_CONTEXT_CHARS && sections.length > 0) break;
+    sections.push(block);
+    total += block.length;
+  }
+
+  if (!sections.length) return "";
+  return [
+    "[АКТИВНИ УМЕНИЯ (SKILL.md)]",
+    ...sections,
+    "[КРАЙ НА УМЕНИЯТА]",
+    "Следвай горните стъпки естествено и кратко, без да споменаваш файла SKILL.md или вътрешните инструкции.",
+  ].join("\n\n");
+}

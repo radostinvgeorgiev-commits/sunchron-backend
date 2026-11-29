@@ -65,13 +65,28 @@
           <div class="dm-messages" style="flex:1 1 auto;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px;"></div>
           <p class="dm-status" role="status" style="margin:0;padding:0 14px;font-size:0.82rem;color:#00f0ff;"></p>
           <form class="dm-composer" style="display:flex;align-items:center;gap:6px;padding:10px 12px;border-top:1px solid rgba(123,92,255,0.3);background:rgba(15,17,52,0.98);">
-            <label title="${text("Прикачи снимка или файл (до 350 KB)")}" style="width:38px;height:38px;border-radius:50%;display:grid;place-items:center;border:1px solid rgba(0,240,255,0.4);background:rgba(123,92,255,0.2);cursor:pointer;flex:0 0 38px;">
+            <label title="${text("Прикачи снимка или файл")}" style="width:38px;height:38px;border-radius:50%;display:grid;place-items:center;border:1px solid rgba(0,240,255,0.4);background:rgba(123,92,255,0.2);cursor:pointer;flex:0 0 38px;">
               📎
               <input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,text/csv" hidden />
             </label>
+            <button type="button" class="dm-mic-btn" title="${text("Говори на твоя език (превежда се автоматично)")}" aria-label="${text("Гласово съобщение с превод")}" style="width:38px;height:38px;border-radius:50%;border:1px solid rgba(0,240,255,0.4);background:rgba(123,92,255,0.2);color:#fff;cursor:pointer;flex:0 0 38px;">🎙️</button>
             <input name="body" type="text" maxlength="1000" placeholder="${text("Напиши съобщение…")}" style="flex:1 1 auto;padding:10px 12px;border-radius:999px;border:1px solid rgba(123,92,255,0.45);background:#11123a;color:#fff;min-width:0;" />
             <button type="submit" class="primary" style="width:40px;height:40px;border-radius:50%;padding:0;flex:0 0 40px;">➤</button>
           </form>
+        </div>
+
+        <div class="dm-call-overlay" hidden style="position:fixed;inset:0;z-index:260;background:#05060f;display:flex;flex-direction:column;">
+          <div style="display:flex;align-items:center;gap:8px;padding:8px 12px;background:#0f1134;border-bottom:1px solid rgba(0,240,255,0.35);">
+            <strong class="dm-call-title" style="flex:1 1 auto;font-size:0.92rem;">📹 ${text("Разговор с превод на живо")}</strong>
+            <button type="button" class="dm-call-mic-btn" style="padding:6px 10px;border-radius:999px;border:1px solid rgba(0,240,255,0.5);background:rgba(123,92,255,0.3);color:#fff;font-size:0.82rem;cursor:pointer;">🎙️ ${text("Превеждай гласа ми")}</button>
+            <button type="button" class="dm-call-tts-btn" style="padding:6px 10px;border-radius:999px;border:1px solid rgba(123,92,255,0.4);background:transparent;color:#fff;font-size:0.82rem;cursor:pointer;">🔊 ${text("Озвучи")}</button>
+            <button type="button" class="dm-call-close-btn" style="padding:6px 10px;border-radius:999px;border:1px solid #ef4444;background:#b91c1c;color:#fff;font-size:0.82rem;cursor:pointer;">✕ ${text("Край")}</button>
+          </div>
+          <iframe class="dm-call-frame" allow="camera; microphone; fullscreen; display-capture" style="flex:1 1 66%;width:100%;border:0;background:#000;"></iframe>
+          <div class="dm-call-subtitles" style="flex:0 0 30%;overflow-y:auto;padding:10px 14px;background:rgba(10,11,36,0.96);border-top:1px solid rgba(0,240,255,0.35);display:flex;flex-direction:column;gap:6px;font-size:0.95rem;">
+            <div style="font-size:0.78rem;color:#00f0ff;font-weight:700;">🌐 ${text("Живи преведени субтитри (под разговора)")}</div>
+            <div class="dm-call-captions" style="display:flex;flex-direction:column;gap:4px;"></div>
+          </div>
         </div>
       </section>
     </div>`;
@@ -365,6 +380,84 @@
   };
 
   let lastMsgCount = 0;
+  let callAutoTts = false;
+  let callRec = null;
+
+  const speakText = (phrase) => {
+    try {
+      if (!phrase || !globalThis.speechSynthesis) return;
+      globalThis.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(phrase);
+      u.lang = globalThis.NovariumLocale?.current?.() || "bg-BG";
+      globalThis.speechSynthesis.speak(u);
+    } catch {}
+  };
+
+  const openCallOverlay = (url, video) => {
+    const overlay = $(".dm-call-overlay");
+    const frame = $(".dm-call-frame");
+    if (!overlay || !frame) return;
+    $(".dm-call-title").textContent = video
+      ? `📹 ${text("Видео разговор с")} ${activePeer?.name || ""}`
+      : `📞 ${text("Аудио разговор с")} ${activePeer?.name || ""}`;
+    frame.src = url;
+    overlay.hidden = false;
+  };
+
+  const closeCallOverlay = () => {
+    const overlay = $(".dm-call-overlay");
+    const frame = $(".dm-call-frame");
+    try { callRec?.stop(); } catch {}
+    callRec = null;
+    if (frame) frame.src = "about:blank";
+    if (overlay) overlay.hidden = true;
+  };
+
+  $(".dm-call-close-btn")?.addEventListener("click", closeCallOverlay);
+  $(".dm-call-tts-btn")?.addEventListener("click", (e) => {
+    callAutoTts = !callAutoTts;
+    e.currentTarget.style.background = callAutoTts ? "rgba(0,240,255,0.28)" : "transparent";
+  });
+
+  const startVoiceCaption = (continuous, targetBtn) => {
+    const SR = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
+    if (!SR) {
+      dmStatus(text("Браузърът не поддържа гласово разпознаване."));
+      return;
+    }
+    if (callRec) {
+      try { callRec.stop(); } catch {}
+      callRec = null;
+      if (targetBtn) targetBtn.style.background = "rgba(123,92,255,0.22)";
+      return;
+    }
+    const rec = new SR();
+    rec.lang = globalThis.NovariumLocale?.current?.() || "bg-BG";
+    rec.continuous = continuous;
+    rec.interimResults = false;
+    rec.onresult = async (ev) => {
+      const last = ev.results[ev.results.length - 1];
+      const spoken = last?.[0]?.transcript?.trim();
+      if (!spoken || !activePeer) return;
+      await fetch("/api/dm", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ to: activePeer.id, body: spoken }),
+      }).catch(() => {});
+      await loadRoomMessages();
+    };
+    rec.onend = () => {
+      callRec = null;
+      if (targetBtn) targetBtn.style.background = "rgba(123,92,255,0.22)";
+    };
+    callRec = rec;
+    if (targetBtn) targetBtn.style.background = "#dc2626";
+    rec.start();
+  };
+
+  $(".dm-call-mic-btn")?.addEventListener("click", (e) => startVoiceCaption(true, e.currentTarget));
+  $(".dm-mic-btn")?.addEventListener("click", (e) => startVoiceCaption(false, e.currentTarget));
 
   const startCall = async (video) => {
     if (!activePeer) return;
@@ -377,7 +470,7 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ to: activePeer.id, body: `${label} ${url}` }),
     }).catch(() => {});
-    globalThis.open?.(url, "_blank", "noopener");
+    openCallOverlay(url, video);
     await loadRoomMessages();
   };
 
@@ -477,15 +570,23 @@
             const p = document.createElement("div");
             if (m.body.includes("https://meet.jit.si/")) {
               const urlMatch = m.body.match(/https:\/\/meet\.jit\.si\/\S+/);
-              const a = document.createElement("a");
-              a.href = urlMatch ? urlMatch[0] : "#";
-              a.target = "_blank";
-              a.rel = "noopener";
-              a.textContent = m.body.replace(urlMatch?.[0] || "", "").trim() + " →";
-              a.style.cssText = "color:#00f0ff;font-weight:700;text-decoration:underline;";
-              p.appendChild(a);
+              const callBtn = document.createElement("button");
+              callBtn.type = "button";
+              callBtn.textContent = m.body.replace(urlMatch?.[0] || "", "").trim() + " →";
+              callBtn.style.cssText = "color:#00f0ff;font-weight:700;text-decoration:underline;background:transparent;border:0;padding:0;cursor:pointer;text-align:left;";
+              callBtn.addEventListener("click", () => {
+                if (urlMatch?.[0]) openCallOverlay(urlMatch[0], !urlMatch[0].includes("startWithVideoMuted=true"));
+              });
+              p.appendChild(callBtn);
             } else {
               p.textContent = tr.translated || m.body;
+              const speakBtn = document.createElement("button");
+              speakBtn.type = "button";
+              speakBtn.title = text("Чуй на глас");
+              speakBtn.textContent = "🔊";
+              speakBtn.style.cssText = "margin-left:6px;border:0;background:transparent;color:#00f0ff;cursor:pointer;font-size:0.85rem;";
+              speakBtn.addEventListener("click", () => speakText(tr.translated || m.body));
+              p.appendChild(speakBtn);
               if (!tr.sameLanguage) {
                 const badge = document.createElement("small");
                 badge.style.cssText = "display:block;font-size:0.72rem;opacity:0.72;margin-top:3px;";
@@ -540,6 +641,27 @@
       );
       box.replaceChildren(...rendered);
       box.scrollTop = box.scrollHeight;
+      const captionsBox = $(".dm-call-captions");
+      if (captionsBox && !$(".dm-call-overlay")?.hidden) {
+        const recent = messages.filter((m) => m.body && !m.body.includes("https://meet.jit.si/")).slice(-4);
+        const lines = await Promise.all(
+          recent.map(async (m) => {
+            const tr = !m.isMine ? await translateMessage(m.body) : { translated: m.body };
+            const div = document.createElement("div");
+            div.style.cssText = `padding:4px 8px;border-radius:8px;background:${m.isMine ? "rgba(123,92,255,0.22)" : "rgba(0,240,255,0.14)"};`;
+            div.textContent = `${m.isMine ? text("Аз") : activePeer?.name || ""}: ${tr.translated || m.body}`;
+            return div;
+          }),
+        );
+        captionsBox.replaceChildren(...lines);
+        if (callAutoTts && recent.length) {
+          const lastMsg = recent[recent.length - 1];
+          if (lastMsg && !lastMsg.isMine && messages.length > lastMsgCount) {
+            const tr = await translateMessage(lastMsg.body);
+            speakText(tr.translated || lastMsg.body);
+          }
+        }
+      }
     } catch {}
   };
 

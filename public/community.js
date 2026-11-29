@@ -666,7 +666,30 @@
       const { messages = [] } = await res.json().catch(() => ({}));
       if (messages.length > lastMsgCount && lastMsgCount > 0) {
         const newest = messages[messages.length - 1];
-        if (newest && !newest.isMine) playPing();
+        if (newest && !newest.isMine) {
+          const callInfo = parseCallLink(newest.body);
+          if (callInfo && $(".dm-call-overlay")?.hidden) {
+            playRingtone();
+            alertBanner.innerHTML = `
+              <div style="font-weight:700;">${callInfo.video ? "📹" : "📞"} ${text("Входящо обаждане от")} ${activePeer?.name || text("Потребител")}</div>
+              <div style="display:flex;gap:8px;">
+                <button type="button" class="dm-accept-call primary" style="flex:1;">✓ ${text("Приеми")}</button>
+                <button type="button" class="dm-decline-call" style="flex:1;background:#b91c1c;color:#fff;border:0;border-radius:10px;padding:8px;cursor:pointer;">✕ ${text("Откажи")}</button>
+              </div>`;
+            alertBanner.hidden = false;
+            alertBanner.querySelector(".dm-accept-call")?.addEventListener("click", () => {
+              stopRing();
+              alertBanner.hidden = true;
+              void openNativeCall(callInfo.roomId, callInfo.video, false);
+            });
+            alertBanner.querySelector(".dm-decline-call")?.addEventListener("click", () => {
+              stopRing();
+              alertBanner.hidden = true;
+            });
+          } else {
+            playPing();
+          }
+        }
       }
       lastMsgCount = messages.length;
       if (!messages.length) {

@@ -1,5 +1,8 @@
 import express from "express";
 import { getDirectMessageService } from "../services/directMessageService.js";
+import { createFirestoreDocumentStore } from "../services/firestoreDocumentStore.js";
+
+const RTC_COLLECTION = "synchron-rtc-signals-v1";
 
 export function createDirectMessageRouter({ service = getDirectMessageService() } = {}) {
   const router = express.Router();
@@ -92,39 +95,66 @@ export function createDirectMessageRouter({ service = getDirectMessageService() 
     }
   });
 
-  // Lightweight in-memory WebRTC signaling for 100% native NovariumAI calls.
-  const rtcRooms = new Map();
-  const pruneRtc = () => {
-    const cutoff = Date.now() - 30 * 60 * 1000;
-    for (const [key, room] of rtcRooms.entries()) {
-      if (room.updatedAt < cutoff) rtcRooms.delete(key);
+  // Firestore-backed WebRTC signaling so multi-instance Cloud Run always connects peers.
+  const rtcMem = new Map();
+  let rtcStore = null;
+  const getRtcStore = () => {
+    if (rtcStore) return rtcStore;
+    try {
+      rtcStore = createFirestoreDocumentStore();
+      return rtcStore;
+    } catch {
+      return null;
     }
   };
 
-  router.post("/rtc/:room", (req, res) => {
-    pruneRtc();
+  const readRtcRoom = async (roomId) => {
+    const store = getRtcStore();
+    if (!store) return rtcMem.get(roomId) || { events: [], updatedAt: Date.now() };
+    try {
+      const row = await store.get(RTC_COLLECTION, roomId);
+      const data = row?.data || row;
+      if (data && Array.isArray(data.events)) return data;
+    } catch {}
+    return rtcMem.get(roomId) || { events: [], updatedAt: Date.now() };
+  };
+
+  const writeRtcRoom = async (roomId, room) => {
+    rtcMem.set(roomId, room);
+    const store = getRtcStore();
+    if (!store) return;
+    try {
+      await store.commitOperations([
+        { type: "set", collection: RTC_COLLECTION, id: roomId, data: room },
+      ]);
+    } catch {}
+  };
+
+  router.post("/rtc/:room", async (req, res) => {
     const roomId = String(req.params.room || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
     if (!roomId) return res.status(400).json({ error: "Невалидна стая." });
     const sender = String(req.owner?.email || req.owner?.id || "user").toLowerCase();
-    const room = rtcRooms.get(roomId) || { events: [], updatedAt: Date.now() };
+    const room = await readRtcRoom(roomId);
+    room.events = Array.isArray(room.events) ? [...room.events] : [];
+    const nextSeq = (room.events[room.events.length - 1]?.seq || 0) + 1;
     room.events.push({
-      seq: room.events.length + 1,
+      seq: nextSeq,
       sender,
       type: String(req.body?.type || ""),
       payload: req.body?.payload ?? null,
     });
-    if (room.events.length > 200) room.events = room.events.slice(-200);
+    if (room.events.length > 150) room.events = room.events.slice(-150);
     room.updatedAt = Date.now();
-    rtcRooms.set(roomId, room);
-    res.json({ ok: true, seq: room.events[room.events.length - 1].seq });
+    await writeRtcRoom(roomId, room);
+    res.json({ ok: true, seq: nextSeq });
   });
 
-  router.get("/rtc/:room", (req, res) => {
+  router.get("/rtc/:room", async (req, res) => {
     const roomId = String(req.params.room || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
     const since = Number(req.query?.since || 0);
     const me = String(req.owner?.email || req.owner?.id || "user").toLowerCase();
-    const room = rtcRooms.get(roomId);
-    const events = room
+    const room = await readRtcRoom(roomId);
+    const events = Array.isArray(room.events)
       ? room.events.filter((e) => e.seq > since && e.sender !== me)
       : [];
     res.json({ events });

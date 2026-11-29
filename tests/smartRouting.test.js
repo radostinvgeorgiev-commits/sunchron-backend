@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  buildModeBehaviorRule,
+  classifyTaskComplexity,
+  hasExplicitMediaIntent,
+  inferChatSpecialist,
+  selectSmartModel,
+} from "../src/services/smartRoutingService.js";
+
+test("inferChatSpecialist matches clear topic domains and stays null for general chat", () => {
+  assert.equal(inferChatSpecialist("Здравей"), null);
+  assert.equal(inferChatSpecialist("Какво е времето днес?"), null);
+  assert.equal(inferChatSpecialist("Помогни ми с грешка в JavaScript функция"), "programmer");
+  assert.equal(inferChatSpecialist("Провери този договор за наем и чл. 228"), "lawyer");
+  assert.equal(inferChatSpecialist("Как се осчетоводява фактура с ДДС за НАП?"), "accountant");
+  assert.equal(inferChatSpecialist("Напиши реклама и пост за Инстаграм"), "marketing");
+  assert.equal(inferChatSpecialist("Преведи този текст на английски"), "translator");
+  assert.equal(inferChatSpecialist("Каква рецепта за вечеря с пиле предлагаш?"), "chef");
+});
+
+test("hasExplicitMediaIntent avoids offering pictures in plain chat", () => {
+  assert.equal(hasExplicitMediaIntent("Как да организирам деня си?"), false);
+  assert.equal(hasExplicitMediaIntent("Обясни ми какво е инфлация"), false);
+  assert.equal(hasExplicitMediaIntent("Нарисувай картинка на планина"), true);
+  assert.equal(hasExplicitMediaIntent("Напиши реклама за кафене с картинки и видео"), true);
+});
+
+test("classifyTaskComplexity and selectSmartModel route simple vs complex tasks economically", () => {
+  assert.equal(classifyTaskComplexity({ message: "Здравей", mode: "chat" }), "simple");
+  assert.equal(classifyTaskComplexity({ message: "Колко е часът в Токио?", mode: "chat" }), "simple");
+  assert.equal(
+    classifyTaskComplexity({ message: "Анализирай подробно този договор и направи план по стъпки", mode: "chat" }),
+    "complex",
+  );
+  assert.equal(
+    classifyTaskComplexity({ message: "Подготви структурата на новия модул за фактуриране", mode: "work" }),
+    "complex",
+  );
+
+  const allConfigured = () => true;
+  assert.equal(
+    selectSmartModel({
+      mode: "chat",
+      message: "Колко е 2+2?",
+      isProviderConfigured: allConfigured,
+    }),
+    "vertex-gemma-4-26b",
+  );
+  assert.equal(
+    selectSmartModel({
+      mode: "work",
+      message: "Анализирай кода и подготви план по стъпки за рефакториране",
+      isProviderConfigured: allConfigured,
+    }),
+    "vertex-gemini-2.5-flash",
+  );
+  // Explicit user choice always wins.
+  assert.equal(
+    selectSmartModel({
+      mode: "chat",
+      explicitModel: "vertex-gemini-2.5-flash",
+      message: "Здравей",
+      isProviderConfigured: allConfigured,
+    }),
+    "vertex-gemini-2.5-flash",
+  );
+});
+
+test("buildModeBehaviorRule separates Chat vs Work and enforces Bulgarian orthography", () => {
+  const chatBg = buildModeBehaviorRule({ mode: "chat", language: "bg" });
+  const workBg = buildModeBehaviorRule({ mode: "work", language: "bg" });
+  assert.match(chatBg, /РЕЖИМ ЧАТ/u);
+  assert.match(chatBg, /1\., 2\., 3\./u);
+  assert.match(chatBg, /правописни/u);
+  assert.match(workBg, /РЕЖИМ РАБОТА/u);
+  assert.match(workBg, /1\., 2\., 3\./u);
+  assert.match(workBg, /правописни/u);
+});

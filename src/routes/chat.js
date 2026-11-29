@@ -245,6 +245,12 @@ import {
   sanitizeWorkContext,
 } from "../services/workModeService.js";
 import { googleConnectUrl as siteGoogleConnectUrl } from "../config/publicOrigin.js";
+import {
+  buildModeBehaviorRule,
+  hasExplicitMediaIntent,
+  inferChatSpecialist,
+  selectSmartModel,
+} from "../services/smartRoutingService.js";
 
 const router = express.Router();
 const HEARTBEAT_INTERVAL_MS = 15000;
@@ -487,6 +493,10 @@ export function buildAvatarMessages(
       // Only the owner is not charged (as the units budget decides).
       member: identity?.role !== "owner",
       english: useEnglishReplyFallback(interaction.language),
+    }),
+    buildModeBehaviorRule({
+      mode: interaction.mode,
+      language: interaction.language,
     }),
     todayContext(interaction.language, interaction.now ?? new Date()),
     replyLanguageRule(interaction.language),
@@ -2591,16 +2601,39 @@ router.post("/chat", async (req, res) => {
   const interactionMode = normalizeInteractionMode(mode);
   const cleanWorkContext =
     interactionMode === "work" ? sanitizeWorkContext(workContext) : null;
-  // A model picked in the chat header applies outside Work mode, and only
-  // when its provider is configured; otherwise the site default answers.
+  // A model picked in the chat picker applies outside Work mode, and only
+  // when its provider is configured; in "auto" mode smart routing picks the
+  // economical model for simple chat and the stronger model for complex/work tasks.
   const pickedChatModel = interactionMode === "work" ? undefined : resolveChatModelChoice(model);
   const pickedChatProvider = resolveWorkAgentProvider(pickedChatModel);
-  const chatModelChoice =
+  const explicitChatModel =
     pickedChatProvider && isAiProviderConfigured(pickedChatProvider)
       ? pickedChatModel
       : undefined;
+  const inferredSpecialistId =
+    interactionMode === "work" || assistant ? null : inferChatSpecialist(cleanMessage);
+  const smartModelChoice = selectSmartModel({
+    mode: interactionMode,
+    explicitModel:
+      interactionMode === "work"
+        ? (cleanWorkContext?.agent?.model && cleanWorkContext.agent.model !== "auto"
+            ? cleanWorkContext.agent.model
+            : undefined)
+        : explicitChatModel,
+    message: cleanMessage,
+    assistant: assistant || inferredSpecialistId,
+    hasImage: Boolean(image),
+    defaultProvider: getConfiguredAiProvider(),
+    isProviderConfigured: isAiProviderConfigured,
+  });
+  const chatModelChoice =
+    interactionMode === "work" ? explicitChatModel : smartModelChoice;
   const workAgentProvider = resolveWorkAgentProvider(
-    cleanWorkContext?.agent?.model || chatModelChoice,
+    (interactionMode === "work"
+      ? (cleanWorkContext?.agent?.model && cleanWorkContext.agent.model !== "auto"
+          ? cleanWorkContext.agent.model
+          : smartModelChoice)
+      : chatModelChoice),
   );
   const aiProvider = workAgentProvider || getConfiguredAiProvider();
   const aiProviderConfigured = Boolean(
@@ -2963,12 +2996,14 @@ router.post("/chat", async (req, res) => {
     : history.length
       ? "persistent"
       : "empty";
-  // A ready-made role or one of the person's own assistants ("custom:<id>").
+  // A ready-made role, one of the person's own assistants ("custom:<id>"),
+  // or an automatically matched topic specialist in Chat mode.
   const chatAssistant =
     interactionMode === "work"
       ? null
       : resolveAssistantPreset(assistant) ||
-        (await getUserLibraryService().resolveAssistant(ownerId, assistant));
+        (await getUserLibraryService().resolveAssistant(ownerId, assistant)) ||
+        (inferredSpecialistId ? resolveAssistantPreset(inferredSpecialistId) : null);
   // Saved project facts belonging to the chosen built-in specialist.
   let specialistMemory = "";
   if (
@@ -2990,11 +3025,17 @@ router.post("/chat", async (req, res) => {
       : await getKnowledgeFilesService().search(ownerId, cleanMessage);
   // What the person told their avatar about themselves (every account).
   const avatarProfile = await getAvatarProfileService().contextFor(ownerId);
-  // Pictures and video the answer may offer, for every account. The page
-  // makes them on a button press or a short "да" through /api/images and
-  // /api/videos, which reserve the units; this route never makes them. A
-  // photo sent for reading is answered elsewhere and offers none.
-  const chatMedia = image ? null : mediaAvailable;
+  // Pictures and video the answer may offer: in Chat mode only when the user
+  // explicitly asks for media (or uses a media-capable specialist), so plain
+  // conversation never spontaneously offers pictures.
+  const assistantHasMediaTool = Boolean(
+    chatAssistant?.tools?.some((tool) => tool.id === "image" || tool.id === "video"),
+  );
+  const allowChatMediaOffer =
+    interactionMode === "work" ||
+    assistantHasMediaTool ||
+    hasExplicitMediaIntent(cleanMessage);
+  const chatMedia = image || !allowChatMediaOffer ? null : mediaAvailable;
   // A short yes, or a yes with something added, to the previous answer's
   // own Next step: that step, once, right before the message; never saved
   // with the turn. The whole turns are read: the history above has its Next
@@ -3005,7 +3046,7 @@ router.post("/chat", async (req, res) => {
       : [];
   const projectReference = buildProjectConversationReference(projectConversationContext);
   const proposedStep = buildProposedStepNote(cleanMessage, yesTurns, {
-    media: chatMedia,
+    media: image ? null : mediaAvailable,
     reference: Boolean(projectReference),
     english: useEnglishReplyFallback(language),
   });
@@ -3024,7 +3065,7 @@ router.post("/chat", async (req, res) => {
     language,
     mode: interactionMode,
     memory: memoryAvailable,
-    media: chatMedia || { images: false, video: false },
+    media: image ? { images: false, video: false } : mediaAvailable,
     capabilitiesOff,
   });
   let messages = buildAvatarMessages(

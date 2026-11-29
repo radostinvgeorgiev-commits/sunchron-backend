@@ -1260,7 +1260,7 @@ test("the chat API, the English lines, the card's look and the new asset version
   // The changed scripts are loaded under a new version.
   for (const asset of [
     "/locale-en.js?v=20261129-prog",
-    "/work-mode.js?v=20261127-media-v2",
+    "/work-mode.js?v=20261129-clean3",
     "/assets/20261127-media-v4/app.js",
     "/daily-plan.js?v=20261127-media-v3",
   ]) {

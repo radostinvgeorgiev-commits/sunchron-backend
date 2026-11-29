@@ -779,7 +779,6 @@ body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group > :is(b
 #appShell .nv-profile-circle,
 #appShell #chat-container .chat-toolbar #rightRailBtn.nv-profile-circle,
 #appShell #rightRail #rightRailToggle.nv-profile-circle {
-  display: grid !important;
   place-items: center;
   width: 38px !important;
   height: 38px !important;
@@ -796,6 +795,12 @@ body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group > :is(b
   box-shadow: 0 4px 16px rgba(123, 92, 255, 0.35);
   cursor: pointer;
   transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+#appShell #rightRail #rightRailToggle.nv-profile-circle {
+  display: grid !important;
+}
+#appShell #chat-container .chat-toolbar #rightRailBtn.nv-profile-circle {
+  display: none !important;
 }
 #appShell .nv-profile-circle:hover,
 #appShell #chat-container .chat-toolbar #rightRailBtn.nv-profile-circle:hover,
@@ -989,6 +994,7 @@ body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group > :is(b
   .nv-rail-right .nv-rail-toggle {
     display: none !important;
   }
+  #appShell #chat-container .chat-toolbar #rightRailBtn.nv-profile-circle,
   .nv-rail-phone {
     display: grid !important;
     margin-left: auto;

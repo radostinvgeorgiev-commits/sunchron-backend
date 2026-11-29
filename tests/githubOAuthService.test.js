@@ -156,3 +156,37 @@ test("supports an explicit owner login without widening access", () => {
   assert.equal(isAuthorizedGitHubLogin("radko-owner"), true);
   assert.equal(isAuthorizedGitHubLogin("radostinvgeorgiev-commits"), false);
 });
+
+test("refreshes an expired GitHub session automatically when a valid refresh token is stored", async () => {
+  process.env.GITHUB_REPOSITORY = "radostinvgeorgiev-commits/sunchron-backend";
+  const created = await createGitHubSession(
+    {
+      access_token: "old-expired-token",
+      refresh_token: "ghr-valid-refresh",
+      expires_in: -10,
+      refresh_token_expires_in: 3600,
+    },
+    async () =>
+      new Response(JSON.stringify({ login: "radostinvgeorgiev-commits" }), {
+        status: 200,
+      }),
+  );
+
+  let refreshBody = "";
+  const refreshed = await getGitHubSession(created.id, async (_url, options) => {
+    refreshBody = String(options.body);
+    return new Response(
+      JSON.stringify({
+        access_token: "ghu-fresh-token",
+        refresh_token: "ghr-rotated-refresh",
+        expires_in: 28800,
+      }),
+      { status: 200 },
+    );
+  });
+
+  assert.match(refreshBody, /grant_type=refresh_token/u);
+  assert.match(refreshBody, /refresh_token=ghr-valid-refresh/u);
+  assert.equal(refreshed?.accessToken, "ghu-fresh-token");
+  assert.equal(refreshed?.refreshToken, "ghr-rotated-refresh");
+});

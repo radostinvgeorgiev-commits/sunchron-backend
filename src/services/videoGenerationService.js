@@ -39,6 +39,28 @@ export function pickAspectRatio(prompt, requested) {
     : "16:9";
 }
 
+// Parse an explicit requested clip duration (3..15s for Gemini Omni, 4..8s for Vertex Veo).
+// Returns null when the person did not name a specific length so provider defaults apply.
+export function pickDurationSeconds(prompt, requested) {
+  if (Number.isFinite(Number(requested)) && Number(requested) > 0) {
+    return Math.min(15, Math.max(3, Math.round(Number(requested))));
+  }
+  const match = String(prompt || "").match(
+    /(?:^|[^\p{L}\d])(\d{1,2})\s*(?:секунд[иа]?|сек\.?|seconds?|secs?|s)(?=$|[^\p{L}\d])/iu,
+  );
+  if (!match) return null;
+  const seconds = Number(match[1]);
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  return Math.min(15, Math.max(3, Math.round(seconds)));
+}
+
+function snapVertexDuration(seconds) {
+  if (!seconds) return 8;
+  if (seconds <= 5) return 4;
+  if (seconds <= 7) return 6;
+  return 8;
+}
+
 // The reason is only an HTTP status and Google's status word (for example
 // "404 NOT_FOUND"), never a key or the provider's free text.
 const failed = (reason = "", provider = "Gemini", upstreamStatus = 0) =>
@@ -115,9 +137,15 @@ export function createVideoGenerationService({
     return bytes;
   }
 
-  async function generateWithGemini(prompt, aspectRatio) {
+  async function generateWithGemini(prompt, aspectRatio, durationSeconds = null) {
     const model = env.GEMINI_OMNI_VIDEO_MODEL || DEFAULT_VIDEO_MODEL;
     const started = now();
+    const responseFormat = {
+      type: "video",
+      aspect_ratio: aspectRatio,
+      resolution: "720p",
+      ...(durationSeconds ? { duration: `${durationSeconds}s` } : {}),
+    };
     let interaction = await readJson(
       await fetchImpl(`${API_BASE}/interactions`, {
         method: "POST",
@@ -125,7 +153,7 @@ export function createVideoGenerationService({
         body: JSON.stringify({
           model,
           input: prompt,
-          response_format: { type: "video", aspect_ratio: aspectRatio, resolution: "720p" },
+          response_format: responseFormat,
         }),
       }),
     );
@@ -145,7 +173,7 @@ export function createVideoGenerationService({
         ? refused()
         : failed(`no video, status ${String(interaction?.status || "none").replace(/[^a-z_]/giu, "").slice(0, 30)}`);
     }
-    return { video: await download(part), model };
+    return { video: await download(part), model, durationSeconds: durationSeconds || 10 };
   }
 
   async function vertexJson(url, body) {
@@ -166,7 +194,8 @@ export function createVideoGenerationService({
     throw failed(`${response.status}${upstream ? ` ${upstream}` : ""}`, "Vertex", response.status);
   }
 
-  async function generateWithVertex(prompt, aspectRatio, projectId) {
+  async function generateWithVertex(prompt, aspectRatio, projectId, durationSeconds = null) {
+    const vertexDuration = snapVertexDuration(durationSeconds);
     const models = String(env.VERTEX_VIDEO_MODELS || "").split(",").map((item) => item.trim()).filter((item) => /^[a-z][a-z0-9.-]{0,127}$/u.test(item));
     let lastError;
     for (const model of models.length ? models : DEFAULT_VERTEX_VIDEO_MODELS) {
@@ -175,7 +204,7 @@ export function createVideoGenerationService({
       try {
         operation = await vertexJson(`${base}:predictLongRunning`, {
           instances: [{ prompt }],
-          parameters: { aspectRatio, durationSeconds: 8, resolution: "720p", generateAudio: true, sampleCount: 1 },
+          parameters: { aspectRatio, durationSeconds: vertexDuration, resolution: "720p", generateAudio: true, sampleCount: 1 },
         });
       } catch (error) {
         // A model that is not open for the project: try the next one.
@@ -203,7 +232,7 @@ export function createVideoGenerationService({
       }
       const video = Buffer.from(clip.bytesBase64Encoded, "base64");
       if (!video.length || video.length > MAX_VIDEO_BYTES) throw failed("empty video", "Vertex");
-      return { video, model };
+      return { video, model, durationSeconds: vertexDuration };
     }
     throw lastError || failed("no model", "Vertex");
   }
@@ -215,18 +244,19 @@ export function createVideoGenerationService({
       throw new VideoGenerationError("Видеата не са настроени.", 503, "VIDEO_NOT_CONFIGURED");
     }
     const aspectRatio = pickAspectRatio(prompt, options.aspectRatio);
+    const requestedDuration = pickDurationSeconds(prompt, options.durationSeconds);
     const giveBack = await reserve(env.GEMINI_API_KEY ? "gemini" : "vertex", env.GEMINI_OMNI_VIDEO_MODEL || DEFAULT_VIDEO_MODEL);
     try {
       let made;
       if (env.GEMINI_API_KEY) {
         try {
-          made = await generateWithGemini(prompt, aspectRatio);
+          made = await generateWithGemini(prompt, aspectRatio, requestedDuration);
         } catch (error) {
           // No video quota or access on the key: Vertex AI, when it is set up.
           if (!vertexProject || !FALL_BACK_STATUSES.has(error?.upstreamStatus)) throw error;
         }
       }
-      made ||= await generateWithVertex(prompt, aspectRatio, vertexProject);
+      made ||= await generateWithVertex(prompt, aspectRatio, vertexProject, requestedDuration);
       const sound = addSound
         ? await addSound(made.video, prompt, options).catch(() => null)
         : null;
@@ -236,6 +266,7 @@ export function createVideoGenerationService({
         prompt,
         model: made.model,
         aspectRatio,
+        durationSeconds: made.durationSeconds || 8,
         narration: sound?.narration || "",
         music: Boolean(sound?.music),
       };

@@ -1262,7 +1262,7 @@ test("the chat API, the English lines, the card's look and the new asset version
     "/locale-en.js?v=20261129-manifesto",
     "/work-mode.js?v=20261129-clean3",
     "/assets/20261127-media-v4/app.js",
-    "/daily-plan.js?v=20261127-media-v3",
+    "/daily-plan.js?v=20261129-duration",
   ]) {
     assert.ok(index.includes(`src="${asset}"`), asset);
   }

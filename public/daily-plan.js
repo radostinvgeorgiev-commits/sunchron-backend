@@ -270,13 +270,24 @@
       video.controls = true;
       video.playsInline = true;
       video.setAttribute("aria-label", description);
+      const headerDuration = Number(response.headers?.get?.("X-Video-Duration-Seconds"));
+      const durationBadge = document.createElement("span");
+      durationBadge.className = "video-duration";
+      if (Number.isFinite(headerDuration) && headerDuration > 0) {
+        durationBadge.textContent = `⏱ ${Math.round(headerDuration)} ${text("сек.")}`;
+      }
+      video.addEventListener?.("loadedmetadata", () => {
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+          durationBadge.textContent = `⏱ ${Math.round(video.duration)} ${text("сек.")}`;
+        }
+      });
       const save = document.createElement("a");
       save.href = url;
       save.download = "novarium-video.mp4";
       save.textContent = text("Изтегли видеото");
       const actions = document.createElement("div");
       actions.className = "video-actions";
-      actions.append(save, youtubeButton(blob, description));
+      actions.append(durationBadge, save, youtubeButton(blob, description));
       figure.append(video, actions);
       bubble.replaceChildren(figure);
       const made = text("🎬 Направих видео: {prompt}", { prompt: brief(description) });

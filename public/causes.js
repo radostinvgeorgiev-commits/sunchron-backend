@@ -12,6 +12,10 @@
     <div class="share-card">
       <div class="share-head"><h2></h2><button type="button" class="share-close" aria-label="${text("Затвори")}">✕</button></div>
       <p class="share-note"></p>
+      <div class="causes-ledger" style="margin:0 0 12px;padding:10px 12px;border-radius:12px;border:1px solid rgba(0,240,255,0.3);background:rgba(123,92,255,0.12);font-size:0.86rem;">
+        <strong>📊 ${text("Публичен отчет „80% за добро“")}</strong>
+        <p style="margin:4px 0 0;opacity:0.9;">${text("Статус: Предстартов етап · 0 лв. приходи · 0 лв. разпределени до първите реални плащания. Всички бъдещи приходи и дарения ще се отчитат публично тук.")}</p>
+      </div>
       <ul class="causes-list"></ul>
       <form class="causes-form">
         <input type="text" maxlength="90" required />

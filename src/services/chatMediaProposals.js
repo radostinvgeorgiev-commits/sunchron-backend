@@ -8,7 +8,7 @@ import {
 } from "./projectConversationContextService.js";
 import { PUBLIC_IMAGE_CREDITS, PUBLIC_VIDEO_CREDITS } from "./publicAiBudget.js";
 import { ASKS_BACK, isBareAgreement, isYesWord, shortMessageWords } from "./shortYes.js";
-import { resolveVertexAiProjectId } from "./vertexAiGeminiService.js";
+import { isVertexAiConfigured, resolveVertexAiProjectId } from "./vertexAiGeminiService.js";
 
 // Pictures and video from the chat. The answering model cannot draw in its
 // text; it writes one ready description per item on its own line, starting
@@ -33,12 +33,14 @@ const MIN_DESCRIPTION_LENGTH = 10;
 const READ_LIMIT = 100_000;
 
 // What this account can make here, by the same checks as the generators and
-// the video route: pictures need the OpenAI key, video the Gemini key or
-// Vertex AI, and a member gets video only while it is open to every account.
+// the video route: pictures need Vertex AI, video the Gemini key or Vertex AI,
+// and a member gets video only while it is open to every account.
 export function mediaAvailability(env = process.env, { member = false } = {}) {
+  const videoDisabled = String(env?.VIDEO_GENERATION_ENABLED || "").trim().toLowerCase() === "false";
   return {
-    images: Boolean(env?.OPENAI_API_KEY),
+    images: isVertexAiConfigured(env),
     video:
+      !videoDisabled &&
       Boolean(env?.GEMINI_API_KEY || resolveVertexAiProjectId(env)) &&
       (!member || VIDEOS_FOR_MEMBERS),
   };

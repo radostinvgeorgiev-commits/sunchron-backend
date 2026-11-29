@@ -825,12 +825,20 @@ export async function requestVertexAiGeminiResponse({
     }
     if (blockedResponse(data)) throw blockedResponseError();
     const text = extractVertexAiOutputText(data);
-    const imageBase64 = (Array.isArray(data?.candidates)
+    const imagePart = (Array.isArray(data?.candidates)
       ? data.candidates.flatMap((candidate) =>
           Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [],
         )
       : []
-    ).find((part) => part?.inlineData?.data)?.inlineData?.data || "";
+    ).find((part) => part?.inlineData?.data);
+    const imageBase64 = imagePart?.inlineData?.data || "";
+    const rawImageMimeType =
+      typeof imagePart?.inlineData?.mimeType === "string"
+        ? imagePart.inlineData.mimeType.trim()
+        : "";
+    const imageMimeType = /^image\/[a-z0-9.+-]+$/iu.test(rawImageMimeType)
+      ? rawImageMimeType
+      : "";
     if (!text.trim() && !imageBase64) throw emptyResponseError();
 
     const usageMetadata = data?.usageMetadata;
@@ -851,7 +859,9 @@ export async function requestVertexAiGeminiResponse({
             },
           }
         : {}),
-      ...(imageBase64 ? { imageBase64 } : {}),
+      ...(imageBase64
+        ? { imageBase64, ...(imageMimeType ? { imageMimeType } : {}) }
+        : {}),
     };
   })();
 

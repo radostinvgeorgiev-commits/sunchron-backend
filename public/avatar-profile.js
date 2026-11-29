@@ -361,4 +361,56 @@
       status(error.message);
     }
   });
+
+  // Continuous Avatar Learning: 1-click "Да, запомни" card under the chat reply.
+  document.addEventListener("novarium:avatar-learning", (event) => {
+    const bubble = event.detail?.bubble;
+    const suggestion = event.detail?.suggestion;
+    const turn = bubble?.closest?.(".assistant-turn") || bubble?.parentElement;
+    if (!turn || !suggestion?.field || !suggestion?.fact) return;
+    if (turn.querySelector(":scope > .avatar-learn-card")) return;
+
+    const card = document.createElement("div");
+    card.className = "avatar-learn-card";
+    const copy = document.createElement("span");
+    copy.className = "avatar-learn-text";
+    copy.textContent = `🧠 ${text("Да запомня ли в Моят аватар")} (${text(suggestion.fieldLabel || suggestion.field)}): „${suggestion.fact}“?`;
+
+    const actions = document.createElement("div");
+    actions.className = "avatar-learn-actions";
+    const yesBtn = document.createElement("button");
+    yesBtn.type = "button";
+    yesBtn.className = "avatar-learn-yes";
+    yesBtn.textContent = text("Да, запомни");
+    const noBtn = document.createElement("button");
+    noBtn.type = "button";
+    noBtn.className = "avatar-learn-no";
+    noBtn.textContent = text("Не");
+
+    yesBtn.addEventListener("click", async () => {
+      yesBtn.disabled = true;
+      noBtn.disabled = true;
+      yesBtn.textContent = text("Записване…");
+      try {
+        const res = await fetch("/api/avatar-profile/learn", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ field: suggestion.field, fact: suggestion.fact }),
+        });
+        if (!res.ok) throw new Error();
+        card.classList.add("is-saved");
+        card.textContent = `✓ ${text("Запомнено в Моят аватар")} (${text(suggestion.fieldLabel || suggestion.field)}).`;
+      } catch {
+        yesBtn.disabled = false;
+        noBtn.disabled = false;
+        yesBtn.textContent = text("Опитай пак");
+      }
+    });
+    noBtn.addEventListener("click", () => card.remove());
+
+    actions.append(yesBtn, noBtn);
+    card.append(copy, actions);
+    turn.appendChild(card);
+  });
 })();

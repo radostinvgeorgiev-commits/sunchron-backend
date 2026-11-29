@@ -20,6 +20,7 @@ import {
   getAvatarProfileService,
   getAvatarRoleIds,
 } from "../services/avatarProfileService.js";
+import { detectAvatarLearningSuggestion } from "../services/avatarLearningService.js";
 import {
   buildSkillsContext,
   selectRelevantSkills,
@@ -4308,6 +4309,9 @@ router.post("/chat", async (req, res) => {
     // them (on the page).
     const offer = !identityReply && chatMedia ? mediaOffer(mediaReplyText(aiResponse, fullReply), chatMedia) : null;
     const media = offer?.card ? chatMediaEvent(offer.items, { member: !ownerToolsAllowed }) : null;
+    const avatarLearning = !identityReply
+      ? detectAvatarLearningSuggestion(cleanMessage, avatarProfileData)
+      : null;
     sendDone({
       ok: true,
       memoryCount: memories.length,
@@ -4335,6 +4339,7 @@ router.post("/chat", async (req, res) => {
       conversationContextSource,
       ...(projectRun ? { projectRun } : {}),
       ...(media ? { media } : {}),
+      ...(avatarLearning ? { avatarLearning } : {}),
       ...getConversationPersistenceMetadata(conversationPersisted),
     });
     console.log(

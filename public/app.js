@@ -4884,6 +4884,13 @@ async function sendMessage({
           showAnswerSources(responseBubble, parsed.data?.sources);
           if (interaction?.mode !== "work") offerTodos(responseBubble, fullText);
           showMemoryCandidates(responseBubble, parsed.data?.memoryCandidates);
+          if (parsed.data?.avatarLearning?.fact) {
+            document.dispatchEvent(
+              new CustomEvent("novarium:avatar-learning", {
+                detail: { bubble: responseBubble, suggestion: parsed.data.avatarLearning },
+              }),
+            );
+          }
           showNextStep(responseBubble, fullText, parsed.data);
           // The server's own reply to a yes: the next yes looks past it to
           // the card above when it has no card of its own.

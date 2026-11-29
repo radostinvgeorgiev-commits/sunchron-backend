@@ -249,7 +249,6 @@ import {
   buildModeBehaviorRule,
   hasExplicitMediaIntent,
   inferChatSpecialist,
-  parseDirectImageRequest,
   selectSmartModel,
 } from "../services/smartRoutingService.js";
 
@@ -2685,43 +2684,6 @@ router.post("/chat", async (req, res) => {
   ) {
     return;
   }
-  // Direct "направи картинка / нарисувай ..." command starts image generation
-  // immediately regardless of selected model, Chat/Work mode, or specialist.
-  const directImage =
-    !image && !councilRequested && !councilIntentId && mediaAvailable.images
-      ? parseDirectImageRequest(cleanMessage)
-      : null;
-  if (directImage) {
-    const english = useEnglishReplyFallback(language);
-    const items = Array.from({ length: directImage.count }, (_, index) => ({
-      kind: "image",
-      number: index + 1,
-      prompt: directImage.prompt,
-      ...(ownerToolsAllowed ? {} : { credits: 2 }),
-    }));
-    const replyText = english
-      ? (directImage.count > 1 ? `Drawing ${directImage.count} pictures now.` : "Drawing the picture now.")
-      : (directImage.count > 1 ? `Рисувам ${directImage.count} картинки.` : "Рисувам картинката.");
-    const conversationPersisted = await saveConversationTurnBestEffort(
-      cleanSessionId,
-      cleanMessage,
-      replyText,
-      ownerId,
-    );
-    startEventStream(res);
-    writeEvent(res, "token", { token: replyText });
-    writeEvent(res, "done", {
-      ok: true,
-      mode: "media-direct",
-      media: { start: true, items },
-      ...getConversationPersistenceMetadata(conversationPersisted),
-      memoryCandidates: [],
-      memoryCandidateCount: 0,
-    });
-    res.end();
-    console.info(`[Chat] Direct image request for ${cleanSessionId}: ${items.length} started`);
-    return;
-  }
   let freeChatTurn = false;
   if (
     isFreeChatTurnRequest({
@@ -3063,16 +3025,20 @@ router.post("/chat", async (req, res) => {
       : await getKnowledgeFilesService().search(ownerId, cleanMessage);
   // What the person told their avatar about themselves (every account).
   const avatarProfile = await getAvatarProfileService().contextFor(ownerId);
-  // Pictures and video the answer may offer: in Chat mode only when the user
-  // explicitly asks for media (or uses a media-capable specialist), so plain
-  // conversation never spontaneously offers pictures.
+  // Pictures and video the answer may offer:
+  // - If the user explicitly chose a specialist without image/video tools
+  //   (e.g. Lawyer, Programmer, Accountant), keep them strictly in their domain.
+  // - Otherwise allow media offers in Work mode, for media-capable specialists,
+  //   or when the user explicitly asks for media.
+  const explicitSpecialistChosen = Boolean(assistant && chatAssistant);
   const assistantHasMediaTool = Boolean(
     chatAssistant?.tools?.some((tool) => tool.id === "image" || tool.id === "video"),
   );
-  const allowChatMediaOffer =
-    interactionMode === "work" ||
-    assistantHasMediaTool ||
-    hasExplicitMediaIntent(cleanMessage);
+  const allowChatMediaOffer = explicitSpecialistChosen
+    ? assistantHasMediaTool
+    : interactionMode === "work" ||
+      assistantHasMediaTool ||
+      hasExplicitMediaIntent(cleanMessage);
   const chatMedia = image || !allowChatMediaOffer ? null : mediaAvailable;
   // A short yes, or a yes with something added, to the previous answer's
   // own Next step: that step, once, right before the message; never saved

@@ -251,7 +251,9 @@ export async function checkGoogleServices(id, checks = GOOGLE_CHECKS) {
 }
 
 router.get("/check", async (req, res) => {
-  const id = await sessionId(req);
+  const own = await accountGoogleSession(cookieSessionId(req), req.owner);
+  if (own?.restored) res.append("Set-Cookie", googleSessionCookie(own.id));
+  const id = own?.id || null;
   if (!id || !(await hasSession(id))) {
     return res.json({ connected: false, checkedAt: new Date().toISOString(), services: {} });
   }

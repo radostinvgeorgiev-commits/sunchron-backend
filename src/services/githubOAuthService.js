@@ -15,6 +15,7 @@ export const DEFAULT_GITHUB_REDIRECT_URI =
   "https://novariumai.com/api/github/callback";
 const DEFAULT_GITHUB_REPOSITORY = "radostinvgeorgiev-commits/sunchron-backend";
 const sessions = new Map();
+const refreshing = new Map();
 let firestoreSessionStore = null;
 let firestoreSessionConfiguration = null;
 let firestoreSessionStoreOverride = null;
@@ -342,21 +343,119 @@ export async function createGitHubSession(tokens, fetchImpl = fetch) {
   return { id, login };
 }
 
-export async function getGitHubSession(id) {
+function needsRefresh(expiresAt) {
+  if (expiresAt === null || expiresAt === undefined) return false;
+  const timestamp = Number(expiresAt);
+  return !Number.isFinite(timestamp) || Date.now() >= timestamp - 60_000;
+}
+
+function canRefreshGitHubSession(session) {
+  return Boolean(
+    typeof session?.refreshToken === "string" &&
+      session.refreshToken.trim() &&
+      !isExpired(session.refreshTokenExpiresAt) &&
+      isAuthorizedGitHubLogin(session.login),
+  );
+}
+
+async function refreshGitHubSessionOnce(id, session, fetchImpl = fetch) {
+  if (!canRefreshGitHubSession(session)) return null;
+  let clientId;
+  let clientSecret;
+  try {
+    ({ clientId, clientSecret } = configuration());
+  } catch {
+    return null;
+  }
+  try {
+    const response = await fetchImpl(GITHUB_TOKEN_URL, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: "refresh_token",
+        refresh_token: session.refreshToken,
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.access_token) {
+      const safeError = String(data?.error || "").replace(/[^a-z0-9_.-]/giu, "").slice(0, 48);
+      console.warn("[GitHub session] Token refresh rejected", {
+        status: response.status,
+        error: safeError || "unknown",
+      });
+      return null;
+    }
+    const updated = {
+      ...session,
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token || session.refreshToken,
+      expiresAt: data.expires_in
+        ? Date.now() + Number(data.expires_in) * 1000
+        : null,
+      refreshTokenExpiresAt: data.refresh_token_expires_in
+        ? Date.now() + Number(data.refresh_token_expires_in) * 1000
+        : session.refreshTokenExpiresAt ?? null,
+    };
+    sessions.set(id, updated);
+    try {
+      await persistSession(id, updated);
+    } catch (error) {
+      logSafeError("[GitHub session] Refresh persistence failure", error);
+    }
+    return isActiveAuthorizedGitHubSession(updated) ? updated : null;
+  } catch (error) {
+    logSafeError("[GitHub session] Refresh failure", error);
+    return null;
+  }
+}
+
+function refreshGitHubSession(id, session, fetchImpl = fetch) {
+  const key = String(id || "");
+  if (refreshing.has(key)) return refreshing.get(key);
+  const running = refreshGitHubSessionOnce(id, session, fetchImpl).finally(() =>
+    refreshing.delete(key),
+  );
+  refreshing.set(key, running);
+  return running;
+}
+
+export async function getGitHubSession(id, fetchImpl = fetch) {
   const session = await loadSession(id);
-  return isActiveAuthorizedGitHubSession(session) ? session : null;
+  if (!session) return null;
+  if (isActiveAuthorizedGitHubSession(session)) {
+    if (needsRefresh(session.expiresAt) && canRefreshGitHubSession(session)) {
+      const refreshed = await refreshGitHubSession(id, session, fetchImpl);
+      if (refreshed) return refreshed;
+    }
+    return session;
+  }
+  if (canRefreshGitHubSession(session)) {
+    return refreshGitHubSession(id, session, fetchImpl);
+  }
+  return null;
 }
 
 export async function hasGitHubSession(id) {
   return Boolean(await getGitHubSession(id));
 }
 
-export async function getLatestAuthorizedGitHubSession() {
-  const cached = [...sessions.entries()]
-    .filter(([, session]) => isActiveAuthorizedGitHubSession(session))
-    .sort(([, a], [, b]) => (b.createdAt || 0) - (a.createdAt || 0))[0];
-  if (cached) {
-    return Object.freeze({ ...cached[1], id: cached[0] });
+export async function getLatestAuthorizedGitHubSession(fetchImpl = fetch) {
+  const cachedEntries = [...sessions.entries()].sort(
+    ([, a], [, b]) => (b.createdAt || 0) - (a.createdAt || 0),
+  );
+  for (const [id, session] of cachedEntries) {
+    if (isActiveAuthorizedGitHubSession(session)) {
+      return Object.freeze({ ...session, id });
+    }
+    if (canRefreshGitHubSession(session)) {
+      const refreshed = await refreshGitHubSession(id, session, fetchImpl);
+      if (refreshed) return Object.freeze({ ...refreshed, id });
+    }
   }
 
   const backend = resolvePersistenceBackend(process.env);
@@ -375,6 +474,10 @@ export async function getLatestAuthorizedGitHubSession() {
         sessions.set(hit._id, session);
         return Object.freeze({ ...session, id: hit._id });
       }
+      if (canRefreshGitHubSession(session)) {
+        const refreshed = await refreshGitHubSession(hit._id, session, fetchImpl);
+        if (refreshed) return Object.freeze({ ...refreshed, id: hit._id });
+      }
     } catch {
       // Ignore stale or unreadable sessions and continue fail-closed.
     }
@@ -392,5 +495,6 @@ export async function disconnectGitHubSession(id) {
 
 export function resetGitHubSessionsForTests() {
   sessions.clear();
+  refreshing.clear();
   setFirestoreGitHubSessionStoreForTests(null);
 }

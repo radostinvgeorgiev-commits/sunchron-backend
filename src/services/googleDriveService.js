@@ -947,9 +947,21 @@ async function refreshSessionOnce(id, fetchImpl = fetch) {
       grant_type: "refresh_token",
     }),
   });
-  const data = await response.json();
+  const data = await response.json().catch(() => ({}));
   if (!response.ok || !data.access_token) {
+    const safeError = String(data?.error || "").replace(/[^a-z0-9_.-]/giu, "").slice(0, 48);
+    console.warn("[Google session] Token refresh rejected", {
+      status: response.status,
+      error: safeError || "unknown",
+    });
     sessions.delete(id);
+    // When Google permanently rejects the refresh token (e.g. revoked or 7-day
+    // Testing-mode expiry -> invalid_grant), remove the dead session from
+    // Firestore too so future reloads stop hitting REFRESH_FAILED 401 forever
+    // and can cleanly fall back to a newer connection or reconnect prompt.
+    if (safeError === "invalid_grant") {
+      await deleteStoredSession(id).catch(() => {});
+    }
     throw new GoogleDriveError(
       "Google връзката е изтекла. Свържи я отново.",
       401,

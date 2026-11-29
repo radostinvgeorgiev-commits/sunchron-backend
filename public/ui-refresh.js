@@ -156,6 +156,9 @@
       if (key === "community") {
         document.dispatchEvent(new CustomEvent("novarium:community"));
       }
+      if (key === "routines") {
+        document.dispatchEvent(new CustomEvent("novarium:routines"));
+      }
       if (key === "avatar") {
         document.dispatchEvent(new CustomEvent("novarium:avatar-profile"));
       }
@@ -219,6 +222,9 @@
         </button>
         <button type="button" data-plus="community">
           <i class="fa-solid fa-users" aria-hidden="true"></i><span>${text("Общност")}</span>
+        </button>
+        <button type="button" data-plus="routines">
+          <i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span>${text("Рутини")}</span>
         </button>`;
       // "Памет" (what the avatar remembers) belongs here too.
       const memory = $("memoryBtn");

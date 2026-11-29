@@ -64,6 +64,7 @@ import { createUserLibraryRouter } from "./src/routes/userLibraryRouter.js";
 import { createAvatarProfileRouter } from "./src/routes/avatarProfileRouter.js";
 import { createCausesRouter } from "./src/routes/causesRouter.js";
 import { createCommunityRouter } from "./src/routes/communityRouter.js";
+import { createRoutinesRouter } from "./src/routes/routinesRouter.js";
 import { createDailyPlanRouter } from "./src/routes/dailyPlanRouter.js";
 import { createImageGenerationRouter } from "./src/routes/imageGenerationRouter.js";
 import { getImageGenerationService } from "./src/services/imageGenerationService.js";
@@ -74,6 +75,7 @@ import { getClaudeWorkService } from "./src/services/claudeWorkService.js";
 import { getDailyPlanService } from "./src/services/dailyPlanService.js";
 import { getCausesService } from "./src/services/causesService.js";
 import { getCommunityFeedService } from "./src/services/communityFeedService.js";
+import { getRoutinesService } from "./src/services/routinesService.js";
 import { getAvatarProfileService } from "./src/services/avatarProfileService.js";
 import { createPersonalTodoRouter } from "./src/routes/personalTodoRouter.js";
 import { createToolSwitchRouter } from "./src/routes/toolSwitchRouter.js";
@@ -394,6 +396,12 @@ app.use(
   requireOwnerSession,
   privateApiRateLimiter,
   createCommunityRouter({ service: getCommunityFeedService() }),
+);
+app.use(
+  "/api/routines",
+  requireOwnerSession,
+  privateApiRateLimiter,
+  createRoutinesRouter({ service: getRoutinesService() }),
 );
 app.use(
   "/api/avatar-profile",

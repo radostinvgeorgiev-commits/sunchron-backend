@@ -397,6 +397,7 @@
 .community-list li { background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(148, 163, 184, 0.28); color: #e2e8f0; }
 .community-list small { color: #94a3b8; }
 .community-form button.primary { padding: 8px 16px; border-radius: 999px; font-weight: 700; }
+.routines-starters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .cause-project { margin-top: 6px; }
 .cause-project summary { cursor: pointer; font-weight: 700; color: #4a2fc9; }
 .cause-project-text { white-space: pre-wrap; margin-top: 6px; overflow-wrap: anywhere; }

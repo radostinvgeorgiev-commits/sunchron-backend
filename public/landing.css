@@ -7,8 +7,6 @@
   --nv-cyan: #00f0ff;
   --nv-violet: #7b5cff;
   --nv-pink: #ff3df2;
-  --nv-gold: #e8c47a;
-  --nv-gold-bright: #ffe6a6;
   --nv-text: #eef0ff;
   --nv-muted: #a9acd6;
   --nv-line: rgba(123, 92, 255, 0.28);
@@ -35,7 +33,7 @@
     ),
     radial-gradient(
       ellipse 38% 28% at 92% 92%,
-      rgba(232, 196, 122, 0.07),
+      rgba(255, 61, 242, 0.09),
       transparent 72%
     ),
     linear-gradient(145deg, #05060f 0%, #090b20 55%, #050712 100%);
@@ -86,7 +84,7 @@
 
 .landing-sky::after {
   background:
-    radial-gradient(ellipse 24% 42% at 92% 74%, rgba(232, 84, 105, 0.12), transparent 72%),
+    radial-gradient(ellipse 24% 42% at 92% 74%, rgba(255, 61, 242, 0.11), transparent 72%),
     linear-gradient(90deg, transparent 0 76%, rgba(15, 40, 102, 0.28) 100%);
   opacity: 0.9;
 }
@@ -230,16 +228,15 @@
 .landing-cta-primary {
   background: linear-gradient(
     100deg,
-    var(--nv-gold-bright),
-    var(--nv-cyan) 42%,
-    var(--nv-violet) 72%,
-    var(--nv-gold)
+    var(--nv-cyan),
+    var(--nv-violet) 54%,
+    var(--nv-pink)
   );
   box-shadow:
-    0 0 0 1px rgba(255, 230, 166, 0.45) inset,
-    0 0 0 5px rgba(232, 196, 122, 0.08),
-    0 14px 38px rgba(0, 240, 255, 0.22),
-    0 8px 28px rgba(232, 196, 122, 0.12);
+    0 0 0 1px rgba(255, 255, 255, 0.22) inset,
+    0 0 0 5px rgba(123, 92, 255, 0.1),
+    0 14px 38px rgba(0, 240, 255, 0.24),
+    0 8px 28px rgba(255, 61, 242, 0.16);
   overflow: hidden;
   animation: landing-primary-breathe 6.5s ease-in-out infinite;
 }
@@ -258,7 +255,7 @@
     transparent 72%
   );
   transform: translateX(-125%);
-  animation: landing-gold-sweep 8s ease-in-out 1.2s infinite;
+  animation: landing-neon-sweep 8s ease-in-out 1.2s infinite;
 }
 
 @keyframes landing-primary-breathe {
@@ -266,21 +263,21 @@
   72%,
   100% {
     box-shadow:
-      0 0 0 1px rgba(255, 230, 166, 0.45) inset,
-      0 0 0 5px rgba(232, 196, 122, 0.08),
-      0 14px 38px rgba(0, 240, 255, 0.22),
-      0 8px 28px rgba(232, 196, 122, 0.12);
+      0 0 0 1px rgba(255, 255, 255, 0.22) inset,
+      0 0 0 5px rgba(123, 92, 255, 0.1),
+      0 14px 38px rgba(0, 240, 255, 0.24),
+      0 8px 28px rgba(255, 61, 242, 0.16);
   }
   82% {
     box-shadow:
-      0 0 0 1px rgba(255, 230, 166, 0.65) inset,
-      0 0 0 7px rgba(232, 196, 122, 0.12),
-      0 16px 44px rgba(0, 240, 255, 0.28),
-      0 10px 34px rgba(232, 196, 122, 0.18);
+      0 0 0 1px rgba(0, 240, 255, 0.48) inset,
+      0 0 0 7px rgba(123, 92, 255, 0.15),
+      0 16px 44px rgba(0, 240, 255, 0.32),
+      0 10px 34px rgba(255, 61, 242, 0.22);
   }
 }
 
-@keyframes landing-gold-sweep {
+@keyframes landing-neon-sweep {
   0%,
   64%,
   100% {
@@ -1248,10 +1245,10 @@
   border-radius: 50%;
   background:
     radial-gradient(circle at 30% 28%, rgba(255, 255, 255, 0.85), transparent 18%),
-    radial-gradient(circle at 35% 35%, #ffe6a6, #8fcdd4 24%, #5d55b4 52%, #24105e 78%, #090621 100%);
+    radial-gradient(circle at 35% 35%, #7ff8ff, #7b5cff 48%, #2a0f6b 78%, #0b0628 100%);
   box-shadow:
-    0 0 60px rgba(123, 92, 255, 0.48),
-    0 0 140px rgba(232, 196, 122, 0.16),
+    0 0 60px rgba(123, 92, 255, 0.55),
+    0 0 140px rgba(0, 240, 255, 0.25),
     inset -18px -22px 40px rgba(5, 6, 15, 0.65);
 }
 
@@ -1273,7 +1270,7 @@
   inset: 40% 2%;
   border-radius: 50%;
   border: 3px solid transparent;
-  background: linear-gradient(90deg, #ffe6a6, #00f0ff 35%, #7b5cff 68%, #e8c47a) border-box;
+  background: linear-gradient(90deg, #00f0ff, #7b5cff 50%, #ff3df2) border-box;
   -webkit-mask:
     linear-gradient(#000 0 0) padding-box,
     linear-gradient(#000 0 0);
@@ -1287,7 +1284,7 @@
 .landing-world-orbit {
   position: absolute;
   inset: 6%;
-  border: 1px dashed rgba(232, 196, 122, 0.28);
+  border: 1px dashed rgba(123, 92, 255, 0.35);
   border-radius: 50%;
   animation: landing-spin 26s linear infinite;
 }

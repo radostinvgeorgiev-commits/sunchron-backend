@@ -133,6 +133,7 @@ test("the landing uses one restrained primary pulse and no pulsing dock", () => 
   assert.match(css, /@keyframes landing-primary-breathe/u);
   assert.match(css, /\.landing-sky::before/u);
   assert.match(css, /rgba\(0, 168, 255, 0\.26\)/u);
+  assert.doesNotMatch(css, /--nv-gold|#e8c47a|#ffe6a6|landing-gold-sweep/iu);
   assert.doesNotMatch(css.slice(css.indexOf(".landing-shell .landing-dock a"), css.indexOf("/* Side panels")), /animation\s*:/u);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.landing-cta-primary/u);
 });

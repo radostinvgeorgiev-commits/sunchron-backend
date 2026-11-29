@@ -165,7 +165,15 @@
       ws.onerror = () => stop(text("Връзката прекъсна. Опитай отново."));
       ws.onclose = () => stop(text("Разговорът приключи."));
     } catch (error) {
-      stop(error.message || text("Не можа да се стартира микрофонът."));
+      const name = String(error?.name || "");
+      const msg = String(error?.message || "");
+      const friendly =
+        name === "NotFoundError" || /requested device not found/iu.test(msg)
+          ? text("Не е открит микрофон. Включи микрофон/слушалки или пробвай от телефона.")
+          : name === "NotAllowedError" || name === "PermissionDeniedError"
+            ? text("Достъпът до микрофона е отказан. Разреши микрофона в браузъра и опитай пак.")
+            : msg || text("Не можа да се стартира микрофонът.");
+      stop(friendly);
     }
   };
 

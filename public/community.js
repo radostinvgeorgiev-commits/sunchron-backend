@@ -12,6 +12,16 @@
     <div class="share-card">
       <div class="share-head"><h2></h2><button type="button" class="share-close" aria-label="${text("Затвори")}">✕</button></div>
       <p class="share-note"></p>
+      <details class="community-dm-box" style="margin:8px 0 12px;padding:10px;border:1px solid rgba(0,240,255,0.28);border-radius:12px;">
+        <summary style="cursor:pointer;font-weight:700;">💬 ${text("Лични съобщения (Чат между потребители)")}</summary>
+        <form class="community-dm-form" style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
+          <input name="to" type="email" placeholder="${text("Имейл на потребителя")}" required />
+          <input name="body" type="text" maxlength="1000" placeholder="${text("Напиши лично съобщение…")}" required />
+          <button type="submit" class="primary">${text("Изпрати лично съобщение")}</button>
+        </form>
+        <p class="community-dm-status" role="status" style="font-size:0.85rem;margin:6px 0 0;"></p>
+        <ul class="community-dm-threads" style="list-style:none;padding:0;margin:8px 0 0;display:flex;flex-direction:column;gap:6px;"></ul>
+      </details>
       <form class="community-form">
         <select name="category" class="avatar-role-select"></select>
         <input name="title" type="text" maxlength="120" required />
@@ -32,6 +42,59 @@
   $('.community-form button[type="submit"]').textContent = text("Сподели в Общност");
 
   const status = (msg) => ($(".share-status").textContent = msg || "");
+
+  const loadDmThreads = async () => {
+    const list = $(".community-dm-threads");
+    if (!list) return;
+    try {
+      const res = await fetch("/api/dm", { credentials: "same-origin" });
+      if (!res.ok) return;
+      const { threads = [] } = await res.json().catch(() => ({}));
+      if (!threads.length) {
+        const li = document.createElement("li");
+        li.style.fontSize = "0.85rem";
+        li.textContent = text("Все още нямаш лични разговори.");
+        list.replaceChildren(li);
+        return;
+      }
+      list.replaceChildren(
+        ...threads.map((t) => {
+          const li = document.createElement("li");
+          li.style.cssText = "padding:6px 8px;border-radius:8px;background:rgba(123,92,255,0.14);font-size:0.88rem;";
+          li.textContent = `${t.peer}: ${t.lastMessage}`;
+          return li;
+        }),
+      );
+    } catch {}
+  };
+
+  $(".community-dm-box")?.addEventListener("toggle", (event) => {
+    if (event.currentTarget.open) void loadDmThreads();
+  });
+
+  $(".community-dm-form")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const dmStatus = $(".community-dm-status");
+    const form = event.currentTarget;
+    const to = form.elements.to.value.trim();
+    const body = form.elements.body.value.trim();
+    dmStatus.textContent = text("Изпращане…");
+    try {
+      const res = await fetch("/api/dm", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ to, body }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || text("Неуспешно изпращане."));
+      form.elements.body.value = "";
+      dmStatus.textContent = text("✓ Съобщението е изпратено.");
+      await loadDmThreads();
+    } catch (error) {
+      dmStatus.textContent = error.message;
+    }
+  });
 
   const call = async (method, path = "", body) => {
     const res = await fetch(`/api/community${path}`, {

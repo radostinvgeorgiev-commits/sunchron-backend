@@ -11,6 +11,9 @@
   dialog.innerHTML = `
     <div class="share-card">
       <div class="share-head"><h2></h2><button type="button" class="share-close" aria-label="${text("Затвори")}">✕</button></div>
+      <div class="live-voice-orb-wrap" style="display:flex;justify-content:center;padding:10px 0;">
+        <div class="live-voice-orb" aria-hidden="true" style="width:76px;height:76px;border-radius:50%;background:radial-gradient(circle at 35% 35%, #00f0ff, #7b5cff 65%, #11123a);box-shadow:0 0 24px rgba(0,240,255,0.45);transition:transform 0.25s ease, box-shadow 0.25s ease;"></div>
+      </div>
       <p class="share-note"></p>
       <p class="share-status live-voice-status" role="status"></p>
       <div class="live-voice-transcript" aria-live="polite"></div>

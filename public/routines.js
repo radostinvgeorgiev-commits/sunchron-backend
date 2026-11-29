@@ -19,6 +19,13 @@
         <button type="submit" class="primary"></button>
       </form>
       <p class="share-status" role="status"></p>
+      <div class="routines-reminder-bar" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0 10px;font-size:0.88rem;">
+        <label style="display:inline-flex;align-items:center;gap:6px;">
+          🔔 <span>${text("Напомняне в:")}</span>
+          <input type="time" class="routines-reminder-time" value="08:30" style="width:auto;" />
+        </label>
+        <button type="button" class="routines-reminder-btn">${text("Включи напомняне")}</button>
+      </div>
       <ul class="community-list routines-list"></ul>
     </div>`;
   document.body.appendChild(dialog);
@@ -163,6 +170,43 @@
       status(error.message);
     }
   });
+
+  const REMINDER_KEY = "novariumRoutineReminderTime";
+  const timeInput = $(".routines-reminder-time");
+  const reminderBtn = $(".routines-reminder-btn");
+  try {
+    const saved = localStorage.getItem(REMINDER_KEY);
+    if (saved && timeInput) timeInput.value = saved;
+  } catch {}
+  reminderBtn?.addEventListener("click", async () => {
+    const chosen = timeInput?.value || "08:30";
+    try {
+      localStorage.setItem(REMINDER_KEY, chosen);
+    } catch {}
+    const granted = await globalThis.NovariumNotifications?.requestPermission?.();
+    status(
+      granted
+        ? `${text("✓ Напомнянето е включено за")} ${chosen}`
+        : `${text("Запазен час")} ${chosen} (${text("разреши известията в браузъра, за да получаваш сигнал")})`,
+    );
+  });
+  let lastFiredDay = "";
+  setInterval(() => {
+    try {
+      const target = localStorage.getItem(REMINDER_KEY);
+      if (!target) return;
+      const now = new Date();
+      const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      const dayKey = now.toISOString().slice(0, 10);
+      if (hhmm === target && lastFiredDay !== dayKey) {
+        lastFiredDay = dayKey;
+        globalThis.NovariumNotifications?.notify?.(
+          text("Моите рутини — NovariumAI"),
+          text("Време е за твоята рутина и дневната викторина за Звезди!"),
+        );
+      }
+    } catch {}
+  }, 30000);
 
   $(".share-close").addEventListener("click", close);
   dialog.addEventListener("click", (event) => {

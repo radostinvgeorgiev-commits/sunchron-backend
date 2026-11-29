@@ -153,6 +153,9 @@
       if (key === "causes") {
         document.dispatchEvent(new CustomEvent("novarium:causes"));
       }
+      if (key === "community") {
+        document.dispatchEvent(new CustomEvent("novarium:community"));
+      }
       if (key === "avatar") {
         document.dispatchEvent(new CustomEvent("novarium:avatar-profile"));
       }
@@ -213,6 +216,9 @@
         </button>
         <button type="button" data-plus="causes">
           <i class="fa-solid fa-hand-holding-heart" aria-hidden="true"></i><span>${text("Каузи")}</span>
+        </button>
+        <button type="button" data-plus="community">
+          <i class="fa-solid fa-users" aria-hidden="true"></i><span>${text("Общност")}</span>
         </button>`;
       // "Памет" (what the avatar remembers) belongs here too.
       const memory = $("memoryBtn");

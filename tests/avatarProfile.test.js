@@ -106,7 +106,7 @@ test("a storage problem never stops the chat", async () => {
 
 test("modular avatar roles unlock media tools and compose cleanly into the prompt", () => {
   const roles = listAvatarUpgradeRoles();
-  assert.equal(roles.length, 24);
+  assert.equal(roles.length, 30);
 
   const designerArtist = normalizeAvatarProfile({
     baseRole: "designer",

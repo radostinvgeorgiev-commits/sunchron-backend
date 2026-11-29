@@ -1449,5 +1449,48 @@ Google Cloud Memory: постоянната памет на NovariumAI в Firest
 Прогноза|Forecast
 За конструкции, инсталации и разрешителни винаги потвърди с правоспособен проектант.|For structural work, utilities and permits always confirm with a licensed engineer.
 При проблем със спирачки, управление, теч на гориво или прегряване не карай — посети сервиз.|For brake, steering, fuel leak or overheating issues do not drive — visit a workshop.
+Астролог|Astrologer
+Градинар|Gardener
+Фотограф|Photographer
+Грижа за любимци|Pet Care
+Планинар|Hiker
+Хоби и игри|Hobbies & Games
+Астрология|Astrology
+Паметта на хороскопа|Horoscope memory
+Зодия|Zodiac sign
+Асцендент|Ascendant
+Аспект|Aspect
+Транзит|Transit
+Градина|Garden
+Грижа|Care log
+Паметта на градината|Garden memory
+Растение|Plant
+Почва|Soil
+Сезонна грижа|Seasonal care
+Засаждане|Planting
+Фотосесия|Photo shoot
+Паметта на фотосесията|Photo shoot memory
+Обект|Subject
+Осветление|Lighting
+Настройка|Camera setting
+Снимка|Photo
+Любимец|Pet
+Дневник|Log
+Паметта на любимеца|Pet memory
+Храна|Food
+Ваксина|Vaccine
+Преглед|Vet visit
+Преход|Hike
+Етап|Leg
+Паметта на прехода|Trail memory
+Връх или хижа|Peak or hut
+Пътека|Trail
+Екипировка|Gear
+Изкачване|Ascent
+Игра|Game
+Партия|Match
+Паметта на игрите|Games memory
+Ниво|Level
+Стратегия|Strategy
 `.trim().split("\n").map((line) => line.split("|")),
 );

@@ -118,8 +118,16 @@
       const source = audioCtx.createMediaStreamSource(micStream);
       processor = audioCtx.createScriptProcessor(4096, 1, 1);
 
+      let setupReady = false;
       ws = new WebSocket(`${data.wsUrl}?access_token=${encodeURIComponent(data.token)}`);
       ws.onopen = () => {
+        setStatus(text("Инициализиране на гласовия канал…"));
+        ws.send(JSON.stringify({ setup: { model: data.model } }));
+      };
+
+      const startMicStreaming = () => {
+        if (setupReady) return;
+        setupReady = true;
         setStatus(text("🎙️ Слушам те — говори свободно…"));
         processor.onaudioprocess = (event) => {
           if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -147,6 +155,10 @@
         } catch {
           return;
         }
+        if (msg?.setupComplete) {
+          startMicStreaming();
+          return;
+        }
         const parts = msg?.serverContent?.modelTurn?.parts || [];
         for (const part of parts) {
           if (part?.inlineData?.data && String(part.inlineData.mimeType || "").startsWith("audio/pcm")) {
@@ -163,7 +175,10 @@
       };
 
       ws.onerror = () => stop(text("Връзката прекъсна. Опитай отново."));
-      ws.onclose = () => stop(text("Разговорът приключи."));
+      ws.onclose = (event) => {
+        const detail = event?.code && event.code !== 1000 ? ` (${event.code})` : "";
+        stop(`${text("Разговорът приключи.")}${detail}`);
+      };
     } catch (error) {
       const name = String(error?.name || "");
       const msg = String(error?.message || "");

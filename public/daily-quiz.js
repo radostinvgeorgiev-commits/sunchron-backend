@@ -77,7 +77,27 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || text("Нещо се обърка."));
-      form.replaceChildren();
+      const shareQuizBtn = document.createElement("button");
+      shareQuizBtn.type = "button";
+      shareQuizBtn.className = "primary";
+      shareQuizBtn.textContent = `🤝 ${text("Сподели резултата в Общност")}`;
+      shareQuizBtn.addEventListener("click", async () => {
+        shareQuizBtn.disabled = true;
+        const body = `🎮 ${text("Дневна викторина в NovariumAI:")} ${data.correctCount}/${data.totalQuestions} · +⭐ ${data.earnedStars} ${text("Звезди")} (${text("Общо:")} ⭐ ${data.totalQuizStars})`;
+        try {
+          const postRes = await fetch("/api/community", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ category: "good", body }),
+          });
+          if (!postRes.ok) throw new Error();
+          shareQuizBtn.textContent = `✓ ${text("Споделено в Общност!")}`;
+        } catch {
+          shareQuizBtn.disabled = false;
+        }
+      });
+      form.replaceChildren(shareQuizBtn);
       $(".quiz-stats").textContent = `${text("Резултат:")} ${data.correctCount}/${data.totalQuestions} · +⭐ ${data.earnedStars} ${text("Звезди")} (${text("Общо:")} ⭐ ${data.totalQuizStars})`;
       status(
         (data.review || [])

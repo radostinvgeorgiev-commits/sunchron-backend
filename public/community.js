@@ -12,14 +12,14 @@
     <div class="share-card">
       <div class="share-head"><h2></h2><button type="button" class="share-close" aria-label="${text("Затвори")}">✕</button></div>
       <p class="share-note"></p>
-      <form class="causes-form community-form">
+      <form class="community-form">
         <select name="category" class="avatar-role-select"></select>
         <input name="title" type="text" maxlength="120" required />
         <textarea name="body" rows="2" maxlength="1200" required></textarea>
         <button type="submit" class="primary"></button>
       </form>
       <p class="share-status" role="status"></p>
-      <ul class="causes-list community-list"></ul>
+      <ul class="community-list"></ul>
     </div>`;
   document.body.appendChild(dialog);
   const $ = (selector) => dialog.querySelector(selector);

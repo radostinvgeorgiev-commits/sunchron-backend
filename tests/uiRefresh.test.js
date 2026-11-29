@@ -74,7 +74,7 @@ test("workspace cleanup: single new-chat next to mic, + absorbs chat actions, Go
   assert.match(html, /id="projectsMenuBtn"[\s\S]*?Проекти/u);
   assert.match(html, /id="pluginsMenuBtn"[\s\S]*?Плугини/u);
   assert.match(html, /id="chatInput"[\s\S]*?placeholder=""/u);
-  assert.match(css, /\.next-step-card,\s*\.media-proposals \{ display: none !important; \}/u);
+  assert.match(css, /\.next-step-card:not\(:has\(\.next-step-confirm\)\),\s*\.media-proposals \{ display: none !important; \}/u);
 
   // Top-right Google-style profile circle without duplicate inbox item.
   const rightRail = html.slice(html.indexOf('id="rightRail"'), html.indexOf("</aside>", html.indexOf('id="rightRail"')));

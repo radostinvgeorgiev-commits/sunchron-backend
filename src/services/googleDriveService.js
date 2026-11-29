@@ -247,6 +247,7 @@ export const GOOGLE_EXTRA_SCOPES = Object.freeze({
   ].join(" "),
   drive: "https://www.googleapis.com/auth/drive.readonly",
   tasks: "https://www.googleapis.com/auth/tasks",
+  photos: "https://www.googleapis.com/auth/photospicker.mediaitems.readonly",
 });
 
 // The main connection: exactly the set people have connected with before.

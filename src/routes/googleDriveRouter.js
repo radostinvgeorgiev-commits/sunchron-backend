@@ -38,6 +38,10 @@ import {
   createGoogleTask,
   listGoogleTasks,
 } from "../services/googleWorkspaceService.js";
+import {
+  createPhotosPickerSession,
+  listPhotosPickerItems,
+} from "../services/googlePhotosService.js";
 import { logSafeError } from "../utils/safeLogging.js";
 import { markStartHost } from "../middleware/returnToConnectStart.js";
 import { publicAiBudgetContext } from "../services/publicAiBudget.js";
@@ -569,6 +573,40 @@ router.post("/tasks", async (req, res) => {
         error: "Google Tasks още не е разрешен.",
         code: "GOOGLE_SCOPE_REQUIRED",
         connect: googleConnectPath("tasks"),
+      });
+    }
+    sendError(res, error);
+  }
+});
+
+router.post("/photos/session", async (req, res) => {
+  try {
+    const id = await accountSessionId(req);
+    const session = await createPhotosPickerSession(id);
+    res.status(201).json({ session });
+  } catch (error) {
+    if (isGoogleScopeMissing(error)) {
+      return res.status(403).json({
+        error: "Google Photos още не е разрешен.",
+        code: "GOOGLE_SCOPE_REQUIRED",
+        connect: googleConnectPath("photos"),
+      });
+    }
+    sendError(res, error);
+  }
+});
+
+router.get("/photos/session/:sessionId", async (req, res) => {
+  try {
+    const id = await accountSessionId(req);
+    const items = await listPhotosPickerItems(id, req.params.sessionId);
+    res.json({ items });
+  } catch (error) {
+    if (isGoogleScopeMissing(error)) {
+      return res.status(403).json({
+        error: "Google Photos още не е разрешен.",
+        code: "GOOGLE_SCOPE_REQUIRED",
+        connect: googleConnectPath("photos"),
       });
     }
     sendError(res, error);

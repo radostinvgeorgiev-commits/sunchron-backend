@@ -4,6 +4,15 @@ import { getDirectMessageService } from "../services/directMessageService.js";
 export function createDirectMessageRouter({ service = getDirectMessageService() } = {}) {
   const router = express.Router();
 
+  router.get("/people", async (req, res) => {
+    try {
+      const people = await service.listPeople(req.owner, { query: req.query?.q });
+      res.json({ people });
+    } catch (error) {
+      res.status(error.status || 500).json({ error: error.message || "Неуспешно зареждане." });
+    }
+  });
+
   router.get("/", async (req, res) => {
     try {
       const threads = await service.listThreads(req.owner);

@@ -31,6 +31,13 @@ import {
   publishSessionFor,
   uploadVideoToYoutube,
 } from "../services/googleDriveService.js";
+import {
+  createGoogleDoc,
+  createGoogleSheet,
+  createGoogleSlideDeck,
+  createGoogleTask,
+  listGoogleTasks,
+} from "../services/googleWorkspaceService.js";
 import { logSafeError } from "../utils/safeLogging.js";
 import { markStartHost } from "../middleware/returnToConnectStart.js";
 import { publicAiBudgetContext } from "../services/publicAiBudget.js";
@@ -475,6 +482,95 @@ router.post("/analyze", publicAiBudgetContext, async (req, res) => {
     });
     res.json({ analysis, fileName: file.name });
   } catch (error) {
+    sendError(res, error);
+  }
+});
+
+router.post("/docs", async (req, res) => {
+  try {
+    const id = await accountSessionId(req);
+    const doc = await createGoogleDoc(id, { title: req.body?.title, text: req.body?.text });
+    res.status(201).json({ doc });
+  } catch (error) {
+    if (isGoogleScopeMissing(error)) {
+      return res.status(403).json({
+        error: "Запазването в Google Docs още не е разрешено.",
+        code: "GOOGLE_SCOPE_REQUIRED",
+        connect: googleConnectPath("save"),
+      });
+    }
+    sendError(res, error);
+  }
+});
+
+router.post("/sheets", async (req, res) => {
+  try {
+    const id = await accountSessionId(req);
+    const sheet = await createGoogleSheet(id, { title: req.body?.title, rows: req.body?.rows });
+    res.status(201).json({ sheet });
+  } catch (error) {
+    if (isGoogleScopeMissing(error)) {
+      return res.status(403).json({
+        error: "Запазването в Google Sheets още не е разрешено.",
+        code: "GOOGLE_SCOPE_REQUIRED",
+        connect: googleConnectPath("save"),
+      });
+    }
+    sendError(res, error);
+  }
+});
+
+router.post("/slides", async (req, res) => {
+  try {
+    const id = await accountSessionId(req);
+    const slides = await createGoogleSlideDeck(id, { title: req.body?.title });
+    res.status(201).json({ slides });
+  } catch (error) {
+    if (isGoogleScopeMissing(error)) {
+      return res.status(403).json({
+        error: "Запазването в Google Slides още не е разрешено.",
+        code: "GOOGLE_SCOPE_REQUIRED",
+        connect: googleConnectPath("save"),
+      });
+    }
+    sendError(res, error);
+  }
+});
+
+router.get("/tasks", async (req, res) => {
+  try {
+    const id = await accountSessionId(req);
+    const tasks = await listGoogleTasks(id, req.query.limit);
+    res.json({ tasks });
+  } catch (error) {
+    if (isGoogleScopeMissing(error)) {
+      return res.status(403).json({
+        error: "Google Tasks още не е разрешен.",
+        code: "GOOGLE_SCOPE_REQUIRED",
+        connect: googleConnectPath("tasks"),
+      });
+    }
+    sendError(res, error);
+  }
+});
+
+router.post("/tasks", async (req, res) => {
+  try {
+    const id = await accountSessionId(req);
+    const task = await createGoogleTask(id, {
+      title: req.body?.title,
+      notes: req.body?.notes,
+      due: req.body?.due,
+    });
+    res.status(201).json({ task });
+  } catch (error) {
+    if (isGoogleScopeMissing(error)) {
+      return res.status(403).json({
+        error: "Google Tasks още не е разрешен.",
+        code: "GOOGLE_SCOPE_REQUIRED",
+        connect: googleConnectPath("tasks"),
+      });
+    }
     sendError(res, error);
   }
 });

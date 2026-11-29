@@ -246,6 +246,7 @@ export const GOOGLE_EXTRA_SCOPES = Object.freeze({
     "https://www.googleapis.com/auth/gmail.modify",
   ].join(" "),
   drive: "https://www.googleapis.com/auth/drive.readonly",
+  tasks: "https://www.googleapis.com/auth/tasks",
 });
 
 // The main connection: exactly the set people have connected with before.
@@ -1027,7 +1028,7 @@ async function googleErrorDetails(response) {
   }
 }
 
-async function googleFetch(
+export async function googleFetch(
   id,
   url,
   options = {},
@@ -2629,9 +2630,15 @@ export async function createGoogleCalendarEvent(id, event, fetchImpl = fetch) {
       "CALENDAR_REMINDER_OFFSET_INVALID",
     );
   }
+  const wantsMeet =
+    event.withMeet === true ||
+    /\b(?:google\s+meet|meet)\b|видео\s*среща|онлайн\s*среща/iu.test(
+      `${event.title || ""} ${event.description || ""}`,
+    );
+  const query = wantsMeet ? "sendUpdates=none&conferenceDataVersion=1" : "sendUpdates=none";
   const response = await googleFetch(
     id,
-    `${CALENDAR_API_URL}/calendars/primary/events?sendUpdates=none`,
+    `${CALENDAR_API_URL}/calendars/primary/events?${query}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -2641,6 +2648,16 @@ export async function createGoogleCalendarEvent(id, event, fetchImpl = fetch) {
         end: { dateTime: event.end, timeZone: event.timeZone },
         ...(event.location ? { location: event.location } : {}),
         ...(event.description ? { description: event.description } : {}),
+        ...(wantsMeet
+          ? {
+              conferenceData: {
+                createRequest: {
+                  requestId: crypto.randomUUID(),
+                  conferenceSolutionKey: { type: "hangoutsMeet" },
+                },
+              },
+            }
+          : {}),
         ...(hasReminder
           ? {
               reminders: {
@@ -2664,6 +2681,10 @@ export async function createGoogleCalendarEvent(id, event, fetchImpl = fetch) {
       "CALENDAR_EVENT_EMPTY_RESULT",
     );
   }
+  const meetLink =
+    created.hangoutLink ||
+    created.conferenceData?.entryPoints?.find((entry) => entry?.entryPointType === "video")?.uri ||
+    "";
   return {
     id: created.id,
     title: created.summary || event.title,
@@ -2671,6 +2692,7 @@ export async function createGoogleCalendarEvent(id, event, fetchImpl = fetch) {
     end: created.end?.dateTime || created.end?.date || event.end,
     location: created.location || event.location || "",
     url: created.htmlLink || "",
+    ...(meetLink ? { meetLink } : {}),
     ...(hasReminder ? { reminderMinutes: event.reminderMinutes } : {}),
   };
 }

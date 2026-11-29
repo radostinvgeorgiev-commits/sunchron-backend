@@ -306,20 +306,29 @@ export function assistantTools(id) {
   }));
 }
 
-// The role's instruction plus one line on its tools, so it offers them when
-// they help; the tools themselves still run only through the normal checks.
+const SPECIALIST_DIRECTORY = ASSISTANT_PRESETS.map(
+  ({ label, hint }) => `${label} (${hint})`,
+).join("; ");
+
+// The role's instruction plus strict domain boundaries, handoff directory,
+// and one line on its tools, so it offers them when they help.
 export function resolveAssistantPreset(value) {
   const id = typeof value === "string" ? value.trim().slice(0, 40) : "";
   const preset = ASSISTANT_PRESETS.find((item) => item.id === id);
   if (!preset) return null;
   const toolList = assistantTools(id);
   const tools = toolList.map(({ label }) => label);
+  const boundaryRule =
+    `СТРОГИ ГРАНИЦИ НА СПЕЦИАЛНОСТТА: Работиш ЕДИНСТВЕНО в своята област — ${preset.label} (${preset.hint}). ` +
+    `Ако човекът поиска задача извън твоята специалност, НЕ я изпълнявай — откажи кратко и учтиво и го насочи точно кой друг специалист от NovariumAI да избере от менюто под полето за писане. ` +
+    `Налични специалисти в NovariumAI: ${SPECIALIST_DIRECTORY}.`;
+  const toolsRule = tools.length
+    ? ` Инструменти, с които можеш да помагаш, ако човекът ги е свързал: ${tools.join(", ")}. Предлагай ги, когато са полезни; списъците с действия могат да станат „Моите задачи“.`
+    : "";
   return {
     ...preset,
     tools: toolList,
-    instruction: tools.length
-      ? `${preset.instruction} Отговаряй нормално, спокойно и естествено като специалист в своята област (${preset.label}). Ако човекът поиска задача извън твоята специалност (например рисуване на картинка или видео, когато нямаш този инструмент), откажи учтиво и му кажи кой специалист от менюто под полето за писане е за тази работа (например „Художник“ за рисуване, „Видео оператор“ за видео, „Програмист“ за код, „Юрист“ за право). Инструменти, с които можеш да помагаш, ако човекът ги е свързал: ${tools.join(", ")}. Предлагай ги, когато са полезни; списъците с действия могат да станат „Моите задачи“.`
-      : preset.instruction,
+    instruction: `${preset.instruction} ${boundaryRule}${toolsRule}`,
   };
 }
 

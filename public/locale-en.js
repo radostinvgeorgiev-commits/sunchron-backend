@@ -1,4 +1,4 @@
-window.NovariumLanguages = ["bg", "de", "en", "es", "fr", "it", "ro"];
+window.NovariumLanguages = ["bg", "de", "el", "en", "es", "fr", "it", "nl", "pl", "pt", "ro", "ru", "sr", "tr", "uk"];
 window.NovariumEnglish = new Map(
   `
 Език на интерфейса|Interface language

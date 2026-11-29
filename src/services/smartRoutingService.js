@@ -95,6 +95,50 @@ export function hasExplicitMediaIntent(message) {
   return EXPLICIT_MEDIA_PATTERN.test(clean);
 }
 
+const DIRECT_VIDEO_OR_CAMPAIGN_PATTERN =
+  /(?:видео|клип|реклам|кампани|сценарий|video|clip|campaign|script)/iu;
+
+const DIRECT_IMAGE_PATTERNS = Object.freeze([
+  /^(?:моля(?:,\s*|\s+))?(?:направи|създай|генерирай)\s+(?:ми\s+)?(?:(\d)\s+)?(?:една\s+|две\s+|три\s+|четири\s+)?(?:картинк[аи]|картин[аи]|изображени[ея]|илюстраци[яи])\s*(?:(?:на|за|с|от)\s+)?([\s\S]+)$/iu,
+  /^(?:моля(?:,\s*|\s+))?нарисувай\s+(?:ми\s+)?(?:(\d)\s+)?(?:една\s+|две\s+|три\s+|четири\s+)?(?:(?:картинк[аи]|картин[аи]|изображени[ея])\s+)?(?:(?:на|за|с)\s+)?([\s\S]+)$/iu,
+  /^(?:please\s+)?(?:draw|generate|create|make)\s+(?:me\s+)?(?:(?:a|an|(\d))\s+)?(?:pictures?|images?|illustrations?)\s*(?:of\s+)?([\s\S]+)$/iu,
+  /^(?:please\s+)?draw\s+(?:me\s+)?(?:a|an)?\s*([\s\S]+)$/iu,
+]);
+
+const BG_COUNT_WORDS = new Map([
+  ["една", 1],
+  ["две", 2],
+  ["три", 3],
+  ["четири", 4],
+]);
+
+// Recognizes a direct "make/draw picture ..." command regardless of model,
+// mode, or specialist so image generation starts immediately without an extra
+// confirmation turn. Leaves multi-media ad/campaign/video requests to the AI.
+export function parseDirectImageRequest(message) {
+  const clean = typeof message === "string" ? message.trim() : "";
+  if (!clean || clean.length < 8 || clean.length > 1500) return null;
+  if (DIRECT_VIDEO_OR_CAMPAIGN_PATTERN.test(clean)) return null;
+  for (const pattern of DIRECT_IMAGE_PATTERNS) {
+    const match = pattern.exec(clean);
+    if (!match) continue;
+    const rawCount = match.length === 3 ? match[1] : undefined;
+    const rawPrompt = (match.length === 3 ? match[2] : match[1] || "").trim();
+    if (rawPrompt.length < 3) return null;
+    let count = rawCount ? Number.parseInt(rawCount, 10) : 1;
+    if (!rawCount) {
+      const wordMatch = /\b(една|две|три|четири)\b/iu.exec(clean.slice(0, 40));
+      if (wordMatch) count = BG_COUNT_WORDS.get(wordMatch[1].toLowerCase()) || 1;
+    }
+    count = Math.max(1, Math.min(4, Number.isFinite(count) ? count : 1));
+    return {
+      count,
+      prompt: rawPrompt.slice(0, 1500),
+    };
+  }
+  return null;
+}
+
 export function classifyTaskComplexity({
   message = "",
   mode = "chat",

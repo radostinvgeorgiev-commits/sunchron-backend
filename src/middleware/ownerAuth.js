@@ -37,8 +37,14 @@ export async function resolveRequestIdentity(
   if (cookies.synchron_github_session) {
     const githubSession = await getSession(cookies.synchron_github_session);
     if (githubSession && isAuthorizedGitHubLogin(githubSession.login)) {
+      // Keep the owner's own user session cookie (e.g. Google sign-in) so
+      // disconnecting GitHub never logs the owner out or drops Google.
+      // Only clear a stale or non-owner tester cookie.
       if (cookies.synchron_user_session) {
-        res.append("Set-Cookie", clearUserSessionCookie());
+        const userSession = await getUserSession(req.headers.cookie).catch(() => null);
+        if (userSession?.user?.role !== "owner") {
+          res.append("Set-Cookie", clearUserSessionCookie());
+        }
       }
       return {
         id: githubSession.login.toLocaleLowerCase("en-US"),

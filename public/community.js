@@ -16,11 +16,19 @@
         <summary style="cursor:pointer;font-weight:700;">💬 ${text("Лични съобщения (Чат между потребители)")}</summary>
         <form class="community-dm-form" style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
           <input name="to" type="email" placeholder="${text("Имейл на потребителя")}" required />
-          <input name="body" type="text" maxlength="1000" placeholder="${text("Напиши лично съобщение…")}" required />
-          <button type="submit" class="primary">${text("Изпрати лично съобщение")}</button>
+          <input name="body" type="text" maxlength="1000" placeholder="${text("Напиши лично съобщение…")}" />
+          <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;cursor:pointer;">
+            <span>📎 ${text("Снимка / Файл (до 350 KB):")}</span>
+            <input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,text/csv" style="width:auto;font-size:0.8rem;" />
+          </label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="submit" class="primary">${text("Изпрати")}</button>
+            <button type="button" class="community-dm-refresh">🔄 ${text("Обнови")}</button>
+          </div>
         </form>
         <p class="community-dm-status" role="status" style="font-size:0.85rem;margin:6px 0 0;"></p>
         <ul class="community-dm-threads" style="list-style:none;padding:0;margin:8px 0 0;display:flex;flex-direction:column;gap:6px;"></ul>
+        <div class="community-dm-messages" style="display:flex;flex-direction:column;gap:6px;margin-top:8px;"></div>
       </details>
       <form class="community-form">
         <select name="category" class="avatar-role-select"></select>
@@ -43,6 +51,73 @@
 
   const status = (msg) => ($(".share-status").textContent = msg || "");
 
+  let activeDmPeer = "";
+
+  const renderDmMessages = async (peer) => {
+    activeDmPeer = peer;
+    const box = $(".community-dm-messages");
+    if (!box || !peer) return;
+    const form = $(".community-dm-form");
+    if (form && form.elements.to) form.elements.to.value = peer;
+    try {
+      const res = await fetch(`/api/dm/${encodeURIComponent(peer)}`, { credentials: "same-origin" });
+      if (!res.ok) return;
+      const { messages = [] } = await res.json().catch(() => ({}));
+      const nodes = messages.map((m) => {
+        const card = document.createElement("div");
+        card.style.cssText =
+          "padding:8px 10px;border-radius:10px;background:rgba(15,17,52,0.85);border:1px solid rgba(123,92,255,0.3);font-size:0.88rem;";
+        const meta = document.createElement("div");
+        meta.style.cssText = "font-size:0.76rem;opacity:0.75;margin-bottom:4px;";
+        meta.textContent = `${m.fromName || m.from} · ${String(m.createdAt || "").slice(11, 16)}`;
+        card.appendChild(meta);
+        if (m.body) {
+          const p = document.createElement("div");
+          p.textContent = m.body;
+          card.appendChild(p);
+        }
+        if (m.attachment?.dataUrl) {
+          if (String(m.attachment.mimeType || "").startsWith("image/")) {
+            const img = document.createElement("img");
+            img.src = m.attachment.dataUrl;
+            img.alt = m.attachment.name || "Снимка";
+            img.style.cssText = "max-width:100%;max-height:200px;border-radius:8px;margin-top:6px;display:block;";
+            card.appendChild(img);
+          } else {
+            const link = document.createElement("a");
+            link.href = m.attachment.dataUrl;
+            link.download = m.attachment.name || "file";
+            link.textContent = `📎 ${m.attachment.name || "Изтегли файл"}`;
+            link.style.cssText = "display:inline-block;margin-top:6px;color:#00f0ff;text-decoration:underline;";
+            card.appendChild(link);
+          }
+        }
+        const reactRow = document.createElement("div");
+        reactRow.style.cssText = "display:flex;gap:6px;margin-top:6px;";
+        for (const emoji of ["❤️", "👍"]) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          const count = Array.isArray(m.reactions?.[emoji]) ? m.reactions[emoji].length : 0;
+          btn.textContent = count ? `${emoji} ${count}` : emoji;
+          btn.style.cssText = "padding:2px 8px;font-size:0.78rem;border-radius:999px;";
+          btn.addEventListener("click", async () => {
+            await fetch(`/api/dm/${encodeURIComponent(m.id)}/react`, {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ emoji }),
+            });
+            await renderDmMessages(peer);
+          });
+          reactRow.appendChild(btn);
+        }
+        card.appendChild(reactRow);
+        return card;
+      });
+      box.replaceChildren(...nodes);
+    } catch {}
+  };
+
   const loadDmThreads = async () => {
     const list = $(".community-dm-threads");
     if (!list) return;
@@ -60,11 +135,17 @@
       list.replaceChildren(
         ...threads.map((t) => {
           const li = document.createElement("li");
-          li.style.cssText = "padding:6px 8px;border-radius:8px;background:rgba(123,92,255,0.14);font-size:0.88rem;";
-          li.textContent = `${t.peer}: ${t.lastMessage}`;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.style.cssText =
+            "width:100%;text-align:left;padding:6px 8px;border-radius:8px;background:rgba(123,92,255,0.14);font-size:0.88rem;cursor:pointer;";
+          btn.textContent = `${t.peer}: ${t.lastMessage}`;
+          btn.addEventListener("click", () => void renderDmMessages(t.peer));
+          li.appendChild(btn);
           return li;
         }),
       );
+      if (activeDmPeer) await renderDmMessages(activeDmPeer);
     } catch {}
   };
 
@@ -72,24 +153,45 @@
     if (event.currentTarget.open) void loadDmThreads();
   });
 
+  $(".community-dm-refresh")?.addEventListener("click", () => void loadDmThreads());
+
+  const readFileAsDataUrl = (file) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error(text("Файлът не можа да се прочете.")));
+      reader.readAsDataURL(file);
+    });
+
   $(".community-dm-form")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const dmStatus = $(".community-dm-status");
     const form = event.currentTarget;
     const to = form.elements.to.value.trim();
     const body = form.elements.body.value.trim();
+    const file = form.elements.file?.files?.[0] || null;
     dmStatus.textContent = text("Изпращане…");
     try {
+      let attachment = null;
+      if (file) {
+        if (file.size > 350 * 1024) {
+          throw new Error(text("Файлът трябва да е до 350 KB."));
+        }
+        const dataUrl = await readFileAsDataUrl(file);
+        attachment = { name: file.name, mimeType: file.type || "application/octet-stream", dataUrl };
+      }
       const res = await fetch("/api/dm", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ to, body }),
+        body: JSON.stringify({ to, body, attachment }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || text("Неуспешно изпращане."));
       form.elements.body.value = "";
+      if (form.elements.file) form.elements.file.value = "";
       dmStatus.textContent = text("✓ Съобщението е изпратено.");
+      activeDmPeer = to;
       await loadDmThreads();
     } catch (error) {
       dmStatus.textContent = error.message;

@@ -4,7 +4,18 @@ import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
 const COLLECTION = "synchron-direct-messages-v1";
 const DOC_ID = "messages";
 const MAX_BODY = 1000;
-const MAX_STORED = 500;
+const MAX_STORED = 400;
+const MAX_ATTACHMENT_DATA_URL_LEN = 480_000; // ~350 KB binary
+const ALLOWED_MIME = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "application/pdf",
+  "text/plain",
+  "text/csv",
+]);
+const ALLOWED_REACTIONS = new Set(["❤️", "👍", "😂", "🔥"]);
 
 function normalizeEmail(value) {
   return String(value || "").trim().toLowerCase();
@@ -21,6 +32,24 @@ function normalizeUser(owner = {}) {
     .trim()
     .slice(0, 60);
   return { email, name };
+}
+
+function sanitizeAttachment(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const mimeType = String(raw.mimeType || "").trim().toLowerCase();
+  const dataUrl = String(raw.dataUrl || "").trim();
+  const name = String(raw.name || "file").trim().slice(0, 120);
+  if (!ALLOWED_MIME.has(mimeType)) {
+    const err = new Error("Поддържат се снимки (JPEG, PNG, WebP, GIF) и файлове (PDF, TXT, CSV).");
+    err.status = 400;
+    throw err;
+  }
+  if (!dataUrl.startsWith(`data:${mimeType};base64,`) || dataUrl.length > MAX_ATTACHMENT_DATA_URL_LEN) {
+    const err = new Error("Файлът е твърде голям (максимум ~350 KB за бърз чат).");
+    err.status = 400;
+    throw err;
+  }
+  return { name, mimeType, dataUrl };
 }
 
 export class DirectMessageService {
@@ -60,10 +89,11 @@ export class DirectMessageService {
     } catch {}
   }
 
-  async sendMessage(owner, { to, body } = {}) {
+  async sendMessage(owner, { to, body, attachment } = {}) {
     const sender = normalizeUser(owner);
     const recipientEmail = normalizeEmail(to);
     const text = String(body || "").trim();
+    const safeAttachment = attachment ? sanitizeAttachment(attachment) : null;
     if (!sender.email) {
       const err = new Error("Нужен е вход в профила.");
       err.status = 401;
@@ -79,8 +109,8 @@ export class DirectMessageService {
       err.status = 400;
       throw err;
     }
-    if (!text || text.length > MAX_BODY) {
-      const err = new Error(`Съобщението трябва да е между 1 и ${MAX_BODY} знака.`);
+    if ((!text && !safeAttachment) || text.length > MAX_BODY) {
+      const err = new Error(`Напиши съобщение (до ${MAX_BODY} знака) или прикачи снимка/файл.`);
       err.status = 400;
       throw err;
     }
@@ -94,6 +124,8 @@ export class DirectMessageService {
       fromName: sender.name,
       to: recipientEmail,
       body: text,
+      attachment: safeAttachment,
+      reactions: {},
       createdAt: new Date().toISOString(),
     };
 
@@ -101,6 +133,35 @@ export class DirectMessageService {
     all.push(message);
     await this._writeAll(all);
     return message;
+  }
+
+  async toggleReaction(owner, messageId, emoji) {
+    const me = normalizeUser(owner);
+    if (!me.email) {
+      const err = new Error("Нужен е вход в профила.");
+      err.status = 401;
+      throw err;
+    }
+    if (!ALLOWED_REACTIONS.has(emoji)) {
+      const err = new Error("Невалидна реакция.");
+      err.status = 400;
+      throw err;
+    }
+    const all = await this._readAll();
+    const msg = all.find((m) => m.id === messageId && m.participants?.includes(me.email));
+    if (!msg) {
+      const err = new Error("Съобщението не е намерено.");
+      err.status = 404;
+      throw err;
+    }
+    msg.reactions = msg.reactions || {};
+    const list = Array.isArray(msg.reactions[emoji]) ? msg.reactions[emoji] : [];
+    const idx = list.indexOf(me.email);
+    if (idx >= 0) list.splice(idx, 1);
+    else list.push(me.email);
+    msg.reactions[emoji] = list;
+    await this._writeAll(all);
+    return msg;
   }
 
   async listThreads(owner) {
@@ -116,7 +177,7 @@ export class DirectMessageService {
       if (!byPeer.has(peer)) {
         byPeer.set(peer, {
           peer,
-          lastMessage: msg.body,
+          lastMessage: msg.body || (msg.attachment ? `📎 ${msg.attachment.name}` : ""),
           lastAt: msg.createdAt,
           fromMe: msg.from === me.email,
         });

@@ -217,8 +217,15 @@
       // "Памет" (what the avatar remembers) belongs here too.
       const memory = $("memoryBtn");
       if (memory) mine.appendChild(memory);
+      const pluginsBtn = $("pluginsMenuBtn");
+      pluginsBtn?.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if ($("sidebar")?.classList.contains("mobile-visible")) $("mobileMenuBtn")?.click();
+        document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
+      });
       const inbox = $("inboxBtn");
-      if (inbox) inbox.after(mine);
+      const anchorNav = pluginsBtn || $("projectsMenuBtn") || inbox;
+      if (anchorNav) anchorNav.after(mine);
       else nav.prepend(mine);
       // "Свържи AI" is for linking other AI apps; it goes under "Още".
       const more = nav.querySelector(".sidebar-group");
@@ -413,10 +420,8 @@
 })();
 
 (() => {
-  // Phone: the model and specialist pickers sit in the bottom row next to
-  // "+", so the header keeps only a few buttons. On a wide screen they go
-  // back to the header.
-  const phone = window.matchMedia("(max-width: 600px)");
+  // Keep the model and plugin/specialist pickers down in the composer next to
+  // "+" on both desktop and mobile, so the top bar stays completely quiet.
   const header = document.querySelector(".chat-toolbar");
   const inputArea = document.querySelector(".chat-input-area");
   if (!header || !inputArea) return;
@@ -428,15 +433,10 @@
       document.querySelector(".model-title"),
       document.querySelector(".assistant-title"),
     ].filter(Boolean);
-    if (phone.matches) {
-      for (const picker of pickers) if (picker.parentElement !== slot) slot.append(picker);
-    } else {
-      const anchor = header.querySelector(".interaction-mode-bar") || header.querySelector("#mobileNewChatBtn");
-      for (const picker of pickers) if (picker.parentElement !== header) header.insertBefore(picker, anchor);
-    }
+    for (const picker of pickers) if (picker.parentElement !== slot) slot.append(picker);
   };
   place();
-  phone.addEventListener?.("change", place);
   // The specialist picker is added by another script; place it when it lands.
   new MutationObserver(place).observe(header, { childList: true });
+  new MutationObserver(place).observe(inputArea, { childList: true });
 })();

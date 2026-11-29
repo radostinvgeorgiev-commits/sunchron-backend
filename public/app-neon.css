@@ -262,17 +262,17 @@ body:has(#appShell:not([hidden])) {
 }
 
 #appShell #chat-container .chat-input-area {
-  border: 1px solid var(--nv-line) !important;
+  border: 1px solid rgba(123, 92, 255, 0.5) !important;
   background: rgba(17, 18, 58, 0.92) !important;
   box-shadow:
-    0 0 0 1px rgba(0, 240, 255, 0.05),
+    0 0 0 1px rgba(123, 92, 255, 0.12),
     0 12px 40px rgba(0, 0, 0, 0.45) !important;
 }
 
 #appShell #chat-container .chat-input-area:focus-within {
-  border-color: rgba(0, 240, 255, 0.65) !important;
+  border-color: rgba(123, 92, 255, 0.85) !important;
   box-shadow:
-    0 0 0 3px rgba(0, 240, 255, 0.12),
+    0 0 0 3px rgba(123, 92, 255, 0.2),
     0 12px 40px rgba(0, 0, 0, 0.45) !important;
 }
 
@@ -713,8 +713,8 @@ body:has(#appShell:not([hidden])) .app-shell {
   --nv-left: 68px;
 }
 
-/* Uniform cyan-accented cards for primary sidebar items (Входящи, Моят аватар, Още). */
-body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > #inboxBtn,
+/* Uniform neon-accented cards for primary sidebar items (Входящи, Проекти, Плугини, Моят аватар, Още). */
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > :is(#inboxBtn, #projectsMenuBtn, #pluginsMenuBtn),
 body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group > summary {
   display: flex;
   align-items: center;
@@ -722,7 +722,7 @@ body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group > summa
   width: 100%;
   min-height: 40px;
   padding: 8px 12px;
-  border: 1px solid rgba(0, 240, 255, 0.36) !important;
+  border: 1px solid rgba(123, 92, 255, 0.48) !important;
   border-radius: 12px !important;
   background: rgba(17, 18, 58, 0.72) !important;
   color: var(--nv-text) !important;
@@ -734,10 +734,10 @@ body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group > summa
 body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group > summary::-webkit-details-marker {
   display: none;
 }
-body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > #inboxBtn:hover,
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > :is(#inboxBtn, #projectsMenuBtn, #pluginsMenuBtn):hover,
 body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group > summary:hover {
   border-color: rgba(0, 240, 255, 0.72) !important;
-  background: rgba(0, 240, 255, 0.1) !important;
+  background: rgba(123, 92, 255, 0.18) !important;
 }
 body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group {
   margin: 0;
@@ -1078,6 +1078,14 @@ body:has(#appShell:not([hidden])) .sidebar.mobile-visible {
 #appShell #chat-container.chatPanel > * {
   position: relative;
   z-index: 1;
+}
+
+#appShell #chat-container.chatPanel > .chat-toolbar {
+  z-index: 40;
+}
+
+#appShell #chat-container.chatPanel > .composer-wrap {
+  z-index: 35;
 }
 
 /* No green anywhere: picking an old chat, an option or a found word

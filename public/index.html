@@ -80,11 +80,11 @@
     <link rel="stylesheet" href="/readability.css?v=20261125" />
     <link rel="stylesheet" href="/addons.css?v=20261127d" />
     <link rel="stylesheet" href="/landing.css?v=20261129a" />
-    <link rel="stylesheet" href="/app-neon.css?v=20261129-clean" />
+    <link rel="stylesheet" href="/app-neon.css?v=20261129-clean2" />
     <link rel="stylesheet" href="/book.css?v=20261128b" />
-    <link rel="stylesheet" href="/ui-refresh.css?v=20261129-clean" />
+    <link rel="stylesheet" href="/ui-refresh.css?v=20261129-clean2" />
     <script src="/locale-en.js?v=20261129-prog"></script>
-    <script src="/locale.js"></script>
+    <script src="/locale.js?v=20261129-clean2"></script>
     <script src="/landing.js?v=20261128c" defer></script>
     <script src="/nv-rails.js?v=20261129-clean" defer></script>
   </head>
@@ -497,6 +497,12 @@
             ><span>Входящи</span
             ><span id="inboxCount" class="inbox-count" hidden></span>
           </button>
+          <button id="projectsMenuBtn" class="sidebar-primary" type="button" data-owner-only>
+            <i class="fa-solid fa-folder-tree" aria-hidden="true"></i><span>Проекти</span>
+          </button>
+          <button id="pluginsMenuBtn" class="sidebar-primary" type="button">
+            <i class="fa-solid fa-puzzle-piece" aria-hidden="true"></i><span>Плугини</span>
+          </button>
           <button id="connectionsBtn" class="sidebar-primary" type="button">
             <i class="fa-solid fa-plug" aria-hidden="true"></i
             ><span>Свържи AI</span>
@@ -511,9 +517,6 @@
           </button>
           <button id="activityBtn" type="button" data-owner-only>
             <i class="fa-solid fa-chart-column"></i><span>Активност</span>
-          </button>
-          <button id="projectsMenuBtn" type="button" data-owner-only>
-            <i class="fa-solid fa-sliders"></i><span>Проекти и режими</span>
           </button>
           <button id="codeMenuBtn" type="button" data-owner-only>
             <i class="fa-solid fa-code"></i><span>Код</span>
@@ -753,7 +756,7 @@
               id="chatInput"
               rows="1"
               aria-label="Съобщение до NovariumAI"
-              placeholder="Пиши на NovariumAI"
+              placeholder=""
               autocomplete="off"
               enterkeyhint="send"
               autofocus
@@ -965,8 +968,8 @@
     <script src="/task-journal.js?v=20260728-task-journal"></script>
     <script src="/ai-spend.js?v=20261128-bottom"></script>
     <script src="/pwa.js?v=20261128-keep-media"></script>
-    <script src="/ui-refresh.js?v=20261129-clean"></script>
-    <script src="/prompt-tools.js?v=20261129b"></script>
+    <script src="/ui-refresh.js?v=20261129-clean2"></script>
+    <script src="/prompt-tools.js?v=20261129-clean2"></script>
     <script src="/share.js?v=20261126"></script>
     <script src="/compare.js?v=20261129a"></script>
     <script src="/meeting-notes.js?v=20261126"></script>

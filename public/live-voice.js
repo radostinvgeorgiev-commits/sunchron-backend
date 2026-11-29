@@ -210,23 +210,28 @@
     setStatus("");
   });
 
-  // Add a clean "Гласов разговор" button in the top-right profile menu.
+  // Place the "Гласов разговор (Live)" button directly in the chat toolbar
+  // so it is always 1 tap away on both phone and desktop.
   const mountButton = () => {
-    const rail = document.getElementById("rightRail");
-    if (!rail || rail.querySelector("#liveVoiceMenuBtn")) return;
+    const toolbar = document.querySelector("#chat-container .chat-toolbar, .chat-toolbar");
+    if (!toolbar || toolbar.querySelector("#liveVoiceMenuBtn")) return;
     const btn = document.createElement("button");
     btn.id = "liveVoiceMenuBtn";
     btn.type = "button";
-    btn.className = "nv-rail-link";
-    btn.innerHTML = `<i class="fa-solid fa-microphone-lines" aria-hidden="true"></i><span>${text("Гласов разговор (Live)")}</span>`;
+    btn.className = "live-voice-toolbar-btn";
+    btn.setAttribute("aria-label", text("Гласов разговор с аватара (Live)"));
+    btn.title = text("Гласов разговор с аватара (Live)");
+    btn.style.cssText =
+      "display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;min-width:36px;padding:0 10px;border-radius:999px;border:1px solid rgba(0,240,255,0.45);background:rgba(123,92,255,0.22);color:inherit;cursor:pointer;flex:0 0 auto;";
+    btn.innerHTML = `<i class="fa-solid fa-microphone-lines" aria-hidden="true"></i>`;
     btn.addEventListener("click", () => {
       document.dispatchEvent(new CustomEvent("novarium:live-voice"));
     });
-    const installBtn = rail.querySelector("#installPwaBtn");
-    const logoutBtn = rail.querySelector(".nv-rail-logout, [data-rail-for='sidebarLogoutBtn']");
-    if (installBtn) rail.insertBefore(btn, installBtn);
-    else if (logoutBtn) rail.insertBefore(btn, logoutBtn);
-    else rail.appendChild(btn);
+    const anchor =
+      toolbar.querySelector("#chatOptions") ||
+      toolbar.querySelector("#rightRailBtn");
+    if (anchor) toolbar.insertBefore(btn, anchor);
+    else toolbar.appendChild(btn);
   };
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", mountButton);

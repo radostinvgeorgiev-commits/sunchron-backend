@@ -1378,5 +1378,76 @@ Google Cloud Memory: постоянната памет на NovariumAI в Firest
 Планира, пише и проверява сигурен код|Plans, writes and checks secure code
 Провери и поправи код|Check and fix code
 Провери този код за грешки, сигурност и гранични случаи, кажи какво засяга и дай точна поправка:|Check this code for bugs, security and edge cases, state what it affects and give an exact fix:
+Художник|Artist
+Рисува илюстрации, стил и композиция|Draws illustrations, style and composition
+Видео оператор|Videographer
+Сценарии, кадри, звук и клипове|Scripts, shots, sound and clips
+Поет|Poet
+Стихове, рима, ритъм и лирика|Poems, rhyme, rhythm and lyrics
+Музикант|Musician
+Акорди, хармония, песни и аранжимент|Chords, harmony, songs and arrangement
+Проектант|Technical designer
+Технически проекти, инсталации и сметки|Technical plans, installations and estimates
+Дизайнер|Designer
+Графичен, бранд и UI/UX дизайн|Graphic, brand and UI/UX design
+Мебелист|Furniture maker
+Мебели по поръчка, разкрой и обков|Custom furniture, cut lists and hardware
+Автомонтьор|Auto mechanic
+Диагностика на коли, кодове и ремонти|Car diagnostics, fault codes and repairs
+Екскурзовод|Tour guide
+Маршрути по дни, места и бюджет|Day-by-day itineraries, places and budget
+Синоптик|Weather forecaster
+Прогноза за времето и предупреждения|Weather forecasts and alerts
+Паметта на ателието|Studio art memory
+Паметта на студиото|Video studio memory
+Паметта на стихосбирката|Poetry collection memory
+Паметта на албума|Album memory
+Паметта на техническия проект|Technical project memory
+Паметта на дизайна|Design system memory
+Паметта на поръчката|Furniture order memory
+Сервизната книжка|Service logbook
+Паметта на пътуването|Trip memory
+Паметта на прогнозите|Forecast memory
+Образ|Visual motif
+Палитра|Color palette
+Художествен стил|Art style
+Творба|Artwork
+Действащо лице|On-screen character
+Локация|Shooting location
+Режисьорско правило|Directing rule
+Кадър|Camera shot
+Лирически герой|Lyrical speaker
+Мотив|Poetic theme
+Ритъм и рима|Rhythm and rhyme
+Стих|Verse
+Инструмент|Musical instrument
+Тоналност|Musical key
+Музикален стил|Music genre
+Аранжимент|Arrangement
+Възел|Technical assembly
+Параметър|Engineering parameter
+Техническа норма|Technical standard
+Изчисление|Engineering calculation
+Елемент|Design component
+Цветова палитра|Brand palette
+Дизайн правило|Design guideline
+Вариант|Design mockup
+Модул|Cabinet module
+Размери в мм|Dimensions in mm
+Материал и обков|Board and hardware
+Разкрой|Cut list
+Симптом или код|Symptom or OBD code
+Сервизно правило|Maintenance rule
+Ремонт|Repair record
+Спътник|Travel companion
+Дестинация|Destination
+Бюджет и темпо|Budget and pace
+Маршрут|Itinerary
+Град или район|City or region
+Сезон|Season
+Предупреждение|Weather alert
+Прогноза|Forecast
+За конструкции, инсталации и разрешителни винаги потвърди с правоспособен проектант.|For structural work, utilities and permits always confirm with a licensed engineer.
+При проблем със спирачки, управление, теч на гориво или прегряване не карай — посети сервиз.|For brake, steering, fuel leak or overheating issues do not drive — visit a workshop.
 `.trim().split("\n").map((line) => line.split("|")),
 );

@@ -26,15 +26,15 @@ test("a picture is drawn from the description through Vertex, small and charged 
       return {
         ok: true,
         json: async () => ({
-          candidates: [{ content: { parts: [{ inlineData: { data: "QUJD" } }] } }],
+          candidates: [{ content: { parts: [{ inlineData: { data: "QUJD", mimeType: "image/webp" } }] } }],
         }),
       };
     },
   });
   const result = await service.generate("  котка\nна луната ");
-  assert.deepEqual(order, ["reserve vertex-gemini gemini-2.5-flash-image-preview", "draw"]);
+  assert.deepEqual(order, ["reserve vertex-gemini gemini-3.1-flash-image", "draw"]);
   assert.match(sent.contents[0].parts[0].text, /котка на луната/u);
-  assert.equal(result.image, "data:image/png;base64,QUJD");
+  assert.equal(result.image, "data:image/webp;base64,QUJD");
 });
 
 test("empty descriptions and missing Vertex configuration get clear messages", async () => {

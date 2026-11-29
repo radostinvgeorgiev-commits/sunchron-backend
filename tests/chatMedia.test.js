@@ -10,6 +10,8 @@ process.env.AI_CORE_PROVIDER = "claude";
 process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
 process.env.OPENAI_API_KEY = "test-openai-key";
 process.env.GEMINI_API_KEY = "test-gemini-key";
+process.env.VERTEX_AI_ENABLED = "true";
+process.env.VERTEX_AI_PROJECT_ID = "novarium-test";
 delete process.env.ANTHROPIC_MODEL;
 
 const {
@@ -348,13 +350,20 @@ test("only the answer's last 100,000 characters are read", () => {
 
 test("what this account can make follows the generators' own checks", () => {
   assert.deepEqual(mediaAvailability({}), { images: false, video: false });
-  assert.deepEqual(mediaAvailability({ OPENAI_API_KEY: "k" }), { images: true, video: false });
+  assert.deepEqual(mediaAvailability({ OPENAI_API_KEY: "k" }), { images: false, video: false });
+  assert.deepEqual(mediaAvailability({ VERTEX_AI_ENABLED: "true", VERTEX_AI_PROJECT_ID: "novarium-test" }), {
+    images: true,
+    video: true,
+  });
   assert.deepEqual(mediaAvailability({ GEMINI_API_KEY: "k" }), { images: false, video: true });
   assert.deepEqual(mediaAvailability({ VERTEX_AI_PROJECT_ID: "novarium-test" }), { images: false, video: true });
-  assert.deepEqual(mediaAvailability({ OPENAI_API_KEY: "k", GEMINI_API_KEY: "k" }, { member: true }), {
-    images: true,
-    video: VIDEOS_FOR_MEMBERS,
-  });
+  assert.deepEqual(
+    mediaAvailability({ VERTEX_AI_ENABLED: "true", VERTEX_AI_PROJECT_ID: "novarium-test", GEMINI_API_KEY: "k" }, { member: true }),
+    {
+      images: true,
+      video: VIDEOS_FOR_MEMBERS,
+    },
+  );
 });
 
 // ── The card and the offer ────────────────────────────────────────────────
@@ -1831,13 +1840,11 @@ test("the owner's yes in Work mode is answered the same way, free; other languag
 });
 
 test("without video set up, only the pictures are offered and started, and the reply says the video will not come", async (t) => {
-  const saved = { gemini: process.env.GEMINI_API_KEY, vertex: process.env.VERTEX_AI_PROJECT_ID };
-  delete process.env.GEMINI_API_KEY;
-  delete process.env.VERTEX_AI_PROJECT_ID;
+  const saved = { videoEnabled: process.env.VIDEO_GENERATION_ENABLED };
+  process.env.VIDEO_GENERATION_ENABLED = "false";
   t.after(() => {
-    process.env.GEMINI_API_KEY = saved.gemini;
-    if (saved.vertex === undefined) delete process.env.VERTEX_AI_PROJECT_ID;
-    else process.env.VERTEX_AI_PROJECT_ID = saved.vertex;
+    if (saved.videoEnabled === undefined) delete process.env.VIDEO_GENERATION_ENABLED;
+    else process.env.VIDEO_GENERATION_ENABLED = saved.videoEnabled;
   });
   const claude = stubClaude(t, [mediaAnswer]);
   const app = chatApp(member);

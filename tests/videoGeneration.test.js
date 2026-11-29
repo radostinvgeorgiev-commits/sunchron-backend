@@ -6,6 +6,7 @@ import {
   cleanVideoPrompt,
   createVideoGenerationService,
   pickAspectRatio,
+  pickDurationSeconds,
 } from "../src/services/videoGenerationService.js";
 
 const ok = (data) => ({ ok: true, status: 200, json: async () => data });
@@ -282,4 +283,25 @@ test("no video is made (and paid for) when it cannot be saved to Drive", async (
   });
   await assert.rejects(() => handler("generate_video", { prompt: "реклама" }, { ownerId: "owner" }), /add=save/u);
   assert.equal(made, 0);
+});
+
+test("requested video duration is parsed, clamped, sent to Gemini response_format, and returned", async () => {
+  assert.equal(pickDurationSeconds("реклама 6 секунди за кафене"), 6);
+  assert.equal(pickDurationSeconds("кратък клип 20 сек."), 15);
+  assert.equal(pickDurationSeconds("клип 1s"), 3);
+  assert.equal(pickDurationSeconds("реклама без време"), null);
+  assert.equal(pickDurationSeconds("реклама 5 секунди", 12), 12);
+
+  let sent;
+  const service = createVideoGenerationService({
+    env: { GEMINI_API_KEY: "k" },
+    reserve: async () => async () => {},
+    fetchImpl: async (_url, options) => {
+      sent = JSON.parse(options.body);
+      return ok(videoStep({ data: Buffer.from("MP4").toString("base64") }));
+    },
+  });
+  const result = await service.generate("реклама 12 секунди за телефон");
+  assert.equal(sent.response_format.duration, "12s");
+  assert.equal(result.durationSeconds, 12);
 });

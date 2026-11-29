@@ -20,6 +20,7 @@ export function createVideoGenerationRouter({ service, forMembers = VIDEOS_FOR_M
     try {
       const result = await service.generate(req.body?.prompt, {
         aspectRatio: req.body?.aspectRatio,
+        durationSeconds: req.body?.durationSeconds,
         narration: typeof req.body?.narration === "string" ? req.body.narration : undefined,
         sound: req.body?.sound === false ? false : undefined,
       });
@@ -28,6 +29,7 @@ export function createVideoGenerationRouter({ service, forMembers = VIDEOS_FOR_M
         "Content-Length": String(result.video.length),
         "Cache-Control": "no-store",
         "X-Video-Aspect-Ratio": result.aspectRatio,
+        "X-Video-Duration-Seconds": String(result.durationSeconds || 8),
         "X-Video-Sound": result.narration ? (result.music ? "voice+music" : "voice") : "none",
       });
       return res.send(result.video);

@@ -189,21 +189,21 @@
 
   // Add a clean "Гласов разговор" button in the top-right profile menu.
   const mountButton = () => {
-    const body = document.querySelector("#rightRail .nv-rail-body");
-    if (!body || body.querySelector("#liveVoiceMenuBtn")) return;
+    const rail = document.getElementById("rightRail");
+    if (!rail || rail.querySelector("#liveVoiceMenuBtn")) return;
     const btn = document.createElement("button");
     btn.id = "liveVoiceMenuBtn";
     btn.type = "button";
-    btn.className = "nv-rail-item";
+    btn.className = "nv-rail-link";
     btn.innerHTML = `<i class="fa-solid fa-microphone-lines" aria-hidden="true"></i><span>${text("Гласов разговор (Live)")}</span>`;
     btn.addEventListener("click", () => {
       document.dispatchEvent(new CustomEvent("novarium:live-voice"));
     });
-    const installBtn = body.querySelector("#installPwaBtn");
-    const logoutBtn = body.querySelector("#logoutBtn, [data-rail-for='logoutBtn']");
-    if (installBtn) body.insertBefore(btn, installBtn);
-    else if (logoutBtn) body.insertBefore(btn, logoutBtn);
-    else body.appendChild(btn);
+    const installBtn = rail.querySelector("#installPwaBtn");
+    const logoutBtn = rail.querySelector(".nv-rail-logout, [data-rail-for='sidebarLogoutBtn']");
+    if (installBtn) rail.insertBefore(btn, installBtn);
+    else if (logoutBtn) rail.insertBefore(btn, logoutBtn);
+    else rail.appendChild(btn);
   };
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", mountButton);

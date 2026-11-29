@@ -211,7 +211,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect((await page.locator(".plus-menu > button:visible").count()) === rows, `менюто „+“ не е с ${rows} реда`);
     expect(!(await page.locator('.plus-menu [data-plus="assistant"]').count()), "специалистът е и в „+“ (двоен бутон)");
     await page.keyboard.press("Escape");
-    expect((await page.locator(".mine-group [data-plus]").count()) === 8, "няма група „Моят аватар“");
+    expect((await page.locator(".mine-group [data-plus]").count()) === 9, "няма група „Моят аватар“");
     expect((await page.locator(".mine-group #memoryBtn").count()) === 1, "„Памет“ не е в групата");
   });
   await step(`${label}: „Чат“ показва моделите за чат, „Работа“ — моделите за работа`, async () => {

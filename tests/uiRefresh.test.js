@@ -45,3 +45,38 @@ test("ordinary accounts do not see the Chat/Work switch", async () => {
   const css = readFileSync(new URL("../public/ui-refresh.css", import.meta.url), "utf8");
   assert.match(css, /body\[data-user-role="member"\] #interactionModeBar \{ display: none/u);
 });
+
+test("workspace cleanup: single new-chat next to mic, + absorbs chat actions, Google-style profile circle, calm busy pulse", () => {
+  const js = read("ui-refresh.js");
+  const css = read("ui-refresh.css");
+  const neon = read("app-neon.css");
+  const app = read("app.js");
+
+  // Landing header has one sign-in button and no duplicate small CTA.
+  const landingHeader = html.slice(html.indexOf('<header class="landing-header">'), html.indexOf("</header>", html.indexOf('<header class="landing-header">')));
+  assert.doesNotMatch(landingHeader, /landing-cta-small/u);
+
+  // New chat moves next to mic; duplicate header/3-dots buttons stay hidden.
+  assert.match(js, /voiceBtn\.before\(newChatBtn\)/u);
+  assert.match(css, /\.mobile-new-chat \{ display: none !important; \}/u);
+  assert.match(css, /#chatOptions \{ display: none !important; \}/u);
+
+  // Chat actions (find, share, export) live inside "+".
+  for (const key of ["find", "share", "export"]) {
+    assert.match(js, new RegExp(`data-plus="${key}"`, "u"));
+  }
+
+  // Equal composer circles include #newChatBtn and owner spend ring.
+  assert.match(css, /:is\(#attachBtn, #newChatBtn, #voiceBtn, #talkBtn, #sendBtn\)/u);
+  assert.match(css, /#aiSpendRing > summary/u);
+
+  // Top-right Google-style profile circle without duplicate inbox item.
+  const rightRail = html.slice(html.indexOf('id="rightRail"'), html.indexOf("</aside>", html.indexOf('id="rightRail"')));
+  assert.match(rightRail, /nv-profile-circle/u);
+  assert.doesNotMatch(rightRail, /data-rail-for="inboxBtn"/u);
+
+  // Calm neon working breathe only while busy.
+  assert.match(app, /getElementById\("chat-container"\)\?\.classList\.toggle\("is-busy", isBusy\)/u);
+  assert.match(neon, /@keyframes nv-working-breathe/u);
+  assert.match(neon, /#chat-container\.chatPanel\.is-busy::before/u);
+});

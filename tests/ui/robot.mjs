@@ -57,6 +57,10 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
       await page.click("#mobileMenuBtn");
       await page.waitForTimeout(300);
     }
+    const mine = page.locator("details.mine-group");
+    if ((await mine.count()) && !(await mine.evaluate((element) => element.open))) {
+      await page.click("details.mine-group > summary");
+    }
     await page.click(`.mine-group [data-plus="${key}"]`);
   };
   const send = async (text) => {
@@ -87,7 +91,8 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
       const shown = await page.locator("#conversationList > .conversation").allTextContents();
       expect(shown.join("|") === "Разговор 1|Разговор 2|Разговор 3|Разговор 4|Разговор 5", `видими са други: ${shown}`);
       const more = page.locator("#conversationList .conversation-more");
-      expect((await more.textContent()).includes("Още разговори (7)"), `бутонът е: ${await more.textContent()}`);
+      const moreText = (await more.textContent()).trim();
+      expect(moreText === "Още разговори", `бутонът е: ${moreText}`);
       expect(await page.locator("#olderConversations").isHidden(), "старите разговори не са скрити");
       const phone = await page.locator("#mobileMenuBtn").isVisible();
       if (phone) {
@@ -1254,8 +1259,8 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect(feedback.at(-1).votes?.[0]?.kind === "win", "гласът не е изпратен");
   });
   await step(`${label}: „Сподели разговора“`, async () => {
-    await page.click("#chatOptions summary");
-    await page.click("#conversationShareBtn");
+    await page.click("#attachBtn");
+    await page.click('.plus-menu [data-plus="share"]');
     await page.click(".share-create");
     await page.waitForTimeout(400);
     expect((await page.inputValue(".share-link input")).includes("/s/"), "няма линк");
@@ -1581,6 +1586,10 @@ async function liveSignedIn(origin) {
       await page.click("#mobileMenuBtn");
       await page.waitForTimeout(300);
     }
+    const mine = page.locator("details.mine-group");
+    if ((await mine.count()) && !(await mine.evaluate((element) => element.open))) {
+      await page.click("details.mine-group > summary");
+    }
     await page.click(`.mine-group [data-plus="${key}"]`);
   };
   await step("Жив сайт: вход с тестовия профил", async () => {
@@ -1831,7 +1840,10 @@ async function composerRow(origin) {
             const box = node && node.offsetParent ? node.getBoundingClientRect() : null;
             return box && box.width ? [Math.round(box.width), Math.round(box.height)] : null;
           };
-          const circles = ["#attachBtn", "#modelPickerBtn", "#assistantPickerBtn", "#voiceBtn", "#talkBtn", "#aiSpendRing > summary", "#sendBtn"]
+          const circles = ["#attachBtn", "#modelPickerBtn", "#assistantPickerBtn", "#newChatBtn", "#voiceBtn", "#talkBtn", "#aiSpendRing > summary", "#sendBtn"]
+            .map((selector) => [selector, size(document.querySelector(selector))])
+            .filter(([, box]) => box);
+          const desktopCircles = ["#attachBtn", "#newChatBtn", "#voiceBtn", "#talkBtn", "#aiSpendRing > summary", "#sendBtn"]
             .map((selector) => [selector, size(document.querySelector(selector))])
             .filter(([, box]) => box);
           const ring = document.getElementById("aiSpendRing");
@@ -1841,6 +1853,7 @@ async function composerRow(origin) {
           const retry = row.querySelector('button[data-action="retry"]');
           return {
             circles,
+            desktopCircles,
             ringInRow: Boolean(ring?.closest(".chat-input-area")),
             ringLow: ring ? ring.getBoundingClientRect().top > window.innerHeight / 2 : false,
             copy: size(copy),
@@ -1852,7 +1865,12 @@ async function composerRow(origin) {
         expect(look.copy && look.retry && look.copy.join() === look.retry.join() && !look.copyLabel, `„Копирай“ не е като другите: ${JSON.stringify(look)}`);
         if (phone) {
           const sizes = look.circles.map(([, box]) => box.join("x"));
-          expect(look.circles.length === 7 && new Set(sizes).size === 1, `кръгчетата не са еднакви: ${JSON.stringify(look.circles)}`);
+          expect(look.circles.length === 8 && new Set(sizes).size === 1, `кръгчетата не са еднакви: ${JSON.stringify(look.circles)}`);
+        } else {
+          const sizes = look.desktopCircles.map(([, box]) => box.join("x"));
+          expect(look.desktopCircles.length === 6 && new Set(sizes).size === 1, `кръгчетата на компютър не са еднакви: ${JSON.stringify(look.desktopCircles)}`);
+        }
+        if (phone) {
           // The ring's panel opens above the row, inside the screen.
           await page.click("#aiSpendRing > summary");
           const panel = await page.evaluate(() => {

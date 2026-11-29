@@ -2,18 +2,15 @@
    Perplexity, Poe): a quiet header, everything optional behind "+", the
    profile and settings at the bottom of the sidebar. Loaded last. */
 
-/* Header: no language picker or server pill; a new-chat button on phones. */
+/* Header: no language picker, server pill, 3-dots menu or duplicate new-chat
+   button. New chat sits next to the mic; find/share/export live inside "+". */
 .chat-toolbar .status-indicator { display: none !important; }
 .chat-toolbar [data-language-switch] { display: none !important; }
-.mobile-new-chat {
-  display: none; margin-left: auto; width: 44px; height: 44px;
-  border: 0; border-radius: 12px; background: transparent; color: #000; font-size: 1.15rem;
-}
-@media (max-width: 900px) {
-  .mobile-new-chat { display: grid; place-items: center; }
-  /* One "new chat" per screen: on a phone it is the pen in the header. */
-  .app-shell .sidebar #newChatBtn { display: none; }
-}
+.mobile-new-chat { display: none !important; }
+#chatOptions { display: none !important; }
+/* Profile card in the sidebar is replaced by the top-right Google-style circle. */
+.sidebar > #toggleStatusBtn,
+.sidebar > #profileActions { display: none !important; }
 
 /* Specialist picker next to the model picker, same look and behaviour. */
 .assistant-title { position: relative; min-width: 0; flex: 0 1 auto; }
@@ -38,12 +35,11 @@
 /* Council lives in the "+" menu now; the toolbar keeps the mode switch. */
 #councilModeBtn { display: none !important; }
 
-/* Sidebar: new chat and history on top, tools in the middle, profile and
-   its settings menu at the bottom. */
+/* Sidebar: brand on top, compact grouped navigation right below it,
+   and recent chat history at the bottom. */
 .sidebar > .sidebar-brand { order: 0; }
-.sidebar > #newChatBtn { order: 1; }
-.sidebar > .sidebar-section { order: 2; flex: 1 1 auto; min-height: 120px; overflow: auto; }
-.sidebar > .sidebar-nav { order: 3; }
+.sidebar > .sidebar-nav { order: 1; display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.sidebar > .sidebar-section { order: 2; flex: 0 0 auto; min-height: 0; overflow: visible; }
 .sidebar > #profileActions { order: 98; }
 .sidebar > #toggleStatusBtn { order: 99; margin-top: 4px; }
 .profile-language {
@@ -74,6 +70,29 @@
 .plus-menu button:hover, .plus-menu button:focus-visible { background: #f1f0fb; }
 .plus-menu small { display: block; font-weight: 600; color: #3a3a3a; }
 .plus-menu i { width: 20px; text-align: center; }
+.plus-menu .plus-divider { border: 0; border-top: 1px solid rgba(123, 92, 255, 0.25); margin: 6px 8px; }
+
+/* Equal circular buttons in the composer on desktop (and mobile below):
+   "+", "Нов разговор", mic, talk, owner spend ring, and send share one size. */
+.app-shell .chat-input-area { --composer-circle: 40px; }
+.app-shell .chat-input-area :is(#attachBtn, #newChatBtn, #voiceBtn, #talkBtn, #sendBtn),
+.app-shell .chat-input-area #aiSpendRing > summary {
+  width: var(--composer-circle) !important; height: var(--composer-circle) !important;
+  min-width: var(--composer-circle) !important; min-height: var(--composer-circle) !important;
+  max-width: none !important; padding: 0 !important; margin: 0 !important;
+  border-radius: 50% !important; display: inline-flex !important;
+  align-items: center; justify-content: center; flex: 0 0 auto;
+}
+.app-shell .chat-input-area :is(#newChatBtn, #sendBtn) > span {
+  position: absolute !important; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+.app-shell .chat-input-area #aiSpendRing > summary { display: grid !important; place-items: center; }
+.app-shell .chat-input-area #aiSpendRing > summary svg { width: 36px; height: 36px; }
+
+@media (min-width: 761px) {
+  .app-shell .chat-toolbar { padding-right: 64px !important; gap: 8px; flex-wrap: nowrap; }
+}
 
 /* Active Council chip above the input. */
 .council-chip {
@@ -595,22 +614,23 @@ body.talk-mode .voice-btn.listening {
   .chat-toolbar .ai-spend > summary { transform: scale(.8); margin: 0 -3px; }
 
   /* Composer: the text gets the whole width; the buttons sit under it as
-     circles of one size (RADKO 28.11 13:48): „+“, the model, the
-     specialist, the voice, the talk, the limit ring and send. */
+     circles of one size: "+", model, specialist, new chat, voice, talk,
+     limit ring and send. */
   .app-shell .chat-input-area {
-    --composer-circle: 38px;
+    --composer-circle: 36px;
     display: grid !important;
-    grid-template-columns: auto auto minmax(0, 1fr) auto auto auto auto;
-    grid-template-areas: "text text text text text text text" "attach pick . voice talk ring send";
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto auto auto auto;
+    grid-template-areas: "text text text text text text text text" "attach pick . newchat voice talk ring send";
     align-items: center; gap: 4px 4px; padding: 8px 6px 6px !important;
   }
   .app-shell .chat-input-area #chatInput { grid-area: text; width: 100%; min-height: 40px; padding: 6px 6px 2px; font-size: 1rem; }
   .app-shell .chat-input-area #attachBtn { grid-area: attach; }
+  .app-shell .chat-input-area #newChatBtn { grid-area: newchat; }
   .app-shell .chat-input-area #voiceBtn { grid-area: voice; }
   .app-shell .chat-input-area #talkBtn { grid-area: talk; }
   .app-shell .chat-input-area #aiSpendRing { grid-area: ring; }
   .app-shell .chat-input-area #sendBtn { grid-area: send; }
-  .app-shell .chat-input-area :is(#attachBtn, #voiceBtn, #talkBtn, #sendBtn, #modelPickerBtn, #assistantPickerBtn),
+  .app-shell .chat-input-area :is(#attachBtn, #newChatBtn, #voiceBtn, #talkBtn, #sendBtn, #modelPickerBtn, #assistantPickerBtn),
   .app-shell .chat-input-area #aiSpendRing > summary {
     width: var(--composer-circle) !important; height: var(--composer-circle) !important;
     min-width: var(--composer-circle) !important; min-height: var(--composer-circle) !important;
@@ -629,12 +649,12 @@ body.talk-mode .voice-btn.listening {
   }
   .app-shell .chat-input-area #assistantPickerBtn.chosen { box-shadow: inset 0 0 0 2px var(--nv-cyan, #00f0ff); }
   .app-shell .composer-pickers .assistant-title { max-width: none; }
-  .app-shell .chat-input-area #aiSpendRing > summary svg { width: 34px; height: 34px; }
+  .app-shell .chat-input-area #aiSpendRing > summary svg { width: 32px; height: 32px; }
 }
 
 @media (max-width: 360px) {
-  .app-shell .chat-input-area { --composer-circle: 34px; }
-  .app-shell .chat-input-area #aiSpendRing > summary svg { width: 30px; height: 30px; }
+  .app-shell .chat-input-area { --composer-circle: 32px; gap: 3px 3px; }
+  .app-shell .chat-input-area #aiSpendRing > summary svg { width: 28px; height: 28px; }
 }
 
 @media (max-width: 600px) {

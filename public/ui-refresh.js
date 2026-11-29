@@ -4,7 +4,14 @@
   const $ = (id) => document.getElementById(id);
   const text = (value) => globalThis.NovariumLocale?.text?.(value) ?? value;
 
-  // Phone header: "new chat" next to the menu, like ChatGPT and Claude.
+  // Single "Нов разговор" circle right next to the microphone in the composer.
+  const newChatBtn = $("newChatBtn");
+  const voiceBtn = $("voiceBtn");
+  if (newChatBtn && voiceBtn?.parentElement) {
+    newChatBtn.title = text("Нов разговор");
+    newChatBtn.setAttribute("aria-label", text("Нов разговор"));
+    voiceBtn.before(newChatBtn);
+  }
   $("mobileNewChatBtn")?.addEventListener("click", () => $("newChatBtn")?.click());
 
   // "+" opens a small menu (file, Council) instead of the file picker.
@@ -55,6 +62,19 @@
       <button type="button" role="menuitem" data-plus="compare" class="plus-sub" hidden>
         <i class="fa-solid fa-eye-slash" aria-hidden="true"></i>
         <span>${text("Сляпо сравнение")}<small>${text("Два модела, ти избираш по-добрия")}</small></span>
+      </button>
+      <hr class="plus-divider" />
+      <button type="button" role="menuitem" data-plus="find">
+        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+        <span>${text("Търси в чата")}<small>${text("Намери дума в текущия разговор")}</small></span>
+      </button>
+      <button type="button" role="menuitem" data-plus="share">
+        <i class="fa-solid fa-link" aria-hidden="true"></i>
+        <span>${text("Сподели разговора")}<small>${text("Временен линк за споделяне")}</small></span>
+      </button>
+      <button type="button" role="menuitem" data-plus="export">
+        <i class="fa-solid fa-download" aria-hidden="true"></i>
+        <span>${text("Изтегли разговора")}<small>${text("Запази като файл")}</small></span>
       </button>`;
     composer.prepend(menu);
 
@@ -145,6 +165,9 @@
       if (key === "assistant") {
         document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
       }
+      if (key === "find") $("conversationFindBtn")?.click();
+      if (key === "share") $("conversationShareBtn")?.click();
+      if (key === "export") $("conversationExportBtn")?.click();
       setTimeout(syncChip, 0);
     };
     menu.addEventListener("click", (event) => {
@@ -158,15 +181,15 @@
       run(item.dataset.plus);
     });
 
-    // "Моят аватар": the person's own things, always in the side menu.
+    // "Моят аватар": compact collapsible group in the side menu, matching "Още".
     const nav = document.querySelector(".sidebar-nav");
     if (nav) {
-      const mine = document.createElement("div");
-      mine.className = "mine-group";
+      const mine = document.createElement("details");
+      mine.className = "mine-group sidebar-group";
       mine.setAttribute("role", "group");
       mine.setAttribute("aria-label", text("Моят аватар"));
       mine.innerHTML = `
-        <p class="mine-title">${text("Моят аватар")}</p>
+        <summary><i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>${text("Моят аватар")}</span></summary>
         <button type="button" data-plus="avatar">
           <i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>${text("Кой съм аз")}</span>
         </button>
@@ -194,7 +217,9 @@
       // "Памет" (what the avatar remembers) belongs here too.
       const memory = $("memoryBtn");
       if (memory) mine.appendChild(memory);
-      nav.prepend(mine);
+      const inbox = $("inboxBtn");
+      if (inbox) inbox.after(mine);
+      else nav.prepend(mine);
       // "Свържи AI" is for linking other AI apps; it goes under "Още".
       const more = nav.querySelector(".sidebar-group");
       const connections = $("connectionsBtn");

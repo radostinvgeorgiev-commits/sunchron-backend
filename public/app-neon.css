@@ -703,10 +703,9 @@ body:has(#appShell:not([hidden])) .model-picker-btn {
   border: 1px solid var(--nv-line) !important;
 }
 
-/* ── Side rails: a button in each top corner opens or folds a menu.
-      Folded, a menu is a slim row of icons. ── */
+/* ── Left sidebar + top-right Google-style profile circle (no permanent right strip) ── */
 body:has(#appShell:not([hidden])) .app-shell {
-  grid-template-columns: var(--nv-left, 260px) minmax(0, 1fr) var(--nv-right, 58px) !important;
+  grid-template-columns: var(--nv-left, 260px) minmax(0, 1fr) !important;
   transition: grid-template-columns 0.28s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
@@ -714,8 +713,42 @@ body:has(#appShell:not([hidden])) .app-shell {
   --nv-left: 68px;
 }
 
-.app-shell.nv-right-open {
-  --nv-right: 232px;
+/* Uniform cyan-accented cards for primary sidebar items (Входящи, Моят аватар, Още). */
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > #inboxBtn,
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid rgba(0, 240, 255, 0.36) !important;
+  border-radius: 12px !important;
+  background: rgba(17, 18, 58, 0.72) !important;
+  color: var(--nv-text) !important;
+  font-weight: 700;
+  list-style: none;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group > summary::-webkit-details-marker {
+  display: none;
+}
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > #inboxBtn:hover,
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group > summary:hover {
+  border-color: rgba(0, 240, 255, 0.72) !important;
+  background: rgba(0, 240, 255, 0.1) !important;
+}
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group {
+  margin: 0;
+}
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group[open] > summary {
+  border-color: rgba(0, 240, 255, 0.65) !important;
+  background: rgba(0, 240, 255, 0.12) !important;
+  margin-bottom: 4px;
+}
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group > :is(button, a) {
+  padding-left: 16px;
 }
 
 .nv-rail-toggle {
@@ -738,9 +771,43 @@ body:has(#appShell:not([hidden])) .app-shell {
   box-shadow: 0 0 14px rgba(0, 240, 255, 0.35);
 }
 
-.nv-left-folded .sidebar-brand .nv-rail-toggle,
-.nv-right-open .nv-rail-right .nv-rail-toggle {
+.nv-left-folded .sidebar-brand .nv-rail-toggle {
   transform: rotate(180deg);
+}
+
+/* Google-style circular profile button in the top-right corner */
+#appShell .nv-profile-circle,
+#appShell #chat-container .chat-toolbar #rightRailBtn.nv-profile-circle,
+#appShell #rightRail #rightRailToggle.nv-profile-circle {
+  display: grid !important;
+  place-items: center;
+  width: 38px !important;
+  height: 38px !important;
+  min-width: 38px !important;
+  min-height: 38px !important;
+  padding: 0 !important;
+  border: 1.5px solid rgba(0, 240, 255, 0.55) !important;
+  border-radius: 50% !important;
+  background: linear-gradient(135deg, var(--nv-violet, #7b5cff), var(--nv-cyan, #00f0ff)) !important;
+  color: #05060f !important;
+  font-size: 0.85rem !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.02em;
+  box-shadow: 0 4px 16px rgba(123, 92, 255, 0.35);
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+#appShell .nv-profile-circle:hover,
+#appShell #chat-container .chat-toolbar #rightRailBtn.nv-profile-circle:hover,
+#appShell #rightRail #rightRailToggle.nv-profile-circle:hover {
+  transform: scale(1.04);
+  box-shadow: 0 0 18px rgba(0, 240, 255, 0.5);
+  background: linear-gradient(135deg, var(--nv-violet, #7b5cff), var(--nv-cyan, #00f0ff)) !important;
+}
+#appShell .nv-profile-circle .nv-profile-initials,
+#appShell #chat-container .chat-toolbar #rightRailBtn .nv-profile-initials {
+  color: #05060f !important;
+  line-height: 1;
 }
 
 /* The left menu folded to icons */
@@ -787,27 +854,47 @@ body:has(#appShell:not([hidden])) .app-shell {
   justify-content: center;
 }
 
-/* The right rail: language, settings, data, memory, inbox, plans, help, exit */
+/* Top-right floating Google-style profile menu (closed = only the avatar circle) */
 .nv-rail-right {
-  position: relative;
-  z-index: 20;
+  position: fixed;
+  top: 10px;
+  right: 14px;
+  z-index: 70;
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   gap: 6px;
   min-width: 0;
-  padding: 12px 10px;
-  overflow: hidden auto;
-  border-left: 1px solid var(--nv-line, rgba(123, 92, 255, 0.32));
-  background: linear-gradient(180deg, #0a0b24, #05060f);
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--nv-text, #eef0ff);
 }
 
+.app-shell.nv-right-open .nv-rail-right {
+  width: 264px;
+  max-height: calc(100vh - 24px);
+  padding: 12px;
+  align-items: stretch;
+  overflow-y: auto;
+  border: 1px solid var(--nv-line, rgba(123, 92, 255, 0.32));
+  border-radius: 16px;
+  background:
+    radial-gradient(ellipse 80% 50% at 100% 0%, rgba(123, 92, 255, 0.2), transparent 70%),
+    var(--nv-card, #11123a);
+  box-shadow: 0 20px 55px rgba(0, 0, 0, 0.6);
+}
+
 .nv-rail-right .nv-rail-toggle {
-  margin: 0 0 6px;
+  margin: 0;
   align-self: flex-end;
 }
 
-.nv-rail-right > :is(button, a) {
+.app-shell.nv-right-open .nv-rail-right .nv-rail-toggle {
+  margin-bottom: 4px;
+}
+
+.nv-rail-right > :is(button, a):not(.nv-rail-toggle) {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -833,13 +920,15 @@ body:has(#appShell:not([hidden])) .app-shell {
   text-align: center;
 }
 
-.nv-rail-right > :is(button, a):hover {
+.nv-rail-right > :is(button, a):not(.nv-rail-toggle):hover {
   border-color: var(--nv-line, rgba(123, 92, 255, 0.32));
   background: rgba(123, 92, 255, 0.16);
 }
 
 .nv-rail-right > .nv-rail-logout {
-  margin-top: auto;
+  margin-top: 4px;
+  border-top: 1px solid rgba(123, 92, 255, 0.22);
+  border-radius: 10px;
 }
 
 .nv-rail-right > .nv-rail-logout i {
@@ -859,24 +948,12 @@ body:has(#appShell:not([hidden])) .app-shell {
   min-width: 0;
 }
 
-.app-shell:not(.nv-right-open) .nv-rail-right > :is(button, a):not(.nv-rail-toggle) {
-  justify-content: center;
-  padding: 0;
-}
-
-.app-shell:not(.nv-right-open) .nv-rail-right > :is(button, a) > span,
-.app-shell:not(.nv-right-open) .nv-rail-language > div {
-  display: none;
-}
-
-.app-shell:not(.nv-right-open) .nv-rail-language {
-  justify-content: center;
-  padding: 0;
-  cursor: pointer;
+.app-shell:not(.nv-right-open) .nv-rail-right > :not(.nv-rail-toggle) {
+  display: none !important;
 }
 
 .nv-rail-phone {
-  display: none;
+  display: none !important;
 }
 
 @media (max-width: 760px) {
@@ -884,47 +961,37 @@ body:has(#appShell:not([hidden])) .app-shell {
     display: block !important;
   }
   .nv-rail-right {
-    position: fixed;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 70;
-    width: min(78vw, 280px);
-    padding-top: max(12px, env(safe-area-inset-top));
-    box-shadow: -20px 0 60px rgba(0, 0, 0, 0.6);
-    transform: translateX(105%);
+    top: calc(52px + env(safe-area-inset-top));
+    right: 10px;
+    width: min(82vw, 276px);
+    padding: 12px;
+    align-items: stretch;
+    border: 1px solid var(--nv-line, rgba(123, 92, 255, 0.32));
+    border-radius: 16px;
+    background: var(--nv-card, #11123a);
+    box-shadow: 0 20px 55px rgba(0, 0, 0, 0.65);
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
     visibility: hidden;
-    transition:
-      transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1),
-      visibility 0s linear 0.3s;
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s linear 0.2s;
   }
   .app-shell.nv-right-open .nv-rail-right {
+    opacity: 1;
     transform: none;
     visibility: visible;
-    transition: transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1);
+    pointer-events: auto;
+    transition: opacity 0.2s ease, transform 0.2s ease;
   }
-  .nv-rail-right > :is(button, a) > span,
-  .nv-rail-language > div {
-    display: initial !important;
-  }
-  .nv-rail-right > :is(button, a):not(.nv-rail-toggle),
-  .nv-rail-language {
-    justify-content: flex-start !important;
-    padding: 0 10px !important;
+  .app-shell.nv-right-open .nv-rail-right > :not(.nv-rail-toggle) {
+    display: flex !important;
   }
   .nv-rail-right .nv-rail-toggle {
-    display: none;
+    display: none !important;
   }
   .nv-rail-phone {
-    display: grid;
-    place-items: center;
-    width: 38px;
-    height: 38px;
-    margin-left: 4px;
-    border: 1px solid var(--nv-line, rgba(123, 92, 255, 0.32));
-    border-radius: 12px;
-    color: var(--nv-cyan, #00f0ff);
-    background: rgba(17, 18, 58, 0.7);
+    display: grid !important;
+    margin-left: auto;
   }
   .sidebar-brand .nv-rail-toggle {
     display: none;
@@ -954,37 +1021,63 @@ body:has(#appShell:not([hidden])) .sidebar.mobile-visible {
   animation: nv-slide-left 0.3s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
-/* ── Neon pulse: the brand colors breathe on the main actions ── */
+/* ── Calm neon pulse: idle stays quiet; a soft ambient breathe plays only
+      while NovariumAI is actively working (#chat-container.is-busy). ── */
 @keyframes nv-pulse {
   0%,
   100% {
     box-shadow:
-      0 0 0 1px rgba(0, 240, 255, 0.35),
-      0 0 14px rgba(0, 240, 255, 0.28);
+      0 0 0 1px rgba(0, 240, 255, 0.28),
+      0 0 14px rgba(0, 240, 255, 0.22);
   }
   50% {
     box-shadow:
-      0 0 0 1px rgba(255, 61, 242, 0.5),
-      0 0 26px rgba(123, 92, 255, 0.55);
+      0 0 0 1px rgba(255, 61, 242, 0.38),
+      0 0 22px rgba(123, 92, 255, 0.42);
   }
 }
 
-@keyframes nv-pulse-soft {
+@keyframes nv-working-breathe {
   0%,
   100% {
-    border-color: rgba(0, 240, 255, 0.35);
+    opacity: 0.35;
+    transform: scale(1);
   }
   50% {
-    border-color: rgba(255, 61, 242, 0.55);
+    opacity: 0.78;
+    transform: scale(1.03);
   }
 }
 
-body:has(#appShell:not([hidden])) :is(#sendBtn, #newChatBtn, .chat-input-area, .brand-icon) {
-  animation: nv-pulse 3.2s ease-in-out infinite;
+#appShell #chat-container.chatPanel {
+  position: relative;
 }
 
-body:has(#appShell:not([hidden])) :is(.sidebar .conversation.active, .mine-group button:hover, .nv-rail-toggle) {
-  animation: nv-pulse-soft 2.6s ease-in-out infinite;
+#appShell #chat-container.chatPanel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  background:
+    radial-gradient(ellipse 65% 45% at 50% 100%, rgba(0, 240, 255, 0.14), transparent 72%),
+    radial-gradient(ellipse 55% 40% at 80% 10%, rgba(123, 92, 255, 0.16), transparent 70%),
+    radial-gradient(ellipse 45% 35% at 15% 20%, rgba(255, 61, 242, 0.1), transparent 70%);
+  transition: opacity 0.6s ease;
+}
+
+#appShell #chat-container.chatPanel.is-busy::before {
+  animation: nv-working-breathe 4.4s ease-in-out infinite;
+}
+
+#appShell #chat-container.chatPanel.is-busy .chat-input-area {
+  animation: nv-pulse 4.4s ease-in-out infinite;
+}
+
+#appShell #chat-container.chatPanel > * {
+  position: relative;
+  z-index: 1;
 }
 
 /* No green anywhere: picking an old chat, an option or a found word

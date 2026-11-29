@@ -4,34 +4,47 @@ import { readFileSync } from "node:fs";
 
 import { cleanImagePrompt, createImageGenerationService } from "../src/services/imageGenerationService.js";
 
-test("a picture is drawn from the description, small and charged first", async () => {
+const VERTEX_ENV = Object.freeze({
+  VERTEX_AI_ENABLED: "true",
+  VERTEX_AI_PROJECT_ID: "project-123",
+  VERTEX_AI_LOCATION: "global",
+  VERTEX_AI_MODEL: "gemini-2.5-flash",
+});
+const authClient = { getRequestHeaders: async () => ({ Authorization: "Bearer test" }) };
+
+test("a picture is drawn from the description through Vertex, small and charged first", async () => {
   const order = [];
   let sent;
   const service = createImageGenerationService({
-    env: { OPENAI_API_KEY: "k" },
+    env: VERTEX_ENV,
+    authClient,
     reserve: async (provider, model) => order.push(`reserve ${provider} ${model}`),
     fetchImpl: async (url, options) => {
       order.push("draw");
+      assert.match(url, /aiplatform\.googleapis\.com/u);
       sent = JSON.parse(options.body);
-      return { ok: true, json: async () => ({ data: [{ b64_json: "QUJD" }] }) };
+      return {
+        ok: true,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ inlineData: { data: "QUJD", mimeType: "image/webp" } }] } }],
+        }),
+      };
     },
   });
   const result = await service.generate("  котка\nна луната ");
-  assert.deepEqual(order, ["reserve openai gpt-image-1-mini", "draw"]);
-  assert.equal(sent.prompt, "котка на луната");
-  assert.equal(sent.quality, "medium");
-  assert.equal(sent.output_format, "webp");
+  assert.deepEqual(order, ["reserve vertex-gemini gemini-3.1-flash-image", "draw"]);
+  assert.match(sent.contents[0].parts[0].text, /котка на луната/u);
   assert.equal(result.image, "data:image/webp;base64,QUJD");
 });
 
-test("empty descriptions, refusals and missing keys get clear messages", async () => {
+test("empty descriptions and missing Vertex configuration get clear messages", async () => {
   assert.throws(() => cleanImagePrompt(" "), { code: "IMAGE_PROMPT_EMPTY" });
-  const refused = createImageGenerationService({
-    env: { OPENAI_API_KEY: "k" },
-    reserve: async () => {},
-    fetchImpl: async () => ({ ok: false, status: 400, json: async () => ({ error: { code: "moderation_blocked" } }) }),
-  });
-  await assert.rejects(() => refused.generate("нещо"), { code: "IMAGE_REFUSED" });
+  await assert.rejects(
+    () => createImageGenerationService({
+      env: { OPENAI_API_KEY: "k" },
+    }).generate("нещо"),
+    { code: "IMAGE_NOT_CONFIGURED" },
+  );
   await assert.rejects(() => createImageGenerationService({ env: {} }).generate("котка"), { code: "IMAGE_NOT_CONFIGURED" });
 });
 

@@ -581,8 +581,8 @@ export function startStubServer(port = 0) {
     if (p === "/chat/work-models") {
       return json(res, { items: [
         { id: "auto", label: "Автоматичен", hint: "Препоръчано", available: true },
-        { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", hint: "Най-високо качество", available: true },
-        { id: "grok-4.5", label: "Grok 4.5", hint: "xAI", available: false },
+        { id: "vertex-gemini-2.5-flash", label: "Vertex Gemini", hint: "Google Cloud", available: true },
+        { id: "vertex-gemma-4-26b", label: "Vertex Gemma", hint: "Google Cloud", available: false },
       ] });
     }
     if (p === "/chat/compare" && req.method === "POST") {

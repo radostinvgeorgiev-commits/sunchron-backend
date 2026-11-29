@@ -577,6 +577,26 @@ test("the doctor, the listener, the coach and the chef keep their safety rules i
   assert.ok(!("safety" in page) && !("urgent" in page) && !("expert" in page));
   assert.ok(!("note" in publicSpecialistProfile("lawyer")));
   assert.ok(!("safety" in publicSpecialistProfiles().chef));
+  const programmer = specialistProfile("programmer");
+  assert.match(programmer.safety, /API ключове/u);
+  assert.deepEqual(programmer.first, ["place", "rule", "event"]);
+  const programmerCheck = buildCheckPrompt("текст", [fact], 2, programmer)[0].content;
+  const programmerDraft = buildDraftPrompt({
+    title: "Проект",
+    number: 1,
+    plan: "План за модула.",
+    facts: [],
+    previous: "",
+    profile: programmer,
+  })[0].content;
+  assert.match(programmerCheck, /API ключове/u);
+  assert.match(programmerDraft, /API ключове/u);
+  assert.doesNotMatch(programmerDraft, /112|предупреждението/u);
+  const publicProgrammer = publicSpecialistProfile("programmer");
+  for (const key of ["safety", "urgent", "expert", "first", "note"]) {
+    assert.ok(!(key in publicProgrammer), key);
+    assert.ok(!(key in publicSpecialistProfiles().programmer), key);
+  }
   // Anything that is not one of the names is the writer, with a plain name.
   assert.equal(specialistProfile(["lawyer"]).id, "writer");
   assert.equal(specialistProfile({ toString: "lawyer" }).id, "writer");

@@ -6,13 +6,11 @@ import {
   disconnectGitHubSession,
   exchangeGitHubCode,
   getGitHubSession,
-  getLatestAuthorizedGitHubSession,
   GitHubOAuthError,
   isAuthorizedGitHubLogin,
   isGitHubOAuthConfigured,
   parseGitHubCookies,
 } from "../services/githubOAuthService.js";
-import { resolveRequestIdentity } from "../middleware/ownerAuth.js";
 import {
   clearGitHubSignInStateCookie,
   finishGitHubSignIn,
@@ -139,20 +137,7 @@ router.get("/callback", async (req, res) => {
 
 router.get("/status", async (req, res) => {
   try {
-    let session = await getGitHubSession(sessionId(req));
-    // If the browser cookie is missing/stale (e.g. after Google sign-in or on
-    // another browser), auto-restore the owner's active GitHub session ONLY
-    // when the request already belongs to the verified owner.
-    if (!session) {
-      const identity = await resolveRequestIdentity(req, res).catch(() => null);
-      if (identity?.role === "owner") {
-        const latest = await getLatestAuthorizedGitHubSession().catch(() => null);
-        if (latest?.id && isAuthorizedGitHubLogin(latest.login)) {
-          session = latest;
-          res.append("Set-Cookie", `synchron_github_session=${latest.id}; ${COOKIE_OPTIONS}`);
-        }
-      }
-    }
+    const session = await getGitHubSession(sessionId(req));
     const authorized = Boolean(
       session && isAuthorizedGitHubLogin(session.login),
     );

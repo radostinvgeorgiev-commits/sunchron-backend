@@ -60,3 +60,72 @@ if ("serviceWorker" in navigator) {
   });
   setInterval(check, 30 * 60_000);
 })();
+
+// 1-click "Инсталирай приложението" (PWA) helper in the top-right profile menu.
+(() => {
+  const text = (value) => globalThis.NovariumLocale?.text?.(value) ?? value;
+  let deferredPrompt = null;
+
+  const isStandalone = () =>
+    window.matchMedia?.("(display-mode: standalone)")?.matches ||
+    window.navigator?.standalone === true;
+
+  const isIos = () => /iphone|ipad|ipod/iu.test(navigator.userAgent || "");
+
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    deferredPrompt = event;
+  });
+
+  async function install() {
+    if (isStandalone()) {
+      window.alert(text("NovariumAI вече е инсталирано като приложение."));
+      return "installed";
+    }
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      const choice = await deferredPrompt.userChoice.catch(() => ({ outcome: "dismissed" }));
+      deferredPrompt = null;
+      return choice?.outcome || "dismissed";
+    }
+    if (isIos()) {
+      window.alert(
+        text("На iPhone: натисни бутона „Сподели“ в Safari и избери „Добави на началния екран“."),
+      );
+      return "ios-instructions";
+    }
+    window.alert(
+      text("Отвори менюто на браузъра (⋮) и избери „Инсталирай NovariumAI“ или „Добави на началния екран“."),
+    );
+    return "manual-instructions";
+  }
+
+  globalThis.NovariumPWA = Object.freeze({
+    isStandalone,
+    canInstall: () => Boolean(deferredPrompt),
+    install,
+  });
+
+  const mountButton = () => {
+    if (isStandalone()) return;
+    const body = document.querySelector("#rightRail .nv-rail-body");
+    if (!body || body.querySelector("#installPwaBtn")) return;
+    const btn = document.createElement("button");
+    btn.id = "installPwaBtn";
+    btn.type = "button";
+    btn.className = "nv-rail-item";
+    btn.innerHTML = `<i class="fa-solid fa-mobile-screen-button" aria-hidden="true"></i><span>${text("Инсталирай приложението")}</span>`;
+    btn.addEventListener("click", () => {
+      void install();
+    });
+    const logoutBtn = body.querySelector("#logoutBtn, [data-rail-for='logoutBtn']");
+    if (logoutBtn) body.insertBefore(btn, logoutBtn);
+    else body.appendChild(btn);
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", mountButton);
+  } else {
+    mountButton();
+  }
+})();

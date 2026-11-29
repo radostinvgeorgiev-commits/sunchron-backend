@@ -76,13 +76,21 @@
         </div>
 
         <div class="dm-call-overlay" hidden style="position:fixed;inset:0;z-index:260;background:#05060f;display:flex;flex-direction:column;">
-          <div style="display:flex;align-items:center;gap:8px;padding:8px 12px;background:#0f1134;border-bottom:1px solid rgba(0,240,255,0.35);">
-            <strong class="dm-call-title" style="flex:1 1 auto;font-size:0.92rem;">📹 ${text("Разговор с превод на живо")}</strong>
-            <button type="button" class="dm-call-mic-btn" style="padding:6px 10px;border-radius:999px;border:1px solid rgba(0,240,255,0.5);background:rgba(123,92,255,0.3);color:#fff;font-size:0.82rem;cursor:pointer;">🎙️ ${text("Превеждай гласа ми")}</button>
+          <div style="display:flex;align-items:center;gap:6px;padding:8px 12px;background:#0f1134;border-bottom:1px solid rgba(0,240,255,0.35);flex-wrap:wrap;">
+            <strong class="dm-call-title" style="flex:1 1 auto;font-size:0.92rem;">📹 ${text("NovariumAI Разговор")}</strong>
+            <button type="button" class="dm-call-mute-btn" style="padding:6px 10px;border-radius:999px;border:1px solid rgba(123,92,255,0.45);background:rgba(123,92,255,0.2);color:#fff;font-size:0.82rem;cursor:pointer;">🎤</button>
+            <button type="button" class="dm-call-mic-btn" style="padding:6px 10px;border-radius:999px;border:1px solid rgba(0,240,255,0.5);background:rgba(123,92,255,0.3);color:#fff;font-size:0.82rem;cursor:pointer;">🎙️ ${text("Превеждай")}</button>
             <button type="button" class="dm-call-tts-btn" style="padding:6px 10px;border-radius:999px;border:1px solid rgba(123,92,255,0.4);background:transparent;color:#fff;font-size:0.82rem;cursor:pointer;">🔊 ${text("Озвучи")}</button>
             <button type="button" class="dm-call-close-btn" style="padding:6px 10px;border-radius:999px;border:1px solid #ef4444;background:#b91c1c;color:#fff;font-size:0.82rem;cursor:pointer;">✕ ${text("Край")}</button>
           </div>
-          <iframe class="dm-call-frame" allow="camera; microphone; fullscreen; display-capture" style="flex:1 1 66%;width:100%;border:0;background:#000;"></iframe>
+          <div class="dm-call-stage" style="position:relative;flex:1 1 66%;background:radial-gradient(circle at 50% 40%, #15174a, #05060f);display:flex;align-items:center;justify-content:center;overflow:hidden;">
+            <video class="dm-remote-video" autoplay playsinline style="width:100%;height:100%;object-fit:cover;"></video>
+            <div class="dm-call-state" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;pointer-events:none;">
+              <div class="dm-call-avatar" style="width:92px;height:92px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#7b5cff,#00f0ff);color:#05060f;font-size:2rem;font-weight:800;box-shadow:0 0 32px rgba(0,240,255,0.45);"></div>
+              <div class="dm-call-status-text" style="font-size:0.95rem;color:#e2e8f0;background:rgba(5,6,15,0.65);padding:6px 14px;border-radius:999px;"></div>
+            </div>
+            <video class="dm-local-video" autoplay playsinline muted style="position:absolute;right:12px;bottom:12px;width:104px;height:142px;object-fit:cover;border-radius:12px;border:1.5px solid rgba(0,240,255,0.6);background:#000;display:none;"></video>
+          </div>
           <div class="dm-call-subtitles" style="flex:0 0 30%;overflow-y:auto;padding:10px 14px;background:rgba(10,11,36,0.96);border-top:1px solid rgba(0,240,255,0.35);display:flex;flex-direction:column;gap:6px;font-size:0.95rem;">
             <div style="font-size:0.78rem;color:#00f0ff;font-weight:700;">🌐 ${text("Живи преведени субтитри (под разговора)")}</div>
             <div class="dm-call-captions" style="display:flex;flex-direction:column;gap:4px;"></div>
@@ -382,6 +390,11 @@
   let lastMsgCount = 0;
   let callAutoTts = false;
   let callRec = null;
+  let rtcPc = null;
+  let rtcStream = null;
+  let rtcPoll = null;
+  let rtcRoomId = "";
+  let rtcSeq = 0;
 
   const speakText = (phrase) => {
     try {
@@ -393,26 +406,126 @@
     } catch {}
   };
 
-  const openCallOverlay = (url, video) => {
-    const overlay = $(".dm-call-overlay");
-    const frame = $(".dm-call-frame");
-    if (!overlay || !frame) return;
-    $(".dm-call-title").textContent = video
-      ? `📹 ${text("Видео разговор с")} ${activePeer?.name || ""}`
-      : `📞 ${text("Аудио разговор с")} ${activePeer?.name || ""}`;
-    frame.src = url;
-    overlay.hidden = false;
-  };
+  const postRtc = (roomId, type, payload) =>
+    fetch(`/api/dm/rtc/${encodeURIComponent(roomId)}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type, payload }),
+    }).catch(() => {});
 
   const closeCallOverlay = () => {
     const overlay = $(".dm-call-overlay");
-    const frame = $(".dm-call-frame");
+    if (rtcRoomId) void postRtc(rtcRoomId, "hangup", {});
+    clearInterval(rtcPoll);
+    rtcPoll = null;
+    rtcRoomId = "";
+    rtcSeq = 0;
     try { callRec?.stop(); } catch {}
     callRec = null;
-    if (frame) frame.src = "about:blank";
+    try { rtcPc?.close(); } catch {}
+    rtcPc = null;
+    try { rtcStream?.getTracks()?.forEach((t) => t.stop()); } catch {}
+    rtcStream = null;
+    const remoteVid = $(".dm-remote-video");
+    const localVid = $(".dm-local-video");
+    if (remoteVid) remoteVid.srcObject = null;
+    if (localVid) {
+      localVid.srcObject = null;
+      localVid.style.display = "none";
+    }
     if (overlay) overlay.hidden = true;
   };
 
+  const openNativeCall = async (roomId, video, isCaller) => {
+    const overlay = $(".dm-call-overlay");
+    if (!overlay) return;
+    closeCallOverlay();
+    rtcRoomId = roomId;
+    rtcSeq = 0;
+    $(".dm-call-title").textContent = video
+      ? `📹 ${text("Видео разговор с")} ${activePeer?.name || ""}`
+      : `📞 ${text("Аудио разговор с")} ${activePeer?.name || ""}`;
+    $(".dm-call-avatar").textContent = activePeer?.initials || "AI";
+    $(".dm-call-status-text").textContent = isCaller ? text("Звъни…") : text("Свързване…");
+    $(".dm-call-state").style.display = "flex";
+    overlay.hidden = false;
+
+    try {
+      rtcStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: Boolean(video) });
+      const localVid = $(".dm-local-video");
+      if (video && localVid) {
+        localVid.srcObject = rtcStream;
+        localVid.style.display = "block";
+      }
+      rtcPc = new RTCPeerConnection({
+        iceServers: [
+          { urls: "stun:stun.l.google.com:19302" },
+          { urls: "stun:stun1.l.google.com:19302" },
+        ],
+      });
+      for (const track of rtcStream.getTracks()) rtcPc.addTrack(track, rtcStream);
+      rtcPc.ontrack = (ev) => {
+        const remoteVid = $(".dm-remote-video");
+        if (remoteVid && ev.streams[0]) {
+          remoteVid.srcObject = ev.streams[0];
+          $(".dm-call-status-text").textContent = text("Свързано ✓");
+          if (video) $(".dm-call-state").style.display = "none";
+        }
+      };
+      rtcPc.onicecandidate = (ev) => {
+        if (ev.candidate && rtcRoomId) void postRtc(rtcRoomId, "ice", ev.candidate);
+      };
+      if (isCaller) {
+        const offer = await rtcPc.createOffer();
+        await rtcPc.setLocalDescription(offer);
+        await postRtc(roomId, "offer", offer);
+      }
+      rtcPoll = setInterval(async () => {
+        if (!rtcRoomId || !rtcPc) return;
+        try {
+          const res = await fetch(`/api/dm/rtc/${encodeURIComponent(rtcRoomId)}?since=${rtcSeq}`, {
+            credentials: "same-origin",
+          });
+          if (!res.ok) return;
+          const { events = [] } = await res.json().catch(() => ({}));
+          for (const ev of events) {
+            rtcSeq = Math.max(rtcSeq, ev.seq || 0);
+            if (ev.type === "offer" && !isCaller && rtcPc.signalingState === "stable") {
+              await rtcPc.setRemoteDescription(new RTCSessionDescription(ev.payload));
+              const answer = await rtcPc.createAnswer();
+              await rtcPc.setLocalDescription(answer);
+              await postRtc(rtcRoomId, "answer", answer);
+              $(".dm-call-status-text").textContent = text("Свързано ✓");
+            } else if (ev.type === "answer" && isCaller && rtcPc.signalingState === "have-local-offer") {
+              await rtcPc.setRemoteDescription(new RTCSessionDescription(ev.payload));
+              $(".dm-call-status-text").textContent = text("Свързано ✓");
+            } else if (ev.type === "ice" && ev.payload) {
+              await rtcPc.addIceCandidate(new RTCIceCandidate(ev.payload)).catch(() => {});
+            } else if (ev.type === "hangup") {
+              $(".dm-call-status-text").textContent = text("Разговорът приключи.");
+              setTimeout(closeCallOverlay, 1200);
+            }
+          }
+        } catch {}
+      }, 1200);
+    } catch (err) {
+      const msg =
+        err?.name === "NotFoundError"
+          ? text("Няма намерен микрофон/камера на това устройство.")
+          : err?.name === "NotAllowedError"
+            ? text("Разреши микрофона/камерата в браузъра.")
+            : err?.message || text("Неуспешно свързване.");
+      $(".dm-call-status-text").textContent = msg;
+    }
+  };
+
+  $(".dm-call-mute-btn")?.addEventListener("click", (e) => {
+    const audioTrack = rtcStream?.getAudioTracks?.()[0];
+    if (!audioTrack) return;
+    audioTrack.enabled = !audioTrack.enabled;
+    e.currentTarget.textContent = audioTrack.enabled ? "🎤" : "🔇";
+  });
   $(".dm-call-close-btn")?.addEventListener("click", closeCallOverlay);
   $(".dm-call-tts-btn")?.addEventListener("click", (e) => {
     callAutoTts = !callAutoTts;
@@ -459,21 +572,23 @@
   $(".dm-call-mic-btn")?.addEventListener("click", (e) => startVoiceCaption(true, e.currentTarget));
   $(".dm-mic-btn")?.addEventListener("click", (e) => startVoiceCaption(false, e.currentTarget));
 
+  const parseCallLink = (body) => {
+    const m = String(body || "").match(/nvcall:\/\/([a-zA-Z0-9_-]+)\?video=(0|1)/);
+    return m ? { roomId: m[1], video: m[2] === "1" } : null;
+  };
+
   const startCall = async (video) => {
     if (!activePeer) return;
-    const room = `NovariumAI-${Math.random().toString(36).slice(2, 10)}`;
-    const flags = video
-      ? "#config.disableDeepLinking=true&config.prejoinPageEnabled=false"
-      : "#config.disableDeepLinking=true&config.prejoinPageEnabled=false&config.startWithVideoMuted=true";
-    const url = `https://meet.jit.si/${room}${flags}`;
-    const label = video ? text("📹 Започнах видео разговор — присъедини се:") : text("📞 Започнах гласово обаждане — присъедини се:");
+    const roomId = `nv_${Math.random().toString(36).slice(2, 12)}`;
+    const link = `nvcall://${roomId}?video=${video ? "1" : "0"}`;
+    const label = video ? text("📹 Видео разговор — Присъедини се") : text("📞 Аудио разговор — Присъедини се");
     await fetch("/api/dm", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ to: activePeer.id, body: `${label} ${url}` }),
+      body: JSON.stringify({ to: activePeer.id, body: `${label} ${link}` }),
     }).catch(() => {});
-    openCallOverlay(url, video);
+    void openNativeCall(roomId, video, true);
     await loadRoomMessages();
   };
 
@@ -567,19 +682,17 @@
             m.isMine ? "linear-gradient(135deg,#7b5cff,#4f46e5)" : "rgba(26,29,76,0.95)"
           };color:#fff;border:1px solid ${m.isMine ? "rgba(0,240,255,0.4)" : "rgba(123,92,255,0.3)"};`;
           if (m.body) {
-            const tr = !m.isMine && !m.body.includes("https://meet.jit.si/")
+            const callInfo = parseCallLink(m.body);
+            const tr = !m.isMine && !callInfo
               ? await translateMessage(m.body)
               : { translated: m.body, sameLanguage: true };
             const p = document.createElement("div");
-            if (m.body.includes("https://meet.jit.si/")) {
-              const urlMatch = m.body.match(/https:\/\/meet\.jit\.si\/\S+/);
+            if (callInfo) {
               const callBtn = document.createElement("button");
               callBtn.type = "button";
-              callBtn.textContent = m.body.replace(urlMatch?.[0] || "", "").trim() + " →";
+              callBtn.textContent = callInfo.video ? `📹 ${text("Видео разговор — Присъедини се")} →` : `📞 ${text("Аудио разговор — Присъедини се")} →`;
               callBtn.style.cssText = "color:#00f0ff;font-weight:700;text-decoration:underline;background:transparent;border:0;padding:0;cursor:pointer;text-align:left;";
-              callBtn.addEventListener("click", () => {
-                if (urlMatch?.[0]) openCallOverlay(urlMatch[0], !urlMatch[0].includes("startWithVideoMuted=true"));
-              });
+              callBtn.addEventListener("click", () => void openNativeCall(callInfo.roomId, callInfo.video, false));
               p.appendChild(callBtn);
             } else {
               p.textContent = tr.translated || m.body;
@@ -824,15 +937,12 @@
         if (t.lastAt && t.lastAt !== prev) {
           seenLastAt.set(t.peer, t.lastAt);
           if (t.fromMe) continue;
-          const isCall = String(t.lastMessage || "").includes("https://meet.jit.si/");
+          const incomingCall = parseCallLink(t.lastMessage);
           setToolbarBadge(true);
-          if (isCall) {
+          if (incomingCall) {
             playRingtone();
-            const urlMatch = String(t.lastMessage).match(/https:\/\/meet\.jit\.si\/\S+/);
-            const callUrl = urlMatch ? urlMatch[0] : "";
-            const isVideo = !callUrl.includes("startWithVideoMuted=true");
             alertBanner.innerHTML = `
-              <div style="font-weight:700;">${isVideo ? "📹" : "📞"} ${text("Входящо обаждане от")} ${t.peerName || text("Потребител")}</div>
+              <div style="font-weight:700;">${incomingCall.video ? "📹" : "📞"} ${text("Входящо обаждане от")} ${t.peerName || text("Потребител")}</div>
               <div style="display:flex;gap:8px;">
                 <button type="button" class="dm-accept-call primary" style="flex:1;">✓ ${text("Приеми")}</button>
                 <button type="button" class="dm-decline-call" style="flex:1;background:#b91c1c;color:#fff;border:0;border-radius:10px;padding:8px;cursor:pointer;">✕ ${text("Откажи")}</button>
@@ -842,10 +952,10 @@
               stopRing();
               alertBanner.hidden = true;
               setToolbarBadge(false);
-              void openCommunity("chat").then(() =>
-                openRoom({ id: t.peer, name: t.peerName, initials: t.peerInitials }),
-              );
-              if (callUrl) openCallOverlay(callUrl, isVideo);
+              void openCommunity("chat").then(async () => {
+                await openRoom({ id: t.peer, name: t.peerName, initials: t.peerInitials });
+                void openNativeCall(incomingCall.roomId, incomingCall.video, false);
+              });
             });
             alertBanner.querySelector(".dm-decline-call")?.addEventListener("click", () => {
               stopRing();

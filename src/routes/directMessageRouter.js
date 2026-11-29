@@ -92,6 +92,44 @@ export function createDirectMessageRouter({ service = getDirectMessageService() 
     }
   });
 
+  // Lightweight in-memory WebRTC signaling for 100% native NovariumAI calls.
+  const rtcRooms = new Map();
+  const pruneRtc = () => {
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    for (const [key, room] of rtcRooms.entries()) {
+      if (room.updatedAt < cutoff) rtcRooms.delete(key);
+    }
+  };
+
+  router.post("/rtc/:room", (req, res) => {
+    pruneRtc();
+    const roomId = String(req.params.room || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
+    if (!roomId) return res.status(400).json({ error: "Невалидна стая." });
+    const sender = String(req.owner?.email || req.owner?.id || "user").toLowerCase();
+    const room = rtcRooms.get(roomId) || { events: [], updatedAt: Date.now() };
+    room.events.push({
+      seq: room.events.length + 1,
+      sender,
+      type: String(req.body?.type || ""),
+      payload: req.body?.payload ?? null,
+    });
+    if (room.events.length > 200) room.events = room.events.slice(-200);
+    room.updatedAt = Date.now();
+    rtcRooms.set(roomId, room);
+    res.json({ ok: true, seq: room.events[room.events.length - 1].seq });
+  });
+
+  router.get("/rtc/:room", (req, res) => {
+    const roomId = String(req.params.room || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
+    const since = Number(req.query?.since || 0);
+    const me = String(req.owner?.email || req.owner?.id || "user").toLowerCase();
+    const room = rtcRooms.get(roomId);
+    const events = room
+      ? room.events.filter((e) => e.seq > since && e.sender !== me)
+      : [];
+    res.json({ events });
+  });
+
   router.post("/:id/react", async (req, res) => {
     try {
       const message = await service.toggleReaction(req.owner, req.params.id, req.body?.emoji);

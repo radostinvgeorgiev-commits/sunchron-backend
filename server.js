@@ -142,7 +142,6 @@ app.use((_req, res, next) => {
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: https:",
       "connect-src 'self' wss://generativelanguage.googleapis.com",
-      "frame-src 'self' https://meet.jit.si",
       "font-src 'self' data:",
       "media-src 'self' blob:",
       "worker-src 'self'",

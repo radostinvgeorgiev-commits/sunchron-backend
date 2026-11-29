@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { ASSISTANT_PRESETS } from "../src/services/assistantPresets.js";
 import {
   buildSkillsContext,
   getSkillCatalog,
@@ -9,9 +10,16 @@ import {
 } from "../src/services/skillCatalogService.js";
 import { buildAvatarMessages } from "../src/routes/chat.js";
 
-test("loads curated SKILL.md catalog cleanly with valid metadata and bodies", () => {
+test("loads curated SKILL.md catalog cleanly with 24/24 specialist coverage", () => {
   const catalog = getSkillCatalog();
-  assert.ok(catalog.length >= 14, `expected at least 14 skills, got ${catalog.length}`);
+  assert.ok(catalog.length >= 24, `expected at least 24 skills, got ${catalog.length}`);
+  const coveredSpecialists = new Set(catalog.map((skill) => skill.specialist));
+  for (const preset of ASSISTANT_PRESETS) {
+    assert.ok(
+      coveredSpecialists.has(preset.id),
+      `missing SKILL.md for specialist "${preset.id}" (${preset.label})`,
+    );
+  }
   for (const skill of catalog) {
     assert.ok(skill.id.includes("/"), skill.id);
     assert.ok(skill.specialist, skill.id);

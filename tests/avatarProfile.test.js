@@ -49,7 +49,15 @@ test("the profile is cleaned, capped and keeps only known fields and modular upg
   assert.equal(profile.wellnessNotes, "Лягам в 23:00.");
   assert.deepEqual(
     Object.keys(profile),
-    [...AVATAR_PROFILE_FIELDS.map(({ id }) => id), "baseRole", "addedRoles", "wellnessConsent", "wellnessNotes"],
+    [
+      ...AVATAR_PROFILE_FIELDS.map(({ id }) => id),
+      "baseRole",
+      "addedRoles",
+      "wellnessConsent",
+      "wellnessNotes",
+      "preferredCauseId",
+      "preferredCauseTitle",
+    ],
   );
   assert.throws(() => normalizeAvatarProfile("x"), { code: "AVATAR_PROFILE_INVALID" });
   assert.throws(() => normalizeAvatarProfile([]), { code: "AVATAR_PROFILE_INVALID" });

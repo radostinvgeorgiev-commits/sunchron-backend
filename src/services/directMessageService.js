@@ -3,6 +3,7 @@ import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
 
 const COLLECTION = "synchron-direct-messages-v1";
 const DOC_ID = "messages";
+const PEOPLE_DOC_ID = "people";
 const MAX_BODY = 1000;
 const MAX_STORED = 400;
 const MAX_ATTACHMENT_DATA_URL_LEN = 480_000; // ~350 KB binary
@@ -17,21 +18,36 @@ const ALLOWED_MIME = new Set([
 ]);
 const ALLOWED_REACTIONS = new Set(["❤️", "👍", "😂", "🔥"]);
 
-function normalizeEmail(value) {
+function normalizeKey(value) {
   return String(value || "").trim().toLowerCase();
 }
 
+export function userHandleFor(emailOrId) {
+  const raw = normalizeKey(emailOrId);
+  if (!raw) return "";
+  if (raw.startsWith("u_") && raw.length === 14) return raw;
+  return `u_${crypto.createHash("sha256").update(`nv-dm-user::${raw}`).digest("hex").slice(0, 12)}`;
+}
+
+function initialsFor(name) {
+  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "П";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
 function threadIdFor(a, b) {
-  const pair = [normalizeEmail(a), normalizeEmail(b)].sort();
+  const pair = [userHandleFor(a), userHandleFor(b)].sort();
   return crypto.createHash("sha256").update(pair.join("::")).digest("hex").slice(0, 32);
 }
 
 function normalizeUser(owner = {}) {
-  const email = normalizeEmail(owner.email || owner.id || "");
-  const name = String(owner.displayName || owner.name || email.split("@")[0] || "Потребител")
+  const rawKey = normalizeKey(owner.email || owner.memoryOwnerId || owner.id || "");
+  const id = userHandleFor(rawKey);
+  const name = String(owner.displayName || owner.name || rawKey.split("@")[0] || "Потребител")
     .trim()
     .slice(0, 60);
-  return { email, name };
+  return { id, name, initials: initialsFor(name) };
 }
 
 function sanitizeAttachment(raw) {
@@ -56,12 +72,13 @@ export class DirectMessageService {
   constructor({ store = null } = {}) {
     this._store = store;
     this._mem = [];
+    this._memPeople = {};
   }
 
   _docStore() {
     if (this._store) return this._store;
     try {
-      this._store = createFirestoreDocumentStore({ collection: COLLECTION });
+      this._store = createFirestoreDocumentStore();
       return this._store;
     } catch {
       return null;
@@ -72,8 +89,9 @@ export class DirectMessageService {
     const store = this._docStore();
     if (!store) return [...this._mem];
     try {
-      const doc = await store.get(DOC_ID);
-      return Array.isArray(doc?.items) ? doc.items : [];
+      const row = await store.get(COLLECTION, DOC_ID);
+      const data = row?.data || row;
+      return Array.isArray(data?.items) ? data.items : [];
     } catch {
       return [...this._mem];
     }
@@ -85,26 +103,80 @@ export class DirectMessageService {
     const store = this._docStore();
     if (!store) return;
     try {
-      await store.set(DOC_ID, { items: trimmed, updatedAt: new Date().toISOString() });
+      if (typeof store.commitOperations === "function") {
+        await store.commitOperations([
+          { type: "set", collection: COLLECTION, id: DOC_ID, data: { items: trimmed, updatedAt: new Date().toISOString() } },
+        ]);
+      } else if (typeof store.set === "function") {
+        await store.set(DOC_ID, { items: trimmed, updatedAt: new Date().toISOString() });
+      }
     } catch {}
+  }
+
+  async _readPeople() {
+    const store = this._docStore();
+    if (!store) return { ...this._memPeople };
+    try {
+      const row = await store.get(COLLECTION, PEOPLE_DOC_ID);
+      const data = row?.data || row;
+      return data?.people && typeof data.people === "object" ? { ...data.people } : {};
+    } catch {
+      return { ...this._memPeople };
+    }
+  }
+
+  async _touchPerson(user) {
+    if (!user?.id) return {};
+    const people = await this._readPeople();
+    people[user.id] = {
+      id: user.id,
+      name: user.name,
+      initials: user.initials,
+      lastSeenAt: new Date().toISOString(),
+    };
+    this._memPeople = people;
+    const store = this._docStore();
+    if (store) {
+      try {
+        if (typeof store.commitOperations === "function") {
+          await store.commitOperations([
+            { type: "set", collection: COLLECTION, id: PEOPLE_DOC_ID, data: { people, updatedAt: new Date().toISOString() } },
+          ]);
+        } else if (typeof store.set === "function") {
+          await store.set(PEOPLE_DOC_ID, { people, updatedAt: new Date().toISOString() });
+        }
+      } catch {}
+    }
+    return people;
+  }
+
+  async listPeople(owner, { query = "" } = {}) {
+    const me = normalizeUser(owner);
+    const people = me.id ? await this._touchPerson(me) : await this._readPeople();
+    const q = String(query || "").trim().toLowerCase();
+    return Object.values(people)
+      .filter((p) => p.id !== me.id)
+      .filter((p) => !q || String(p.name || "").toLowerCase().includes(q))
+      .sort((a, b) => String(b.lastSeenAt || "").localeCompare(String(a.lastSeenAt || "")))
+      .slice(0, 100);
   }
 
   async sendMessage(owner, { to, body, attachment } = {}) {
     const sender = normalizeUser(owner);
-    const recipientEmail = normalizeEmail(to);
+    const recipientId = userHandleFor(to);
     const text = String(body || "").trim();
     const safeAttachment = attachment ? sanitizeAttachment(attachment) : null;
-    if (!sender.email) {
+    if (!sender.id) {
       const err = new Error("Нужен е вход в профила.");
       err.status = 401;
       throw err;
     }
-    if (!recipientEmail || !recipientEmail.includes("@")) {
-      const err = new Error("Въведи валиден имейл на получателя.");
+    if (!recipientId) {
+      const err = new Error("Избери човек, на когото да пишеш.");
       err.status = 400;
       throw err;
     }
-    if (recipientEmail === sender.email) {
+    if (recipientId === sender.id) {
       const err = new Error("Не можеш да изпратиш лично съобщение на себе си.");
       err.status = 400;
       throw err;
@@ -115,14 +187,15 @@ export class DirectMessageService {
       throw err;
     }
 
-    const threadId = threadIdFor(sender.email, recipientEmail);
+    await this._touchPerson(sender);
+    const threadId = threadIdFor(sender.id, recipientId);
     const message = {
       id: crypto.randomUUID(),
       threadId,
-      participants: [sender.email, recipientEmail].sort(),
-      from: sender.email,
+      participants: [sender.id, recipientId].sort(),
+      from: sender.id,
       fromName: sender.name,
-      to: recipientEmail,
+      to: recipientId,
       body: text,
       attachment: safeAttachment,
       reactions: {},
@@ -132,12 +205,12 @@ export class DirectMessageService {
     const all = await this._readAll();
     all.push(message);
     await this._writeAll(all);
-    return message;
+    return { ...message, isMine: true };
   }
 
   async toggleReaction(owner, messageId, emoji) {
     const me = normalizeUser(owner);
-    if (!me.email) {
+    if (!me.id) {
       const err = new Error("Нужен е вход в профила.");
       err.status = 401;
       throw err;
@@ -148,7 +221,7 @@ export class DirectMessageService {
       throw err;
     }
     const all = await this._readAll();
-    const msg = all.find((m) => m.id === messageId && m.participants?.includes(me.email));
+    const msg = all.find((m) => m.id === messageId && m.participants?.includes(me.id));
     if (!msg) {
       const err = new Error("Съобщението не е намерено.");
       err.status = 404;
@@ -156,45 +229,49 @@ export class DirectMessageService {
     }
     msg.reactions = msg.reactions || {};
     const list = Array.isArray(msg.reactions[emoji]) ? msg.reactions[emoji] : [];
-    const idx = list.indexOf(me.email);
+    const idx = list.indexOf(me.id);
     if (idx >= 0) list.splice(idx, 1);
-    else list.push(me.email);
+    else list.push(me.id);
     msg.reactions[emoji] = list;
     await this._writeAll(all);
-    return msg;
+    return { ...msg, isMine: msg.from === me.id };
   }
 
   async listThreads(owner) {
     const me = normalizeUser(owner);
-    if (!me.email) return [];
-    const all = await this._readAll();
+    if (!me.id) return [];
+    const [all, people] = await Promise.all([this._readAll(), this._touchPerson(me)]);
     const mine = all
-      .filter((m) => Array.isArray(m.participants) && m.participants.includes(me.email))
+      .filter((m) => Array.isArray(m.participants) && m.participants.includes(me.id))
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     const byPeer = new Map();
     for (const msg of mine) {
-      const peer = msg.from === me.email ? msg.to : msg.from;
+      const peer = msg.from === me.id ? msg.to : msg.from;
       if (!byPeer.has(peer)) {
+        const info = people[peer] || { name: msg.from === me.id ? "Потребител" : msg.fromName || "Потребител" };
         byPeer.set(peer, {
           peer,
+          peerName: info.name,
+          peerInitials: info.initials || initialsFor(info.name),
           lastMessage: msg.body || (msg.attachment ? `📎 ${msg.attachment.name}` : ""),
           lastAt: msg.createdAt,
-          fromMe: msg.from === me.email,
+          fromMe: msg.from === me.id,
         });
       }
     }
     return [...byPeer.values()];
   }
 
-  async listMessages(owner, peerEmail) {
+  async listMessages(owner, peerIdOrEmail) {
     const me = normalizeUser(owner);
-    const peer = normalizeEmail(peerEmail);
-    if (!me.email || !peer) return [];
-    const threadId = threadIdFor(me.email, peer);
+    const peer = userHandleFor(peerIdOrEmail);
+    if (!me.id || !peer) return [];
+    const threadId = threadIdFor(me.id, peer);
     const all = await this._readAll();
     return all
       .filter((m) => m.threadId === threadId)
-      .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+      .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
+      .map((m) => ({ ...m, isMine: m.from === me.id }));
   }
 }
 

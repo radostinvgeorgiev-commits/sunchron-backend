@@ -65,6 +65,7 @@ import { createAvatarProfileRouter } from "./src/routes/avatarProfileRouter.js";
 import { createCausesRouter } from "./src/routes/causesRouter.js";
 import { createCommunityRouter } from "./src/routes/communityRouter.js";
 import { createRoutinesRouter } from "./src/routes/routinesRouter.js";
+import { createGeminiLiveRouter } from "./src/routes/geminiLiveRouter.js";
 import { createDailyPlanRouter } from "./src/routes/dailyPlanRouter.js";
 import { createImageGenerationRouter } from "./src/routes/imageGenerationRouter.js";
 import { getImageGenerationService } from "./src/services/imageGenerationService.js";
@@ -76,6 +77,7 @@ import { getDailyPlanService } from "./src/services/dailyPlanService.js";
 import { getCausesService } from "./src/services/causesService.js";
 import { getCommunityFeedService } from "./src/services/communityFeedService.js";
 import { getRoutinesService } from "./src/services/routinesService.js";
+import { getGeminiLiveService } from "./src/services/geminiLiveService.js";
 import { getAvatarProfileService } from "./src/services/avatarProfileService.js";
 import { createPersonalTodoRouter } from "./src/routes/personalTodoRouter.js";
 import { createToolSwitchRouter } from "./src/routes/toolSwitchRouter.js";
@@ -136,7 +138,7 @@ app.use((_req, res, next) => {
       "script-src 'self'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: https:",
-      "connect-src 'self'",
+      "connect-src 'self' wss://generativelanguage.googleapis.com",
       "font-src 'self' data:",
       "media-src 'self' blob:",
       "worker-src 'self'",
@@ -402,6 +404,12 @@ app.use(
   requireOwnerSession,
   privateApiRateLimiter,
   createRoutinesRouter({ service: getRoutinesService() }),
+);
+app.use(
+  "/api/live",
+  requireOwnerSession,
+  paidAiRateLimiter,
+  createGeminiLiveRouter({ service: getGeminiLiveService() }),
 );
 app.use(
   "/api/avatar-profile",

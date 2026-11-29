@@ -26,6 +26,12 @@
         </label>
         <button type="button" class="routines-reminder-btn">${text("Включи напомняне")}</button>
       </div>
+      <div class="routines-google-actions" style="display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px;">
+        <button type="button" class="avatar-role-chip" data-gws="docs">📄 ${text("Нов Google Doc")}</button>
+        <button type="button" class="avatar-role-chip" data-gws="sheets">📊 ${text("Нов Google Sheet")}</button>
+        <button type="button" class="avatar-role-chip" data-gws="slides">📽️ ${text("Нов Google Slide")}</button>
+        <button type="button" class="avatar-role-chip" data-gws="tasks">✅ ${text("Нова Google задача")}</button>
+      </div>
       <ul class="community-list routines-list"></ul>
     </div>`;
   document.body.appendChild(dialog);
@@ -207,6 +213,30 @@
       }
     } catch {}
   }, 30000);
+
+  dialog.querySelectorAll("[data-gws]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const kind = btn.dataset.gws;
+      const title = globalThis.prompt?.(text("Въведи заглавие:"))?.trim();
+      if (!title) return;
+      status(text("Създаване в Google…"));
+      try {
+        const res = await fetch(`/api/google/${kind}`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || text("Свържи Google профила си от Настройки → Инструменти."));
+        const url = data.url || data.spreadsheetUrl || data.documentUrl || data.presentationUrl;
+        status(url ? `${text("✓ Създадено:")} ${url}` : text("✓ Създадено успешно в Google."));
+        if (url) globalThis.open?.(url, "_blank", "noopener");
+      } catch (error) {
+        status(error.message);
+      }
+    });
+  });
 
   $(".share-close").addEventListener("click", close);
   dialog.addEventListener("click", (event) => {

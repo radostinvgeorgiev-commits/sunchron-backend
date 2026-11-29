@@ -37,6 +37,7 @@
         <button type="submit" class="primary"></button>
       </form>
       <p class="share-status" role="status"></p>
+      <div class="community-filters" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px;"></div>
       <ul class="community-list"></ul>
     </div>`;
   document.body.appendChild(dialog);
@@ -210,7 +211,12 @@
     return data;
   };
 
-  const render = ({ posts = [], categories = [] }) => {
+  let activeCategory = "";
+  let lastFeedData = { posts: [], categories: [] };
+
+  const render = (data = lastFeedData) => {
+    lastFeedData = data;
+    const { posts = [], categories = [] } = data;
     const select = $('.community-form select[name="category"]');
     if (!select.options.length && categories.length) {
       for (const cat of categories) {
@@ -220,16 +226,34 @@
         select.appendChild(opt);
       }
     }
+    const filterBar = $(".community-filters");
+    if (filterBar && categories.length) {
+      const chips = [{ id: "", label: text("Всички") }, ...categories.map((c) => ({ id: c.id, label: text(c.label) }))];
+      filterBar.replaceChildren(
+        ...chips.map((c) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `avatar-role-chip${activeCategory === c.id ? " is-active" : ""}`;
+          btn.textContent = c.label;
+          btn.addEventListener("click", () => {
+            activeCategory = c.id;
+            render(lastFeedData);
+          });
+          return btn;
+        }),
+      );
+    }
+    const visiblePosts = activeCategory ? posts.filter((p) => p.category === activeCategory) : posts;
     const catMap = new Map(categories.map((c) => [c.id, text(c.label)]));
     const list = $(".community-list");
-    if (!posts.length) {
+    if (!visiblePosts.length) {
       const empty = document.createElement("li");
-      empty.textContent = text("Все още няма публикации. Бъди първият, който споделя!");
+      empty.textContent = text("Все още няма публикации в тази тема. Бъди първият, който споделя!");
       list.replaceChildren(empty);
       return;
     }
     list.replaceChildren(
-      ...posts.map((post) => {
+      ...visiblePosts.map((post) => {
         const li = document.createElement("li");
         if (post.hidden) li.className = "cause-hidden";
         const content = document.createElement("div");

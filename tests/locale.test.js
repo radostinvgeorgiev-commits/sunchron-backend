@@ -77,13 +77,18 @@ test("loads a supported catalog and safely falls back when a catalog is unavaila
     [...german.window.document.querySelector(".language-select").options]
       .map(({ value }) => value)
       .sort(),
-    ["bg", "de", "el", "en", "es", "fr", "it", "nl", "pl", "pt", "ro", "ru", "sr", "tr", "uk"],
+    ["ar", "bg", "de", "el", "en", "es", "fr", "hi", "it", "nl", "pl", "pt", "ro", "sr", "tr", "uk", "ur", "zh"],
   );
   german.window.close();
 
-  const unsupported = await render(landing, { path: "/?lang=ar" });
+  const unsupported = await render(landing, { path: "/?lang=ru" });
   assert.equal(unsupported.window.document.documentElement.lang, "en");
   unsupported.window.close();
+
+  const arabic = await render(landing, { path: "/?lang=ar" });
+  assert.equal(arabic.window.document.documentElement.lang, "ar");
+  assert.equal(arabic.window.document.documentElement.dir, "rtl");
+  arabic.window.close();
 
   const fallback = await render(landing, {
     path: "/?lang=de",
@@ -172,7 +177,7 @@ test("each additional language offered has a bundled catalog", async () => {
   ]
     .map(({ value }) => value)
     .filter((code) => code !== "en" && code !== "bg");
-  assert.deepEqual(codes.sort(), ["de", "el", "es", "fr", "it", "nl", "pl", "pt", "ro", "ru", "sr", "tr", "uk"]);
+  assert.deepEqual(codes.sort(), ["ar", "de", "el", "es", "fr", "hi", "it", "nl", "pl", "pt", "ro", "sr", "tr", "uk", "ur", "zh"]);
   for (const code of codes) {
     const dictionary = JSON.parse(await readPublic(`locales/${code}.json`));
     assert.ok(Object.keys(dictionary).length >= 60, code);

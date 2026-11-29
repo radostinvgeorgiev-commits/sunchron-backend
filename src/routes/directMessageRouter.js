@@ -44,6 +44,54 @@ export function createDirectMessageRouter({ service = getDirectMessageService() 
     }
   });
 
+  const translateCache = new Map();
+
+  router.post("/translate", async (req, res) => {
+    try {
+      const text = String(req.body?.text || "").trim().slice(0, 1000);
+      const targetLang = String(req.body?.targetLang || "bg").trim().toLowerCase().slice(0, 12);
+      if (!text) return res.json({ translated: "", sameLanguage: true });
+      const cacheKey = `${targetLang}::${text}`;
+      if (translateCache.has(cacheKey)) {
+        return res.json(translateCache.get(cacheKey));
+      }
+      const apiKey = String(process.env.GEMINI_API_KEY || "").trim();
+      if (!apiKey) return res.json({ translated: text, sameLanguage: true });
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  {
+                    text: `Translate the following chat message into language code "${targetLang}". If it is already in "${targetLang}", return it unchanged. Reply ONLY with the translated text, nothing else:\n\n${text}`,
+                  },
+                ],
+              },
+            ],
+            generationConfig: { temperature: 0.1, maxOutputTokens: 400 },
+          }),
+        },
+      );
+      const payload = await response.json().catch(() => ({}));
+      const translated =
+        payload?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || text;
+      const result = {
+        translated,
+        sameLanguage: translated.toLowerCase() === text.toLowerCase(),
+      };
+      if (translateCache.size > 500) translateCache.clear();
+      translateCache.set(cacheKey, result);
+      return res.json(result);
+    } catch {
+      return res.json({ translated: String(req.body?.text || ""), sameLanguage: true });
+    }
+  });
+
   router.post("/:id/react", async (req, res) => {
     try {
       const message = await service.toggleReaction(req.owner, req.params.id, req.body?.emoji);

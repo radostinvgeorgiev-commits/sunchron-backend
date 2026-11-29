@@ -22,10 +22,16 @@
       <section class="community-pane" data-pane="feed" style="flex:1 1 auto;overflow-y:auto;padding:14px;max-width:760px;width:100%;margin:0 auto;">
         <p class="share-note" style="margin:0 0 10px;opacity:0.85;font-size:0.88rem;"></p>
         <form class="community-form" style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:rgba(17,18,58,0.85);border:1px solid rgba(123,92,255,0.32);margin-bottom:12px;">
-          <select name="category" class="avatar-role-select"></select>
-          <input name="title" type="text" maxlength="120" required />
-          <textarea name="body" rows="2" maxlength="1200" required></textarea>
-          <button type="submit" class="primary"></button>
+          <textarea name="body" rows="2" maxlength="1200" placeholder="${text("Напиши нещо и сподели…")}"></textarea>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <select name="category" class="avatar-role-select" style="flex:1 1 130px;"></select>
+            <label title="${text("Прикачи снимка или файл")}" style="padding:8px 12px;border-radius:999px;border:1px solid rgba(0,240,255,0.45);background:rgba(123,92,255,0.2);cursor:pointer;font-size:0.85rem;">
+              📎 ${text("Снимка / Файл")}
+              <input name="file" type="file" accept="image/*,application/pdf,text/plain,text/csv" hidden />
+            </label>
+            <button type="submit" class="primary" style="flex:1 1 130px;"></button>
+          </div>
+          <small class="community-file-name" style="opacity:0.8;"></small>
         </form>
         <p class="share-status" role="status" style="min-height:1.2em;font-size:0.88rem;color:#00f0ff;"></p>
         <div class="community-filters" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px;"></div>
@@ -49,10 +55,12 @@
         </div>
 
         <div class="dm-room-view" hidden style="flex:1 1 auto;display:flex;flex-direction:column;overflow:hidden;">
-          <div class="dm-room-head" style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid rgba(123,92,255,0.28);background:rgba(17,18,58,0.9);">
+          <div class="dm-room-head" style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid rgba(123,92,255,0.28);background:rgba(17,18,58,0.9);">
             <button type="button" class="dm-back-btn" style="padding:6px 10px;border-radius:10px;border:1px solid rgba(123,92,255,0.4);background:transparent;color:#fff;cursor:pointer;">← ${text("Назад")}</button>
-            <div class="dm-peer-avatar" style="width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#7b5cff,#00f0ff);color:#05060f;font-weight:800;font-size:0.82rem;"></div>
-            <strong class="dm-peer-name" style="font-size:0.98rem;"></strong>
+            <div class="dm-peer-avatar" style="width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#7b5cff,#00f0ff);color:#05060f;font-weight:800;font-size:0.82rem;flex:0 0 34px;"></div>
+            <strong class="dm-peer-name" style="font-size:0.95rem;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></strong>
+            <button type="button" class="dm-voice-call-btn" title="${text("Гласово обаждане")}" aria-label="${text("Гласово обаждане")}" style="width:36px;height:36px;border-radius:50%;border:1px solid rgba(0,240,255,0.45);background:rgba(123,92,255,0.22);color:#fff;cursor:pointer;">📞</button>
+            <button type="button" class="dm-video-call-btn" title="${text("Видео разговор")}" aria-label="${text("Видео разговор")}" style="width:36px;height:36px;border-radius:50%;border:1px solid rgba(0,240,255,0.45);background:rgba(123,92,255,0.22);color:#fff;cursor:pointer;">📹</button>
           </div>
           <div class="dm-messages" style="flex:1 1 auto;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px;"></div>
           <p class="dm-status" role="status" style="margin:0;padding:0 14px;font-size:0.82rem;color:#00f0ff;"></p>
@@ -71,11 +79,86 @@
   const $ = (selector) => dialog.querySelector(selector);
 
   $(".share-note").textContent = text(
-    "Споделяй идеи, творения, каузи и хобита с хората в NovariumAI. Имейлите никога не се показват.",
+    "Споделяй мисли, снимки, файлове и каузи с хората в NovariumAI. Имейлите никога не се показват.",
   );
-  $('.community-form input[name="title"]').placeholder = text("Заглавие (напр. Моят нов дизайн / Идея за кауза)");
-  $('.community-form textarea[name="body"]').placeholder = text("Разкажи накратко какво споделяш…");
-  $('.community-form button[type="submit"]').textContent = text("Сподели в Социалната мрежа");
+  $('.community-form button[type="submit"]').textContent = text("Сподели");
+
+  const playPing = () => {
+    try {
+      const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.09);
+      gain.gain.setValueAtTime(0.08, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.24);
+    } catch {}
+  };
+
+  const prepareAttachment = async (file) => {
+    if (!file) return null;
+    if (String(file.type || "").startsWith("image/") && file.type !== "image/gif") {
+      try {
+        const bitmap = await createImageBitmap(file);
+        const maxSide = 1080;
+        const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        let quality = 0.78;
+        let dataUrl = canvas.toDataURL("image/jpeg", quality);
+        while (dataUrl.length > 460_000 && quality > 0.3) {
+          quality -= 0.12;
+          dataUrl = canvas.toDataURL("image/jpeg", quality);
+        }
+        return {
+          name: file.name.replace(/\.[^.]+$/, ".jpg"),
+          mimeType: "image/jpeg",
+          dataUrl,
+        };
+      } catch {}
+    }
+    if (file.size > 350 * 1024) {
+      throw new Error(text("Файлът (не-снимка) трябва да е до 350 KB."));
+    }
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error(text("Файлът не можа да се прочете.")));
+      reader.readAsDataURL(file);
+    });
+    return { name: file.name, mimeType: file.type || "application/octet-stream", dataUrl };
+  };
+
+  const translationCache = new Map();
+  const translateMessage = async (raw) => {
+    const targetLang = globalThis.NovariumLocale?.current?.() || "bg";
+    const key = `${targetLang}::${raw}`;
+    if (translationCache.has(key)) return translationCache.get(key);
+    try {
+      const res = await fetch("/api/dm/translate", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: raw, targetLang }),
+      });
+      if (!res.ok) return { translated: raw, sameLanguage: true };
+      const data = await res.json().catch(() => ({ translated: raw, sameLanguage: true }));
+      translationCache.set(key, data);
+      return data;
+    } catch {
+      return { translated: raw, sameLanguage: true };
+    }
+  };
 
   const status = (msg) => ($(".share-status").textContent = msg || "");
   const dmStatus = (msg) => ($(".dm-status").textContent = msg || "");
@@ -179,7 +262,26 @@
         title.textContent = post.title || "";
         const body = document.createElement("p");
         body.style.margin = "0";
-        body.textContent = post.body;
+        body.textContent = post.body || "";
+        li.append(meta);
+        if (post.title) li.appendChild(title);
+        if (post.body) li.appendChild(body);
+        if (post.attachment?.dataUrl) {
+          if (String(post.attachment.mimeType || "").startsWith("image/")) {
+            const img = document.createElement("img");
+            img.src = post.attachment.dataUrl;
+            img.alt = post.attachment.name || "Снимка";
+            img.style.cssText = "max-width:100%;max-height:280px;border-radius:10px;margin-top:4px;display:block;";
+            li.appendChild(img);
+          } else {
+            const link = document.createElement("a");
+            link.href = post.attachment.dataUrl;
+            link.download = post.attachment.name || "file";
+            link.textContent = `📎 ${post.attachment.name || "Изтегли файл"}`;
+            link.style.cssText = "color:#00f0ff;text-decoration:underline;font-size:0.88rem;";
+            li.appendChild(link);
+          }
+        }
         const actions = document.createElement("div");
         actions.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;";
         const likeBtn = document.createElement("button");
@@ -206,25 +308,33 @@
           });
           actions.appendChild(delBtn);
         }
-        li.append(meta, title, body, actions);
+        li.append(actions);
         return li;
       }),
     );
   };
+
+  $('.community-form input[name="file"]')?.addEventListener("change", (e) => {
+    const f = e.currentTarget.files?.[0];
+    $(".community-file-name").textContent = f ? `📎 ${f.name}` : "";
+  });
 
   $(".community-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
     status(text("Споделяне…"));
     try {
+      const file = form.elements.file?.files?.[0] || null;
+      const attachment = file ? await prepareAttachment(file) : null;
       const data = await call("POST", "", {
         category: form.elements.category.value,
-        title: form.elements.title.value,
         body: form.elements.body.value,
+        attachment,
       });
-      form.elements.title.value = "";
       form.elements.body.value = "";
-      status(text("✓ Публикувано в Социалната мрежа."));
+      if (form.elements.file) form.elements.file.value = "";
+      $(".community-file-name").textContent = "";
+      status(text("✓ Публикувано."));
       renderFeed(data);
     } catch (err) {
       status(err.message);
@@ -254,6 +364,25 @@
     void loadChatDirectory();
   };
 
+  let lastMsgCount = 0;
+
+  const startCall = async (video) => {
+    if (!activePeer) return;
+    const room = `NovariumAI-${Math.random().toString(36).slice(2, 10)}`;
+    const url = `https://meet.jit.si/${room}${video ? "" : "#config.startWithVideoMuted=true"}`;
+    const label = video ? text("📹 Започнах видео разговор — присъедини се:") : text("📞 Започнах гласово обаждане — присъедини се:");
+    await fetch("/api/dm", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ to: activePeer.id, body: `${label} ${url}` }),
+    }).catch(() => {});
+    globalThis.open?.(url, "_blank", "noopener");
+    await loadRoomMessages();
+  };
+
+  $(".dm-voice-call-btn")?.addEventListener("click", () => void startCall(false));
+  $(".dm-video-call-btn")?.addEventListener("click", () => void startCall(true));
   $(".dm-back-btn").addEventListener("click", closeRoom);
   $(".dm-refresh-btn").addEventListener("click", () => void loadChatDirectory());
   $(".dm-search").addEventListener("input", () => void loadChatDirectory());
@@ -324,12 +453,17 @@
       const res = await fetch(`/api/dm/${encodeURIComponent(activePeer.id)}`, { credentials: "same-origin" });
       if (!res.ok) return;
       const { messages = [] } = await res.json().catch(() => ({}));
+      if (messages.length > lastMsgCount && lastMsgCount > 0) {
+        const newest = messages[messages.length - 1];
+        if (newest && !newest.isMine) playPing();
+      }
+      lastMsgCount = messages.length;
       if (!messages.length) {
         box.innerHTML = `<p style="text-align:center;opacity:0.7;margin:20px 0;">${text("Напиши първото съобщение до")} ${activePeer.name}!</p>`;
         return;
       }
-      box.replaceChildren(
-        ...messages.map((m) => {
+      const rendered = await Promise.all(
+        messages.map(async (m) => {
           const wrap = document.createElement("div");
           wrap.style.cssText = `display:flex;flex-direction:column;align-items:${m.isMine ? "flex-end" : "flex-start"};`;
           const bubble = document.createElement("div");
@@ -337,8 +471,28 @@
             m.isMine ? "linear-gradient(135deg,#7b5cff,#4f46e5)" : "rgba(26,29,76,0.95)"
           };color:#fff;border:1px solid ${m.isMine ? "rgba(0,240,255,0.4)" : "rgba(123,92,255,0.3)"};`;
           if (m.body) {
+            const tr = !m.isMine && !m.body.includes("https://meet.jit.si/")
+              ? await translateMessage(m.body)
+              : { translated: m.body, sameLanguage: true };
             const p = document.createElement("div");
-            p.textContent = m.body;
+            if (m.body.includes("https://meet.jit.si/")) {
+              const urlMatch = m.body.match(/https:\/\/meet\.jit\.si\/\S+/);
+              const a = document.createElement("a");
+              a.href = urlMatch ? urlMatch[0] : "#";
+              a.target = "_blank";
+              a.rel = "noopener";
+              a.textContent = m.body.replace(urlMatch?.[0] || "", "").trim() + " →";
+              a.style.cssText = "color:#00f0ff;font-weight:700;text-decoration:underline;";
+              p.appendChild(a);
+            } else {
+              p.textContent = tr.translated || m.body;
+              if (!tr.sameLanguage) {
+                const badge = document.createElement("small");
+                badge.style.cssText = "display:block;font-size:0.72rem;opacity:0.72;margin-top:3px;";
+                badge.textContent = `🌐 ${text("Преведено")} (${m.body})`;
+                p.appendChild(badge);
+              }
+            }
             bubble.appendChild(p);
           }
           if (m.attachment?.dataUrl) {
@@ -384,6 +538,7 @@
           return wrap;
         }),
       );
+      box.replaceChildren(...rendered);
       box.scrollTop = box.scrollHeight;
     } catch {}
   };
@@ -405,12 +560,7 @@
     if (!body && !file) return;
     dmStatus(text("Изпращане…"));
     try {
-      let attachment = null;
-      if (file) {
-        if (file.size > 350 * 1024) throw new Error(text("Файлът трябва да е до 350 KB."));
-        const dataUrl = await readFileAsDataUrl(file);
-        attachment = { name: file.name, mimeType: file.type || "application/octet-stream", dataUrl };
-      }
+      const attachment = file ? await prepareAttachment(file) : null;
       const res = await fetch("/api/dm", {
         method: "POST",
         credentials: "same-origin",

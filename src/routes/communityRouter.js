@@ -31,6 +31,7 @@ export function createCommunityRouter({ service }) {
         category: req.body?.category,
         title: req.body?.title,
         body: req.body?.body,
+        attachment: req.body?.attachment || null,
       }),
     ),
   );

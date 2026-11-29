@@ -72,8 +72,9 @@ export function createCommunityFeedService({
       .map((post) => ({
         id: post.id,
         category: post.category || "idea",
-        title: post.title,
-        body: post.body,
+        title: post.title || "",
+        body: post.body || "",
+        attachment: post.attachment || null,
         author: post.author || "Потребител",
         createdAt: post.createdAt,
         likesCount: (post.likes || []).length,
@@ -124,14 +125,20 @@ export function createCommunityFeedService({
     return serialize(posts, me, isOwner);
   }
 
-  async function create(identity, { category, title, body } = {}) {
+  async function create(identity, { category, title, body, attachment } = {}) {
     const cleanTitle = clean(title, COMMUNITY_LIMITS.titleMax);
     const cleanBody = clean(body, COMMUNITY_LIMITS.bodyMax);
-    if (cleanTitle.length < 3) {
-      throw new CommunityError("Напиши кратко заглавие (поне 3 знака).", 400, "COMMUNITY_TITLE_SHORT");
+    let safeAttachment = null;
+    if (attachment && typeof attachment === "object") {
+      const mimeType = String(attachment.mimeType || "").trim().toLowerCase();
+      const dataUrl = String(attachment.dataUrl || "").trim();
+      const name = String(attachment.name || "file").trim().slice(0, 120);
+      if (dataUrl.startsWith(`data:${mimeType};base64,`) && dataUrl.length <= 480_000) {
+        safeAttachment = { name, mimeType, dataUrl };
+      }
     }
-    if (cleanBody.length < 5) {
-      throw new CommunityError("Напиши кратко описание (поне 5 знака).", 400, "COMMUNITY_BODY_SHORT");
+    if (!cleanBody && !safeAttachment) {
+      throw new CommunityError("Напиши нещо или прикачи снимка/файл.", 400, "COMMUNITY_BODY_SHORT");
     }
     return mutate(identity, (posts, me) => [
       ...posts,
@@ -140,6 +147,7 @@ export function createCommunityFeedService({
         category: validCategory(category),
         title: cleanTitle,
         body: cleanBody,
+        attachment: safeAttachment,
         author: publicAuthorName(identity),
         authorKey: me,
         createdAt: now(),

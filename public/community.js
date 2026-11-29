@@ -86,6 +86,16 @@
   let activePeer = null; // { id, name, initials }
   let pollTimer = null;
 
+  const loadFeed = async () => {
+    status(text("Зареждане…"));
+    try {
+      renderFeed(await call("GET"));
+      status("");
+    } catch (err) {
+      status(err.message);
+    }
+  };
+
   const setTab = (tab) => {
     activeTab = tab;
     dialog.querySelectorAll(".community-tab").forEach((btn) => {
@@ -100,6 +110,7 @@
       if (pane.dataset.pane === "chat") pane.style.display = tab === "chat" ? "flex" : "none";
     });
     if (tab === "chat") void loadChatDirectory();
+    if (tab === "feed") void loadFeed();
   };
 
   dialog.querySelectorAll(".community-tab").forEach((btn) => {

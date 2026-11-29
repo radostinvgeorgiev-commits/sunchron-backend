@@ -57,7 +57,7 @@
     <link rel="stylesheet" href="/appshell.css?v=20261128-chats" />
     <link rel="stylesheet" href="/accessibility.css?v=20260728-font-stepper" />
     <link rel="stylesheet" href="/task-journal.css?v=20260728-task-journal" />
-    <link rel="stylesheet" href="/ai-spend.css?v=20261128-bottom" />
+    <link rel="stylesheet" href="/ai-spend.css?v=20261129-clean" />
     <link rel="stylesheet" href="/auth.css?v=20260801-profile-actions" />
     <link rel="stylesheet" href="/code-workspace.css" />
     <link
@@ -80,13 +80,13 @@
     <link rel="stylesheet" href="/readability.css?v=20261125" />
     <link rel="stylesheet" href="/addons.css?v=20261127d" />
     <link rel="stylesheet" href="/landing.css?v=20261129a" />
-    <link rel="stylesheet" href="/app-neon.css?v=20261128p" />
+    <link rel="stylesheet" href="/app-neon.css?v=20261129-clean2" />
     <link rel="stylesheet" href="/book.css?v=20261128b" />
-    <link rel="stylesheet" href="/ui-refresh.css?v=20261128-circles" />
+    <link rel="stylesheet" href="/ui-refresh.css?v=20261129-clean2" />
     <script src="/locale-en.js?v=20261129-prog"></script>
-    <script src="/locale.js"></script>
+    <script src="/locale.js?v=20261129-clean2"></script>
     <script src="/landing.js?v=20261128c" defer></script>
-    <script src="/nv-rails.js?v=20261128a" defer></script>
+    <script src="/nv-rails.js?v=20261129-clean" defer></script>
   </head>
   <body>
     <section class="auth-gate landing" id="authGate" aria-labelledby="publicTitle">
@@ -110,7 +110,6 @@
           <div class="landing-header-actions">
             <div class="landing-language" data-language-switch></div>
             <button class="landing-signin" type="button" data-open-auth="signin">Вход</button>
-            <button class="landing-cta landing-cta-small" type="button" data-open-auth="start">Започни безплатно</button>
           </div>
         </header>
 
@@ -498,6 +497,12 @@
             ><span>Входящи</span
             ><span id="inboxCount" class="inbox-count" hidden></span>
           </button>
+          <button id="projectsMenuBtn" class="sidebar-primary" type="button" data-owner-only>
+            <i class="fa-solid fa-folder-tree" aria-hidden="true"></i><span>Проекти</span>
+          </button>
+          <button id="pluginsMenuBtn" class="sidebar-primary" type="button">
+            <i class="fa-solid fa-puzzle-piece" aria-hidden="true"></i><span>Плугини</span>
+          </button>
           <button id="connectionsBtn" class="sidebar-primary" type="button">
             <i class="fa-solid fa-plug" aria-hidden="true"></i
             ><span>Свържи AI</span>
@@ -512,9 +517,6 @@
           </button>
           <button id="activityBtn" type="button" data-owner-only>
             <i class="fa-solid fa-chart-column"></i><span>Активност</span>
-          </button>
-          <button id="projectsMenuBtn" type="button" data-owner-only>
-            <i class="fa-solid fa-sliders"></i><span>Проекти и режими</span>
           </button>
           <button id="codeMenuBtn" type="button" data-owner-only>
             <i class="fa-solid fa-code"></i><span>Код</span>
@@ -641,8 +643,8 @@
               </button>
             </div>
           </details>
-          <button id="rightRailBtn" class="nv-rail-phone" type="button" aria-label="Бързи настройки" title="Бързи настройки" aria-controls="rightRail">
-            <i class="fa-solid fa-sliders" aria-hidden="true"></i>
+          <button id="rightRailBtn" class="nv-rail-phone nv-profile-circle" type="button" aria-label="Профил и настройки" title="Профил и настройки" aria-controls="rightRail" aria-expanded="false">
+            <span class="nv-profile-initials" aria-hidden="true">AI</span>
           </button>
           <div class="status-indicator" aria-live="polite">
             <span id="agentStatusDot" class="offline"></span>
@@ -754,7 +756,7 @@
               id="chatInput"
               rows="1"
               aria-label="Съобщение до NovariumAI"
-              placeholder="Пиши на NovariumAI"
+              placeholder=""
               autocomplete="off"
               enterkeyhint="send"
               autofocus
@@ -791,9 +793,9 @@
         </div>
       </section>
 
-      <aside class="nv-rail-right" id="rightRail" aria-label="Бързи настройки">
-        <button id="rightRailToggle" class="nv-rail-toggle" type="button" aria-label="Отвори бързите настройки" title="Бързи настройки" aria-expanded="false">
-          <i class="fa-solid fa-angles-left" aria-hidden="true"></i>
+      <aside class="nv-rail-right" id="rightRail" aria-label="Профил и настройки">
+        <button id="rightRailToggle" class="nv-rail-toggle nv-profile-circle" type="button" aria-label="Профил и настройки" title="Профил и настройки" aria-expanded="false">
+          <span class="nv-profile-initials" aria-hidden="true">AI</span>
         </button>
         <div class="nv-rail-language" title="Език">
           <i class="fa-solid fa-globe" aria-hidden="true"></i>
@@ -802,7 +804,6 @@
         <button type="button" data-rail-for="profileStatusBtn" title="Състояние и настройки"><i class="fa-solid fa-sliders" aria-hidden="true"></i><span>Състояние и настройки</span></button>
         <button type="button" data-rail-for="myDataBtn" title="Моите данни"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>Моите данни</span></button>
         <button type="button" data-rail-for="memoryBtn" title="Памет"><i class="fa-solid fa-brain" aria-hidden="true"></i><span>Памет</span></button>
-        <button type="button" data-rail-for="inboxBtn" title="Входящи"><i class="fa-solid fa-inbox" aria-hidden="true"></i><span>Входящи</span></button>
         <a class="nv-rail-link" href="/plans" title="Планове и потребление"><i class="fa-solid fa-wallet" aria-hidden="true"></i><span>Планове</span></a>
         <a class="nv-rail-link" href="/help" title="Помощ"><i class="fa-solid fa-circle-question" aria-hidden="true"></i><span>Помощ</span></a>
         <button type="button" class="nv-rail-logout" data-rail-for="sidebarLogoutBtn" title="Изход"><i class="fa-solid fa-arrow-right-from-bracket" aria-hidden="true"></i><span>Изход</span></button>
@@ -967,8 +968,8 @@
     <script src="/task-journal.js?v=20260728-task-journal"></script>
     <script src="/ai-spend.js?v=20261128-bottom"></script>
     <script src="/pwa.js?v=20261128-keep-media"></script>
-    <script src="/ui-refresh.js?v=20261128-circles"></script>
-    <script src="/prompt-tools.js?v=20261129b"></script>
+    <script src="/ui-refresh.js?v=20261129-clean2"></script>
+    <script src="/prompt-tools.js?v=20261129-clean2"></script>
     <script src="/share.js?v=20261126"></script>
     <script src="/compare.js?v=20261129a"></script>
     <script src="/meeting-notes.js?v=20261126"></script>

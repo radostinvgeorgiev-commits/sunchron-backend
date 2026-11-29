@@ -603,7 +603,7 @@ function renderConversationList() {
   toggle.setAttribute("aria-controls", "olderConversations");
   toggle.setAttribute("aria-expanded", String(state.olderConversationsOpen));
   const label = document.createElement("span");
-  label.textContent = `${chatText("Още разговори")} (${rest.length})`;
+  label.textContent = chatText("Още разговори");
   const arrow = document.createElement("i");
   arrow.className = "fa-solid fa-chevron-down";
   arrow.setAttribute("aria-hidden", "true");
@@ -2874,6 +2874,7 @@ function stopGeneration() {
 
 function setChatBusy(isBusy) {
   state.chatBusy = isBusy;
+  document.getElementById("chat-container")?.classList.toggle("is-busy", isBusy);
   // While an answer streams the send button becomes "Stop", like ChatGPT.
   elements.sendBtn.disabled = false;
   elements.sendBtn.classList.toggle("is-stop", isBusy);

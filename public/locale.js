@@ -117,10 +117,11 @@
         code === "nso"
           ? "Sesotho sa Leboa"
           : new Intl.DisplayNames([code], { type: "language" }).of(code);
+      const label = nativeName
+        ? nativeName.charAt(0).toLocaleUpperCase(code) + nativeName.slice(1)
+        : prettyName(code);
       const option = new Option(
-        nativeName === prettyName(code)
-          ? nativeName
-          : `${nativeName} · ${prettyName(code)}`,
+        label,
         code,
         false,
         code === language,

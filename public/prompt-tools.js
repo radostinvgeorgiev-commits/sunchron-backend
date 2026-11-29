@@ -315,7 +315,7 @@
     openPicker(true);
   });
   document.addEventListener("click", (event) => {
-    if (!picker.hidden && !event.target.closest?.(".assistant-picker, .assistant-picker-btn, .plus-menu")) {
+    if (!picker.hidden && !event.target.closest?.(".assistant-picker, .assistant-picker-btn, .plus-menu, #pluginsMenuBtn")) {
       openPicker(false);
     }
   });

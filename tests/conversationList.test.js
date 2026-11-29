@@ -57,7 +57,7 @@ test("the history shows the latest five conversations and keeps the others in �
   const page = listPage(t);
   assert.equal(page.RECENT_CONVERSATIONS, 5);
   assert.deepEqual(page.shown(), ["Разговор 1", "Разговор 2", "Разговор 3", "Разговор 4", "Разговор 5"]);
-  assert.equal(page.toggle().textContent, "Още разговори (7)");
+  assert.equal(page.toggle().textContent, "Още разговори");
   assert.equal(page.toggle().type, "button");
   assert.equal(page.toggle().getAttribute("aria-controls"), "olderConversations");
   assert.equal(page.toggle().getAttribute("aria-expanded"), "false");
@@ -95,7 +95,7 @@ test("an older conversation opens from the menu and then stays in sight while it
   page.renderConversationList();
   assert.deepEqual(page.shown(), ["Разговор 1", "Разговор 2", "Разговор 3", "Разговор 4", "Разговор 5", "Разговор 9"]);
   assert.ok(page.elements.conversationList.querySelector(':scope > [data-session-id="chat-9"]').classList.contains("active"));
-  assert.equal(page.toggle().textContent, "Още разговори (6)");
+  assert.equal(page.toggle().textContent, "Още разговори");
   assert.deepEqual(page.inMenu(), ["Разговор 6", "Разговор 7", "Разговор 8", "Разговор 10", "Разговор 11", "Разговор 12"]);
 
   // One of the latest five that is open stays where it is.
@@ -103,7 +103,7 @@ test("an older conversation opens from the menu and then stays in sight while it
   page.renderConversationList();
   assert.deepEqual(page.shown(), ["Разговор 1", "Разговор 2", "Разговор 3", "Разговор 4", "Разговор 5"]);
   assert.equal(page.elements.conversationList.querySelectorAll(".active").length, 1);
-  assert.equal(page.toggle().textContent, "Още разговори (7)");
+  assert.equal(page.toggle().textContent, "Още разговори");
 });
 
 test("a search shows every match, and a short history has no drop-down", (t) => {
@@ -116,9 +116,9 @@ test("a search shows every match, and a short history has no drop-down", (t) => 
   page.elements.conversationSearch.value = "";
   page.renderConversationList();
   assert.equal(page.shown().length, 5);
-  assert.equal(page.toggle().textContent, "Още разговори (7)");
+  assert.equal(page.toggle().textContent, "Още разговори");
 
-  for (const [count, toggle] of [[1, null], [5, null], [6, "Още разговори (1)"]]) {
+  for (const [count, toggle] of [[1, null], [5, null], [6, "Още разговори"]]) {
     const short = listPage(t, { conversations: chats(count) });
     assert.equal(short.shown().length, Math.min(count, 5), `${count}`);
     assert.equal(short.toggle()?.textContent ?? null, toggle, `${count}`);
@@ -136,7 +136,7 @@ test("a search shows every match, and a short history has no drop-down", (t) => 
 test("„Още разговори“ speaks the page's language and looks like the new design", (t) => {
   assert.equal(ENGLISH["Още разговори"], "More conversations");
   const page = listPage(t, { chatText: (value) => ENGLISH[value] ?? value });
-  assert.equal(page.toggle().textContent, "More conversations (7)");
+  assert.equal(page.toggle().textContent, "More conversations");
   assert.equal(page.shown().length, 5);
 
   // The drop-down scrolls on its own instead of stretching the sidebar, and a

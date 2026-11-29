@@ -184,13 +184,41 @@
         document.dispatchEvent(new CustomEvent("novarium:daily-quiz"));
       });
 
+      const shareBtn = document.createElement("button");
+      shareBtn.type = "button";
+      shareBtn.className = "avatar-role-chip";
+      shareBtn.textContent = `🤝 ${text("Сподели в Общност")}`;
+      shareBtn.addEventListener("click", async () => {
+        shareBtn.disabled = true;
+        const opt = causeSelect.selectedOptions[0];
+        const causeNote = opt && opt.value ? ` · ${text("Кауза:")} ${opt.textContent}` : "";
+        const body = `${text("Достигнах ниво")} ${game.level?.name || 1} ⭐ ${game.stars} ${text("Звезди")} ${text("в NovariumAI — Игра за добро!")}${causeNote}`;
+        try {
+          const res = await fetch("/api/community", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ category: "good", body }),
+          });
+          if (!res.ok) throw new Error();
+          shareBtn.textContent = `✓ ${text("Споделено в Общност!")}`;
+        } catch {
+          shareBtn.disabled = false;
+          shareBtn.textContent = `🤝 ${text("Сподели в Общност")}`;
+        }
+      });
+
+      const actionRow = document.createElement("div");
+      actionRow.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;";
+      actionRow.append(quizBtn, shareBtn);
+
       const closedLoopNote = document.createElement("small");
       closedLoopNote.className = "avatar-stars-note";
       closedLoopNote.textContent = text(
         "Звездите са затворени вътрешни точки за игра и напредък — не се прехвърлят и нямат парична стойност.",
       );
 
-      gameCard.append(head, track, causeWrap, impactLine, missionsDetails, quizBtn, closedLoopNote);
+      gameCard.append(head, track, causeWrap, impactLine, missionsDetails, actionRow, closedLoopNote);
       nodes.push(gameCard);
     }
 

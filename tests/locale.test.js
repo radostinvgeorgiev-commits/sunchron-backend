@@ -77,7 +77,7 @@ test("loads a supported catalog and safely falls back when a catalog is unavaila
     [...german.window.document.querySelector(".language-select").options]
       .map(({ value }) => value)
       .sort(),
-    ["bg", "de", "en", "es", "fr", "it", "ro"],
+    ["bg", "de", "el", "en", "es", "fr", "it", "nl", "pl", "pt", "ro", "ru", "sr", "tr", "uk"],
   );
   german.window.close();
 
@@ -172,7 +172,7 @@ test("each additional language offered has a bundled catalog", async () => {
   ]
     .map(({ value }) => value)
     .filter((code) => code !== "en" && code !== "bg");
-  assert.deepEqual(codes.sort(), ["de", "es", "fr", "it", "ro"]);
+  assert.deepEqual(codes.sort(), ["de", "el", "es", "fr", "it", "nl", "pl", "pt", "ro", "ru", "sr", "tr", "uk"]);
   for (const code of codes) {
     const dictionary = JSON.parse(await readPublic(`locales/${code}.json`));
     assert.ok(Object.keys(dictionary).length >= 60, code);

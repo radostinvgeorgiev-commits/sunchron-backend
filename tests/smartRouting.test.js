@@ -5,6 +5,7 @@ import {
   classifyTaskComplexity,
   hasExplicitMediaIntent,
   inferChatSpecialist,
+  parseDirectImageRequest,
   selectSmartModel,
 } from "../src/services/smartRoutingService.js";
 
@@ -76,4 +77,22 @@ test("buildModeBehaviorRule separates Chat vs Work and enforces Bulgarian orthog
   assert.match(workBg, /РЕЖИМ РАБОТА/u);
   assert.match(workBg, /1\., 2\., 3\./u);
   assert.match(workBg, /правописни/u);
+});
+
+test("parseDirectImageRequest triggers immediately for direct picture commands and ignores video/ad campaigns", () => {
+  assert.deepEqual(parseDirectImageRequest("направи картинка на планина при залез"), {
+    count: 1,
+    prompt: "планина при залез",
+  });
+  assert.deepEqual(parseDirectImageRequest("нарисувай 2 картинки на чаша кафе"), {
+    count: 2,
+    prompt: "чаша кафе",
+  });
+  assert.deepEqual(parseDirectImageRequest("draw a futuristic neon city"), {
+    count: 1,
+    prompt: "futuristic neon city",
+  });
+  // Multi-media ad/video requests go to the AI model, not direct image bypass.
+  assert.equal(parseDirectImageRequest("Напиши реклама за кафене с картинки и видео"), null);
+  assert.equal(parseDirectImageRequest("Какво е времето днес?"), null);
 });

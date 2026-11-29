@@ -2,7 +2,7 @@
   // Owner-only ring that fills with this month's estimated AI spend against
   // the limit Радко sets. Hidden for anyone the API refuses (non-owners).
   const REFRESH_MS = 30_000;
-  const RADIUS = 15;
+  const RADIUS = 16.5;
   const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
   let root = null;
   let timer = null;

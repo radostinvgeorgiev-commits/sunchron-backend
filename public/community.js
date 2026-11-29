@@ -751,6 +751,133 @@
     if (anchor) toolbar.insertBefore(btn, anchor);
     else toolbar.appendChild(btn);
   };
+  // Background poller (every 8s) for incoming messages & incoming calls
+  // even when the user is on the main AI chat screen.
+  const alertBanner = document.createElement("div");
+  alertBanner.className = "dm-incoming-banner";
+  alertBanner.hidden = true;
+  alertBanner.style.cssText =
+    "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:300;max-width:92vw;width:360px;padding:12px 14px;border-radius:16px;background:rgba(15,17,52,0.98);border:1.5px solid #00f0ff;box-shadow:0 12px 36px rgba(0,0,0,0.65);color:#fff;display:flex;flex-direction:column;gap:8px;";
+  document.body.appendChild(alertBanner);
+
+  let ringInterval = null;
+  const stopRing = () => {
+    clearInterval(ringInterval);
+    ringInterval = null;
+  };
+  const playRingtone = () => {
+    const tone = () => {
+      try {
+        const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
+        if (!Ctx) return;
+        const ctx = new Ctx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(660, ctx.currentTime);
+        osc.frequency.setValueAtTime(880, ctx.currentTime + 0.15);
+        gain.gain.setValueAtTime(0.12, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.46);
+      } catch {}
+    };
+    stopRing();
+    tone();
+    ringInterval = setInterval(tone, 1400);
+    setTimeout(stopRing, 18000);
+  };
+
+  const setToolbarBadge = (show) => {
+    const btn = document.getElementById("communityToolbarBtn");
+    if (!btn) return;
+    btn.style.position = "relative";
+    let dot = btn.querySelector(".dm-unread-dot");
+    if (show && !dot) {
+      dot = document.createElement("span");
+      dot.className = "dm-unread-dot";
+      dot.style.cssText =
+        "position:absolute;top:2px;right:2px;width:10px;height:10px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px #ef4444;";
+      btn.appendChild(dot);
+    } else if (!show && dot) {
+      dot.remove();
+    }
+  };
+
+  let seenLastAt = new Map();
+  let bgInitialized = false;
+  const checkIncoming = async () => {
+    try {
+      const res = await fetch("/api/dm", { credentials: "same-origin" });
+      if (!res.ok) return;
+      const { threads = [] } = await res.json().catch(() => ({}));
+      if (!bgInitialized) {
+        for (const t of threads) seenLastAt.set(t.peer, t.lastAt);
+        bgInitialized = true;
+        return;
+      }
+      for (const t of threads) {
+        const prev = seenLastAt.get(t.peer);
+        if (t.lastAt && t.lastAt !== prev) {
+          seenLastAt.set(t.peer, t.lastAt);
+          if (t.fromMe) continue;
+          const isCall = String(t.lastMessage || "").includes("https://meet.jit.si/");
+          setToolbarBadge(true);
+          if (isCall) {
+            playRingtone();
+            const urlMatch = String(t.lastMessage).match(/https:\/\/meet\.jit\.si\/\S+/);
+            const callUrl = urlMatch ? urlMatch[0] : "";
+            const isVideo = !callUrl.includes("startWithVideoMuted=true");
+            alertBanner.innerHTML = `
+              <div style="font-weight:700;">${isVideo ? "📹" : "📞"} ${text("Входящо обаждане от")} ${t.peerName || text("Потребител")}</div>
+              <div style="display:flex;gap:8px;">
+                <button type="button" class="dm-accept-call primary" style="flex:1;">✓ ${text("Приеми")}</button>
+                <button type="button" class="dm-decline-call" style="flex:1;background:#b91c1c;color:#fff;border:0;border-radius:10px;padding:8px;cursor:pointer;">✕ ${text("Откажи")}</button>
+              </div>`;
+            alertBanner.hidden = false;
+            alertBanner.querySelector(".dm-accept-call")?.addEventListener("click", () => {
+              stopRing();
+              alertBanner.hidden = true;
+              setToolbarBadge(false);
+              void openCommunity("chat").then(() =>
+                openRoom({ id: t.peer, name: t.peerName, initials: t.peerInitials }),
+              );
+              if (callUrl) openCallOverlay(callUrl, isVideo);
+            });
+            alertBanner.querySelector(".dm-decline-call")?.addEventListener("click", () => {
+              stopRing();
+              alertBanner.hidden = true;
+            });
+          } else {
+            playPing();
+            alertBanner.innerHTML = `
+              <div style="font-weight:700;">💬 ${text("Ново съобщение от")} ${t.peerName || text("Потребител")}</div>
+              <div style="font-size:0.86rem;opacity:0.9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.lastMessage || ""}</div>
+              <div style="display:flex;gap:8px;">
+                <button type="button" class="dm-open-msg primary" style="flex:1;">${text("Отвори чата")}</button>
+                <button type="button" class="dm-dismiss-msg" style="padding:6px 10px;border-radius:10px;border:1px solid rgba(123,92,255,0.4);background:transparent;color:#fff;cursor:pointer;">✕</button>
+              </div>`;
+            alertBanner.hidden = false;
+            alertBanner.querySelector(".dm-open-msg")?.addEventListener("click", () => {
+              alertBanner.hidden = true;
+              setToolbarBadge(false);
+              void openCommunity("chat").then(() =>
+                openRoom({ id: t.peer, name: t.peerName, initials: t.peerInitials }),
+              );
+            });
+            alertBanner.querySelector(".dm-dismiss-msg")?.addEventListener("click", () => {
+              alertBanner.hidden = true;
+            });
+          }
+        }
+      }
+    } catch {}
+  };
+  setTimeout(() => void checkIncoming(), 3000);
+  setInterval(() => void checkIncoming(), 8000);
+
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", mountToolbarButton);
   } else {

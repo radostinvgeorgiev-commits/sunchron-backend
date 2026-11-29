@@ -66,6 +66,7 @@ import { createCausesRouter } from "./src/routes/causesRouter.js";
 import { createCommunityRouter } from "./src/routes/communityRouter.js";
 import { createRoutinesRouter } from "./src/routes/routinesRouter.js";
 import { createGeminiLiveRouter } from "./src/routes/geminiLiveRouter.js";
+import { createDailyQuizRouter } from "./src/routes/dailyQuizRouter.js";
 import { createDailyPlanRouter } from "./src/routes/dailyPlanRouter.js";
 import { createImageGenerationRouter } from "./src/routes/imageGenerationRouter.js";
 import { getImageGenerationService } from "./src/services/imageGenerationService.js";
@@ -78,6 +79,7 @@ import { getCausesService } from "./src/services/causesService.js";
 import { getCommunityFeedService } from "./src/services/communityFeedService.js";
 import { getRoutinesService } from "./src/services/routinesService.js";
 import { getGeminiLiveService } from "./src/services/geminiLiveService.js";
+import { getDailyQuizService } from "./src/services/dailyQuizService.js";
 import { getAvatarProfileService } from "./src/services/avatarProfileService.js";
 import { createPersonalTodoRouter } from "./src/routes/personalTodoRouter.js";
 import { createToolSwitchRouter } from "./src/routes/toolSwitchRouter.js";
@@ -410,6 +412,12 @@ app.use(
   requireOwnerSession,
   paidAiRateLimiter,
   createGeminiLiveRouter({ service: getGeminiLiveService() }),
+);
+app.use(
+  "/api/quiz",
+  requireOwnerSession,
+  privateApiRateLimiter,
+  createDailyQuizRouter({ service: getDailyQuizService() }),
 );
 app.use(
   "/api/avatar-profile",

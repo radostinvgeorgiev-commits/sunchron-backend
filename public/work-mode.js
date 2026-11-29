@@ -487,9 +487,9 @@
     document.body.dataset.interactionMode = workState.mode;
     elements.chatModeBtn?.setAttribute("aria-pressed", String(!isWork));
     elements.workModeToolbarBtn?.setAttribute("aria-pressed", String(isWork));
-    elements.chatInput.placeholder = text(isWork
-      ? "Какъв резултат да изработим?"
-      : "Пиши на NovariumAI");
+    elements.chatInput.placeholder = isWork
+      ? text("Какъв резултат да изработим?")
+      : "";
     const project = activeProject();
     const agent = activeAgent();
     elements.projectLabel.textContent = isWork

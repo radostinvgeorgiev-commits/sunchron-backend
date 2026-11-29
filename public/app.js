@@ -1042,7 +1042,7 @@ function setTalkUi(on) {
   const label = chatText(on ? "Спри разговора с глас" : "Разговор с глас");
   elements.talkBtn.title = label;
   elements.talkBtn.setAttribute("aria-label", label);
-  elements.chatInput.placeholder = chatText(on ? "Говори… кажи „стоп“ за край" : "Пиши на NovariumAI");
+  elements.chatInput.placeholder = on ? chatText("Говори… кажи „стоп“ за край") : "";
 }
 
 function toggleTalkMode() {

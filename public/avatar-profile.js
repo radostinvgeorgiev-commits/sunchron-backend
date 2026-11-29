@@ -176,13 +176,21 @@
       }
       missionsDetails.append(summary, list);
 
+      const quizBtn = document.createElement("button");
+      quizBtn.type = "button";
+      quizBtn.className = "avatar-role-chip is-active";
+      quizBtn.textContent = `🎮 ${text("Дневна викторина (+Звезди)")}`;
+      quizBtn.addEventListener("click", () => {
+        document.dispatchEvent(new CustomEvent("novarium:daily-quiz"));
+      });
+
       const closedLoopNote = document.createElement("small");
       closedLoopNote.className = "avatar-stars-note";
       closedLoopNote.textContent = text(
         "Звездите са затворени вътрешни точки за игра и напредък — не се прехвърлят и нямат парична стойност.",
       );
 
-      gameCard.append(head, track, causeWrap, impactLine, missionsDetails, closedLoopNote);
+      gameCard.append(head, track, causeWrap, impactLine, missionsDetails, quizBtn, closedLoopNote);
       nodes.push(gameCard);
     }
 

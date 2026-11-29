@@ -8,7 +8,7 @@
   dialog.setAttribute("role", "dialog");
   dialog.setAttribute("aria-modal", "true");
   dialog.innerHTML = `
-    <div class="share-card">
+    <div class="share-card" style="max-height:88dvh;overflow-y:auto;">
       <div class="share-head"><h2></h2><button type="button" class="share-close" aria-label="${text("Затвори")}">✕</button></div>
       <p class="share-note quiz-stats"></p>
       <form class="community-form quiz-form"></form>
@@ -37,12 +37,14 @@
       box.appendChild(legend);
       (q.options || []).forEach((opt, optIdx) => {
         const label = document.createElement("label");
-        label.className = "avatar-consent-row";
+        label.className = "quiz-option-row";
+        label.style.cssText = "display:flex;align-items:center;gap:8px;padding:4px 0;cursor:pointer;text-align:left;";
         const radio = document.createElement("input");
         radio.type = "radio";
         radio.name = q.id;
         radio.value = String(optIdx);
         radio.required = true;
+        radio.style.cssText = "width:auto;min-width:16px;height:16px;margin:0;flex:0 0 auto;";
         const span = document.createElement("span");
         span.textContent = opt;
         label.append(radio, span);

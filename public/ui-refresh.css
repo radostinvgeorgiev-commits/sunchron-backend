@@ -352,19 +352,19 @@
 .avatar-form textarea,
 .avatar-role-select { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #d9d8ea; border-radius: 10px; font: inherit; font-weight: 400; resize: vertical; background: #fff; color: #161626; }
 .avatar-upgrades { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; background: rgba(74, 47, 201, 0.08); border: 1px solid rgba(74, 47, 201, 0.22); }
-.avatar-game-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: linear-gradient(135deg, rgba(74, 47, 201, 0.12), rgba(14, 165, 233, 0.1)); border: 1px solid rgba(74, 47, 201, 0.28); }
+.avatar-game-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: linear-gradient(135deg, rgba(99, 102, 241, 0.2), rgba(6, 182, 212, 0.14)); border: 1px solid rgba(129, 140, 248, 0.42); color: #f4f6ff; }
 .avatar-game-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.avatar-level-badge { font-size: 0.96rem; color: #2b1d7a; }
-.avatar-stars-badge { font-size: 0.88rem; font-weight: 800; padding: 3px 10px; border-radius: 999px; background: #4a2fc9; color: #fff; }
-.avatar-progress-track { width: 100%; height: 8px; border-radius: 999px; background: rgba(74, 47, 201, 0.18); overflow: hidden; }
-.avatar-progress-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #06b6d4, #6366f1, #ec4899); transition: width 0.25s ease; }
-.avatar-cause-impact { margin: 0; font-size: 0.86rem; font-weight: 600; color: #1f3a4d; }
-.avatar-missions summary { cursor: pointer; font-weight: 700; font-size: 0.88rem; color: #4a2fc9; }
+.avatar-level-badge { font-size: 0.96rem; color: #f4f6ff; }
+.avatar-stars-badge { font-size: 0.88rem; font-weight: 800; padding: 3px 10px; border-radius: 999px; background: linear-gradient(90deg, #4f46e5, #7c3aed); color: #ffffff; }
+.avatar-progress-track { width: 100%; height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.16); overflow: hidden; }
+.avatar-progress-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #22d3ee, #818cf8, #f472b6); transition: width 0.25s ease; }
+.avatar-cause-impact { margin: 0; font-size: 0.86rem; font-weight: 600; color: #a5f3fc; }
+.avatar-missions summary { cursor: pointer; font-weight: 700; font-size: 0.88rem; color: #c4b5fd; }
 .avatar-missions ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.avatar-missions li { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.85rem; padding: 4px 6px; border-radius: 8px; background: rgba(255, 255, 255, 0.72); }
-.avatar-missions li.is-done { color: #0f5132; background: rgba(16, 185, 129, 0.14); }
+.avatar-missions li { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.85rem; padding: 5px 8px; border-radius: 8px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.24); color: #e2e8f0; }
+.avatar-missions li.is-done { color: #a7f3d0; background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.42); }
 .avatar-missions li span:nth-child(2) { flex: 1; }
-.avatar-stars-note { font-size: 0.78rem; color: #475569; }
+.avatar-stars-note { font-size: 0.78rem; color: #cbd5e1; }
 .avatar-modules-head { display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 0.92rem; }
 .avatar-modules-count { font-weight: 700; color: #4a2fc9; }
 .avatar-role-chips { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -144,6 +144,7 @@ app.use((_req, res, next) => {
       "img-src 'self' data: https:",
       "connect-src 'self' wss://generativelanguage.googleapis.com",
       "frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com",
+      "media-src 'self' https://storage.googleapis.com blob: data:",
       "font-src 'self' data:",
       "media-src 'self' blob:",
       "worker-src 'self'",

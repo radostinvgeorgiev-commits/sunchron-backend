@@ -1,0 +1,20 @@
+{
+  "name": "novariumai-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NovariumAI native mobile wrapper (Google Play, Huawei AppGallery, Apple App Store) via Capacitor",
+  "scripts": {
+    "add:android": "npx cap add android",
+    "add:ios": "npx cap add ios",
+    "sync": "npx cap sync",
+    "open:android": "npx cap open android",
+    "open:ios": "npx cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/cli": "^6.1.2",
+    "@capacitor/core": "^6.1.2",
+    "@capacitor/ios": "^6.1.2",
+    "@capacitor/push-notifications": "^6.0.2"
+  }
+}

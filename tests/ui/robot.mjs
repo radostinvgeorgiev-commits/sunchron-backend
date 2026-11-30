@@ -29,6 +29,67 @@ function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+const AVATAR_ACTIONS = [
+  "avatar", "day", "week", "todos", "link", "google", "addons", "causes", "community", "routines",
+];
+const AVATAR_FIELDS = ["about", "style", "goals", "habits", "limits"];
+
+async function checkAvatarMenu(page) {
+  const group = page.locator(".mine-group");
+  const keys = await group.locator("button[data-plus]").evaluateAll((buttons) =>
+    buttons.map((button) => button.dataset.plus),
+  );
+  expect(
+    keys.length === AVATAR_ACTIONS.length && AVATAR_ACTIONS.every((key) => keys.includes(key)),
+    `неочаквани действия в „Моят аватар“: ${keys.join(", ")}`,
+  );
+  expect((await group.locator("#memoryBtn").count()) === 1, "„Памет“ не е в групата");
+}
+
+async function waitForAvatarFields(dialog) {
+  await dialog.waitFor({ state: "visible", timeout: 5000 });
+  // The optional wellness textarea exists even before consent; verify the
+  // five named profile fields instead of counting every textarea in the form.
+  try {
+    await dialog.locator(".avatar-form textarea[name=about]").waitFor({ state: "visible", timeout: 10000 });
+  } catch {
+    const status = (await dialog.locator(".share-status").innerText()).trim();
+    throw new Error(`не се зареди полето „Кой съм“${status ? `: ${status}` : ""}`);
+  }
+  const fields = await dialog.locator(".avatar-form textarea:not([name=wellnessNotes])").evaluateAll((areas) =>
+    areas.map((area) => area.name),
+  );
+  expect(
+    fields.length === AVATAR_FIELDS.length && AVATAR_FIELDS.every((name) => fields.includes(name)),
+    `неочаквани полета в профила: ${fields.join(", ")}`,
+  );
+}
+
+async function withAvatarProfile(page, openMine, testProfile) {
+  const dialog = page.locator(".avatar-dialog");
+  try {
+    await openMine("avatar");
+    await waitForAvatarFields(dialog);
+    await testProfile(dialog);
+  } finally {
+    // A failed check must not leave the modal intercepting later clicks.
+    if (await dialog.isVisible()) await dialog.locator(".share-close").click({ timeout: 5000 });
+  }
+}
+
+async function openToolsFromSidebar(page) {
+  const mobileMenu = page.locator("#mobileMenuBtn");
+  if (await mobileMenu.isVisible() && !(await page.locator("#sidebar").evaluate((node) => node.classList.contains("mobile-visible")))) {
+    await mobileMenu.click({ timeout: 5000 });
+  }
+  const button = page.locator("#toolsBtn");
+  const more = page.locator(".sidebar-group").filter({ has: button });
+  if (!(await more.evaluate((node) => node.open))) {
+    await more.locator(":scope > summary").click({ timeout: 5000 });
+  }
+  await button.click({ timeout: 5000 });
+}
+
 process.on("unhandledRejection", (error) => {
   if (process.env.GITHUB_ACTIONS) console.log(`::error title=UI robot crashed::${String(error?.message || error).split("\n")[0].slice(0, 300)}`);
   console.error(error);
@@ -212,8 +273,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect((await page.locator(".plus-menu > button:visible").count()) === rows, `менюто „+“ не е с ${rows} реда`);
     expect(!(await page.locator('.plus-menu [data-plus="assistant"]').count()), "специалистът е и в „+“ (двоен бутон)");
     await page.keyboard.press("Escape");
-    expect((await page.locator(".mine-group [data-plus]").count()) === 10, "няма група „Моят аватар“");
-    expect((await page.locator(".mine-group #memoryBtn").count()) === 1, "„Памет“ не е в групата");
+    await checkAvatarMenu(page);
   });
   await step(`${label}: „Чат“ показва моделите за чат, „Работа“ — моделите за работа`, async () => {
     await page.click("#workModeToolbarBtn");
@@ -660,22 +720,36 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     await page.click(".knowledge-dialog .share-close");
   });
   await step(`${label}: „Моят аватар“ — запиши, отвори пак, изтрий`, async () => {
-    await openMine("avatar");
-    await page.waitForTimeout(400);
-    await page.fill('.avatar-form textarea[name="about"]', "Казвам се Робот и проверявам сайта.");
-    await page.click(".avatar-save");
-    await page.waitForTimeout(400);
-    await page.click(".avatar-dialog .share-close");
-    await openMine("avatar");
-    await page.waitForTimeout(400);
-    expect(
-      (await page.inputValue('.avatar-form textarea[name="about"]')).includes("Робот"),
-      "профилът не се запази",
-    );
-    await page.click(".avatar-clear");
-    await page.waitForTimeout(400);
-    expect((await page.inputValue('.avatar-form textarea[name="about"]')) === "", "профилът не се изтри");
-    await page.click(".avatar-dialog .share-close");
+    await withAvatarProfile(page, openMine, async (dialog) => {
+      expect(await dialog.locator('textarea[name="wellnessNotes"]').isHidden(), "бележките за здраве се виждат без съгласие");
+      await dialog.locator('textarea[name="about"]').fill("Казвам се Робот и проверявам сайта.");
+      await dialog.locator(".avatar-save").click();
+      await dialog.getByText("Записано. Аватарът и Звездите ти са обновени.").waitFor({ timeout: 5000 });
+    });
+    await withAvatarProfile(page, openMine, async (dialog) => {
+      const about = dialog.locator('textarea[name="about"]');
+      expect((await about.inputValue()).includes("Робот"), "профилът не се запази");
+      await dialog.locator(".avatar-clear").click();
+      await dialog.getByText("Профилът е изтрит.").waitFor({ timeout: 5000 });
+      expect((await about.inputValue()) === "", "профилът не се изтри");
+    });
+  });
+  await step(`${label}: неуспешен тест на профила не блокира „Инструменти“`, async () => {
+    const simulatedFailure = new Error("симулирана неуспешна проверка");
+    try {
+      await withAvatarProfile(page, openMine, async () => { throw simulatedFailure; });
+      throw new Error("симулираният отказ не стигна до теста");
+    } catch (error) {
+      if (error !== simulatedFailure) throw error;
+    }
+    expect(await page.locator(".avatar-dialog").isHidden(), "профилът остана отворен след грешка");
+    await openToolsFromSidebar(page);
+    await page.locator("#dataDrawerBody .tool-status-card").first().waitFor({ timeout: 5000 });
+    await page.locator("#closeDataDrawerBtn").click({ timeout: 5000 });
+    expect(await page.locator("#sidebarBackdrop").isHidden(), "подложката на страничното меню блокира чата");
+    if (await page.locator("#mobileMenuBtn").isVisible()) {
+      expect((await page.locator("#mobileMenuBtn").getAttribute("aria-expanded")) === "false", "страничното меню остана отчетено като отворено");
+    }
   });
   await step(`${label}: „Моят Google“ показва бутона за свързване`, async () => {
     await openMine("google");
@@ -714,9 +788,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
   });
   await step(`${label}: „Инструменти“ показва „Работи“ само след истинска проверка`, async () => {
     await page.evaluate(() => fetch("/__robot/google-connected"));
-    // The button sits under "Още" in the side menu; press it directly so the
-    // phone's side menu stays closed.
-    await page.evaluate(() => document.getElementById("toolsBtn").click());
+    await openToolsFromSidebar(page);
     await page.locator('[data-live-check="google:gmail"].allow').waitFor({ timeout: 5000 });
     const gmail = await page.locator('[data-live-check="google:gmail"]').innerText();
     expect(gmail.startsWith("Работи · проверено"), `Gmail: ${gmail}`);
@@ -1378,10 +1450,7 @@ async function liveSignedIn(origin) {
     expect(await page.locator("#talkBtn").isHidden(), "гласовият бутон не е скрит");
   });
   await step("Жив сайт: групата „Моят аватар“ е пълна", async () => {
-    const buttons = await page.locator(".mine-group [data-plus]").count();
-    expect(buttons === 8, `групата не е с 8 бутона (вижда: ${buttons})`);
-    expect((await page.locator('.mine-group [data-plus="link"]').count()) === 1, "няма „Питай моя аватар“");
-    expect((await page.locator(".mine-group #memoryBtn").count()) === 1, "„Памет“ не е в групата");
+    await checkAvatarMenu(page);
   });
   await step("Жив сайт: „Моите задачи“ записва и трие задача", async () => {
     const label = `Робот проверка ${Date.now()}`;
@@ -1424,12 +1493,12 @@ async function liveSignedIn(origin) {
     await box.locator(".share-close").click();
   });
   await step("Жив сайт: „Кой съм аз“ се зарежда", async () => {
-    await openMine("avatar");
-    const dialog = page.locator(".avatar-dialog");
-    await dialog.waitFor({ state: "visible", timeout: 5000 });
-    await page.waitForTimeout(2000);
-    expect((await dialog.locator(".avatar-form textarea").count()) === 5, "полетата не се заредиха");
-    await dialog.locator(".share-close").click();
+    await withAvatarProfile(page, openMine, async (dialog) => {
+      const consent = dialog.locator('input[name="wellnessConsent"]');
+      const wellness = dialog.locator('textarea[name="wellnessNotes"]');
+      expect((await wellness.count()) === 1, "няма поле за доброволни бележки");
+      expect((await wellness.isVisible()) === (await consent.isChecked()), "видимостта на бележките не следва съгласието");
+    });
   });
   // „Инструменти“ with the test account (РАДКО 28.11 14:11: checked with the
   // robot's own account, not his profile). „Разкачи“ and „Свържи“ change only
@@ -1442,7 +1511,7 @@ async function liveSignedIn(origin) {
         return data.tools?.find((item) => item.id === "openai-web-search")?.on;
       });
     try {
-      await page.evaluate(() => document.getElementById("toolsBtn").click());
+      await openToolsFromSidebar(page);
       await card.locator(".tool-link-state").waitFor({ timeout: 10000 });
       const look = await page.evaluate(() => {
         const light = (color) => {
@@ -1460,10 +1529,10 @@ async function liveSignedIn(origin) {
       const google = page.locator(".connection-control-card", { hasText: "Google" });
       expect((await google.locator("button", { hasText: /^(Разкачи|Свържи)$/u }).count()) === 1, "Google няма „Разкачи“ или „Свържи“");
       expect((await card.locator(".tool-link-state.on").innerText()) === "Свързан", "търсенето не казва „Свързан“");
-      await card.locator('[data-tool-switch][data-tool-on="false"]').click();
+      await card.locator('[data-tool-switch][data-tool-on="false"]').click({ timeout: 5000 });
       await card.locator(".tool-link-state.off").waitFor({ timeout: 10000 });
       expect((await switchOn()) === false, "сървърът не спря търсенето");
-      await card.locator('[data-tool-switch][data-tool-on="true"]').click();
+      await card.locator('[data-tool-switch][data-tool-on="true"]').click({ timeout: 5000 });
       await card.locator(".tool-link-state.on").waitFor({ timeout: 10000 });
       expect((await switchOn()) === true, "сървърът не пусна търсенето пак");
     } finally {

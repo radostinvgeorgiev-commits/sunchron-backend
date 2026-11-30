@@ -1739,7 +1739,7 @@ function openDataDrawer(title) {
   elements.dataDrawerTitle.textContent = title;
   elements.dataDrawer.hidden = false;
   elements.drawerBackdrop.hidden = false;
-  elements.sidebar.classList.remove("mobile-visible");
+  closeSidebar();
 }
 
 function closeDataDrawer() {

@@ -68,45 +68,30 @@
           </label>
           <button type="button" class="media-go-live-btn" style="padding:9px 14px;border-radius:999px;border:1px solid #ef4444;background:#b91c1c;color:#fff;font-weight:700;font-size:0.86rem;cursor:pointer;">🔴 ${text("Излъчвай на живо")}</button>
         </div>
-        <details style="margin-bottom:10px;padding:10px;border-radius:12px;border:1px solid rgba(0,240,255,0.3);background:rgba(17,18,58,0.82);">
-          <summary style="cursor:pointer;font-size:0.88rem;font-weight:700;">📡 ${text("Световни и БГ ТВ канали и Радиа на живо")}</summary>
-          <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px;">
-            <div style="font-size:0.8rem;color:#00f0ff;font-weight:700;">🌍 ${text("Световни безплатни ТВ канали и пакети")}</div>
-            <div style="display:flex;flex-wrap:wrap;gap:6px;">
-              <a target="_blank" rel="noopener" href="https://www.youtube.com/live" class="avatar-role-chip is-active" style="text-decoration:none;">YouTube Live (Google)</a>
-              <a target="_blank" rel="noopener" href="https://watch.plex.tv/live-tv" class="avatar-role-chip" style="text-decoration:none;">Plex Live TV (300+)</a>
-              <a target="_blank" rel="noopener" href="https://pluto.tv/" class="avatar-role-chip" style="text-decoration:none;">Pluto TV</a>
-              <a target="_blank" rel="noopener" href="https://plus.nasa.gov/scheduled-video/nasa-live/" class="avatar-role-chip" style="text-decoration:none;">NASA TV</a>
-              <a target="_blank" rel="noopener" href="https://www.euronews.com/live" class="avatar-role-chip" style="text-decoration:none;">Euronews</a>
-              <a target="_blank" rel="noopener" href="https://www.dw.com/en/live-tv/channel-english" class="avatar-role-chip" style="text-decoration:none;">DW News</a>
-              <a target="_blank" rel="noopener" href="https://www.france24.com/en/live" class="avatar-role-chip" style="text-decoration:none;">France 24</a>
-              <a target="_blank" rel="noopener" href="https://news.sky.com/watch-live" class="avatar-role-chip" style="text-decoration:none;">Sky News</a>
-              <a target="_blank" rel="noopener" href="https://www.aljazeera.com/live" class="avatar-role-chip" style="text-decoration:none;">Al Jazeera</a>
-              <a target="_blank" rel="noopener" href="https://www.bloomberg.com/live" class="avatar-role-chip" style="text-decoration:none;">Bloomberg TV</a>
-            </div>
-            <div style="font-size:0.8rem;color:#00f0ff;font-weight:700;margin-top:4px;">🌐 ${text("Световни радиа (хиляди станции)")}</div>
-            <div style="display:flex;flex-wrap:wrap;gap:6px;">
-              <a target="_blank" rel="noopener" href="https://radio.garden/" class="avatar-role-chip is-active" style="text-decoration:none;">Radio Garden 🌍</a>
-              <a target="_blank" rel="noopener" href="https://tunein.com/radio/home/" class="avatar-role-chip" style="text-decoration:none;">TuneIn Radio</a>
-            </div>
-            <div style="font-size:0.8rem;color:#00f0ff;font-weight:700;margin-top:4px;">📺 ${text("Български ТВ на живо (официални)")}</div>
-            <div style="display:flex;flex-wrap:wrap;gap:6px;">
-              <a target="_blank" rel="noopener" href="https://tv.bnt.bg/bnt1" class="avatar-role-chip" style="text-decoration:none;">БНТ 1</a>
-              <a target="_blank" rel="noopener" href="https://nova.bg/live" class="avatar-role-chip" style="text-decoration:none;">NOVA На живо</a>
-              <a target="_blank" rel="noopener" href="https://btvplus.bg/live/" class="avatar-role-chip" style="text-decoration:none;">bTV На живо</a>
-              <a target="_blank" rel="noopener" href="https://www.bgonair.bg/tvonline" class="avatar-role-chip" style="text-decoration:none;">Bulgaria ON AIR</a>
-              <a target="_blank" rel="noopener" href="https://euronewsbulgaria.com/live" class="avatar-role-chip" style="text-decoration:none;">Euronews BG</a>
-            </div>
-            <div style="font-size:0.8rem;color:#00f0ff;font-weight:700;margin-top:4px;">📻 ${text("Радиа на живо (официални)")}</div>
-            <div style="display:flex;flex-wrap:wrap;gap:6px;">
-              <a target="_blank" rel="noopener" href="https://player.bnr.bg/" class="avatar-role-chip" style="text-decoration:none;">БНР Хоризонт</a>
-              <a target="_blank" rel="noopener" href="https://darikradio.bg/listen" class="avatar-role-chip" style="text-decoration:none;">Дарик Радио</a>
-              <a target="_blank" rel="noopener" href="https://www.bgradio.bg/player" class="avatar-role-chip" style="text-decoration:none;">БГ Радио</a>
-              <a target="_blank" rel="noopener" href="https://www.radioenergy.bg/player" class="avatar-role-chip" style="text-decoration:none;">Радио Energy</a>
-              <a target="_blank" rel="noopener" href="https://www.radio1.bg/player" class="avatar-role-chip" style="text-decoration:none;">Радио 1</a>
-            </div>
+        <section class="media-live" aria-labelledby="mediaLiveTitle">
+          <div class="media-live-header">
+            <h2 id="mediaLiveTitle">${text("Novarium ТВ и радио")}</h2>
+            <p>${text("Безплатни официални излъчвания. Източникът и наличността зависят от оператора.")}</p>
           </div>
-        </details>
+          <div class="media-live-nav" role="group" aria-label="${text("Вид програма")}">
+            <button type="button" data-live-kind="tv" aria-pressed="true">${icon("tv")} ${text("Телевизия")}</button>
+            <button type="button" data-live-kind="radio" aria-pressed="false">${icon("radio")} ${text("Радио")}</button>
+          </div>
+          <div class="media-live-stations" role="group" aria-label="${text("Избери канал или станция")}"></div>
+          <div class="media-live-now" hidden>
+            <div class="media-live-now-controls">
+              <strong class="media-live-name"></strong>
+              <button type="button" class="media-live-stop">${text("Спри")}</button>
+            </div>
+            <div class="media-live-player"></div>
+            <p class="media-live-status" role="status"></p>
+            <a class="media-live-source" target="_blank" rel="noopener">${text("Отвори официалния източник ↗")}</a>
+          </div>
+          <details class="media-live-directory">
+            <summary>${text("Още официални канали и радиа в нов раздел")}</summary>
+            <div class="media-live-links"></div>
+          </details>
+        </section>
         <details style="margin-bottom:10px;padding:10px;border-radius:12px;border:1px solid rgba(123,92,255,0.3);background:rgba(17,18,58,0.75);">
           <summary style="cursor:pointer;font-size:0.86rem;font-weight:700;">+ ${text("Или добави YouTube / Shorts линк")}</summary>
           <form class="media-form" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
@@ -383,6 +368,7 @@
   };
 
   const setTab = (tab) => {
+    if (activeTab === "media" && tab !== "media") stopLiveMedia();
     activeTab = tab;
     dialog.querySelectorAll(".community-tab").forEach((btn) => {
       const on = btn.dataset.tab === tab;
@@ -740,6 +726,125 @@
     const el = $(".media-status");
     if (el) el.textContent = msg || "";
   };
+
+  // Only official, explicitly listed sources. Media travels directly from the
+  // broadcaster to the browser; Novarium does not proxy, record or rebroadcast it.
+  const liveStations = {
+    tv: [
+      { name: "France 24 · English", videoId: "HvZt-nh9sGg", source: "https://www.france24.com/en/live" },
+      { name: "France 24 · Français", videoId: "a47ckXKZjxI", source: "https://www.france24.com/fr/direct" },
+      { name: "NASA · ISS Live", videoId: "M3HKLzjvKPc", source: "https://www.nasa.gov/live/" },
+    ],
+    radio: [
+      { name: "FIP", stream: "https://icecast.radiofrance.fr/fip-midfi.mp3?id=openapi", source: "https://www.radiofrance.fr/fip" },
+      { name: "FIP Jazz", stream: "https://icecast.radiofrance.fr/fipjazz-midfi.mp3?id=openapi", source: "https://www.radiofrance.fr/fip/webradio/fip-jazz" },
+      { name: "FIP Monde", stream: "https://icecast.radiofrance.fr/fipworld-midfi.mp3?id=openapi", source: "https://www.radiofrance.fr/fip/webradio/fip-monde" },
+      { name: "KEXP", stream: "https://kexp.streamguys1.com/kexp160.aac", source: "https://www.kexp.org/listen/" },
+    ],
+  };
+  const liveDirectory = [
+    ["БНТ 1", "https://tv.bnt.bg/bnt1"], ["NOVA", "https://nova.bg/live"],
+    ["bTV", "https://btvplus.bg/live/"], ["Bulgaria ON AIR", "https://www.bgonair.bg/tvonline"],
+    ["Euronews BG", "https://euronewsbulgaria.com/live"], ["DW News", "https://www.dw.com/en/live-tv/channel-english"],
+    ["Euronews", "https://www.euronews.com/live"], ["Al Jazeera", "https://www.aljazeera.com/live"],
+    ["Sky News", "https://news.sky.com/watch-live"], ["Bloomberg TV", "https://www.bloomberg.com/live"],
+    ["YouTube Live", "https://www.youtube.com/live"], ["Plex Live TV", "https://watch.plex.tv/live-tv"],
+    ["Pluto TV", "https://pluto.tv/"], ["БНР Хоризонт", "https://player.bnr.bg/"],
+    ["Дарик Радио", "https://darikradio.bg/listen"], ["БГ Радио", "https://www.bgradio.bg/player"],
+    ["Радио Energy", "https://www.radioenergy.bg/player"], ["Радио 1", "https://www.radio1.bg/player"],
+    ["Radio Garden", "https://radio.garden/"], ["TuneIn Radio", "https://tunein.com/radio/home/"],
+  ];
+  let liveKind = "tv";
+  let liveButton;
+  let liveTimer;
+  const stopLiveMedia = () => {
+    clearTimeout(liveTimer);
+    const player = $(".media-live-player");
+    const audio = player.querySelector("audio");
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+    }
+    player.replaceChildren();
+    $(".media-live-now").hidden = true;
+    $(".media-live-status").textContent = "";
+    liveButton?.setAttribute("aria-pressed", "false");
+    liveButton = undefined;
+  };
+  const playLiveMedia = (station, button) => {
+    stopLiveMedia();
+    liveButton = button;
+    liveButton.setAttribute("aria-pressed", "true");
+    const player = $(".media-live-player");
+    const status = $(".media-live-status");
+    $(".media-live-name").textContent = station.name;
+    $(".media-live-source").href = station.source;
+    $(".media-live-now").hidden = false;
+    if (station.videoId) {
+      const frame = element("iframe", "media-live-video");
+      frame.title = station.name;
+      frame.allow = "encrypted-media; picture-in-picture; fullscreen";
+      frame.allowFullscreen = true;
+      frame.referrerPolicy = "strict-origin-when-cross-origin";
+      frame.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(station.videoId)}?playsinline=1`;
+      status.textContent = text("Натисни Play. Ако каналът не тръгне, отвори официалния източник.");
+      player.append(frame);
+      return;
+    }
+    const audio = element("audio", "media-live-audio");
+    audio.controls = true;
+    audio.preload = "none";
+    audio.setAttribute("aria-label", station.name);
+    const report = (message) => {
+      if (audio.parentElement !== player) return;
+      clearTimeout(liveTimer);
+      status.textContent = text(message);
+    };
+    audio.addEventListener("playing", () => report("Радиото свири."));
+    audio.addEventListener("error", () => report("Потокът не тръгна. Опитай официалния източник."));
+    audio.src = station.stream;
+    player.append(audio);
+    status.textContent = text("Свързване с радиото…");
+    liveTimer = setTimeout(() => report("Радиото се бави. Можеш да опиташ официалния източник."), 12000);
+    audio.play().catch(() => {
+      if (audio.error) report("Потокът не тръгна. Опитай официалния източник.");
+      else report("Натисни Play, за да пуснеш радиото.");
+    });
+  };
+  const renderLiveStations = () => {
+    for (const button of dialog.querySelectorAll("[data-live-kind]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.liveKind === liveKind));
+    }
+    $(".media-live-stations").replaceChildren(...liveStations[liveKind].map((station) => {
+      const button = element("button", "media-live-station", station.name);
+      button.type = "button";
+      button.setAttribute("aria-pressed", "false");
+      button.addEventListener("click", () => playLiveMedia(station, button));
+      return button;
+    }));
+  };
+  for (const button of dialog.querySelectorAll("[data-live-kind]")) {
+    button.addEventListener("click", () => {
+      if (button.dataset.liveKind === liveKind) return;
+      stopLiveMedia();
+      liveKind = button.dataset.liveKind;
+      renderLiveStations();
+    });
+  }
+  $(".media-live-stop").addEventListener("click", () => {
+    const button = liveButton;
+    stopLiveMedia();
+    button?.focus();
+  });
+  $(".media-live-links").replaceChildren(...liveDirectory.map(([name, source]) => {
+    const link = element("a", "", name);
+    link.href = source;
+    link.target = "_blank";
+    link.rel = "noopener";
+    return link;
+  }));
+  renderLiveStations();
 
   const renderMedia = (videos = []) => {
     const list = $(".media-list");
@@ -1845,6 +1950,7 @@
   const close = () => {
     clearInterval(pollTimer);
     closeCallOverlay();
+    stopLiveMedia();
     dialog.hidden = true;
     if (appShell) appShell.inert = false;
     returnFocus?.focus();

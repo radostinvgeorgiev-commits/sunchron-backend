@@ -68,6 +68,7 @@ import { createRoutinesRouter } from "./src/routes/routinesRouter.js";
 import { createGeminiLiveRouter } from "./src/routes/geminiLiveRouter.js";
 import { createDailyQuizRouter } from "./src/routes/dailyQuizRouter.js";
 import { createDirectMessageRouter } from "./src/routes/directMessageRouter.js";
+import { createMediaRouter } from "./src/routes/mediaRouter.js";
 import { createDailyPlanRouter } from "./src/routes/dailyPlanRouter.js";
 import { createImageGenerationRouter } from "./src/routes/imageGenerationRouter.js";
 import { getImageGenerationService } from "./src/services/imageGenerationService.js";
@@ -142,6 +143,7 @@ app.use((_req, res, next) => {
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: https:",
       "connect-src 'self' wss://generativelanguage.googleapis.com",
+      "frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com",
       "font-src 'self' data:",
       "media-src 'self' blob:",
       "worker-src 'self'",
@@ -425,6 +427,12 @@ app.use(
   requireOwnerSession,
   sessionReadRateLimiter,
   createDirectMessageRouter(),
+);
+app.use(
+  "/api/media",
+  requireOwnerSession,
+  privateApiRateLimiter,
+  createMediaRouter(),
 );
 app.use(
   "/api/avatar-profile",

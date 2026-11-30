@@ -14,8 +14,9 @@
   dialog.innerHTML = `
     <div class="share-card community-shell" style="width:100vw;max-width:none;height:100dvh;max-height:100dvh;border-radius:0;display:flex;flex-direction:column;padding:0;overflow:hidden;background:#0a0b24;color:#eef2ff;">
       <header class="community-topbar" style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid rgba(123,92,255,0.32);background:rgba(15,17,52,0.96);flex:0 0 auto;">
-        <button type="button" class="community-tab is-active" data-tab="feed" style="padding:8px 14px;border-radius:999px;border:1px solid rgba(0,240,255,0.5);background:rgba(123,92,255,0.3);color:#fff;font-weight:700;cursor:pointer;">🌐 ${text("Социална мрежа")}</button>
-        <button type="button" class="community-tab" data-tab="chat" style="padding:8px 14px;border-radius:999px;border:1px solid rgba(123,92,255,0.35);background:transparent;color:#cbd5e1;font-weight:700;cursor:pointer;">💬 ${text("Чат с хора")}</button>
+        <button type="button" class="community-tab is-active" data-tab="feed" style="padding:7px 11px;border-radius:999px;border:1px solid rgba(0,240,255,0.5);background:rgba(123,92,255,0.3);color:#fff;font-weight:700;font-size:0.84rem;cursor:pointer;">🌐 ${text("Мрежа")}</button>
+        <button type="button" class="community-tab" data-tab="chat" style="padding:7px 11px;border-radius:999px;border:1px solid rgba(123,92,255,0.35);background:transparent;color:#cbd5e1;font-weight:700;font-size:0.84rem;cursor:pointer;">💬 ${text("Чат")}</button>
+        <button type="button" class="community-tab" data-tab="media" style="padding:7px 11px;border-radius:999px;border:1px solid rgba(123,92,255,0.35);background:transparent;color:#cbd5e1;font-weight:700;font-size:0.84rem;cursor:pointer;">📺 ${text("Медия")}</button>
         <button type="button" class="share-close" aria-label="${text("Затвори")}" style="margin-left:auto;width:36px;height:36px;border-radius:50%;border:1px solid rgba(123,92,255,0.4);background:transparent;color:#fff;font-size:1.1rem;cursor:pointer;">✕</button>
       </header>
 
@@ -36,6 +37,17 @@
         <p class="share-status" role="status" style="min-height:1.2em;font-size:0.88rem;color:#00f0ff;"></p>
         <div class="community-filters" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px;"></div>
         <ul class="community-list" style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:10px;"></ul>
+      </section>
+
+      <section class="community-pane" data-pane="media" hidden style="flex:1 1 auto;overflow-y:auto;padding:14px;max-width:760px;width:100%;margin:0 auto;">
+        <p style="margin:0 0 10px;opacity:0.85;font-size:0.88rem;">📺 ${text("Novarium Медия — споделяй YouTube видеа и Shorts в своя канал, абонирай се и харесвай.")}</p>
+        <form class="media-form" style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:rgba(17,18,58,0.85);border:1px solid rgba(123,92,255,0.32);margin-bottom:12px;">
+          <input name="videoUrl" type="url" placeholder="${text("Постави YouTube или Shorts линк…")}" required />
+          <input name="title" type="text" maxlength="120" placeholder="${text("Заглавие (по желание)")}" />
+          <button type="submit" class="primary">📺 ${text("Публикувай видео в канала си")}</button>
+        </form>
+        <p class="media-status" role="status" style="min-height:1.2em;font-size:0.88rem;color:#00f0ff;"></p>
+        <div class="media-list" style="display:flex;flex-direction:column;gap:14px;"></div>
       </section>
 
       <section class="community-pane" data-pane="chat" hidden style="flex:1 1 auto;display:flex;flex-direction:column;overflow:hidden;max-width:860px;width:100%;margin:0 auto;">
@@ -217,7 +229,114 @@
     });
     if (tab === "chat") void loadChatDirectory();
     if (tab === "feed") void loadFeed();
+    if (tab === "media") void loadMedia();
   };
+
+  const mediaStatus = (msg) => {
+    const el = $(".media-status");
+    if (el) el.textContent = msg || "";
+  };
+
+  const renderMedia = (videos = []) => {
+    const list = $(".media-list");
+    if (!list) return;
+    if (!videos.length) {
+      list.innerHTML = `<p style="opacity:0.75;">${text("Все още няма видеа. Бъди първият канал в Novarium Медия!")}</p>`;
+      return;
+    }
+    list.replaceChildren(
+      ...videos.map((v) => {
+        const card = document.createElement("article");
+        card.style.cssText =
+          "padding:12px;border-radius:14px;background:rgba(17,18,58,0.9);border:1px solid rgba(123,92,255,0.32);display:flex;flex-direction:column;gap:8px;";
+        const iframe = document.createElement("iframe");
+        iframe.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(v.youtubeId)}`;
+        iframe.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture";
+        iframe.allowFullscreen = true;
+        iframe.style.cssText = "width:100%;aspect-ratio:16/9;border:0;border-radius:10px;background:#000;";
+        const head = document.createElement("div");
+        head.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;";
+        const title = document.createElement("strong");
+        title.style.flex = "1 1 auto";
+        title.textContent = v.title || v.channelName;
+        const subBtn = document.createElement("button");
+        subBtn.type = "button";
+        subBtn.className = v.subscribed ? "avatar-role-chip is-active" : "avatar-role-chip";
+        subBtn.textContent = `${v.subscribed ? "✓" : "🔔"} ${v.channelName} (${v.subscribersCount || 0})`;
+        subBtn.addEventListener("click", async () => {
+          const r = await fetch(`/api/media/channels/${encodeURIComponent(v.channelId)}/subscribe`, {
+            method: "POST",
+            credentials: "same-origin",
+          });
+          if (r.ok) renderMedia((await r.json()).videos);
+        });
+        const likeBtn = document.createElement("button");
+        likeBtn.type = "button";
+        likeBtn.textContent = `${v.liked ? "❤️" : "🤍"} ${v.likesCount || 0}`;
+        likeBtn.addEventListener("click", async () => {
+          const r = await fetch(`/api/media/${encodeURIComponent(v.id)}/like`, {
+            method: "POST",
+            credentials: "same-origin",
+          });
+          if (r.ok) renderMedia((await r.json()).videos);
+        });
+        head.append(title, subBtn, likeBtn);
+        if (v.canDelete) {
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.textContent = text("Изтрий");
+          delBtn.addEventListener("click", async () => {
+            const r = await fetch(`/api/media/${encodeURIComponent(v.id)}`, {
+              method: "DELETE",
+              credentials: "same-origin",
+            });
+            if (r.ok) renderMedia((await r.json()).videos);
+          });
+          head.appendChild(delBtn);
+        }
+        card.append(iframe, head);
+        return card;
+      }),
+    );
+  };
+
+  const loadMedia = async () => {
+    mediaStatus(text("Зареждане…"));
+    try {
+      const r = await fetch("/api/media", { credentials: "same-origin" });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || text("Грешка при зареждане."));
+      mediaStatus("");
+      renderMedia(d.videos || []);
+    } catch (err) {
+      mediaStatus(err.message);
+    }
+  };
+
+  $(".media-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    mediaStatus(text("Публикуване…"));
+    try {
+      const r = await fetch("/api/media", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          videoUrl: form.elements.videoUrl.value,
+          title: form.elements.title.value,
+        }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || text("Грешка при публикуване."));
+      form.elements.videoUrl.value = "";
+      form.elements.title.value = "";
+      mediaStatus(text("✓ Видеото е публикувано в канала ти."));
+      renderMedia(d.videos || []);
+    } catch (err) {
+      mediaStatus(err.message);
+    }
+  });
 
   dialog.querySelectorAll(".community-tab").forEach((btn) => {
     btn.addEventListener("click", () => setTab(btn.dataset.tab));

@@ -149,7 +149,7 @@ app.use((req, res, next) => {
       "img-src 'self' data: https:",
       "connect-src 'self' wss://generativelanguage.googleapis.com",
       browserGateway ? "frame-src 'self' https:" : "frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com",
-      "media-src 'self' blob: data: https://storage.googleapis.com https://icecast.radiofrance.fr https://kexp.streamguys1.com https://stream0.wfmu.org https://*.srg-ssr.ch",
+      "media-src 'self' blob: data: https://storage.googleapis.com https://play.global.audio https://cdn.bweb.bg https://a1.asurahosting.com:8360 https://icecast.radiofrance.fr https://kexp.streamguys1.com https://stream0.wfmu.org https://*.srg-ssr.ch",
       "font-src 'self' data:",
       "worker-src 'self'",
       "manifest-src 'self'",

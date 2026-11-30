@@ -170,23 +170,36 @@ export function createDirectMessageRouter({ service = getDirectMessageService() 
     } catch {}
   };
 
+  // Per-room serialized write queue + dedicated offer/answer slots so parallel ICE
+  // candidates can NEVER overwrite the WebRTC offer or answer in Firestore.
+  const rtcQueues = new Map();
+  const withRoomLock = (roomId, fn) => {
+    const prev = rtcQueues.get(roomId) || Promise.resolve();
+    const next = prev.then(fn, fn);
+    rtcQueues.set(roomId, next.catch(() => {}));
+    return next;
+  };
+
   router.post("/rtc/:room", async (req, res) => {
     const roomId = String(req.params.room || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
     if (!roomId) return res.status(400).json({ error: "Невалидна стая." });
     const sender = String(req.owner?.email || req.owner?.id || "user").toLowerCase();
-    const room = await readRtcRoom(roomId);
-    room.events = Array.isArray(room.events) ? [...room.events] : [];
-    const nextSeq = (room.events[room.events.length - 1]?.seq || 0) + 1;
-    room.events.push({
-      seq: nextSeq,
-      sender,
-      type: String(req.body?.type || ""),
-      payload: req.body?.payload ?? null,
+    const type = String(req.body?.type || "");
+    const payload = req.body?.payload ?? null;
+    const seq = await withRoomLock(roomId, async () => {
+      const room = await readRtcRoom(roomId);
+      room.events = Array.isArray(room.events) ? [...room.events] : [];
+      const nextSeq = (room.events[room.events.length - 1]?.seq || 0) + 1;
+      const ev = { seq: nextSeq, sender, type, payload };
+      room.events.push(ev);
+      if (type === "offer") room.offerEvent = ev;
+      if (type === "answer") room.answerEvent = ev;
+      if (room.events.length > 150) room.events = room.events.slice(-150);
+      room.updatedAt = Date.now();
+      await writeRtcRoom(roomId, room);
+      return nextSeq;
     });
-    if (room.events.length > 150) room.events = room.events.slice(-150);
-    room.updatedAt = Date.now();
-    await writeRtcRoom(roomId, room);
-    res.json({ ok: true, seq: nextSeq });
+    res.json({ ok: true, seq });
   });
 
   router.get("/rtc/:room", async (req, res) => {
@@ -194,9 +207,10 @@ export function createDirectMessageRouter({ service = getDirectMessageService() 
     const since = Number(req.query?.since || 0);
     const me = String(req.owner?.email || req.owner?.id || "user").toLowerCase();
     const room = await readRtcRoom(roomId);
-    const events = Array.isArray(room.events)
-      ? room.events.filter((e) => e.seq > since && e.sender !== me)
-      : [];
+    const list = Array.isArray(room.events) ? [...room.events] : [];
+    if (room.offerEvent && !list.some((e) => e.type === "offer")) list.unshift(room.offerEvent);
+    if (room.answerEvent && !list.some((e) => e.type === "answer")) list.unshift(room.answerEvent);
+    const events = list.filter((e) => e.seq > since && e.sender !== me);
     res.json({ events });
   });
 

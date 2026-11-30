@@ -6,39 +6,57 @@
   const text = (value) => globalThis.NovariumLocale?.text?.(value) ?? value;
 
   const dialog = document.createElement("div");
-  dialog.className = "share-dialog community-dialog community-fullscreen";
+  dialog.className = "community-dialog";
   dialog.hidden = true;
   dialog.setAttribute("role", "dialog");
   dialog.setAttribute("aria-modal", "true");
-  dialog.style.cssText = "padding:0;align-items:stretch;justify-content:stretch;";
+  dialog.setAttribute("aria-label", text("Социална мрежа и чат с хора"));
+  const icon = (name) => `<i class="fa-solid fa-${name}" aria-hidden="true"></i>`;
+  const tabs = [
+    ["feed", "Мрежа", "users"],
+    ["chat", "Чат", "comments"],
+    ["media", "Медия", "circle-play"],
+    ["market", "Пазар", "cart-shopping"],
+    ["services", "Услуги", "screwdriver-wrench"],
+  ];
   dialog.innerHTML = `
-    <div class="share-card community-shell" style="width:100vw;max-width:none;height:100dvh;max-height:100dvh;border-radius:0;display:flex;flex-direction:column;padding:0;overflow:hidden;background:#0a0b24;color:#eef2ff;">
-      <header class="community-topbar" style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid rgba(123,92,255,0.32);background:rgba(15,17,52,0.96);flex:0 0 auto;">
-        <button type="button" class="community-tab is-active" data-tab="feed" style="padding:7px 11px;border-radius:999px;border:1px solid rgba(0,240,255,0.5);background:rgba(123,92,255,0.3);color:#fff;font-weight:700;font-size:0.84rem;cursor:pointer;">🌐 ${text("Мрежа")}</button>
-        <button type="button" class="community-tab" data-tab="chat" style="padding:7px 11px;border-radius:999px;border:1px solid rgba(123,92,255,0.35);background:transparent;color:#cbd5e1;font-weight:700;font-size:0.84rem;cursor:pointer;">💬 ${text("Чат")}</button>
-        <button type="button" class="community-tab" data-tab="media" style="padding:7px 10px;border-radius:999px;border:1px solid rgba(123,92,255,0.35);background:transparent;color:#cbd5e1;font-weight:700;font-size:0.82rem;cursor:pointer;">📺 ${text("Медия")}</button>
-        <button type="button" class="community-tab" data-tab="market" style="padding:7px 9px;border-radius:999px;border:1px solid rgba(123,92,255,0.35);background:transparent;color:#cbd5e1;font-weight:700;font-size:0.8rem;cursor:pointer;">🛒 ${text("Пазар")}</button>
-        <button type="button" class="community-tab" data-tab="services" style="padding:7px 9px;border-radius:999px;border:1px solid rgba(123,92,255,0.35);background:transparent;color:#cbd5e1;font-weight:700;font-size:0.8rem;cursor:pointer;">🛠️ ${text("Услуги")}</button>
-        <button type="button" class="share-close" aria-label="${text("Затвори")}" style="margin-left:auto;width:36px;height:36px;border-radius:50%;border:1px solid rgba(123,92,255,0.4);background:transparent;color:#fff;font-size:1.1rem;cursor:pointer;">✕</button>
+    <div class="community-shell">
+      <header class="community-topbar">
+        <div class="community-brand"><img src="/novariumai-mark.png" alt="" width="32" height="32" /><strong>NovariumAI</strong></div>
+        <nav class="community-nav" aria-label="${text("Общност")}">
+          ${tabs.map(([id, label, symbol]) => `
+            <button type="button" class="community-tab" data-tab="${id}" aria-pressed="${id === "feed"}">
+              ${icon(symbol)} <span>${text(label)}</span>
+            </button>`).join("")}
+        </nav>
+        <button type="button" class="share-close community-icon" aria-label="${text("Затвори")}" title="${text("Затвори")}">${icon("xmark")}</button>
       </header>
 
-      <section class="community-pane" data-pane="feed" style="flex:1 1 auto;overflow-y:auto;padding:14px;max-width:760px;width:100%;margin:0 auto;">
-        <p class="share-note" style="margin:0 0 10px;opacity:0.85;font-size:0.88rem;"></p>
-        <form class="community-form" style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:rgba(17,18,58,0.85);border:1px solid rgba(123,92,255,0.32);margin-bottom:12px;">
-          <textarea name="body" rows="2" maxlength="1200" placeholder="${text("Напиши нещо и сподели…")}"></textarea>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <select name="category" class="avatar-role-select" style="flex:1 1 130px;"></select>
-            <label title="${text("Прикачи снимка или файл")}" style="padding:8px 12px;border-radius:999px;border:1px solid rgba(0,240,255,0.45);background:rgba(123,92,255,0.2);cursor:pointer;font-size:0.85rem;">
-              📎 ${text("Снимка / Файл")}
-              <input name="file" type="file" accept="image/*,application/pdf,text/plain,text/csv" hidden />
-            </label>
-            <button type="submit" class="primary" style="flex:1 1 130px;"></button>
+      <section class="community-pane" data-pane="feed">
+        <div class="community-feed-layout">
+          <aside class="community-topics" aria-labelledby="communityTopicsTitle">
+            <h2 id="communityTopicsTitle">${text("Теми")}</h2>
+            <div class="community-filters"></div>
+          </aside>
+          <div class="community-feed-main">
+            <header class="community-feed-heading"><h1>${text("Общност")}</h1></header>
+            <form class="community-form">
+              <label for="communityPostBody" class="community-form-title">${text("Нова публикация")}</label>
+              <textarea id="communityPostBody" name="body" rows="3" maxlength="1200" placeholder="${text("Какво искаш да споделиш?")}"></textarea>
+              <div class="community-form-actions">
+                <select name="category" aria-label="${text("Тема")}"></select>
+                <label class="community-attachment">
+                  ${icon("image")} <span>${text("Снимка / Файл")}</span>
+                  <input name="file" type="file" accept="image/*,application/pdf,text/plain,text/csv" />
+                </label>
+                <button type="submit" class="community-primary">${text("Публикувай")}</button>
+              </div>
+              <small class="community-file-name"></small>
+            </form>
+            <p class="share-status community-status" role="status"></p>
+            <ul class="community-list"></ul>
           </div>
-          <small class="community-file-name" style="opacity:0.8;"></small>
-        </form>
-        <p class="share-status" role="status" style="min-height:1.2em;font-size:0.88rem;color:#00f0ff;"></p>
-        <div class="community-filters" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px;"></div>
-        <ul class="community-list" style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:10px;"></ul>
+        </div>
       </section>
 
       <section class="community-pane" data-pane="media" hidden style="flex:1 1 auto;overflow-y:auto;padding:14px;max-width:760px;width:100%;margin:0 auto;">
@@ -157,40 +175,56 @@
         <div class="services-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;"></div>
       </section>
 
-      <section class="community-pane" data-pane="chat" hidden style="flex:1 1 auto;display:flex;flex-direction:column;overflow:hidden;max-width:860px;width:100%;margin:0 auto;">
-        <div class="dm-list-view" style="flex:1 1 auto;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:12px;">
-          <div style="display:flex;gap:8px;align-items:center;">
-            <input type="search" class="dm-search" placeholder="🔍 ${text("Търси човек по име…")}" style="flex:1 1 auto;padding:10px 12px;border-radius:12px;border:1px solid rgba(123,92,255,0.4);background:#11123a;color:#fff;" />
-            <button type="button" class="dm-refresh-btn" style="padding:10px 12px;border-radius:12px;border:1px solid rgba(0,240,255,0.4);background:rgba(123,92,255,0.2);color:#fff;cursor:pointer;">🔄</button>
-          </div>
-          <div>
-            <h3 style="margin:0 0 8px;font-size:0.85rem;text-transform:uppercase;letter-spacing:0.05em;color:#00f0ff;">${text("Активни разговори")}</h3>
-            <div class="dm-threads" style="display:flex;flex-direction:column;gap:6px;"></div>
-          </div>
-          <div>
-            <h3 style="margin:0 0 8px;font-size:0.85rem;text-transform:uppercase;letter-spacing:0.05em;color:#00f0ff;">${text("Хора в NovariumAI (1 клик за чат)")}</h3>
-            <div class="dm-people" style="display:flex;flex-direction:column;gap:6px;"></div>
-          </div>
+      <section class="community-pane" data-pane="chat" hidden>
+        <aside class="dm-list-view" aria-labelledby="dmTitle">
+          <header class="dm-sidebar-head">
+            <h1 id="dmTitle">${text("Съобщения")}</h1>
+            <button type="button" class="dm-refresh-btn community-icon" aria-label="${text("Обнови")}" title="${text("Обнови")}">${icon("rotate-right")}</button>
+          </header>
+          <label class="dm-search-field">${icon("magnifying-glass")}
+            <input type="search" class="dm-search" aria-label="${text("Търси разговор или човек")}" placeholder="${text("Търси разговор или човек")}" />
+          </label>
+          <p class="dm-directory-status community-status" role="status"></p>
+          <section aria-labelledby="dmThreadsTitle">
+            <h2 id="dmThreadsTitle">${text("Разговори")}</h2>
+            <div class="dm-threads"></div>
+          </section>
+          <section aria-labelledby="dmPeopleTitle">
+            <h2 id="dmPeopleTitle">${text("Хора в NovariumAI")}</h2>
+            <div class="dm-people"></div>
+          </section>
+        </aside>
+
+        <div class="dm-placeholder">
+          <span class="community-avatar" aria-hidden="true">${icon("comments")}</span>
+          <h2>${text("Избери разговор")}</h2>
+          <p>${text("Отвори разговор или избери човек, на когото да пишеш.")}</p>
         </div>
 
-        <div class="dm-room-view" hidden style="flex:1 1 auto;display:flex;flex-direction:column;overflow:hidden;">
-          <div class="dm-room-head" style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid rgba(123,92,255,0.28);background:rgba(17,18,58,0.9);">
-            <button type="button" class="dm-back-btn" style="padding:6px 10px;border-radius:10px;border:1px solid rgba(123,92,255,0.4);background:transparent;color:#fff;cursor:pointer;">← ${text("Назад")}</button>
-            <div class="dm-peer-avatar" style="width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#7b5cff,#00f0ff);color:#05060f;font-weight:800;font-size:0.82rem;flex:0 0 34px;"></div>
-            <strong class="dm-peer-name" style="font-size:0.95rem;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></strong>
-            <button type="button" class="dm-voice-call-btn" title="${text("Гласово обаждане")}" aria-label="${text("Гласово обаждане")}" style="width:36px;height:36px;border-radius:50%;border:1px solid rgba(0,240,255,0.45);background:rgba(123,92,255,0.22);color:#fff;cursor:pointer;">📞</button>
-            <button type="button" class="dm-video-call-btn" title="${text("Видео разговор")}" aria-label="${text("Видео разговор")}" style="width:36px;height:36px;border-radius:50%;border:1px solid rgba(0,240,255,0.45);background:rgba(123,92,255,0.22);color:#fff;cursor:pointer;">📹</button>
-          </div>
-          <div class="dm-messages" style="flex:1 1 auto;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px;"></div>
-          <p class="dm-status" role="status" style="margin:0;padding:0 14px;font-size:0.82rem;color:#00f0ff;"></p>
-          <form class="dm-composer" style="display:flex;align-items:center;gap:6px;padding:10px 12px;border-top:1px solid rgba(123,92,255,0.3);background:rgba(15,17,52,0.98);">
-            <label title="${text("Прикачи снимка или файл")}" style="width:38px;height:38px;border-radius:50%;display:grid;place-items:center;border:1px solid rgba(0,240,255,0.4);background:rgba(123,92,255,0.2);cursor:pointer;flex:0 0 38px;">
-              📎
-              <input name="file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,text/csv" hidden />
-            </label>
-            <button type="button" class="dm-mic-btn" title="${text("Говори на твоя език (превежда се автоматично)")}" aria-label="${text("Гласово съобщение с превод")}" style="width:38px;height:38px;border-radius:50%;border:1px solid rgba(0,240,255,0.4);background:rgba(123,92,255,0.2);color:#fff;cursor:pointer;flex:0 0 38px;">🎙️</button>
-            <input name="body" type="text" maxlength="1000" placeholder="${text("Напиши съобщение…")}" style="flex:1 1 auto;padding:10px 12px;border-radius:999px;border:1px solid rgba(123,92,255,0.45);background:#11123a;color:#fff;min-width:0;" />
-            <button type="submit" class="primary" style="width:40px;height:40px;border-radius:50%;padding:0;flex:0 0 40px;">➤</button>
+        <div class="dm-room-view" hidden>
+          <header class="dm-room-head">
+            <button type="button" class="dm-back-btn community-icon" aria-label="${text("Назад към разговорите")}" title="${text("Назад към разговорите")}">${icon("arrow-left")}</button>
+            <span class="dm-peer-avatar community-avatar" aria-hidden="true"></span>
+            <h2 class="dm-peer-name" tabindex="-1"></h2>
+            <button type="button" class="dm-voice-call-btn community-icon" title="${text("Гласово обаждане")}" aria-label="${text("Гласово обаждане")}">${icon("phone")}</button>
+            <button type="button" class="dm-video-call-btn community-icon" title="${text("Видео разговор")}" aria-label="${text("Видео разговор")}">${icon("video")}</button>
+          </header>
+          <div class="dm-messages" role="region" aria-label="${text("История на съобщенията")}" tabindex="0"></div>
+          <p class="dm-status community-status" role="status"></p>
+          <form class="dm-composer">
+            <div class="dm-composer-row">
+              <label class="community-attachment community-icon" title="${text("Прикачи снимка или файл")}">
+                ${icon("paperclip")}
+                <input name="file" type="file" aria-label="${text("Прикачи снимка или файл")}" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,text/plain,text/csv" />
+              </label>
+              <button type="button" class="dm-mic-btn community-icon" title="${text("Гласово съобщение с превод")}" aria-label="${text("Гласово съобщение с превод")}">${icon("microphone")}</button>
+              <input name="body" type="text" maxlength="1000" aria-label="${text("Напиши съобщение…")}" placeholder="${text("Напиши съобщение…")}" />
+              <button type="submit" class="community-primary community-icon dm-send" title="${text("Изпрати")}" aria-label="${text("Изпрати")}">${icon("paper-plane")}</button>
+            </div>
+            <div class="dm-attachment-preview" hidden>
+              <span class="dm-file-name"></span>
+              <button type="button" class="dm-remove-file community-icon" title="${text("Премахни файла")}" aria-label="${text("Премахни файла")}">${icon("xmark")}</button>
+            </div>
           </form>
         </div>
 
@@ -220,10 +254,22 @@
   document.body.appendChild(dialog);
   const $ = (selector) => dialog.querySelector(selector);
 
-  $(".share-note").textContent = text(
-    "Споделяй мисли, снимки, файлове и каузи с хората в NovariumAI. Имейлите никога не се показват.",
-  );
-  $('.community-form button[type="submit"]').textContent = text("Сподели");
+  const element = (tag, className, content) => {
+    const node = document.createElement(tag);
+    node.className = className;
+    if (content != null) node.textContent = content;
+    return node;
+  };
+
+  const initials = (name) => Array.from(name?.trim() || "?")[0].toLocaleUpperCase();
+  const uiLanguage = () => document.documentElement.lang || "bg";
+  const timeLabel = (value, options) => {
+    const date = new Date(value);
+    return value && !Number.isNaN(date.getTime())
+      ? date.toLocaleString(uiLanguage(), options)
+      : "";
+  };
+  const shortTime = (value) => timeLabel(value, { hour: "numeric", minute: "2-digit" });
 
   const playPing = () => {
     try {
@@ -312,12 +358,16 @@
   let pollTimer = null;
 
   const loadFeed = async () => {
+    if (feedBusy) return;
+    const request = ++feedRequest;
     status(text("Зареждане…"));
     try {
-      renderFeed(await call("GET"));
+      const data = await call("GET");
+      if (request !== feedRequest) return;
+      renderFeed(data);
       status("");
     } catch (err) {
-      status(err.message);
+      if (request === feedRequest) status(err.message);
     }
   };
 
@@ -326,15 +376,23 @@
     dialog.querySelectorAll(".community-tab").forEach((btn) => {
       const on = btn.dataset.tab === tab;
       btn.classList.toggle("is-active", on);
-      btn.style.background = on ? "rgba(123,92,255,0.35)" : "transparent";
-      btn.style.borderColor = on ? "rgba(0,240,255,0.6)" : "rgba(123,92,255,0.35)";
-      btn.style.color = on ? "#fff" : "#cbd5e1";
+      btn.setAttribute("aria-pressed", String(on));
     });
     dialog.querySelectorAll(".community-pane").forEach((pane) => {
       pane.hidden = pane.dataset.pane !== tab;
-      if (pane.dataset.pane === "chat") pane.style.display = tab === "chat" ? "flex" : "none";
     });
-    if (tab === "chat") void loadChatDirectory();
+    if (tab === "chat") {
+      setToolbarBadge(false);
+      void loadChatDirectory();
+      if (activePeer) {
+        void loadRoomMessages();
+        startRoomPolling();
+      }
+    } else {
+      clearInterval(pollTimer);
+      if (!$(".dm-call-overlay").hidden) closeCallOverlay();
+      else { try { callRec?.stop(); } catch {} }
+    }
     if (tab === "feed") void loadFeed();
     if (tab === "media") void loadMedia();
     if (tab === "market") void loadMarket();
@@ -346,8 +404,9 @@
     if (el) el.textContent = msg || "";
   };
 
-  const renderServices = (data = lastMarketData) => {
-    lastMarketData = data;
+  let lastServicesData = { items: [] };
+  const renderServices = (data = lastServicesData) => {
+    lastServicesData = data;
     const items = (data.items || []).filter((i) => i.kind === "service" || i.category === "services");
     const q = ($(".services-search")?.value || "").trim().toLowerCase();
     const visible = items.filter(
@@ -445,7 +504,7 @@
     }
   };
 
-  $(".services-search")?.addEventListener("input", () => renderServices(lastMarketData));
+  $(".services-search")?.addEventListener("input", () => renderServices(lastServicesData));
 
   $(".services-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -865,169 +924,304 @@
     return data;
   };
 
+  let feedBusy = false;
+  let feedRequest = 0;
+
+  const updateFeed = async (method, path, body, onSuccess) => {
+    if (feedBusy) return;
+    feedBusy = true;
+    feedRequest += 1;
+    status(text("Запазване…"));
+    try {
+      const data = await call(method, path, typeof body === "function" ? await body() : body);
+      onSuccess?.();
+      renderFeed(data);
+      status("");
+    } catch (err) {
+      status(err.message);
+    } finally {
+      feedBusy = false;
+    }
+  };
+
   const renderFeed = (data = lastFeedData) => {
     lastFeedData = data;
     const { posts = [], categories = [] } = data;
     const select = $('.community-form select[name="category"]');
+    const filterBar = $(".community-filters");
     if (!select.options.length && categories.length) {
       for (const cat of categories) {
-        const opt = document.createElement("option");
+        const opt = element("option", "", text(cat.label));
         opt.value = cat.id;
-        opt.textContent = text(cat.label);
-        select.appendChild(opt);
+        select.append(opt);
+      }
+      for (const { id, label } of [{ id: "", label: "Всички" }, ...categories]) {
+        const btn = element("button", "", text(label));
+        btn.type = "button";
+        btn.dataset.category = id;
+        btn.addEventListener("click", () => {
+          activeCategory = id;
+          renderFeed();
+        });
+        filterBar.append(btn);
       }
     }
-    const filterBar = $(".community-filters");
-    if (filterBar && categories.length) {
-      const chips = [{ id: "", label: text("Всички") }, ...categories.map((c) => ({ id: c.id, label: text(c.label) }))];
-      filterBar.replaceChildren(
-        ...chips.map((c) => {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = `avatar-role-chip${activeCategory === c.id ? " is-active" : ""}`;
-          btn.textContent = c.label;
-          btn.addEventListener("click", () => {
-            activeCategory = c.id;
-            renderFeed(lastFeedData);
-          });
-          return btn;
-        }),
-      );
+    for (const btn of filterBar.children) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.category === activeCategory));
     }
-    const visiblePosts = activeCategory ? posts.filter((p) => p.category === activeCategory) : posts;
-    const catMap = new Map(categories.map((c) => [c.id, text(c.label)]));
+
+    const visiblePosts = activeCategory ? posts.filter((post) => post.category === activeCategory) : posts;
+    const catMap = new Map(categories.map(({ id, label }) => [id, text(label)]));
     const list = $(".community-list");
-    if (!visiblePosts.length) {
-      const empty = document.createElement("li");
-      empty.textContent = text("Все още няма публикации в тази тема. Бъди първият, който споделя!");
-      list.replaceChildren(empty);
-      return;
-    }
-    list.replaceChildren(
-      ...visiblePosts.map((post) => {
-        const li = document.createElement("li");
-        li.style.cssText =
-          "padding:12px;border-radius:14px;background:rgba(17,18,58,0.88);border:1px solid rgba(123,92,255,0.3);display:flex;flex-direction:column;gap:6px;";
-        const meta = document.createElement("div");
-        meta.style.cssText = "font-size:0.8rem;opacity:0.8;";
-        meta.textContent = `${catMap.get(post.category) || post.category} · ${post.author}`;
-        const title = document.createElement("strong");
-        title.textContent = post.title || "";
-        const body = document.createElement("p");
-        body.style.margin = "0";
-        body.textContent = post.body || "";
-        li.append(meta);
-        if (post.title) li.appendChild(title);
-        if (post.body) li.appendChild(body);
-        if (post.attachment?.dataUrl) {
-          if (String(post.attachment.mimeType || "").startsWith("image/")) {
-            const img = document.createElement("img");
-            img.src = post.attachment.dataUrl;
-            img.alt = post.attachment.name || "Снимка";
-            img.style.cssText = "max-width:100%;max-height:280px;border-radius:10px;margin-top:4px;display:block;";
-            li.appendChild(img);
-          } else {
-            const link = document.createElement("a");
-            link.href = post.attachment.dataUrl;
-            link.download = post.attachment.name || "file";
-            link.textContent = `📎 ${post.attachment.name || "Изтегли файл"}`;
-            link.style.cssText = "color:#00f0ff;text-decoration:underline;font-size:0.88rem;";
-            li.appendChild(link);
-          }
+    const previous = new Map(Array.from(list.children, (card) => [card.dataset.postId, card]));
+    const focused = document.activeElement;
+    const focusedId = focused?.closest("[data-post-id]")?.dataset.postId;
+    const focusedControl = focused?.dataset.postControl;
+
+    const cards = visiblePosts.map((post) => {
+      const old = previous.get(post.id);
+      const version = JSON.stringify(post);
+      if (old?.postVersion === version) return old;
+      const path = `/${encodeURIComponent(post.id)}`;
+      const card = element("li", "community-post");
+      card.dataset.postId = post.id;
+      card.postVersion = version;
+      const article = element("article", "");
+      const author = post.author || text("Потребител");
+      const header = element("header", "community-post-head");
+      const avatar = element("span", "community-avatar", initials(author));
+      avatar.setAttribute("aria-hidden", "true");
+      const metadata = element("div", "");
+      const date = timeLabel(post.createdAt, { dateStyle: "medium", timeStyle: "short" });
+      const category = catMap.get(post.category) || post.category;
+      metadata.append(element("strong", "", author), element("small", "", [category, date].filter(Boolean).join(" · ")));
+      header.append(avatar, metadata);
+      article.append(header);
+      if (post.hidden) article.append(element("small", "", text("Скрита публикация")));
+      if (post.title) article.append(element("h2", "community-post-title", post.title));
+      if (post.body) article.append(element("p", "community-post-body", post.body));
+      if (post.attachment?.dataUrl) {
+        if (String(post.attachment.mimeType || "").startsWith("image/")) {
+          const img = element("img", "community-post-image");
+          img.src = post.attachment.dataUrl;
+          img.alt = post.attachment.name || text("Снимка");
+          img.loading = "lazy";
+          article.append(img);
+        } else {
+          const link = element("a", "community-post-file", post.attachment.name || text("Изтегли файл"));
+          link.href = post.attachment.dataUrl;
+          link.download = post.attachment.name || "file";
+          article.append(link);
         }
-        const actions = document.createElement("div");
-        actions.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;";
-        const likeBtn = document.createElement("button");
-        likeBtn.type = "button";
-        likeBtn.textContent = `${post.liked ? "❤️" : "🤍"} ${post.likesCount || 0}`;
-        likeBtn.addEventListener("click", async () => {
-          try {
-            renderFeed(await call("POST", `/${encodeURIComponent(post.id)}/like`));
-          } catch (err) {
-            status(err.message);
-          }
+      }
+
+      const comments = post.comments || [];
+      const counts = element("p", "community-post-counts");
+      counts.append(
+        element("span", "", `${text("Харесвания")} · ${post.likesCount || 0}`),
+        element("span", "", `${text("Коментари")} · ${comments.length}`),
+      );
+      article.append(counts);
+      const actions = element("div", "community-post-actions");
+      const action = (id, label, symbol, handler) => {
+        const btn = element("button", "");
+        btn.type = "button";
+        btn.dataset.postControl = id;
+        btn.innerHTML = icon(symbol);
+        btn.append(document.createTextNode(text(label)));
+        btn.addEventListener("click", handler);
+        actions.append(btn);
+        return btn;
+      };
+      const like = action("like", "Харесай", "heart", () => void updateFeed("POST", `${path}/like`));
+      like.setAttribute("aria-pressed", String(Boolean(post.liked)));
+
+      const discussion = element("section", "community-comments");
+      discussion.id = `community-comments-${post.id}`;
+      discussion.hidden = old?.querySelector(".community-comments")?.hidden ?? true;
+      const commentButton = action("comments", "Коментирай", "comment", () => {
+        discussion.hidden = !discussion.hidden;
+        commentButton.setAttribute("aria-expanded", String(!discussion.hidden));
+        if (!discussion.hidden) discussion.querySelector("input")?.focus();
+      });
+      commentButton.setAttribute("aria-expanded", String(!discussion.hidden));
+      commentButton.setAttribute("aria-controls", discussion.id);
+      action("share", "Сподели", "share", () => void shareToSocials({
+        title: post.title || "NovariumAI",
+        body: post.body || "",
+        url: "https://novariumai.com/",
+      }));
+      if (post.canDelete) {
+        action("delete", "Изтрий", "trash", () => {
+          if (globalThis.confirm(text("Да изтрия ли тази публикация?"))) void updateFeed("DELETE", path);
         });
-        const sharePostBtn = document.createElement("button");
-        sharePostBtn.type = "button";
-        sharePostBtn.textContent = `📣 ${text("Сподели")}`;
-        sharePostBtn.addEventListener("click", () =>
-          void shareToSocials({
-            title: post.title || "NovariumAI",
-            body: post.body || "",
-            url: "https://novariumai.com/",
-          }),
+      }
+      if (!post.mine) {
+        const report = action("report", post.reported ? "Докладвано" : "Докладвай", "flag", () =>
+          void updateFeed("POST", `${path}/report`),
         );
-        actions.append(likeBtn, sharePostBtn);
-        if (post.canDelete) {
-          const delBtn = document.createElement("button");
-          delBtn.type = "button";
-          delBtn.textContent = text("Изтрий");
-          delBtn.addEventListener("click", async () => {
-            try {
-              renderFeed(await call("DELETE", `/${encodeURIComponent(post.id)}`));
-            } catch (err) {
-              status(err.message);
-            }
-          });
-          actions.appendChild(delBtn);
+        report.disabled = Boolean(post.reported);
+      }
+      article.append(actions);
+      if (comments.length) {
+        const entries = element("ul", "community-comment-list");
+        for (const comment of comments) {
+          const row = element("li", "");
+          row.append(
+            element("strong", "", comment.author),
+            element("small", "", timeLabel(comment.createdAt, { dateStyle: "medium", timeStyle: "short" })),
+            element("p", "", comment.text),
+          );
+          entries.append(row);
         }
-        li.append(actions);
-        return li;
-      }),
-    );
+        discussion.append(entries);
+      }
+      const form = element("form", "community-comment-form");
+      const input = element("input", "");
+      input.placeholder = text("Напиши коментар…");
+      input.setAttribute("aria-label", input.placeholder);
+      input.required = true;
+      input.minLength = 2;
+      input.maxLength = data.limits?.commentMax || 400;
+      input.dataset.postControl = "comment-input";
+      input.value = old?.querySelector(".community-comment-form input")?.value || "";
+      const submit = element("button", "community-primary", text("Изпрати"));
+      form.append(input, submit);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const comment = input.value.trim();
+        if (comment.length < 2) return;
+        void updateFeed("POST", `${path}/comments`, { text: comment }, () => {
+          if (input.value.trim() === comment) input.value = "";
+        });
+      });
+      discussion.append(form);
+      article.append(discussion);
+      card.append(article);
+      return card;
+    });
+    if (cards.length) {
+      list.replaceChildren(...cards);
+      if (focusedId && focusedControl) {
+        cards.find((card) => card.dataset.postId === focusedId)
+          ?.querySelector(`[data-post-control="${focusedControl}"]`)?.focus({ preventScroll: true });
+      }
+    } else {
+      list.replaceChildren(element("li", "community-empty", text("Все още няма публикации в тази тема.")));
+    }
   };
 
-  $('.community-form input[name="file"]')?.addEventListener("change", (e) => {
-    const f = e.currentTarget.files?.[0];
-    $(".community-file-name").textContent = f ? `📎 ${f.name}` : "";
+  $('.community-form input[name="file"]').addEventListener("change", (event) => {
+    $(".community-file-name").textContent = event.currentTarget.files?.[0]?.name || "";
   });
 
-  $(".community-form").addEventListener("submit", async (event) => {
+  $(".community-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const form = event.currentTarget;
-    status(text("Споделяне…"));
-    try {
-      const file = form.elements.file?.files?.[0] || null;
-      const attachment = file ? await prepareAttachment(file) : null;
-      const data = await call("POST", "", {
-        category: form.elements.category.value,
-        body: form.elements.body.value,
-        attachment,
-      });
-      form.elements.body.value = "";
-      if (form.elements.file) form.elements.file.value = "";
-      $(".community-file-name").textContent = "";
-      status(text("✓ Публикувано."));
-      renderFeed(data);
-    } catch (err) {
-      status(err.message);
+    const file = form.elements.file.files?.[0];
+    const body = form.elements.body.value.trim();
+    if (!body && !file) {
+      status(text("Напиши нещо или прикачи снимка/файл."));
+      return;
     }
+    const category = form.elements.category.value;
+    void updateFeed("POST", "", async () => ({
+      category,
+      body,
+      attachment: file ? await prepareAttachment(file) : null,
+    }), () => {
+      if (form.elements.body.value.trim() === body) form.elements.body.value = "";
+      if (form.elements.file.files?.[0] === file) {
+        form.elements.file.value = "";
+        $(".community-file-name").textContent = "";
+      }
+    });
   });
 
-  // ── Messenger (Chat with People) ──
-  const openRoom = async (peer) => {
-    activePeer = peer;
-    $(".dm-list-view").hidden = true;
-    $(".dm-room-view").hidden = false;
-    $(".dm-peer-avatar").textContent = peer.initials || "П";
-    $(".dm-peer-name").textContent = peer.name || text("Потребител");
-    dmStatus("");
-    await loadRoomMessages();
+  // Chat drafts stay with their conversations while the dialog is open.
+  const drafts = new Map();
+  const composer = $(".dm-composer");
+  const chatPane = $('[data-pane="chat"]');
+  const messagesBox = $(".dm-messages");
+  const sendBtn = $(".dm-send");
+  let lastRoomMessages = null;
+  let roomRequest = 0;
+  const pendingSends = new Set();
+
+  const getDraft = (id) => {
+    if (!drafts.has(id)) drafts.set(id, { body: "", file: null });
+    return drafts.get(id);
+  };
+
+  const syncComposer = () => {
+    const draft = activePeer ? getDraft(activePeer.id) : null;
+    $(".dm-file-name").textContent = draft?.file?.name || "";
+    $(".dm-attachment-preview").hidden = !draft?.file;
+    sendBtn.disabled = !draft || pendingSends.has(activePeer.id) || !(draft.body.trim() || draft.file);
+  };
+
+  composer.elements.body.addEventListener("input", () => {
+    if (!activePeer) return;
+    getDraft(activePeer.id).body = composer.elements.body.value;
+    syncComposer();
+  });
+  composer.elements.file.addEventListener("change", () => {
+    if (!activePeer) return;
+    const file = composer.elements.file.files?.[0];
+    if (file) getDraft(activePeer.id).file = file;
+    composer.elements.file.value = "";
+    syncComposer();
+  });
+  $(".dm-remove-file").addEventListener("click", () => {
+    if (activePeer) getDraft(activePeer.id).file = null;
+    syncComposer();
+    composer.elements.file.focus();
+  });
+
+  const startRoomPolling = () => {
     clearInterval(pollTimer);
     pollTimer = setInterval(() => {
       if (!document.hidden && !dialog.hidden && activeTab === "chat" && activePeer) void loadRoomMessages();
     }, 8000);
   };
 
+  const selectRoom = (peer) => {
+    activePeer = peer;
+    lastRoomMessages = null;
+    roomRequest += 1;
+    chatPane.classList.toggle("has-room", Boolean(peer));
+    $(".dm-placeholder").hidden = Boolean(peer);
+    $(".dm-room-view").hidden = !peer;
+    for (const button of chatPane.querySelectorAll(".dm-directory-row")) {
+      button.setAttribute("aria-current", String(button.dataset.peer === peer?.id));
+    }
+    dmStatus("");
+    composer.elements.body.value = peer ? getDraft(peer.id).body : "";
+    messagesBox.replaceChildren();
+    syncComposer();
+  };
+
+  const openRoom = async (peer) => {
+    if (activePeer?.id !== peer.id) {
+      try { callRec?.stop(); } catch {}
+    }
+    if (activePeer?.id !== peer.id) selectRoom(peer);
+    $(".dm-peer-avatar").textContent = peer.initials || initials(peer.name);
+    $(".dm-peer-name").textContent = peer.name || text("Потребител");
+    $(".dm-peer-name").focus();
+    setToolbarBadge(false);
+    startRoomPolling();
+    await loadRoomMessages();
+  };
+
   const closeRoom = () => {
-    activePeer = null;
+    try { callRec?.stop(); } catch {}
+    selectRoom(null);
     clearInterval(pollTimer);
-    $(".dm-room-view").hidden = true;
-    $(".dm-list-view").hidden = false;
+    $(".dm-search").focus();
     void loadChatDirectory();
   };
 
-  let lastMsgCount = 0;
   let callAutoTts = false;
   let callRec = null;
   let rtcPc = null;
@@ -1092,7 +1286,12 @@
     overlay.hidden = false;
 
     try {
-      rtcStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: Boolean(video) });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: Boolean(video) });
+      if (rtcRoomId !== roomId) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      rtcStream = stream;
       const localVid = $(".dm-local-video");
       if (video && localVid) {
         localVid.srcObject = rtcStream;
@@ -1111,6 +1310,7 @@
           }
         }
       } catch {}
+      if (rtcRoomId !== roomId) return;
       rtcPc = new RTCPeerConnection({ iceServers });
       for (const track of rtcStream.getTracks()) rtcPc.addTrack(track, rtcStream);
       rtcPc.ontrack = (ev) => {
@@ -1129,6 +1329,7 @@
         await rtcPc.setLocalDescription(offer);
         await postRtc(roomId, "offer", offer);
       }
+      if (rtcRoomId !== roomId) return;
       rtcPoll = setInterval(async () => {
         if (!rtcRoomId || !rtcPc) return;
         try {
@@ -1192,6 +1393,7 @@
       if (targetBtn) targetBtn.style.background = "rgba(123,92,255,0.22)";
       return;
     }
+    const peer = activePeer;
     const rec = new SR();
     rec.lang = globalThis.NovariumLocale?.current?.() || "bg-BG";
     rec.continuous = continuous;
@@ -1199,14 +1401,13 @@
     rec.onresult = async (ev) => {
       const last = ev.results[ev.results.length - 1];
       const spoken = last?.[0]?.transcript?.trim();
-      if (!spoken || !activePeer) return;
-      await fetch("/api/dm", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ to: activePeer.id, body: spoken }),
-      }).catch(() => {});
-      await loadRoomMessages();
+      if (!spoken || !peer || activePeer !== peer) return;
+      try {
+        await dmCall("", { to: peer.id, body: spoken });
+        if (activePeer === peer) await loadRoomMessages({ scrollToEnd: true });
+      } catch (err) {
+        if (activePeer === peer) dmStatus(err.message);
+      }
     };
     rec.onend = () => {
       callRec = null;
@@ -1226,288 +1427,298 @@
   };
 
   const startCall = async (video) => {
-    if (!activePeer) return;
+    const peer = activePeer;
+    if (!peer) return;
     const roomId = `nv_${Math.random().toString(36).slice(2, 12)}`;
     const link = `nvcall://${roomId}?video=${video ? "1" : "0"}`;
-    const label = video ? text("📹 Видео разговор — Присъедини се") : text("📞 Аудио разговор — Присъедини се");
-    await fetch("/api/dm", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ to: activePeer.id, body: `${label} ${link}` }),
-    }).catch(() => {});
-    void openNativeCall(roomId, video, true);
-    await loadRoomMessages();
+    const label = video ? text("Видео разговор — Присъедини се") : text("Аудио разговор — Присъедини се");
+    const button = $(video ? ".dm-video-call-btn" : ".dm-voice-call-btn");
+    button.disabled = true;
+    try {
+      await dmCall("", { to: peer.id, body: `${label} ${link}` });
+      if (activePeer !== peer || dialog.hidden || activeTab !== "chat") return;
+      void openNativeCall(roomId, video, true);
+      void loadRoomMessages({ scrollToEnd: true });
+    } catch (err) {
+      if (activePeer === peer) dmStatus(err.message);
+    } finally {
+      button.disabled = false;
+    }
   };
 
   $(".dm-voice-call-btn")?.addEventListener("click", () => void startCall(false));
   $(".dm-video-call-btn")?.addEventListener("click", () => void startCall(true));
   $(".dm-back-btn").addEventListener("click", closeRoom);
-  $(".dm-refresh-btn").addEventListener("click", () => void loadChatDirectory());
-  $(".dm-search").addEventListener("input", () => void loadChatDirectory());
+  const dmCall = async (path, body) => {
+    const res = await fetch(`/api/dm${path}`, {
+      method: body ? "POST" : "GET",
+      credentials: "same-origin",
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || text("Неуспешно зареждане."));
+    return data;
+  };
+
+  let directoryRequest = 0;
+  let directoryTimer;
+  $(".dm-refresh-btn").addEventListener("click", () => {
+    clearTimeout(directoryTimer);
+    void loadChatDirectory();
+    if (activePeer) void loadRoomMessages();
+  });
+  $(".dm-search").addEventListener("input", () => {
+    directoryRequest += 1;
+    clearTimeout(directoryTimer);
+    directoryTimer = setTimeout(loadChatDirectory, 250);
+  });
 
   const loadChatDirectory = async () => {
-    const q = $(".dm-search")?.value?.trim() || "";
-    try {
-      const [tRes, pRes] = await Promise.all([
-        fetch("/api/dm", { credentials: "same-origin" }),
-        fetch(`/api/dm/people${q ? `?q=${encodeURIComponent(q)}` : ""}`, { credentials: "same-origin" }),
-      ]);
-      const { threads = [] } = tRes.ok ? await tRes.json().catch(() => ({})) : {};
-      const { people = [] } = pRes.ok ? await pRes.json().catch(() => ({})) : {};
+    const request = ++directoryRequest;
+    const q = $(".dm-search").value.trim();
+    const alert = $(".dm-directory-status");
+    const [threadsResult, peopleResult] = await Promise.allSettled([
+      dmCall(""),
+      dmCall(`/people${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+    ]);
+    if (request !== directoryRequest) return;
 
-      const threadsBox = $(".dm-threads");
-      if (!threads.length) {
-        threadsBox.innerHTML = `<p style="margin:0;opacity:0.7;font-size:0.86rem;">${text("Все още нямаш разговори — избери човек отдолу.")}</p>`;
-      } else {
-        threadsBox.replaceChildren(
-          ...threads.map((t) => {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.style.cssText =
-              "display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;border:1px solid rgba(123,92,255,0.32);background:rgba(17,18,58,0.9);color:#fff;text-align:left;cursor:pointer;width:100%;";
-            btn.innerHTML = `<span style="width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#7b5cff,#00f0ff);color:#05060f;font-weight:800;flex:0 0 36px;">${t.peerInitials || "П"}</span><span style="min-width:0;flex:1 1 auto;"><strong style="display:block;">${t.peerName || "Потребител"}</strong><small style="opacity:0.75;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.lastMessage || ""}</small></span>`;
-            btn.addEventListener("click", () =>
-              void openRoom({ id: t.peer, name: t.peerName, initials: t.peerInitials }),
-            );
-            return btn;
-          }),
-        );
+    const row = (peer, preview = "", timestamp = "") => {
+      const btn = element("button", "dm-directory-row");
+      btn.type = "button";
+      btn.dataset.peer = peer.id;
+      btn.setAttribute("aria-current", String(peer.id === activePeer?.id));
+      const avatar = element("span", "community-avatar", peer.initials || initials(peer.name));
+      avatar.setAttribute("aria-hidden", "true");
+      const copy = element("span", "dm-directory-copy");
+      copy.append(element("strong", "", peer.name || text("Потребител")));
+      if (preview) copy.append(element("small", "", preview));
+      btn.append(avatar, copy);
+      if (timestamp) {
+        const time = element("time", "", timeLabel(timestamp, { month: "short", day: "numeric" }));
+        time.dateTime = timestamp;
+        time.title = timeLabel(timestamp, { dateStyle: "medium", timeStyle: "short" });
+        btn.append(time);
       }
+      btn.addEventListener("click", () => void openRoom(peer));
+      return btn;
+    };
 
-      const peopleBox = $(".dm-people");
-      if (!people.length) {
-        peopleBox.innerHTML = `<p style="margin:0;opacity:0.7;font-size:0.86rem;">${text("Щом други потребители отворят „Чат с хора“, ще се появят автоматично тук.")}</p>`;
-      } else {
-        peopleBox.replaceChildren(
-          ...people.map((p) => {
-            const row = document.createElement("div");
-            row.style.cssText =
-              "display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;border:1px solid rgba(0,240,255,0.22);background:rgba(17,18,58,0.75);";
-            const av = document.createElement("span");
-            av.style.cssText =
-              "width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#7b5cff,#00f0ff);color:#05060f;font-weight:800;flex:0 0 36px;";
-            av.textContent = p.initials || "П";
-            const name = document.createElement("strong");
-            name.style.flex = "1 1 auto";
-            name.textContent = p.name;
-            const chatBtn = document.createElement("button");
-            chatBtn.type = "button";
-            chatBtn.className = "primary";
-            chatBtn.style.cssText = "padding:6px 12px;border-radius:999px;font-size:0.84rem;";
-            chatBtn.textContent = `💬 ${text("Пиши")}`;
-            chatBtn.addEventListener("click", () => void openRoom(p));
-            row.append(av, name, chatBtn);
-            return row;
-          }),
-        );
+    const errors = [];
+    const threadIds = new Set();
+    if (threadsResult.status === "fulfilled") {
+      const threads = threadsResult.value.threads || [];
+      const needle = q.toLocaleLowerCase(uiLanguage());
+      const rows = [];
+      for (const t of threads) {
+        threadIds.add(t.peer);
+        const preview = parseCallLink(t.lastMessage) ? text("Покана за обаждане") : t.lastMessage;
+        if (needle && ![t.peerName, preview].some((value) => (value || "").toLocaleLowerCase(uiLanguage()).includes(needle))) continue;
+        rows.push(row({ id: t.peer, name: t.peerName, initials: t.peerInitials }, preview, t.lastAt));
       }
-    } catch {}
+      $(".dm-threads").replaceChildren(...(rows.length ? rows : [
+        element("p", "community-empty", text(q ? "Няма намерени разговори." : "Все още нямаш разговори.")),
+      ]));
+    } else {
+      errors.push(threadsResult.reason.message);
+    }
+    if (peopleResult.status === "fulfilled") {
+      const rows = (peopleResult.value.people || []).filter((person) => !threadIds.has(person.id)).map((person) => row(person));
+      $(".dm-people").replaceChildren(...(rows.length ? rows : [
+        element("p", "community-empty", text(q ? "Няма намерени хора." : "Тук ще се появят хора, с които можеш да започнеш разговор.")),
+      ]));
+    } else {
+      errors.push(peopleResult.reason.message);
+    }
+    alert.textContent = [...new Set(errors)].join(" ");
   };
 
-  const loadRoomMessages = async () => {
-    if (!activePeer) return;
-    const box = $(".dm-messages");
-    try {
-      const res = await fetch(`/api/dm/${encodeURIComponent(activePeer.id)}`, { credentials: "same-origin" });
-      if (!res.ok) return;
-      const { messages = [] } = await res.json().catch(() => ({}));
-      if (messages.length > lastMsgCount && lastMsgCount > 0) {
-        const newest = messages[messages.length - 1];
-        if (newest && !newest.isMine) {
-          const callInfo = parseCallLink(newest.body);
-          if (callInfo && $(".dm-call-overlay")?.hidden) {
-            playRingtone();
-            alertBanner.innerHTML = `
-              <div style="font-weight:700;">${callInfo.video ? "📹" : "📞"} ${text("Входящо обаждане от")} ${activePeer?.name || text("Потребител")}</div>
-              <div style="display:flex;gap:8px;">
-                <button type="button" class="dm-accept-call primary" style="flex:1;">✓ ${text("Приеми")}</button>
-                <button type="button" class="dm-decline-call" style="flex:1;background:#b91c1c;color:#fff;border:0;border-radius:10px;padding:8px;cursor:pointer;">✕ ${text("Откажи")}</button>
-              </div>`;
-            alertBanner.hidden = false;
-            alertBanner.querySelector(".dm-accept-call")?.addEventListener("click", () => {
-              stopRing();
-              alertBanner.hidden = true;
-              void openNativeCall(callInfo.roomId, callInfo.video, false);
-            });
-            alertBanner.querySelector(".dm-decline-call")?.addEventListener("click", () => {
-              stopRing();
-              alertBanner.hidden = true;
-            });
-          } else {
-            playPing();
-          }
-        }
+  const renderMessage = async (message) => {
+    const { id, isMine, body, attachment, createdAt, reactions } = message;
+    const wrap = element("div", isMine ? "dm-message is-mine" : "dm-message");
+    wrap.dataset.messageId = id;
+    const bubble = element("div", "dm-bubble");
+    const callInfo = parseCallLink(body);
+    if (callInfo) {
+      const btn = element("button", "dm-call-link", text(callInfo.video
+        ? "Видео разговор — Присъедини се" : "Аудио разговор — Присъедини се"));
+      btn.type = "button";
+      btn.addEventListener("click", () => void openNativeCall(callInfo.roomId, callInfo.video, false));
+      bubble.append(btn);
+    } else if (body) {
+      const result = isMine ? { translated: body, sameLanguage: true } : await translateMessage(body);
+      const displayed = result.translated || body;
+      const content = element("div", "", displayed);
+      const speak = element("button", "dm-speak");
+      speak.type = "button";
+      speak.innerHTML = icon("volume-high");
+      speak.title = text("Чуй на глас");
+      speak.setAttribute("aria-label", speak.title);
+      speak.addEventListener("click", () => speakText(displayed));
+      content.append(speak);
+      if (!result.sameLanguage) content.append(element("small", "dm-original", `${text("Преведено")} · ${body}`));
+      bubble.append(content);
+    }
+    if (attachment?.dataUrl) {
+      if (String(attachment.mimeType || "").startsWith("image/")) {
+        const img = element("img", "");
+        img.src = attachment.dataUrl;
+        img.alt = attachment.name || text("Снимка");
+        bubble.append(img);
+      } else {
+        const link = element("a", "community-post-file", attachment.name || text("Файл"));
+        link.href = attachment.dataUrl;
+        link.download = attachment.name || "file";
+        bubble.append(link);
       }
-      lastMsgCount = messages.length;
-      if (!messages.length) {
-        box.innerHTML = `<p style="text-align:center;opacity:0.7;margin:20px 0;">${text("Напиши първото съобщение до")} ${activePeer.name}!</p>`;
+    }
+    const foot = element("div", "dm-message-foot");
+    const time = element("time", "", shortTime(createdAt));
+    if (createdAt) time.dateTime = createdAt;
+    foot.append(time);
+    for (const emoji of ["❤️", "👍"]) {
+      const count = Array.isArray(reactions?.[emoji]) ? reactions[emoji].length : 0;
+      const btn = element("button", "", count ? `${emoji} ${count}` : emoji);
+      btn.type = "button";
+      btn.dataset.emoji = emoji;
+      btn.setAttribute("aria-label", `${text("Реакция")} ${emoji}${count ? ` · ${count}` : ""}`);
+      btn.addEventListener("click", async () => {
+        const peer = activePeer;
+        btn.disabled = true;
+        try {
+          await dmCall(`/${encodeURIComponent(id)}/react`, { emoji });
+          if (activePeer === peer) await loadRoomMessages();
+        } catch (err) {
+          if (activePeer === peer) dmStatus(err.message);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+      foot.append(btn);
+    }
+    wrap.append(bubble, foot);
+    return wrap;
+  };
+
+  const loadRoomMessages = async ({ scrollToEnd = false } = {}) => {
+    const peer = activePeer;
+    if (!peer) return;
+    const request = ++roomRequest;
+    if (!messagesBox.childElementCount) {
+      messagesBox.append(element("p", "community-empty", text("Зареждане…")));
+    }
+    try {
+      const { messages = [] } = await dmCall(`/${encodeURIComponent(peer.id)}`);
+      if (request !== roomRequest) return;
+      const previous = lastRoomMessages;
+      const newest = messages.at(-1);
+      const newIncoming = previous && newest && !newest.isMine && newest.id !== previous.lastId;
+      const version = JSON.stringify(messages.map(({ id, reactions }) => [id, reactions]));
+      const captionsBox = $(".dm-call-captions");
+      const callVisible = !$(".dm-call-overlay").hidden;
+      if (version === previous?.version && callVisible === previous.callVisible) {
+        if (scrollToEnd) messagesBox.scrollTop = messagesBox.scrollHeight;
         return;
       }
-      const rendered = await Promise.all(
-        messages.map(async (m) => {
-          const wrap = document.createElement("div");
-          wrap.style.cssText = `display:flex;flex-direction:column;align-items:${m.isMine ? "flex-end" : "flex-start"};`;
-          const bubble = document.createElement("div");
-          bubble.style.cssText = `max-width:82%;padding:10px 12px;border-radius:16px;font-size:0.92rem;background:${
-            m.isMine ? "linear-gradient(135deg,#7b5cff,#4f46e5)" : "rgba(26,29,76,0.95)"
-          };color:#fff;border:1px solid ${m.isMine ? "rgba(0,240,255,0.4)" : "rgba(123,92,255,0.3)"};`;
-          if (m.body) {
-            const callInfo = parseCallLink(m.body);
-            const tr = !m.isMine && !callInfo
-              ? await translateMessage(m.body)
-              : { translated: m.body, sameLanguage: true };
-            const p = document.createElement("div");
-            if (callInfo) {
-              const callBtn = document.createElement("button");
-              callBtn.type = "button";
-              callBtn.textContent = callInfo.video ? `📹 ${text("Видео разговор — Присъедини се")} →` : `📞 ${text("Аудио разговор — Присъедини се")} →`;
-              callBtn.style.cssText = "color:#00f0ff;font-weight:700;text-decoration:underline;background:transparent;border:0;padding:0;cursor:pointer;text-align:left;";
-              callBtn.addEventListener("click", () => void openNativeCall(callInfo.roomId, callInfo.video, false));
-              p.appendChild(callBtn);
-            } else {
-              p.textContent = tr.translated || m.body;
-              const speakBtn = document.createElement("button");
-              speakBtn.type = "button";
-              speakBtn.title = text("Чуй на глас");
-              speakBtn.textContent = "🔊";
-              speakBtn.style.cssText = "margin-left:6px;border:0;background:transparent;color:#00f0ff;cursor:pointer;font-size:0.85rem;";
-              speakBtn.addEventListener("click", () => speakText(tr.translated || m.body));
-              p.appendChild(speakBtn);
-              if (!tr.sameLanguage) {
-                const badge = document.createElement("small");
-                badge.style.cssText = "display:block;font-size:0.72rem;opacity:0.72;margin-top:3px;";
-                badge.textContent = `🌐 ${text("Преведено")} (${m.body})`;
-                p.appendChild(badge);
-              }
-            }
-            bubble.appendChild(p);
-          }
-          if (m.attachment?.dataUrl) {
-            if (String(m.attachment.mimeType || "").startsWith("image/")) {
-              const img = document.createElement("img");
-              img.src = m.attachment.dataUrl;
-              img.alt = m.attachment.name || "Снимка";
-              img.style.cssText = "max-width:100%;max-height:220px;border-radius:10px;margin-top:6px;display:block;";
-              bubble.appendChild(img);
-            } else {
-              const link = document.createElement("a");
-              link.href = m.attachment.dataUrl;
-              link.download = m.attachment.name || "file";
-              link.textContent = `📎 ${m.attachment.name || "Файл"}`;
-              link.style.cssText = "display:inline-block;margin-top:6px;color:#00f0ff;text-decoration:underline;";
-              bubble.appendChild(link);
-            }
-          }
-          const foot = document.createElement("div");
-          foot.style.cssText = "display:flex;align-items:center;gap:6px;margin-top:4px;font-size:0.74rem;opacity:0.8;";
-          const time = document.createElement("span");
-          time.textContent = String(m.createdAt || "").slice(11, 16);
-          foot.appendChild(time);
-          for (const emoji of ["❤️", "👍"]) {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            const count = Array.isArray(m.reactions?.[emoji]) ? m.reactions[emoji].length : 0;
-            btn.textContent = count ? `${emoji} ${count}` : emoji;
-            btn.style.cssText = "padding:1px 6px;border-radius:999px;border:0;background:rgba(255,255,255,0.12);color:#fff;cursor:pointer;font-size:0.75rem;";
-            btn.addEventListener("click", async () => {
-              await fetch(`/api/dm/${encodeURIComponent(m.id)}/react`, {
-                method: "POST",
-                credentials: "same-origin",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ emoji }),
-              });
-              await loadRoomMessages();
-            });
-            foot.appendChild(btn);
-          }
-          bubble.appendChild(foot);
-          wrap.appendChild(bubble);
-          return wrap;
-        }),
-      );
-      box.replaceChildren(...rendered);
-      box.scrollTop = box.scrollHeight;
-      const captionsBox = $(".dm-call-captions");
-      if (captionsBox && !$(".dm-call-overlay")?.hidden) {
-        const recent = messages.filter((m) => m.body && !parseCallLink(m.body)).slice(-4);
-        const lines = await Promise.all(
-          recent.map(async (m) => {
-            const tr = !m.isMine ? await translateMessage(m.body) : { translated: m.body };
-            const div = document.createElement("div");
-            div.style.cssText = `padding:4px 8px;border-radius:8px;background:${m.isMine ? "rgba(123,92,255,0.22)" : "rgba(0,240,255,0.14)"};`;
-            div.textContent = `${m.isMine ? text("Аз") : activePeer?.name || ""}: ${tr.translated || m.body}`;
-            return div;
-          }),
-        );
-        captionsBox.replaceChildren(...lines);
-        if (callAutoTts && recent.length) {
-          const lastMsg = recent[recent.length - 1];
-          if (lastMsg && !lastMsg.isMine && messages.length > lastMsgCount) {
-            const tr = await translateMessage(lastMsg.body);
-            speakText(tr.translated || lastMsg.body);
-          }
+
+      const rendered = version === previous?.version ? null : await Promise.all(messages.map(renderMessage));
+      if (request !== roomRequest) return;
+      lastRoomMessages = { version, lastId: newest?.id, callVisible };
+      if (newIncoming) {
+        const callInfo = parseCallLink(newest.body);
+        if (callInfo && !callVisible) showCallBanner(callInfo, peer);
+        else playPing();
+        void loadChatDirectory();
+      }
+      if (rendered) {
+        const previousTop = messagesBox.scrollTop;
+        const nearEnd = messagesBox.scrollHeight - previousTop - messagesBox.clientHeight < 80;
+        const focused = document.activeElement;
+        const focusedMessage = focused?.closest("[data-message-id]")?.dataset.messageId;
+        messagesBox.replaceChildren(...(rendered.length ? rendered : [
+          element("p", "community-empty", `${text("Напиши първото съобщение до")} ${peer.name || text("Потребител")}`),
+        ]));
+        messagesBox.scrollTop = !previous || nearEnd || scrollToEnd ? messagesBox.scrollHeight : previousTop;
+        if (focusedMessage && focused.dataset.emoji) {
+          rendered.find((node) => node.dataset.messageId === focusedMessage)
+            ?.querySelector(`[data-emoji="${focused.dataset.emoji}"]`)?.focus({ preventScroll: true });
         }
       }
-    } catch {}
+      if (callVisible) {
+        const recent = messages.filter((message) => message.body && !parseCallLink(message.body)).slice(-4);
+        const lines = await Promise.all(recent.map(async (message) => {
+          const result = message.isMine ? { translated: message.body } : await translateMessage(message.body);
+          const name = message.isMine ? text("Аз") : peer.name;
+          return element("div", "dm-caption", `${name}: ${result.translated || message.body}`);
+        }));
+        if (request !== roomRequest) return;
+        captionsBox.replaceChildren(...lines);
+        if (callAutoTts && newIncoming && recent.at(-1)?.id === newest.id) {
+          const result = await translateMessage(newest.body);
+          if (request === roomRequest) speakText(result.translated || newest.body);
+        }
+      }
+    } catch (err) {
+      if (request !== roomRequest) return;
+      if (!lastRoomMessages) messagesBox.replaceChildren();
+      dmStatus(err.message);
+    }
   };
 
-  const readFileAsDataUrl = (file) =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ""));
-      reader.onerror = () => reject(new Error(text("Файлът не можа да се прочете.")));
-      reader.readAsDataURL(file);
-    });
-
-  $(".dm-composer").addEventListener("submit", async (event) => {
+  composer.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!activePeer) return;
-    const form = event.currentTarget;
-    const body = form.elements.body.value.trim();
-    const file = form.elements.file?.files?.[0] || null;
-    if (!body && !file) return;
+    const peer = activePeer;
+    if (!peer || pendingSends.has(peer.id)) return;
+    const draft = getDraft(peer.id);
+    const { body, file } = draft;
+    if (!body.trim() && !file) return;
+    pendingSends.add(peer.id);
+    syncComposer();
     dmStatus(text("Изпращане…"));
     try {
-      const attachment = file ? await prepareAttachment(file) : null;
-      const res = await fetch("/api/dm", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ to: activePeer.id, body, attachment }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || text("Неуспешно изпращане."));
-      form.elements.body.value = "";
-      if (form.elements.file) form.elements.file.value = "";
-      dmStatus("");
-      await loadRoomMessages();
+      await dmCall("", { to: peer.id, body: body.trim(), attachment: file ? await prepareAttachment(file) : null });
+      if (draft.body === body) draft.body = "";
+      if (draft.file === file) draft.file = null;
+      if (activePeer?.id === peer.id) {
+        composer.elements.body.value = draft.body;
+        dmStatus("");
+        await loadRoomMessages({ scrollToEnd: true });
+      }
+      if (!dialog.hidden && activeTab === "chat") void loadChatDirectory();
     } catch (err) {
-      dmStatus(err.message);
+      if (activePeer?.id === peer.id) dmStatus(err.message);
+    } finally {
+      pendingSends.delete(peer.id);
+      syncComposer();
     }
   });
 
+  let returnFocus;
+  const appShell = document.getElementById("appShell");
   const close = () => {
     clearInterval(pollTimer);
+    closeCallOverlay();
     dialog.hidden = true;
+    if (appShell) appShell.inert = false;
+    returnFocus?.focus();
   };
   $(".share-close").addEventListener("click", close);
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !dialog.hidden) close();
+    if (event.key === "Escape" && !dialog.hidden) {
+      if (!$(".dm-call-overlay").hidden) closeCallOverlay();
+      else if (document.querySelector(".nv-social-share-bar")) {
+        document.querySelector(".nv-ss-close")?.click();
+      } else close();
+    }
   });
 
   const openCommunity = async (initialTab = "feed") => {
+    if (dialog.hidden) returnFocus = document.activeElement;
     dialog.hidden = false;
+    if (appShell) appShell.inert = true;
     setTab(initialTab);
-    if (initialTab === "feed") {
-      status(text("Зареждане…"));
-      try {
-        renderFeed(await call("GET"));
-        status("");
-      } catch (err) {
-        status(err.message);
-      }
-    }
+    $(".community-tab.is-active")?.focus();
   };
 
   document.addEventListener("novarium:community", () => void openCommunity("feed"));
@@ -1590,71 +1801,70 @@
     }
   };
 
-  let seenLastAt = new Map();
+  const showCallBanner = (callInfo, peer) => {
+    playRingtone();
+    alertBanner.innerHTML = `
+      <strong class="dm-banner-title"></strong>
+      <div class="dm-banner-actions">
+        <button type="button" class="dm-accept-call primary">${text("Приеми")}</button>
+        <button type="button" class="dm-decline-call">${text("Откажи")}</button>
+      </div>`;
+    alertBanner.querySelector(".dm-banner-title").textContent =
+      `${text("Входящо обаждане от")} ${peer.name || text("Потребител")}`;
+    alertBanner.hidden = false;
+    alertBanner.querySelector(".dm-accept-call").addEventListener("click", async () => {
+      stopRing();
+      alertBanner.hidden = true;
+      await openCommunity("chat");
+      void openRoom(peer);
+      void openNativeCall(callInfo.roomId, callInfo.video, false);
+    });
+    alertBanner.querySelector(".dm-decline-call").addEventListener("click", () => {
+      stopRing();
+      alertBanner.hidden = true;
+    });
+  };
+
+  const seenLastAt = new Map();
   let bgInitialized = false;
   const checkIncoming = async () => {
-    if (document.hidden || (!dialog.hidden && activeTab === "chat" && activePeer)) return;
+    if (document.hidden) return;
     try {
-      const res = await fetch("/api/dm", { credentials: "same-origin" });
-      if (!res.ok) return;
-      const { threads = [] } = await res.json().catch(() => ({}));
-      if (!bgInitialized) {
-        for (const t of threads) seenLastAt.set(t.peer, t.lastAt);
-        bgInitialized = true;
-        return;
-      }
+      const { threads = [] } = await dmCall("");
       for (const t of threads) {
         const prev = seenLastAt.get(t.peer);
-        if (t.lastAt && t.lastAt !== prev) {
-          seenLastAt.set(t.peer, t.lastAt);
-          if (t.fromMe) continue;
-          const incomingCall = parseCallLink(t.lastMessage);
-          setToolbarBadge(true);
-          if (incomingCall) {
-            playRingtone();
-            alertBanner.innerHTML = `
-              <div style="font-weight:700;">${incomingCall.video ? "📹" : "📞"} ${text("Входящо обаждане от")} ${t.peerName || text("Потребител")}</div>
-              <div style="display:flex;gap:8px;">
-                <button type="button" class="dm-accept-call primary" style="flex:1;">✓ ${text("Приеми")}</button>
-                <button type="button" class="dm-decline-call" style="flex:1;background:#b91c1c;color:#fff;border:0;border-radius:10px;padding:8px;cursor:pointer;">✕ ${text("Откажи")}</button>
-              </div>`;
-            alertBanner.hidden = false;
-            alertBanner.querySelector(".dm-accept-call")?.addEventListener("click", () => {
-              stopRing();
-              alertBanner.hidden = true;
-              setToolbarBadge(false);
-              void openCommunity("chat").then(async () => {
-                await openRoom({ id: t.peer, name: t.peerName, initials: t.peerInitials });
-                void openNativeCall(incomingCall.roomId, incomingCall.video, false);
-              });
-            });
-            alertBanner.querySelector(".dm-decline-call")?.addEventListener("click", () => {
-              stopRing();
-              alertBanner.hidden = true;
-            });
-          } else {
-            playPing();
-            alertBanner.innerHTML = `
-              <div style="font-weight:700;">💬 ${text("Ново съобщение от")} ${t.peerName || text("Потребител")}</div>
-              <div style="font-size:0.86rem;opacity:0.9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.lastMessage || ""}</div>
-              <div style="display:flex;gap:8px;">
-                <button type="button" class="dm-open-msg primary" style="flex:1;">${text("Отвори чата")}</button>
-                <button type="button" class="dm-dismiss-msg" style="padding:6px 10px;border-radius:10px;border:1px solid rgba(123,92,255,0.4);background:transparent;color:#fff;cursor:pointer;">✕</button>
-              </div>`;
-            alertBanner.hidden = false;
-            alertBanner.querySelector(".dm-open-msg")?.addEventListener("click", () => {
-              alertBanner.hidden = true;
-              setToolbarBadge(false);
-              void openCommunity("chat").then(() =>
-                openRoom({ id: t.peer, name: t.peerName, initials: t.peerInitials }),
-              );
-            });
-            alertBanner.querySelector(".dm-dismiss-msg")?.addEventListener("click", () => {
-              alertBanner.hidden = true;
-            });
-          }
+        seenLastAt.set(t.peer, t.lastAt);
+        if (!bgInitialized || !t.lastAt || t.lastAt === prev || t.fromMe) continue;
+        if (!dialog.hidden && activeTab === "chat" && activePeer?.id === t.peer) continue;
+        const peer = { id: t.peer, name: t.peerName, initials: t.peerInitials };
+        const incomingCall = parseCallLink(t.lastMessage);
+        setToolbarBadge(true);
+        if (incomingCall) {
+          showCallBanner(incomingCall, peer);
+        } else {
+          playPing();
+          alertBanner.innerHTML = `
+            <strong class="dm-banner-title"></strong>
+            <div class="dm-banner-preview"></div>
+            <div class="dm-banner-actions">
+              <button type="button" class="dm-open-msg primary">${text("Отвори чата")}</button>
+              <button type="button" class="dm-dismiss-msg">${text("Затвори")}</button>
+            </div>`;
+          alertBanner.querySelector(".dm-banner-title").textContent =
+            `${text("Ново съобщение от")} ${peer.name || text("Потребител")}`;
+          alertBanner.querySelector(".dm-banner-preview").textContent = t.lastMessage || "";
+          alertBanner.hidden = false;
+          alertBanner.querySelector(".dm-open-msg").addEventListener("click", async () => {
+            alertBanner.hidden = true;
+            await openCommunity("chat");
+            void openRoom(peer);
+          });
+          alertBanner.querySelector(".dm-dismiss-msg").addEventListener("click", () => {
+            alertBanner.hidden = true;
+          });
         }
       }
+      bgInitialized = true;
     } catch {}
   };
   setTimeout(() => void checkIncoming(), 5000);

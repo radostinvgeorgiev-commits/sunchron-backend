@@ -1257,6 +1257,55 @@ async function publicChecks(origin) {
 // Signed in on the live site with a test account. Only free actions: no AI
 // requests. The account's email and password come from GitHub secrets; without
 // them these steps are skipped, not failed.
+async function communityChat(origin, viewport) {
+  await step(`Чат с хора: смяна на разговор при зареждане (${viewport.width}px)`, async () => {
+    const page = await browser.newPage({ viewport, locale: "bg-BG" });
+    try {
+      const people = [{ id: "first", name: "Мария" }, { id: "second", name: "Иво" }];
+      let release;
+      const firstResponse = new Promise((resolve) => { release = resolve; });
+      let firstRequested;
+      const requested = new Promise((resolve) => { firstRequested = resolve; });
+      await page.route("**/api/dm**", async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === "/api/dm/people") return route.fulfill({ json: { people } });
+        if (path === "/api/dm/first") {
+          firstRequested();
+          await firstResponse;
+          return route.fulfill({ json: { messages: [{ id: "private-to-first", body: "До Мария", isMine: true }] } });
+        }
+        if (path === "/api/dm/second") return route.fulfill({ json: { messages: [] } });
+        return route.fulfill({ json: { threads: [] } });
+      });
+
+      await page.goto(origin, { waitUntil: "domcontentloaded" });
+      await page.locator("#communityToolbarBtn").click({ timeout: 5000 });
+      const dialog = page.locator(".community-dialog");
+      const directory = dialog.locator(".dm-list-view");
+      await directory.getByRole("button", { name: "Мария" }).click({ timeout: 5000 });
+      await requested;
+      const input = dialog.locator('.dm-composer [name="body"]');
+      await input.fill("Чернова до Мария");
+      const back = dialog.locator(".dm-back-btn");
+      if (await back.isVisible()) await back.click();
+      await directory.getByRole("button", { name: "Иво" }).click({ timeout: 5000 });
+      await dialog.getByText("Напиши първото съобщение до Иво", { exact: true }).waitFor({ timeout: 5000 });
+      expect((await input.inputValue()) === "", "черновата е в чуждия разговор");
+      const delayed = page.waitForResponse((response) => response.url().endsWith("/api/dm/first"));
+      release();
+      await delayed;
+      expect((await dialog.locator(".dm-peer-name").textContent()) === "Иво", "сменен е получателят");
+      await dialog.getByText("Напиши първото съобщение до Иво", { exact: true }).waitFor({ timeout: 5000 });
+      if (await back.isVisible()) await back.click();
+      await directory.getByRole("button", { name: "Мария" }).click({ timeout: 5000 });
+      await dialog.locator(".dm-bubble").getByText("До Мария").waitFor({ timeout: 5000 });
+      expect((await input.inputValue()) === "Чернова до Мария", "черновата е изгубена");
+    } finally {
+      await page.close();
+    }
+  });
+}
+
 async function liveSignedIn(origin) {
   const email = process.env.ROBOT_TEST_EMAIL || "";
   const password = process.env.ROBOT_TEST_PASSWORD || "";
@@ -1289,6 +1338,22 @@ async function liveSignedIn(origin) {
     await page.click("#loginBtn");
     await page.locator("#chatInput").waitFor({ state: "visible", timeout: 20000 });
     expect(await page.locator("#sendBtn").isVisible(), "няма бутон за изпращане");
+  });
+  await step("Жив сайт: чатът и социалната мрежа зареждат", async () => {
+    const panel = page.locator(".community-dialog");
+    const toolbar = page.locator("#communityToolbarBtn");
+    try {
+      const directory = page.waitForResponse((response) => response.url().endsWith("/api/dm/people"), { timeout: 10000 });
+      await toolbar.click({ timeout: 5000 });
+      expect((await directory).ok(), "списъкът с хора не се зареди");
+      expect(await panel.locator(".dm-search").isVisible(), "няма търсене на разговори");
+      const feed = page.waitForResponse((response) => response.url().endsWith("/api/community"), { timeout: 10000 });
+      await panel.locator('[data-tab="feed"]').click({ timeout: 5000 });
+      expect((await feed).ok(), "публикациите не се заредиха");
+      expect(await panel.locator(".community-form textarea").isVisible(), "няма поле за публикация");
+    } finally {
+      if (await panel.isVisible()) await panel.locator(".share-close").click();
+    }
   });
   await step("Жив сайт: плугините/специалистите се отварят, гласовите бутони са скрити", async () => {
     await page.click("#assistantPickerBtn");
@@ -1583,6 +1648,8 @@ if (publicOrigin) {
   const stub = await startStubServer();
   await signedInFlows(stub.origin, stub.requests, "Телефон", { width: 390, height: 844 }, stub.feedback, stub.media, stub.memoryWrites);
   await signedInFlows(stub.origin, stub.requests, "Компютър", { width: 1280, height: 800 }, stub.feedback, stub.media, stub.memoryWrites);
+  await communityChat(stub.origin, { width: 320, height: 740 });
+  await communityChat(stub.origin, { width: 1280, height: 800 });
   await narrowPhoneRow(stub.origin);
   await toolSwitches(stub.origin);
   await composerRow(stub.origin);

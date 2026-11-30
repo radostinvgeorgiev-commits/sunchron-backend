@@ -4,6 +4,7 @@
 //   node tests/ui/robot.mjs --public https://novariumai.com
 //                                      → signed-out checks on the live site
 import { communityCalls } from "./community-calls.mjs";
+import { webPanel } from "./web-panel.mjs";
 import { makeZip } from "./make-zip.mjs";
 import { FULL_DESCRIPTIONS, MEDIA_DESCRIPTIONS, startStubServer } from "./stub-server.mjs";
 
@@ -1412,6 +1413,22 @@ async function liveSignedIn(origin) {
     await page.locator("#chatInput").waitFor({ state: "visible", timeout: 20000 });
     expect(await page.locator("#sendBtn").isVisible(), "няма бутон за изпращане");
   });
+  await step("Жив сайт: вътрешният браузър се отваря, без да затвори чата", async () => {
+    const panel = page.locator("#nvWebPanel");
+    const compose = page.locator("#chatInput");
+    try {
+      await page.locator("#webPanelBtn").click();
+      expect(await panel.locator('[data-web="question"]').isVisible(), "няма меню в панела");
+      await panel.locator('[data-web="browser"]').click();
+      const preview = panel.frameLocator(".nv-web-browser iframe:not([hidden])").frameLocator("#nvWebContent");
+      await preview.locator("#publicTitle").waitFor({ timeout: 10000 });
+      await compose.fill("Проверка на разделения изглед");
+      expect(await compose.inputValue() === "Проверка на разделения изглед", "чатът не приема чернова");
+      await compose.clear();
+    } finally {
+      if (await panel.isVisible()) await panel.locator('[data-web="close"]').click();
+    }
+  });
   await step("Жив сайт: чатът и социалната мрежа зареждат", async () => {
     const panel = page.locator(".community-dialog");
     const toolbar = page.locator("#communityToolbarBtn");
@@ -1731,6 +1748,8 @@ if (publicOrigin) {
   const stub = await startStubServer();
   await signedInFlows(stub.origin, stub.requests, "Телефон", { width: 390, height: 844 }, stub.feedback, stub.media, stub.memoryWrites);
   await signedInFlows(stub.origin, stub.requests, "Компютър", { width: 1280, height: 800 }, stub.feedback, stub.media, stub.memoryWrites);
+  await step("Мрежа: браузър и чат едновременно на компютър", () => webPanel(browser, stub.origin, { width: 1280, height: 800 }));
+  await step("Мрежа: браузър и чат едновременно на телефон", () => webPanel(browser, stub.origin, { width: 390, height: 844 }));
   await communityChat(stub.origin, { width: 320, height: 740 });
   await communityChat(stub.origin, { width: 1280, height: 800 });
   await step("Чат с хора: входящо обаждане, видео и превод между двама", () => communityCalls(browser, stub.origin));

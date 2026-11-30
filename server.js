@@ -131,20 +131,24 @@ const app = express();
 
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
-app.use((_req, res, next) => {
+app.use((req, res, next) => {
+  // Only the split-view gateway may request external frames. Only the public
+  // home page and the gateway can be framed, and only by Novarium itself.
+  const browserGateway = req.path === "/web-panel.html";
+  const sameOriginFrame = browserGateway || req.path === "/";
   res.setHeader(
     "Content-Security-Policy",
     [
       "default-src 'self'",
       "base-uri 'self'",
       "form-action 'self'",
-      "frame-ancestors 'none'",
+      sameOriginFrame ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
       "object-src 'none'",
       "script-src 'self'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: https:",
       "connect-src 'self' wss://generativelanguage.googleapis.com",
-      "frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com",
+      browserGateway ? "frame-src 'self' https:" : "frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com",
       "media-src 'self' blob: data: https://storage.googleapis.com https://icecast.radiofrance.fr https://kexp.streamguys1.com https://stream0.wfmu.org https://*.srg-ssr.ch",
       "font-src 'self' data:",
       "worker-src 'self'",
@@ -156,7 +160,7 @@ app.use((_req, res, next) => {
     "max-age=31536000; includeSubDomains",
   );
   res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("X-Frame-Options", sameOriginFrame ? "SAMEORIGIN" : "DENY");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader(
     "Permissions-Policy",

@@ -121,6 +121,7 @@ router.get("/connect", async (req, res) => {
     const language = parseCookies(req.headers.cookie).novarium_language || "";
     res.redirect(
       buildAuthorizationUrl(state, linked ? [linked] : [...keep, add], {
+        owner: req.owner?.role === "owner",
         loginHint,
         language,
       }),

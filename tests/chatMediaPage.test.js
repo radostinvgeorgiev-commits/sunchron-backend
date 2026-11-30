@@ -447,7 +447,7 @@ test("the next message carries the latest answer's card: what it has queued, is 
   const send = slice("async function sendMessage(", "function rememberConversationMessage(");
   assert.match(
     send,
-    /const answeredCard = latestMediaCard\(\);\n  const sentTurn = appendMessage\("user", messageText, image, \{ remember: false \}\)\.closest\("\.user-turn"\);\n  const sentEntry = rememberConversationMessage\("user", messageText\);/u,
+    /const answeredCard = latestMediaCard\(\);\n  const sentTurn = appendMessage\("user", messageText, image, \{ remember: false \}\)\.closest\("\.user-turn"\);\n  const sentEntry = rememberConversationMessage\("user", review\?\.prompt \|\| messageText\);/u,
   );
   assert.match(send, /\.\.\.\(answeredCard \? \{ mediaCard: \{ made: busyMediaKeys\(answeredCard\) \} \} : \{\}\),/u);
   assert.match(
@@ -1259,7 +1259,7 @@ test("the chat API, the English lines, the card's look and the new asset version
   assert.match(styles, /\.media-proposals-buttons \{\n  display: flex;\n  flex-wrap: wrap;/u);
   // The changed scripts are loaded under a new version.
   for (const asset of [
-    "/locale-en.js?v=20261130-web-panel",
+    "/locale-en.js?v=20261130-web-panel-avatar-preview",
     "/work-mode.js?v=20261129-clean3",
     "/assets/20261127-media-v4/app.js",
     "/daily-plan.js?v=20261129-duration",

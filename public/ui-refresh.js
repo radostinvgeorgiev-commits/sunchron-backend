@@ -226,6 +226,10 @@
         <button type="button" data-plus="routines">
           <i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span>${text("Рутини")}</span>
         </button>`;
+      if (globalThis.NovariumAvatarPreview) {
+        mine.querySelector('[data-plus="link"]')?.remove();
+        mine.querySelector('[data-plus="todos"]')?.remove();
+      }
       // "Памет" (what the avatar remembers) belongs here too.
       const memory = $("memoryBtn");
       if (memory) mine.appendChild(memory);
@@ -233,7 +237,8 @@
       pluginsBtn?.addEventListener("click", (event) => {
         event.stopPropagation();
         if ($("sidebar")?.classList.contains("mobile-visible")) $("mobileMenuBtn")?.click();
-        document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
+        if (globalThis.NovariumAvatarPreview) $("toolsBtn")?.click();
+        else document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
       });
       const inbox = $("inboxBtn");
       const anchorNav = pluginsBtn || $("projectsMenuBtn") || inbox;

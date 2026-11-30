@@ -104,5 +104,35 @@ export async function webPanel(browser, origin, viewport) {
     assert.equal(await panel.isVisible(), false);
     assert.equal(await panel.locator(".nv-web-browser iframe").count(), 0);
     assert.equal(await compose.inputValue(), "Незавършена чернова в чата");
+
+    let sent = 0;
+    await page.route("**/chat/chat", (route) => {
+      sent++;
+      const payload = route.request().postDataJSON();
+      assert.equal(payload.primaryAvatar, true);
+      assert.match(payload.message, /Уточнение, потвърдено от човека: Демо без продажби/);
+      assert.ok(payload.model);
+      return route.fulfill({ contentType: "text/event-stream; charset=utf-8",
+        body: 'event: token\ndata: {"token":"Готово пробно резюме."}\n\nevent: done\ndata: {"ok":true}\n\n' });
+    });
+    await page.goto(new URL("/?avatar-preview=1", origin).href, { waitUntil: "domcontentloaded" });
+    assert.equal(await page.locator("#assistantPickerBtn").count(), 0);
+    await page.locator("#modelPickerBtn").waitFor({ state: "visible" });
+    await trigger.click();
+    assert.equal(await panel.locator('[data-web="question"], [data-web="tasks"], .nv-web-question').count(), 0);
+    await panel.locator('[data-web="close"]').click();
+    await compose.fill("Направи го");
+    await compose.press("Enter");
+    await page.getByText("Кое точно имаш предвид?", { exact: false }).waitFor();
+    assert.equal(sent, 0);
+    await compose.fill("Демо без продажби");
+    await compose.press("Enter");
+    await page.getByText("Разбрах уточнението така", { exact: false }).waitFor();
+    assert.equal(sent, 0);
+    await compose.fill("да");
+    await compose.press("Enter");
+    await page.getByText("Готово пробно резюме.", { exact: true }).waitFor();
+    await page.getByText("Отговаря: Моят аватар", { exact: true }).last().waitFor({ state: "visible" });
+    assert.equal(sent, 1);
   } finally { await page.close(); }
 }

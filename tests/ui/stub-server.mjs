@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { listAssistantPresets } from "../../src/services/assistantPresets.js";
+import { AVATAR_PROFILE_FIELDS } from "../../src/services/avatarProfileService.js";
 import { createAddonService } from "../../src/services/addonService.js";
 import { APP_SUBSCRIPTIONS } from "../../src/services/appSubscriptionCatalog.js";
 import { createBookMemoryService } from "../../src/services/bookMemoryService.js";
@@ -177,10 +178,6 @@ export function startStubServer(port = 0) {
   const feedback = [];
   let library = { assistants: [], prompts: [] };
   let files = [];
-  const AVATAR_FIELDS = [
-    { id: "about", label: "Кой съм", max: 1200 },
-    { id: "style", label: "Как говоря и как да ми отговаряш", max: 800 },
-  ];
   let avatarProfile = {};
   let causes = [];
   let googleConnected = false;
@@ -537,14 +534,14 @@ export function startStubServer(port = 0) {
       return undefined;
     }
     if (p === "/api/avatar-profile" && req.method === "GET") {
-      return json(res, { profile: avatarProfile, fields: AVATAR_FIELDS });
+      return json(res, { profile: avatarProfile, fields: AVATAR_PROFILE_FIELDS });
     }
     if (p === "/api/avatar-profile" && req.method === "PUT") {
       let body = "";
       req.on("data", (chunk) => (body += chunk));
       req.on("end", () => {
         avatarProfile = JSON.parse(body).profile || {};
-        json(res, { profile: avatarProfile, fields: AVATAR_FIELDS });
+        json(res, { profile: avatarProfile, fields: AVATAR_PROFILE_FIELDS });
       });
       return undefined;
     }

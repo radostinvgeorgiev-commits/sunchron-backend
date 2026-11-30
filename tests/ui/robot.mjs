@@ -3,6 +3,7 @@
 //   node tests/ui/robot.mjs            → against the local stub server
 //   node tests/ui/robot.mjs --public https://novariumai.com
 //                                      → signed-out checks on the live site
+import { communityCalls } from "./community-calls.mjs";
 import { makeZip } from "./make-zip.mjs";
 import { FULL_DESCRIPTIONS, MEDIA_DESCRIPTIONS, startStubServer } from "./stub-server.mjs";
 
@@ -36,7 +37,7 @@ process.on("unhandledRejection", (error) => {
 
 const browser = await chromium.launch({
   ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
-  args: ["--no-sandbox"],
+  args: ["--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--allow-loopback-in-peer-connection"],
 });
 
 async function openPage(origin, viewport, path = "/") {
@@ -1347,6 +1348,19 @@ async function liveSignedIn(origin) {
       await toolbar.click({ timeout: 5000 });
       expect((await directory).ok(), "списъкът с хора не се зареди");
       expect(await panel.locator(".dm-search").isVisible(), "няма търсене на разговори");
+      const ice = await page.evaluate(async () => {
+        const response = await fetch("/api/dm/ice-servers", { cache: "no-store" });
+        if (!response.ok) return null;
+        return (await response.json()).iceServers.flatMap((item) => item.urls);
+      });
+      expect(ice?.some((url) => url.startsWith("stun:")), "няма настройки за връзка между браузърите");
+      const person = panel.locator(".dm-directory-row").first();
+      if (await person.isVisible()) {
+        await person.click({ timeout: 5000 });
+        expect(await panel.locator(".dm-voice-call-btn").isVisible(), "няма гласово обаждане");
+        expect(await panel.locator(".dm-video-call-btn").isVisible(), "няма видеообаждане");
+        expect(await panel.locator(".dm-mic-btn").isVisible(), "няма диктовка");
+      }
       const feed = page.waitForResponse((response) => response.url().endsWith("/api/community"), { timeout: 10000 });
       await panel.locator('[data-tab="feed"]').click({ timeout: 5000 });
       expect((await feed).ok(), "публикациите не се заредиха");
@@ -1650,6 +1664,7 @@ if (publicOrigin) {
   await signedInFlows(stub.origin, stub.requests, "Компютър", { width: 1280, height: 800 }, stub.feedback, stub.media, stub.memoryWrites);
   await communityChat(stub.origin, { width: 320, height: 740 });
   await communityChat(stub.origin, { width: 1280, height: 800 });
+  await step("Чат с хора: входящо обаждане, видео и превод между двама", () => communityCalls(browser, stub.origin));
   await narrowPhoneRow(stub.origin);
   await toolSwitches(stub.origin);
   await composerRow(stub.origin);

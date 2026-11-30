@@ -1,5 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import express from "express";
+import request from "supertest";
+import { createDirectMessageRouter } from "../src/routes/directMessageRouter.js";
+import { createLocalDocumentStore } from "../src/services/localDocumentStore.js";
 import { DirectMessageService, userHandleFor } from "../src/services/directMessageService.js";
 
 test("direct messages support people directory (no emails), handle-based DM, attachments, and reactions", async () => {
@@ -54,4 +58,61 @@ test("direct messages support people directory (no emails), handle-based DM, att
     () => service.sendMessage(alice, { to: userHandleFor(alice.email), body: "Само на себе си" }),
     /себе си/,
   );
+});
+
+test("two call router instances exchange ordered, private and retriable signals", async () => {
+  const store = createLocalDocumentStore();
+  const users = {
+    alice: { email: "alice@example.test" },
+    bob: { email: "bob@example.test" },
+    charlie: { email: "charlie@example.test" },
+  };
+  const makeApp = () => express().use(express.json(), (req, _res, next) => {
+    req.owner = users[req.get("test-user")];
+    next();
+  }, createDirectMessageRouter({ rtcStore: store }));
+  const a = request(makeApp());
+  const b = request(makeApp());
+  const path = "/rtc/nv2_test-room";
+  const send = (client, user, body) => client.post(path).set("test-user", user).send(body);
+  await send(a, "alice", { type: "offer", payload: { type: "offer" }, peer: userHandleFor(users.bob.email) }).expect(200);
+  const signal = { type: "ice", payload: { candidate: "alice-candidate" }, eventId: "alice-ice" };
+  const [ice, answer] = await Promise.all([
+    send(a, "alice", signal).expect(200),
+    send(b, "bob", { type: "answer", payload: { type: "answer" } }).expect(200),
+  ]);
+  assert.notEqual(ice.body.seq, answer.body.seq);
+  const retry = await send(b, "alice", signal).expect(200);
+  assert.equal(retry.body.seq, ice.body.seq);
+  await send(a, "alice", { type: "caption", payload: "Hello, Bob." }).expect(200);
+
+  const received = await b.get(path).set("test-user", "bob").expect(200);
+  assert.deepEqual(received.body.events.map(({ type }) => type), ["offer", "ice", "caption"]);
+  assert.ok(received.body.events.every((event) => !("sender" in event)));
+  await a.get(path).set("test-user", "charlie").expect(404);
+  await send(b, "charlie", { type: "hangup", payload: {} }).expect(404);
+  await send(b, "bob", { type: "hangup", payload: { declined: true } }).expect(200);
+  const ended = await a.get(path).set("test-user", "alice").expect(200);
+  assert.equal(ended.body.ended, true);
+  assert.equal(ended.body.events.at(-1).payload.declined, true);
+  await send(a, "alice", { type: "caption", payload: "Ended" }).expect(410);
+});
+
+test("translation uses the chosen language and retries when the provider fails", async () => {
+  let attempt = 0;
+  const router = createDirectMessageRouter({
+    env: { GEMINI_API_KEY: "test-key", GEMINI_MODEL: "test-translation-model" },
+    fetchImpl: async (url, requestInit) => {
+      assert.match(url, /test-translation-model:generateContent$/u);
+      assert.match(requestInit.body, /language code \\"de\\"/u);
+      if (attempt++ === 0) return Response.json({}, { status: 503 });
+      return Response.json({ candidates: [{ content: { parts: [{ text: "Guten Tag" }] } }] });
+    },
+  });
+  const api = request(express().use(express.json(), router));
+  const translate = () => api.post("/translate").send({ text: "Hello", targetLang: "de" }).expect(200);
+  assert.deepEqual((await translate()).body, { translated: "Hello", sameLanguage: true, unavailable: true });
+  assert.deepEqual((await translate()).body, { translated: "Guten Tag", sameLanguage: false });
+  assert.deepEqual((await translate()).body, { translated: "Guten Tag", sameLanguage: false });
+  assert.equal(attempt, 2);
 });

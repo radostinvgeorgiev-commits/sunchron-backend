@@ -6,6 +6,7 @@ import {
 import {
   clearUserSessionCookie,
   resolveUserSession,
+  resolveMobileUser,
   userSessionCookie,
 } from "../services/userAuthService.js";
 import { logSafeError } from "../utils/safeLogging.js";
@@ -77,6 +78,32 @@ export async function resolveRequestIdentity(
   }
 
   return null;
+}
+
+// Allow only the native read milestone, not admin or chat tool execution.
+export function createNativeReadSession({
+  web, allowPath, enabled, getUser = resolveMobileUser,
+  limiter = (_req, _res, proceed) => proceed(),
+} = {}) {
+  return async function nativeReadSession(req, res, next) {
+    const authorization = req.headers.authorization;
+    if (!enabled() || req.method !== "GET" || !allowPath(req.path) || authorization === undefined) {
+      return web(req, res, next);
+    }
+    res.setHeader("Cache-Control", "no-store");
+    return limiter(req, res, async () => {
+      try {
+        const token = typeof authorization === "string" && /^Bearer ([^\s,]+)$/iu.exec(authorization)?.[1];
+        const identity = token && await getUser(token);
+        if (!identity) return res.status(401).json({ code: "AUTH_REQUIRED" });
+        req.owner = identity;
+        return next();
+      } catch (error) {
+        logSafeError("[Native read auth]", error);
+        return res.status(503).json({ code: "AUTH_UNAVAILABLE" });
+      }
+    });
+  };
 }
 
 export function createRequireOwnerSession({

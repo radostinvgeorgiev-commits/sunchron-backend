@@ -22,6 +22,7 @@ import { resolveRequestIdentity } from "../middleware/ownerAuth.js";
 import {
   clearGoogleSignInStateCookie,
   finishGoogleSignIn,
+  googleMobileSignInContext,
   isGoogleSignInEnabled,
   isMovedSignInState,
   startGoogleSignIn,
@@ -41,7 +42,20 @@ import { logSafeError } from "../utils/safeLogging.js";
 import { afterSignInPath, clearAfterSignInCookie } from "../middleware/signInFirst.js";
 import { recordActivity } from "../services/activityService.js";
 
+import {
+  createMobileSignInGrants,
+  MOBILE_CALLBACK_URL,
+  mobileSignInEnabled,
+  mobileSignInRequest,
+} from "../services/mobileSignInService.js";
+
 const router = express.Router();
+
+function mobileHeaders(res) {
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Cache-Control", "no-store, max-age=0");
+}
+
 
 router.use((_req, res, next) => {
   res.setHeader("Cache-Control", "no-store, max-age=0");
@@ -134,6 +148,38 @@ router.get("/google/start", (req, res) => {
   }
 });
 
+router.get("/mobile/start", (req, res) => {
+  mobileHeaders(res);
+  if (!mobileSignInEnabled()) return res.sendStatus(404);
+  const mobile = mobileSignInRequest(req.query);
+  if (!mobile) return res.status(400).json({ code: "MOBILE_PKCE_REQUIRED" });
+  try {
+    const { url, cookie } = startGoogleSignIn({ mobile });
+    res.setHeader("Set-Cookie", cookie);
+    return res.redirect(302, url);
+  } catch (error) {
+    return sendAuthError(res, error);
+  }
+});
+
+export function createMobileTokenHandler({
+  enabled = mobileSignInEnabled,
+  redeem = (input) => createMobileSignInGrants().redeem(input),
+} = {}) {
+  return async (req, res) => {
+    mobileHeaders(res);
+    if (!enabled()) return res.sendStatus(404);
+    try {
+      const session = await redeem(req.body || {});
+      return session ? res.json(session) : res.status(400).json({ code: "MOBILE_GRANT_INVALID" });
+    } catch (error) {
+      logSafeError("[Mobile sign-in] token", error);
+      return res.status(503).json({ code: "MOBILE_SIGN_IN_UNAVAILABLE" });
+    }
+  };
+}
+router.post("/mobile/token", createMobileTokenHandler());
+
 // "Вход с GitHub" for every person. The callback is the GitHub app's
 // registered /api/github/callback (githubOAuthRouter), told apart from the
 // owner's connection by its own state cookie.
@@ -222,8 +268,18 @@ export function createGoogleSignInCallbackHandler({
   getSession = getGitHubSession,
   linkOwner = linkPrimaryOwnerAccount,
   logError = logSafeError,
+  mobileEnabled = mobileSignInEnabled,
+  issueMobileCode = (input) => createMobileSignInGrants().issue(input),
 } = {}) {
   return async function googleSignInCallback(req, res) {
+    const mobile = googleMobileSignInContext({
+      state: req.query.state, cookieHeader: req.headers.cookie,
+    });
+    if (mobile) {
+      mobileHeaders(res);
+      res.setHeader("Set-Cookie", clearGoogleSignInStateCookie({ mobile: true }));
+      if (!mobileEnabled()) return res.sendStatus(404);
+    }
     try {
       const result = await finish({
         code: req.query.code,
@@ -232,6 +288,12 @@ export function createGoogleSignInCallbackHandler({
         cookieHeader: req.headers.cookie,
       });
       if (result.created) recordActivity({ registrations: 1 });
+      if (mobile) {
+        const code = await issueMobileCode({ request: mobile, session: result.session });
+        const target = new URL(MOBILE_CALLBACK_URL);
+        target.search = new URLSearchParams({ code, state: mobile.state });
+        return res.redirect(302, target.href);
+      }
       let ownerLinked = false;
       try {
         if (
@@ -262,6 +324,14 @@ export function createGoogleSignInCallbackHandler({
       return res.redirect(302, next || "/");
     } catch (error) {
       logError("[Google sign-in] callback", error);
+      if (mobile) {
+        const target = new URL(MOBILE_CALLBACK_URL);
+        target.search = new URLSearchParams({
+          error: error.code === "AUTH_GOOGLE_CANCELLED" ? "cancelled" : "sign_in_failed",
+          state: mobile.state,
+        });
+        return res.redirect(302, target.href);
+      }
       res.setHeader("Set-Cookie", clearGoogleSignInStateCookie());
       return res.redirect(
         302,

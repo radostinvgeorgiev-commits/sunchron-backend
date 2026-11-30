@@ -5,6 +5,7 @@ import {
   productWebhook,
 } from "./src/routes/productRouter.js";
 import {
+  createNativeReadSession,
   requireOwnerSession,
   requirePrimaryOwner,
 } from "./src/middleware/ownerAuth.js";
@@ -43,6 +44,7 @@ import googleDriveRouter from "./src/routes/googleDriveRouter.js";
 import githubOAuthRouter from "./src/routes/githubOAuthRouter.js";
 import webSearchRouter from "./src/routes/webSearchRouter.js";
 import publicConfigRouter from "./src/routes/publicConfigRouter.js";
+import { mobileSignInEnabled } from "./src/services/mobileSignInService.js";
 import userAuthRouter, { handleGoogleSignInCallback } from "./src/routes/userAuthRouter.js";
 import { startOnCallbackOrigin } from "./src/middleware/startOnCallbackOrigin.js";
 import { signInFirst } from "./src/middleware/signInFirst.js";
@@ -230,6 +232,12 @@ app.use(
   }),
 );
 
+app.get("/mobile-callback", (_req, res) => {
+  res.set("Cache-Control", "no-store").set("Referrer-Policy", "no-referrer");
+  if (!mobileSignInEnabled()) return res.sendStatus(404);
+  return res.type("text/plain").send("Върни се в NovariumAI. Ако приложението не се отвори, опитай вход от него отново.");
+});
+
 app.use("/health", healthRouter);
 app.use("/api/public-config", publicConfigRouter);
 app.use(
@@ -351,9 +359,13 @@ app.get("/.well-known/oauth-protected-resource/mcp/chatgpt", (_req, res) => {
 });
 app.use("/mcp", mcpJsonParseErrorHandler, privateApiRateLimiter, mcpRouter);
 
+const mobileReadAuthRateLimiter = createApiRateLimiter({ limit: 90, windowMs: 60_000 });
 app.use(
   "/chat",
-  requireOwnerSession,
+  createNativeReadSession({
+    web: requireOwnerSession, enabled: mobileSignInEnabled, limiter: mobileReadAuthRateLimiter,
+    allowPath: (path) => /^\/models\/?$/u.test(path),
+  }),
   paidAiRateLimiter,
   publicAiBudgetContext,
   chatRouter,
@@ -516,7 +528,10 @@ app.use(
   paidAiRateLimiter,
   codeWorkspaceRouter,
 );
-app.use("/memory", requireOwnerSession, privateApiRateLimiter, memoryRouter);
+app.use("/memory", createNativeReadSession({
+  web: requireOwnerSession, enabled: mobileSignInEnabled, limiter: mobileReadAuthRateLimiter,
+  allowPath: (path) => /^\/(?:conversations|conversation\/[A-Za-z0-9_-]{1,160})\/?$/u.test(path),
+}), privateApiRateLimiter, memoryRouter);
 const shareService = createShareService({
   listMessages: (sessionId, ownerId) =>
     listConversationMessages(sessionId, undefined, ownerId),

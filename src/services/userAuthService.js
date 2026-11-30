@@ -608,6 +608,15 @@ export async function resolveUserSession(
     refreshed = true;
   }
 
+  const identity = await resolveVerifiedUser(user, { env, requireTesterAccess, isPrimaryOwner });
+  return identity ? { user: identity, session: currentSession, refreshed } : null;
+}
+
+async function resolveVerifiedUser(user, {
+  env,
+  requireTesterAccess = accountAccessCheck(env),
+  isPrimaryOwner = isPrimaryOwnerAccount,
+}) {
   if (requiresVerifiedIdentityEmail(env) && !user.emailVerified) return null;
   try {
     await requireTesterAccess(user, { env });
@@ -638,11 +647,23 @@ export async function resolveUserSession(
     { ...user, authProvider: provider },
     { env },
   );
-  return {
-    user: publicUser(user, env, { linkedOwner }),
-    session: currentSession,
-    refreshed,
-  };
+  return publicUser(user, env, { linkedOwner });
+}
+
+// Narrow native API callers can present an Identity Platform ID token.
+// Identity Platform validates it for this project; never trust decoded claims.
+export async function resolveMobileUser(accessToken, { env = process.env, client, ...checks } = {}) {
+  if (resolveAuthBackend(env) !== "identity-platform" || typeof accessToken !== "string" ||
+      accessToken.length > 4096 ||
+      !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u.test(accessToken)) return null;
+  const { data, error } = await (client || createAuthClient(env)).auth.getUser(accessToken);
+  if (error || !data?.user) {
+    if (error && renewalOutcome(error) === "temporary") {
+      throw new UserAuthError("Входът временно не е достъпен. Опитай отново.", 503, "AUTH_UNAVAILABLE");
+    }
+    return null;
+  }
+  return resolveVerifiedUser(data.user, { env, ...checks });
 }
 
 export async function signOutUser(

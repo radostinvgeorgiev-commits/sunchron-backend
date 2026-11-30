@@ -17,6 +17,7 @@ import { publicOrigin } from "../config/publicOrigin.js";
 const GOOGLE_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const GOOGLE_SIGN_IN_STATE_COOKIE = "synchron_google_signin_state";
+const GOOGLE_MOBILE_STATE_COOKIE = "__Host-novarium_google_mobile_state";
 const STATE_MAX_AGE_SECONDS = 600;
 const CALLBACK_PATH = "/api/auth/google/callback";
 
@@ -57,13 +58,14 @@ export function googleSignInRedirectUri(env = process.env) {
 // True when this callback belongs to a sign-in started here (its state
 // matches the sign-in cookie), not to a Drive/Gmail connection.
 export function isGoogleSignInCallback({ state, cookieHeader } = {}) {
-  return sameState(readStateCookie(cookieHeader), state);
+  const mobile = typeof state === "string" && MOBILE_STATE.test(state);
+  return sameState(readStateCookie(cookieHeader, mobile ? GOOGLE_MOBILE_STATE_COOKIE : GOOGLE_SIGN_IN_STATE_COOKIE), state);
 }
 
-function stateCookie(value, maxAge) {
+function stateCookie(value, maxAge, name = GOOGLE_SIGN_IN_STATE_COOKIE) {
   return [
-    `${GOOGLE_SIGN_IN_STATE_COOKIE}=${value}`,
-    "Path=/api",
+    `${name}=${value}`,
+    name === GOOGLE_MOBILE_STATE_COOKIE ? "Path=/" : "Path=/api",
     "HttpOnly",
     "Secure",
     "SameSite=Lax",
@@ -71,8 +73,8 @@ function stateCookie(value, maxAge) {
   ].join("; ");
 }
 
-export function clearGoogleSignInStateCookie() {
-  return stateCookie("", 0);
+export function clearGoogleSignInStateCookie({ mobile = false } = {}) {
+  return stateCookie("", 0, mobile ? GOOGLE_MOBILE_STATE_COOKIE : GOOGLE_SIGN_IN_STATE_COOKIE);
 }
 
 // A sign-in whose start was moved here from the site's other name
@@ -85,11 +87,22 @@ export function isMovedSignInState(state) {
   return String(state || "").startsWith(MOVED_STATE_PREFIX);
 }
 
-export function startGoogleSignIn({ env = process.env, moved = false } = {}) {
+const MOBILE_STATE = /^moved\.mobile\.[A-Za-z0-9_-]{32}\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{32,64})$/u;
+
+export function googleMobileSignInContext({ state, cookieHeader }) {
+  if (!isGoogleSignInCallback({ state, cookieHeader })) return null;
+  const match = typeof state === "string" && MOBILE_STATE.exec(state);
+  return match ? { challenge: match[1], state: match[2] } : null;
+}
+
+export function startGoogleSignIn({ env = process.env, moved = false, mobile = null } = {}) {
   if (!isGoogleSignInEnabled(env)) {
     throw new UserAuthError("Входът с Google още не е включен.", 503, "AUTH_GOOGLE_DISABLED");
   }
-  const state = `${moved ? MOVED_STATE_PREFIX : ""}${randomBytes(24).toString("base64url")}`;
+  const nonce = randomBytes(24).toString("base64url");
+  const state = mobile
+    ? `moved.mobile.${nonce}.${mobile.challenge}.${mobile.state}`
+    : `${moved ? MOVED_STATE_PREFIX : ""}${nonce}`;
   const url = new URL(GOOGLE_AUTHORIZE_URL);
   url.search = new URLSearchParams({
     client_id: clientId(env),
@@ -99,13 +112,13 @@ export function startGoogleSignIn({ env = process.env, moved = false } = {}) {
     state,
     prompt: "select_account",
   }).toString();
-  return { url: url.toString(), cookie: stateCookie(state, STATE_MAX_AGE_SECONDS) };
+  return { url: url.toString(), cookie: stateCookie(state, STATE_MAX_AGE_SECONDS, mobile ? GOOGLE_MOBILE_STATE_COOKIE : GOOGLE_SIGN_IN_STATE_COOKIE) };
 }
 
-function readStateCookie(cookieHeader = "") {
+function readStateCookie(cookieHeader = "", cookieName = GOOGLE_SIGN_IN_STATE_COOKIE) {
   for (const part of String(cookieHeader).split(";")) {
     const [name, ...rest] = part.trim().split("=");
-    if (name === GOOGLE_SIGN_IN_STATE_COOKIE) return rest.join("=");
+    if (name === cookieName) return rest.join("=");
   }
   return "";
 }
@@ -131,7 +144,7 @@ export async function finishGoogleSignIn(
   if (error) {
     throw new UserAuthError("Входът с Google беше отказан.", 401, "AUTH_GOOGLE_CANCELLED");
   }
-  if (!sameState(readStateCookie(cookieHeader), state) || typeof code !== "string" || !code) {
+  if (!isGoogleSignInCallback({ state, cookieHeader }) || typeof code !== "string" || !code) {
     throw new UserAuthError(
       "Входът с Google изтече или е отворен в друг прозорец. Опитай пак.",
       400,

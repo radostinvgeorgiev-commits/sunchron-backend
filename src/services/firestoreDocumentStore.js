@@ -43,6 +43,7 @@ export function encodeFirestoreValue(value) {
   if (typeof value === "boolean") return { booleanValue: value };
   if (Number.isInteger(value)) return { integerValue: String(value) };
   if (typeof value === "number") return { doubleValue: value };
+  if (value instanceof Date) return { timestampValue: value.toISOString() };
   if (Array.isArray(value)) {
     return { arrayValue: { values: value.map(encodeFirestoreValue) } };
   }
@@ -62,6 +63,7 @@ export function encodeFirestoreFields(document) {
 }
 
 export function decodeFirestoreValue(value = {}) {
+  if (Object.hasOwn(value, "timestampValue")) return value.timestampValue;
   if (Object.hasOwn(value, "stringValue")) return value.stringValue;
   if (Object.hasOwn(value, "booleanValue")) return value.booleanValue;
   if (Object.hasOwn(value, "integerValue")) {

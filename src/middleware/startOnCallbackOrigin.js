@@ -37,7 +37,7 @@ const SIGN_IN_START = /^\/api\/auth\/([a-z]+)\/start$/u;
 export function callbackForStart(path, env = process.env) {
   const clean = String(path || "").toLowerCase().replace(/\/$/u, "");
   const name = SIGN_IN_START.exec(clean)?.[1];
-  if (name === "google") return googleSignInRedirectUri(env);
+  if (name === "google" || name === "mobile") return googleSignInRedirectUri(env);
   if (name === "github") return resolveGitHubRedirectUri(env.GITHUB_REDIRECT_URI);
   return name && Object.hasOwn(SIGN_IN_PROVIDERS, name) ? providerCallbackUri(name, env) : "";
 }

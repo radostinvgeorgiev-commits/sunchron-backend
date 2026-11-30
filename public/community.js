@@ -17,7 +17,8 @@
         <button type="button" class="community-tab is-active" data-tab="feed" style="padding:7px 11px;border-radius:999px;border:1px solid rgba(0,240,255,0.5);background:rgba(123,92,255,0.3);color:#fff;font-weight:700;font-size:0.84rem;cursor:pointer;">🌐 ${text("Мрежа")}</button>
         <button type="button" class="community-tab" data-tab="chat" style="padding:7px 11px;border-radius:999px;border:1px solid rgba(123,92,255,0.35);background:transparent;color:#cbd5e1;font-weight:700;font-size:0.84rem;cursor:pointer;">💬 ${text("Чат")}</button>
         <button type="button" class="community-tab" data-tab="media" style="padding:7px 10px;border-radius:999px;border:1px solid rgba(123,92,255,0.35);background:transparent;color:#cbd5e1;font-weight:700;font-size:0.82rem;cursor:pointer;">📺 ${text("Медия")}</button>
-        <button type="button" class="community-tab" data-tab="market" style="padding:7px 10px;border-radius:999px;border:1px solid rgba(123,92,255,0.35);background:transparent;color:#cbd5e1;font-weight:700;font-size:0.82rem;cursor:pointer;">🛒 ${text("Пазар")}</button>
+        <button type="button" class="community-tab" data-tab="market" style="padding:7px 9px;border-radius:999px;border:1px solid rgba(123,92,255,0.35);background:transparent;color:#cbd5e1;font-weight:700;font-size:0.8rem;cursor:pointer;">🛒 ${text("Пазар")}</button>
+        <button type="button" class="community-tab" data-tab="services" style="padding:7px 9px;border-radius:999px;border:1px solid rgba(123,92,255,0.35);background:transparent;color:#cbd5e1;font-weight:700;font-size:0.8rem;cursor:pointer;">🛠️ ${text("Услуги")}</button>
         <button type="button" class="share-close" aria-label="${text("Затвори")}" style="margin-left:auto;width:36px;height:36px;border-radius:50%;border:1px solid rgba(123,92,255,0.4);background:transparent;color:#fff;font-size:1.1rem;cursor:pointer;">✕</button>
       </header>
 
@@ -126,6 +127,34 @@
         <input type="search" class="market-search" placeholder="🔍 ${text("Търси продукт в Novarium Пазар…")}" style="width:100%;padding:9px 12px;border-radius:12px;border:1px solid rgba(123,92,255,0.4);background:#11123a;color:#fff;margin-bottom:8px;" />
         <p class="market-status" role="status" style="min-height:1.2em;font-size:0.88rem;color:#00f0ff;"></p>
         <div class="market-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;"></div>
+      </section>
+
+      <section class="community-pane" data-pane="services" hidden style="flex:1 1 auto;overflow-y:auto;padding:14px;max-width:860px;width:100%;margin:0 auto;">
+        <p style="margin:0 0 10px;opacity:0.85;font-size:0.88rem;">🛠️ ${text("Център за услуги — майстори, ремонти, уроци, дизайн, транспорт, консултации. Свържи се директно с 1 клик.")}</p>
+        <details style="margin-bottom:10px;padding:10px;border-radius:12px;border:1px solid rgba(0,240,255,0.35);background:rgba(17,18,58,0.85);">
+          <summary style="cursor:pointer;font-weight:700;font-size:0.9rem;">+ ${text("Предложи услуга")}</summary>
+          <form class="services-form" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+            <input name="title" type="text" maxlength="120" placeholder="${text("Каква услуга предлагаш? (напр. Ел. услуги / Уроци / Ремонт)")}" required />
+            <div style="display:flex;gap:6px;">
+              <input name="city" type="text" maxlength="60" placeholder="${text("Град или Онлайн")}" style="flex:1;" />
+              <input name="price" type="number" step="0.01" min="0" placeholder="${text("Цена")}" required style="width:95px;" />
+              <select name="currency" class="avatar-role-select" style="width:82px;">
+                <option value="EUR">EUR</option>
+                <option value="BGN">BGN</option>
+                <option value="USD">USD</option>
+              </select>
+            </div>
+            <textarea name="description" rows="2" maxlength="1000" placeholder="${text("Опиши опита си, работно време и какво включва услугата…")}"></textarea>
+            <label style="padding:8px 12px;border-radius:999px;border:1px solid rgba(0,240,255,0.4);background:rgba(123,92,255,0.2);cursor:pointer;font-size:0.85rem;text-align:center;">
+              📸 ${text("Снимка от галерията (по желание)")}
+              <input name="file" type="file" accept="image/*" hidden />
+            </label>
+            <button type="submit" class="primary">🛠️ ${text("Публикувай услуга")}</button>
+          </form>
+        </details>
+        <input type="search" class="services-search" placeholder="🔍 ${text("Търси услуга или град…")}" style="width:100%;padding:9px 12px;border-radius:12px;border:1px solid rgba(123,92,255,0.4);background:#11123a;color:#fff;margin-bottom:8px;" />
+        <p class="services-status" role="status" style="min-height:1.2em;font-size:0.88rem;color:#00f0ff;"></p>
+        <div class="services-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;"></div>
       </section>
 
       <section class="community-pane" data-pane="chat" hidden style="flex:1 1 auto;display:flex;flex-direction:column;overflow:hidden;max-width:860px;width:100%;margin:0 auto;">
@@ -309,7 +338,146 @@
     if (tab === "feed") void loadFeed();
     if (tab === "media") void loadMedia();
     if (tab === "market") void loadMarket();
+    if (tab === "services") void loadServices();
   };
+
+  const servicesStatus = (msg) => {
+    const el = $(".services-status");
+    if (el) el.textContent = msg || "";
+  };
+
+  const renderServices = (data = lastMarketData) => {
+    lastMarketData = data;
+    const items = (data.items || []).filter((i) => i.kind === "service" || i.category === "services");
+    const q = ($(".services-search")?.value || "").trim().toLowerCase();
+    const visible = items.filter(
+      (i) =>
+        !q ||
+        String(i.title).toLowerCase().includes(q) ||
+        String(i.city || "").toLowerCase().includes(q) ||
+        String(i.description).toLowerCase().includes(q),
+    );
+    const grid = $(".services-grid");
+    if (!grid) return;
+    if (!visible.length) {
+      grid.innerHTML = `<p style="opacity:0.75;">${text("Все още няма публикувани услуги. Бъди първият специалист в Центъра за услуги!")}</p>`;
+      return;
+    }
+    grid.replaceChildren(
+      ...visible.map((item) => {
+        const card = document.createElement("article");
+        card.style.cssText =
+          "padding:12px;border-radius:14px;background:rgba(17,18,58,0.92);border:1px solid rgba(0,240,255,0.3);display:flex;flex-direction:column;gap:8px;";
+        if (item.imageDataUrl) {
+          const img = document.createElement("img");
+          img.src = item.imageDataUrl;
+          img.alt = item.title;
+          img.style.cssText = "width:100%;height:140px;object-fit:cover;border-radius:10px;";
+          card.appendChild(img);
+        }
+        const title = document.createElement("strong");
+        title.textContent = item.title;
+        const meta = document.createElement("div");
+        meta.style.cssText = "font-size:0.95rem;font-weight:800;color:#00f0ff;";
+        meta.textContent = `${item.price} ${item.currency}${item.city ? ` · 📍 ${item.city}` : ""}`;
+        const desc = document.createElement("p");
+        desc.style.cssText = "margin:0;font-size:0.84rem;opacity:0.85;";
+        desc.textContent = item.description || "";
+        const seller = document.createElement("small");
+        seller.style.opacity = "0.75";
+        seller.textContent = `🛠️ ${item.sellerName}`;
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;";
+        if (!item.mine) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "primary";
+          btn.style.cssText = "flex:1;padding:6px 10px;font-size:0.82rem;";
+          btn.textContent = `💬 ${text("Заяви / Пиши")}`;
+          btn.addEventListener("click", () => {
+            setTab("chat");
+            void openRoom({ id: item.sellerId, name: item.sellerName, initials: item.sellerInitials });
+          });
+          row.appendChild(btn);
+        }
+        const shareBtn = document.createElement("button");
+        shareBtn.type = "button";
+        shareBtn.style.cssText = "padding:6px 10px;font-size:0.82rem;";
+        shareBtn.textContent = "📣";
+        shareBtn.addEventListener("click", () =>
+          void shareToSocials({
+            title: `🛠️ ${item.title} — ${item.price} ${item.currency}`,
+            body: `${item.city ? `📍 ${item.city} · ` : ""}${item.description || "Виж в Центъра за услуги на NovariumAI!"}`,
+            url: "https://novariumai.com/",
+          }),
+        );
+        row.appendChild(shareBtn);
+        if (item.canDelete) {
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.style.cssText = "padding:6px 10px;font-size:0.82rem;";
+          delBtn.textContent = "✕";
+          delBtn.addEventListener("click", async () => {
+            const r = await fetch(`/api/market/${encodeURIComponent(item.id)}`, {
+              method: "DELETE",
+              credentials: "same-origin",
+            });
+            if (r.ok) renderServices(await r.json());
+          });
+          row.appendChild(delBtn);
+        }
+        card.append(title, meta, desc, seller, row);
+        return card;
+      }),
+    );
+  };
+
+  const loadServices = async () => {
+    servicesStatus(text("Зареждане…"));
+    try {
+      const r = await fetch("/api/market", { credentials: "same-origin" });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || text("Грешка при зареждане."));
+      servicesStatus("");
+      renderServices(d);
+    } catch (err) {
+      servicesStatus(err.message);
+    }
+  };
+
+  $(".services-search")?.addEventListener("input", () => renderServices(lastMarketData));
+
+  $(".services-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    servicesStatus(text("Публикуване…"));
+    try {
+      const file = form.elements.file?.files?.[0] || null;
+      const att = file ? await prepareAttachment(file) : null;
+      const r = await fetch("/api/market", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "service",
+          category: "services",
+          title: form.elements.title.value,
+          city: form.elements.city.value,
+          price: form.elements.price.value,
+          currency: form.elements.currency.value,
+          description: form.elements.description.value,
+          imageDataUrl: att?.dataUrl || "",
+        }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || text("Грешка при публикуване."));
+      form.reset();
+      servicesStatus(text("✓ Услугата е публикувана в Центъра за услуги!"));
+      renderServices(d);
+    } catch (err) {
+      servicesStatus(err.message);
+    }
+  });
 
   let lastMarketData = { items: [], categories: [] };
   const marketStatus = (msg) => {

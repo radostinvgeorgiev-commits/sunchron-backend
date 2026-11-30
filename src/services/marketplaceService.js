@@ -83,7 +83,7 @@ export class MarketplaceService {
     return this._serialize(await this._read(), owner);
   }
 
-  async create(owner, { title, price, currency, category, description, imageDataUrl } = {}) {
+  async create(owner, { title, price, currency, category, description, imageDataUrl, kind, city } = {}) {
     const seller = normalizeSeller(owner);
     if (!seller.id) {
       const err = new Error("Нужен е вход в профила.");
@@ -93,7 +93,7 @@ export class MarketplaceService {
     const cleanTitle = String(title || "").trim().slice(0, 120);
     const numPrice = Number(price);
     if (cleanTitle.length < 2) {
-      const err = new Error("Въведи име на продукта (поне 2 знака).");
+      const err = new Error("Въведи име (поне 2 знака).");
       err.status = 400;
       throw err;
     }
@@ -105,8 +105,10 @@ export class MarketplaceService {
     const cur = VALID_CURRENCIES.has(String(currency || "").toUpperCase())
       ? String(currency).toUpperCase()
       : "EUR";
-    const cat = VALID_CATS.has(category) ? category : "other";
+    const itemKind = kind === "service" ? "service" : "product";
+    const cat = VALID_CATS.has(category) ? category : itemKind === "service" ? "services" : "other";
     const desc = String(description || "").trim().slice(0, 1000);
+    const cleanCity = String(city || "").trim().slice(0, 60);
     let safeImg = "";
     if (typeof imageDataUrl === "string" && imageDataUrl.startsWith("data:image/") && imageDataUrl.length <= 480_000) {
       safeImg = imageDataUrl;
@@ -115,6 +117,8 @@ export class MarketplaceService {
     const items = await this._read();
     items.push({
       id: crypto.randomUUID(),
+      kind: itemKind,
+      city: cleanCity,
       title: cleanTitle,
       price: Math.round(numPrice * 100) / 100,
       currency: cur,

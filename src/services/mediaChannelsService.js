@@ -81,7 +81,10 @@ export class MediaChannelsService {
         const channelSubs = Array.isArray(subs[v.channelId]) ? subs[v.channelId] : [];
         return {
           id: v.id,
-          youtubeId: v.youtubeId,
+          kind: v.kind || (v.mediaUrl ? "upload" : v.liveRoomId ? "live" : "youtube"),
+          youtubeId: v.youtubeId || "",
+          mediaUrl: v.mediaUrl || "",
+          liveRoomId: v.liveRoomId || "",
           title: v.title || "",
           channelId: v.channelId,
           channelName: v.channelName || "Канал",
@@ -117,8 +120,65 @@ export class MediaChannelsService {
     const state = await this._read();
     state.videos.push({
       id: crypto.randomUUID(),
+      kind: "youtube",
       youtubeId,
       title: cleanTitle,
+      channelId: author.id,
+      channelName: author.name,
+      likes: [],
+      createdAt: new Date().toISOString(),
+    });
+    await this._write(state);
+    return this._serialize(state, owner);
+  }
+
+  async publishUploaded(owner, { title, mediaUrl } = {}) {
+    const author = normalizeAuthor(owner);
+    if (!author.id) {
+      const err = new Error("Нужен е вход в профила.");
+      err.status = 401;
+      throw err;
+    }
+    const cleanUrl = String(mediaUrl || "").trim();
+    if (!cleanUrl.startsWith("https://storage.googleapis.com/")) {
+      const err = new Error("Невалиден адрес на видеото.");
+      err.status = 400;
+      throw err;
+    }
+    const state = await this._read();
+    state.videos.push({
+      id: crypto.randomUUID(),
+      kind: "upload",
+      mediaUrl: cleanUrl,
+      title: String(title || "Ново видео").trim().slice(0, 120),
+      channelId: author.id,
+      channelName: author.name,
+      likes: [],
+      createdAt: new Date().toISOString(),
+    });
+    await this._write(state);
+    return this._serialize(state, owner);
+  }
+
+  async startLive(owner, { title, liveRoomId } = {}) {
+    const author = normalizeAuthor(owner);
+    if (!author.id) {
+      const err = new Error("Нужен е вход в профила.");
+      err.status = 401;
+      throw err;
+    }
+    const room = String(liveRoomId || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
+    if (!room) {
+      const err = new Error("Невалидна стая за излъчване.");
+      err.status = 400;
+      throw err;
+    }
+    const state = await this._read();
+    state.videos.push({
+      id: crypto.randomUUID(),
+      kind: "live",
+      liveRoomId: room,
+      title: String(title || "🔴 Излъчване на живо").trim().slice(0, 120),
       channelId: author.id,
       channelName: author.name,
       likes: [],

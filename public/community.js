@@ -40,12 +40,22 @@
       </section>
 
       <section class="community-pane" data-pane="media" hidden style="flex:1 1 auto;overflow-y:auto;padding:14px;max-width:760px;width:100%;margin:0 auto;">
-        <p style="margin:0 0 10px;opacity:0.85;font-size:0.88rem;">📺 ${text("Novarium Медия — споделяй YouTube видеа и Shorts в своя канал, абонирай се и харесвай.")}</p>
-        <form class="media-form" style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:rgba(17,18,58,0.85);border:1px solid rgba(123,92,255,0.32);margin-bottom:12px;">
-          <input name="videoUrl" type="url" placeholder="${text("Постави YouTube или Shorts линк…")}" required />
-          <input name="title" type="text" maxlength="120" placeholder="${text("Заглавие (по желание)")}" />
-          <button type="submit" class="primary">📺 ${text("Публикувай видео в канала си")}</button>
-        </form>
+        <p style="margin:0 0 10px;opacity:0.85;font-size:0.88rem;">📺 ${text("Novarium Стрийминг — качвай собствени видеа от телефона, излъчвай на живо или споделяй YouTube.")}</p>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+          <label class="primary" style="display:inline-flex;align-items:center;gap:6px;padding:9px 14px;border-radius:999px;cursor:pointer;font-weight:700;font-size:0.86rem;">
+            🎥 ${text("Качи видео от телефона")}
+            <input type="file" class="media-upload-input" accept="video/mp4,video/webm,video/quicktime" hidden />
+          </label>
+          <button type="button" class="media-go-live-btn" style="padding:9px 14px;border-radius:999px;border:1px solid #ef4444;background:#b91c1c;color:#fff;font-weight:700;font-size:0.86rem;cursor:pointer;">🔴 ${text("Излъчвай на живо")}</button>
+        </div>
+        <details style="margin-bottom:10px;padding:10px;border-radius:12px;border:1px solid rgba(123,92,255,0.3);background:rgba(17,18,58,0.75);">
+          <summary style="cursor:pointer;font-size:0.86rem;font-weight:700;">+ ${text("Или добави YouTube / Shorts линк")}</summary>
+          <form class="media-form" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+            <input name="videoUrl" type="url" placeholder="${text("Постави YouTube или Shorts линк…")}" required />
+            <input name="title" type="text" maxlength="120" placeholder="${text("Заглавие (по желание)")}" />
+            <button type="submit" class="primary">📺 ${text("Публикувай линк")}</button>
+          </form>
+        </details>
         <p class="media-status" role="status" style="min-height:1.2em;font-size:0.88rem;color:#00f0ff;"></p>
         <div class="media-list" style="display:flex;flex-direction:column;gap:14px;"></div>
       </section>
@@ -249,11 +259,28 @@
         const card = document.createElement("article");
         card.style.cssText =
           "padding:12px;border-radius:14px;background:rgba(17,18,58,0.9);border:1px solid rgba(123,92,255,0.32);display:flex;flex-direction:column;gap:8px;";
-        const iframe = document.createElement("iframe");
-        iframe.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(v.youtubeId)}`;
-        iframe.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture";
-        iframe.allowFullscreen = true;
-        iframe.style.cssText = "width:100%;aspect-ratio:16/9;border:0;border-radius:10px;background:#000;";
+        let playerEl;
+        if (v.kind === "upload" && v.mediaUrl) {
+          playerEl = document.createElement("video");
+          playerEl.src = v.mediaUrl;
+          playerEl.controls = true;
+          playerEl.playsInline = true;
+          playerEl.preload = "metadata";
+          playerEl.style.cssText = "width:100%;max-height:360px;border-radius:10px;background:#000;";
+        } else if (v.kind === "live" && v.liveRoomId) {
+          playerEl = document.createElement("button");
+          playerEl.type = "button";
+          playerEl.className = "primary";
+          playerEl.style.cssText = "padding:16px;border-radius:12px;background:linear-gradient(135deg,#b91c1c,#7b5cff);font-size:1rem;font-weight:800;";
+          playerEl.textContent = `🔴 ${text("НА ЖИВО — Натисни, за да гледаш стрийма")}`;
+          playerEl.addEventListener("click", () => void openNativeCall(v.liveRoomId, true, false));
+        } else {
+          playerEl = document.createElement("iframe");
+          playerEl.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(v.youtubeId)}`;
+          playerEl.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture";
+          playerEl.allowFullscreen = true;
+          playerEl.style.cssText = "width:100%;aspect-ratio:16/9;border:0;border-radius:10px;background:#000;";
+        }
         const head = document.createElement("div");
         head.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;";
         const title = document.createElement("strong");
@@ -294,7 +321,7 @@
           });
           head.appendChild(delBtn);
         }
-        card.append(iframe, head);
+        card.append(playerEl, head);
         return card;
       }),
     );
@@ -312,6 +339,56 @@
       mediaStatus(err.message);
     }
   };
+
+  $(".media-upload-input")?.addEventListener("change", async (e) => {
+    const file = e.currentTarget.files?.[0];
+    if (!file) return;
+    if (file.size > 50 * 1024 * 1024) {
+      mediaStatus(text("Видеото трябва да е до 50 MB."));
+      return;
+    }
+    const title = globalThis.prompt?.(text("Заглавие на видеото:"))?.trim() || file.name.replace(/\.[^.]+$/, "");
+    mediaStatus(text("Качване на видеото в Novarium Стрийминг…"));
+    try {
+      const r = await fetch("/api/media/upload", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": file.type || "video/mp4",
+          "X-Video-Title": encodeURIComponent(title),
+        },
+        body: file,
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || text("Грешка при качване."));
+      e.currentTarget.value = "";
+      mediaStatus(text("✓ Видеото е качено и готово за гледане!"));
+      renderMedia(d.videos || []);
+    } catch (err) {
+      mediaStatus(err.message);
+    }
+  });
+
+  $(".media-go-live-btn")?.addEventListener("click", async () => {
+    const title = globalThis.prompt?.(text("Име на живото излъчване:"))?.trim() || text("🔴 На живо в NovariumAI");
+    const liveRoomId = `live_${Math.random().toString(36).slice(2, 12)}`;
+    mediaStatus(text("Стартиране на живо излъчване…"));
+    try {
+      const r = await fetch("/api/media/live", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, liveRoomId }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || text("Грешка при стартиране."));
+      mediaStatus(text("🔴 Ти си НА ЖИВО!"));
+      renderMedia(d.videos || []);
+      void openNativeCall(liveRoomId, true, true);
+    } catch (err) {
+      mediaStatus(err.message);
+    }
+  });
 
   $(".media-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();

@@ -1,0 +1,23 @@
+{
+  "appId": "com.novariumai.app",
+  "appName": "NovariumAI",
+  "webDir": "../public",
+  "server": {
+    "url": "https://novariumai.com",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "ios": {
+    "contentInset": "automatic",
+    "allowsLinkPreview": false
+  },
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  }
+}

@@ -71,13 +71,12 @@
         <section class="media-live" aria-labelledby="mediaLiveTitle">
           <div class="media-live-header">
             <h2 id="mediaLiveTitle">${text("Novarium ТВ и радио")}</h2>
-            <p>${text("Безплатни официални излъчвания. Източникът и наличността зависят от оператора.")}</p>
+            <p>${text("Гледай и слушай безплатни официални излъчвания тук, без да напускаш NovariumAI.")}</p>
           </div>
           <div class="media-live-nav" role="group" aria-label="${text("Вид програма")}">
             <button type="button" data-live-kind="tv" aria-pressed="true">${icon("tv")} ${text("Телевизия")}</button>
             <button type="button" data-live-kind="radio" aria-pressed="false">${icon("radio")} ${text("Радио")}</button>
           </div>
-          <div class="media-live-stations" role="group" aria-label="${text("Избери канал или станция")}"></div>
           <div class="media-live-now" hidden>
             <div class="media-live-now-controls">
               <strong class="media-live-name"></strong>
@@ -85,12 +84,8 @@
             </div>
             <div class="media-live-player"></div>
             <p class="media-live-status" role="status"></p>
-            <a class="media-live-source" target="_blank" rel="noopener">${text("Отвори официалния източник ↗")}</a>
           </div>
-          <details class="media-live-directory">
-            <summary>${text("Още официални канали и радиа в нов раздел")}</summary>
-            <div class="media-live-links"></div>
-          </details>
+          <div class="media-live-stations" role="group" aria-label="${text("Избери канал или станция")}"></div>
         </section>
         <details style="margin-bottom:10px;padding:10px;border-radius:12px;border:1px solid rgba(123,92,255,0.3);background:rgba(17,18,58,0.75);">
           <summary style="cursor:pointer;font-size:0.86rem;font-weight:700;">+ ${text("Или добави YouTube / Shorts линк")}</summary>
@@ -731,50 +726,57 @@
   // broadcaster to the browser; Novarium does not proxy, record or rebroadcast it.
   const liveStations = {
     tv: [
-      { name: "France 24 · English", videoId: "HvZt-nh9sGg", source: "https://www.france24.com/en/live" },
-      { name: "France 24 · Français", videoId: "a47ckXKZjxI", source: "https://www.france24.com/fr/direct" },
-      { name: "NASA · ISS Live", videoId: "M3HKLzjvKPc", source: "https://www.nasa.gov/live/" },
-      { name: "DW News · Live", videoId: "LuKwFajn37U", source: "https://www.dw.com/en/live-tv/channel-english" },
-      { name: "Al Jazeera · Live", videoId: "gCNeDWCI0vo", source: "https://www.aljazeera.com/live" },
-      { name: "Sky News · Live", videoId: "YDvsBbKfLPA", source: "https://news.sky.com/watch-live" },
-      { name: "Euronews · Live", videoId: "pykpO5kQJ98", source: "https://www.euronews.com/live" },
+      // Official live simulcast: https://bulgaria24.tv/
+      { name: "България 24", videoId: "6qUjB5R8Dx8" },
+      { name: "France 24 · English", videoId: "HvZt-nh9sGg" },
+      { name: "France 24 · Français", videoId: "a47ckXKZjxI" },
+      { name: "France 24 · Español", videoId: "zTv0hCakAhg" },
+      { name: "France 24 · العربية", videoId: "93g513Uth98" },
+      { name: "DW News", videoId: "LuKwFajn37U" },
+      { name: "DW Español", videoId: "yZh3xsFqCt8" },
+      { name: "Euronews · English", videoId: "pykpO5kQJ98" },
+      { name: "Sky News", videoId: "53SxFKpbKDE" },
+      { name: "Al Jazeera · English", videoId: "gCNeDWCI0vo" },
+      { name: "Bloomberg Television", videoId: "QB5BNdBFujE" },
+      { name: "TRT World", videoId: "inJSphFFhaw" },
+      { name: "NHK World-Japan", videoId: "IimtbuqYIE8" },
+      { name: "CGTN · English", videoId: "0i7n3r01L2U" },
+      { name: "CNA Singapore", videoId: "-PWMxjBgr0k" },
+      { name: "ABC News · Australia", videoId: "vOTiJkg1voo" },
+      { name: "Africanews · English", videoId: "NQjabLGdP5g" },
+      { name: "TVP World", videoId: "tvXWIgsWuK0" },
+      { name: "UATV · English", videoId: "uK7u5Cu4xh0" },
+      { name: "CBC News · Canada", videoId: "5vfaDsMhCF4" },
+      { name: "TRT Haber", videoId: "wQyRme4Sans" },
+      { name: "NASA · ISS Live", videoId: "M3HKLzjvKPc" },
     ],
     radio: [
-      { name: "БГ Радио", stream: "https://play.global.audio/bgradio128", source: "https://www.bgradio.bg/player" },
-      { name: "Радио 1", stream: "https://play.global.audio/radio1128", source: "https://www.radio1.bg/player" },
-      { name: "Радио Energy", stream: "https://play.global.audio/nrj128", source: "https://www.radioenergy.bg/player" },
-      { name: "Радио Вероника", stream: "https://play.global.audio/veronika128", source: "https://www.radioveronika.bg/" },
-      { name: "Радио City", stream: "https://play.global.audio/city128", source: "https://www.city.bg/" },
-      { name: "Радио 1 Рок", stream: "https://play.global.audio/radio1rock128", source: "https://www.radio1rock.bg/" },
-      { name: "Радио Nova", stream: "https://play.global.audio/nova128", source: "https://www.radionova.bg/" },
-      { name: "Радио Nova News", stream: "https://play.global.audio/novanews.mp3", source: "https://nova.bg/novanews" },
-      { name: "Авторадио", stream: "https://play.global.audio/avtoradio.mp3", source: "https://www.avtoradio.bg/" },
-      { name: "Дарик Радио", stream: "https://a1.asurahosting.com:8360/radio.mp3", source: "https://darikradio.bg/listen" },
-      { name: "bTV Radio", stream: "https://cdn.bweb.bg/radio/btv-radio.mp3", source: "https://btvradio.bg/" },
-      { name: "Радио N-JOY", stream: "https://cdn.bweb.bg/radio/njoy.mp3", source: "https://www.njoy.bg/" },
-      { name: "Z-Rock", stream: "https://cdn.bweb.bg/radio/z-rock.mp3", source: "https://www.zrockradio.bg/" },
-      { name: "Jazz FM", stream: "https://cdn.bweb.bg/radio/jazz-fm.mp3", source: "https://jazzfm.bg/" },
-      { name: "Classic FM", stream: "https://cdn.bweb.bg/radio/classic-fm.mp3", source: "https://classicfm.bg/" },
-      { name: "FIP", stream: "https://icecast.radiofrance.fr/fip-midfi.mp3?id=openapi", source: "https://www.radiofrance.fr/fip" },
-      { name: "FIP Jazz", stream: "https://icecast.radiofrance.fr/fipjazz-midfi.mp3?id=openapi", source: "https://www.radiofrance.fr/fip/webradio/fip-jazz" },
-      { name: "FIP Monde", stream: "https://icecast.radiofrance.fr/fipworld-midfi.mp3?id=openapi", source: "https://www.radiofrance.fr/fip/webradio/fip-monde" },
-      { name: "KEXP", stream: "https://kexp.streamguys1.com/kexp160.aac", source: "https://www.kexp.org/listen/" },
+      { name: "БГ Радио", stream: "https://play.global.audio/bgradio128" },
+      { name: "Радио 1", stream: "https://play.global.audio/radio1128" },
+      { name: "Радио Energy", stream: "https://play.global.audio/nrj128" },
+      { name: "Радио Вероника", stream: "https://play.global.audio/veronika128" },
+      { name: "Радио City", stream: "https://play.global.audio/city128" },
+      { name: "Радио 1 Рок", stream: "https://play.global.audio/radio1rock128" },
+      { name: "Радио Nova", stream: "https://play.global.audio/nova128" },
+      { name: "Радио Nova News", stream: "https://play.global.audio/novanews.mp3" },
+      { name: "Авторадио", stream: "https://play.global.audio/avtoradio.mp3" },
+      { name: "Дарик Радио", stream: "https://a1.asurahosting.com:8360/radio.mp3" },
+      { name: "bTV Radio", stream: "https://cdn.bweb.bg/radio/btv-radio.mp3" },
+      { name: "Радио N-JOY", stream: "https://cdn.bweb.bg/radio/njoy.mp3" },
+      { name: "Z-Rock", stream: "https://cdn.bweb.bg/radio/z-rock.mp3" },
+      { name: "Jazz FM", stream: "https://cdn.bweb.bg/radio/jazz-fm.mp3" },
+      { name: "Classic FM", stream: "https://cdn.bweb.bg/radio/classic-fm.mp3" },
+      { name: "FIP", stream: "https://icecast.radiofrance.fr/fip-midfi.mp3?id=openapi" },
+      { name: "FIP Jazz", stream: "https://icecast.radiofrance.fr/fipjazz-midfi.mp3?id=openapi" },
+      { name: "FIP Monde", stream: "https://icecast.radiofrance.fr/fipworld-midfi.mp3?id=openapi" },
+      { name: "KEXP", stream: "https://kexp.streamguys1.com/kexp160.aac" },
+      { name: "WFMU", stream: "https://stream0.wfmu.org/freeform-128k.mp3" },
+      { name: "Radio Swiss Jazz", stream: "https://stream.srg-ssr.ch/srgssr/rsj/mp3/128" },
+      { name: "Anjunadeep Radio", videoId: "AkZuqGvcLME" },
+      { name: "Anjunachill", videoId: "5oA0Ce7SW2A" },
+      { name: "The Good Life Radio", videoId: "IkmLXvBfVv0" },
     ],
   };
-  const liveDirectory = [
-    ["БНТ 1", "https://tv.bnt.bg/bnt1"], ["БНТ 2", "https://tv.bnt.bg/bnt2"],
-    ["БНТ 3", "https://tv.bnt.bg/bnt3"], ["БНТ 4", "https://tv.bnt.bg/bnt4"],
-    ["NOVA", "https://nova.bg/live"], ["NOVA News", "https://nova.bg/novanews/live"],
-    ["bTV", "https://btvplus.bg/live/"], ["Bulgaria ON AIR", "https://www.bgonair.bg/tvonline"],
-    ["Euronews BG", "https://euronewsbulgaria.com/live"], ["БНР Хоризонт", "https://player.bnr.bg/"],
-    ["БНР Христо Ботев", "https://player.bnr.bg/?program=hristo-botev"], ["Радио Витоша", "https://www.radiovitosha.com/"],
-    ["Радио Веселина", "https://www.radioveselina.bg/"], ["Magic FM", "https://www.magic.bg/"],
-    ["DW News", "https://www.dw.com/en/live-tv/channel-english"],
-    ["Euronews", "https://www.euronews.com/live"], ["Al Jazeera", "https://www.aljazeera.com/live"],
-    ["Sky News", "https://news.sky.com/watch-live"], ["Bloomberg TV", "https://www.bloomberg.com/live"],
-    ["YouTube Live", "https://www.youtube.com/live"], ["Plex Live TV", "https://watch.plex.tv/live-tv"],
-    ["Pluto TV", "https://pluto.tv/"], ["Radio Garden", "https://radio.garden/"], ["TuneIn Radio", "https://tunein.com/radio/home/"],
-  ];
   let liveKind = "tv";
   let liveButton;
   let liveTimer;
@@ -800,17 +802,20 @@
     const player = $(".media-live-player");
     const status = $(".media-live-status");
     $(".media-live-name").textContent = station.name;
-    $(".media-live-source").href = station.source;
-    $(".media-live-now").hidden = false;
+    const now = $(".media-live-now");
+    now.hidden = false;
     if (station.videoId) {
       const frame = element("iframe", "media-live-video");
       frame.title = station.name;
-      frame.allow = "encrypted-media; picture-in-picture; fullscreen";
+      frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
       frame.allowFullscreen = true;
       frame.referrerPolicy = "strict-origin-when-cross-origin";
-      frame.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(station.videoId)}?playsinline=1`;
-      status.textContent = text("Натисни Play. Ако каналът не тръгне, отвори официалния източник.");
+      frame.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(station.videoId)}?autoplay=1&playsinline=1`;
+      status.textContent = text(liveKind === "radio"
+        ? "Ако звукът не тръгне, натисни Play в плеъра или избери друга станция."
+        : "Ако картината не тръгне, натисни Play в плеъра или избери друг канал.");
       player.append(frame);
+      now.scrollIntoView?.({ block: "nearest" });
       return;
     }
     const audio = element("audio", "media-live-audio");
@@ -823,13 +828,14 @@
       status.textContent = text(message);
     };
     audio.addEventListener("playing", () => report("Радиото свири."));
-    audio.addEventListener("error", () => report("Потокът не тръгна. Опитай официалния източник."));
+    audio.addEventListener("error", () => report("Потокът не тръгна. Избери станцията отново или опитай друга."));
     audio.src = station.stream;
     player.append(audio);
+    now.scrollIntoView?.({ block: "nearest" });
     status.textContent = text("Свързване с радиото…");
-    liveTimer = setTimeout(() => report("Радиото се бави. Можеш да опиташ официалния източник."), 12000);
+    liveTimer = setTimeout(() => report("Радиото се бави. Можеш да опиташ друга станция."), 12000);
     audio.play().catch(() => {
-      if (audio.error) report("Потокът не тръгна. Опитай официалния източник.");
+      if (audio.error) report("Потокът не тръгна. Избери станцията отново или опитай друга.");
       else report("Натисни Play, за да пуснеш радиото.");
     });
   };
@@ -858,13 +864,6 @@
     stopLiveMedia();
     button?.focus();
   });
-  $(".media-live-links").replaceChildren(...liveDirectory.map(([name, source]) => {
-    const link = element("a", "", name);
-    link.href = source;
-    link.target = "_blank";
-    link.rel = "noopener";
-    return link;
-  }));
   renderLiveStations();
 
   const renderMedia = (videos = []) => {

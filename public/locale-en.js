@@ -1567,5 +1567,45 @@ Google Cloud Memory: постоянната памет на NovariumAI в Firest
 Видео разговор с|Video call with
 Аудио разговор с|Voice call with
 Звъни…|Ringing…
+Мрежа · браузър|Web browser
+Отвори вътрешния браузър|Open the web browser
+Вътрешен браузър|Web browser
+Затвори Мрежа|Close web browser
+Начало|Home
+Адрес на сайт|Website address
+Търси или въведи адрес|Search or enter an address
+Търси с Google|Search Google
+Отвори файл|Open file
+Браузър|Browser
+Терминал|Terminal
+Отваря Google Cloud Shell в нов раздел|Opens Google Cloud Shell in a new tab
+Страничен въпрос|Side question
+Плъгини|Plugins
+Фонови задачи|Background tasks
+Качени файлове|Uploaded files
+Отвори целия сайт|Open full site
+Навигация|Navigation
+Предишен въведен адрес|Previous entered address
+Следващ въведен адрес|Next entered address
+Презареди|Reload
+Отвори в нов раздел|Open in a new tab
+Нов раздел|New tab
+Отворени раздели|Open tabs
+Затвори раздел: {name}|Close tab: {name}
+Затвори раздел, за да отвориш нов. Лимитът е 8.|Close a tab to open another. The limit is 8.
+Изпраща въпроса до AI, без да променя този чат или паметта.|Sends the question to AI without changing this chat or memory.
+Ако сайтът не разрешава преглед тук или изисква вход, отвори го в нов раздел.|If a site blocks this preview or requires sign-in, open it in a new tab.
+Въведи публичен HTTPS адрес. За вход използвай целия сайт.|Enter a public HTTPS address. Sign in on the full site.
+Въведи дума за търсене.|Enter a search term.
+Файлът трябва да е до 10 MB.|Choose a file up to 10 MB.
+Само преглед на това устройство. Файлът не се качва.|Local preview only. This file is not uploaded.
+За преглед избери изображение или текстов файл.|Choose an image or text file to preview.
+Управление на файловете|Manage files
+Няма фонови задачи.|No background tasks.
+Няма качени файлове.|No uploaded files.
+Не можа да се зареди. Опитай отново.|Could not load. Try again.
+Изчаквам отговор…|Waiting for an answer…
+Не получих отговор. Опитай отново.|No answer came back. Try again.
+Неизвестен статус|Unknown status
 `.trim().split("\n").map((line) => line.split("|")),
 );

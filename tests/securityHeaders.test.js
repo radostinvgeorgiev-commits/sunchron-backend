@@ -51,3 +51,21 @@ test("private unauthorized responses keep the same security boundary", async () 
     /frame-ancestors 'none'/,
   );
 });
+
+test("only the split browser gateway may frame external HTTPS sites", async () => {
+  const [gateway, home, privateRoute] = await Promise.all([
+    request(app).get("/web-panel.html"),
+    request(app).get("/"),
+    request(app).get("/memory"),
+  ]);
+  assert.equal(gateway.status, 200);
+  assert.equal(gateway.headers["x-frame-options"], "SAMEORIGIN");
+  assert.match(gateway.headers["content-security-policy"], /frame-src 'self' https:;/);
+  assert.match(gateway.headers["content-security-policy"], /frame-ancestors 'self';/);
+  assert.match(gateway.text, /sandbox="allow-scripts"/);
+  assert.doesNotMatch(gateway.text, /allow-same-origin|allow-top-navigation/);
+  assert.equal(home.headers["x-frame-options"], "SAMEORIGIN");
+  assert.doesNotMatch(home.headers["content-security-policy"], /frame-src 'self' https:;/);
+  assert.equal(privateRoute.headers["x-frame-options"], "DENY");
+  assert.match(privateRoute.headers["content-security-policy"], /frame-ancestors 'none';/);
+});

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import express from "express";
 import { getDirectMessageService } from "../services/directMessageService.js";
 import { createFirestoreDocumentStore } from "../services/firestoreDocumentStore.js";
@@ -7,6 +8,27 @@ const RTC_COLLECTION = "synchron-rtc-signals-v1";
 
 export function createDirectMessageRouter({ service = getDirectMessageService() } = {}) {
   const router = express.Router();
+
+  router.get("/ice-servers", (req, res) => {
+    const iceServers = [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+    ];
+    const host = String(process.env.TURN_HOST || "").trim();
+    const port = String(process.env.TURN_PORT || "3478").trim();
+    const secret = String(process.env.TURN_SECRET || "").trim();
+    if (host && secret) {
+      const expiry = Math.floor(Date.now() / 1000) + 7200;
+      const username = `${expiry}:nv`;
+      const credential = crypto.createHmac("sha1", secret).update(username).digest("base64");
+      iceServers.push({
+        urls: [`turn:${host}:${port}?transport=udp`, `turn:${host}:${port}?transport=tcp`],
+        username,
+        credential,
+      });
+    }
+    res.json({ iceServers });
+  });
 
   router.get("/people", async (req, res) => {
     try {

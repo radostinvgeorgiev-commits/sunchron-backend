@@ -37,11 +37,33 @@ test("TV mounts one official embed on demand and stops when leaving Media", (t) 
   assert.equal(frame.title, button.textContent);
   assert.equal(frame.referrerPolicy, "strict-origin-when-cross-origin");
   assert.equal(button.getAttribute("aria-pressed"), "true");
-  assert.equal(new URL(find(".media-live-source").href).hostname, "www.france24.com");
+  assert.equal(find(".media-live a"), null);
+  assert.equal(new URL(frame.src).searchParams.get("autoplay"), "1");
   find('[data-tab="feed"]').click();
   assert.equal(player.children.length, 0);
   assert.equal(button.getAttribute("aria-pressed"), "false");
   assert(find(".media-live-now").hidden);
+});
+
+test("Every TV card opens an in-page player without changing the page", (t) => {
+  const { window, find } = openMedia(t);
+  const url = window.location.href;
+  const buttons = [...window.document.querySelectorAll(".media-live-station")];
+  assert(buttons.length >= 8);
+  const ids = new Set();
+  for (const button of buttons) {
+    button.click();
+    const players = window.document.querySelectorAll(".media-live-player iframe");
+    assert.equal(players.length, 1);
+    assert.equal(players[0].title, button.textContent);
+    const embed = new URL(players[0].src);
+    assert.equal(embed.origin, "https://www.youtube-nocookie.com");
+    assert.match(embed.pathname, /^\/embed\/[\w-]{11}$/u);
+    ids.add(embed.pathname);
+    assert.equal(window.location.href, url);
+    assert.equal(find(".media-live a"), null);
+  }
+  assert.equal(ids.size, buttons.length);
 });
 
 test("Radio uses direct allowlisted audio and stops on category change or close", (t) => {
@@ -52,12 +74,26 @@ test("Radio uses direct allowlisted audio and stops on category change or close"
   find('[data-live-kind="radio"]').click();
   for (const button of window.document.querySelectorAll(".media-live-station")) {
     button.click();
-    const audio = player.querySelector("audio");
     assert.equal(player.children.length, 1);
-    assert.equal(audio.controls, true);
-    assert(policy[0].split(" ").includes(new URL(audio.src).origin));
-    assert.match(find(".media-live-status").textContent, /свири/);
+    const audio = player.querySelector("audio");
+    if (audio) {
+      assert.equal(audio.controls, true);
+      const source = new URL(audio.src);
+      assert.equal(source.protocol, "https:");
+      const allowed = policy[0].split(" ").some((entry) =>
+        entry === source.origin || (entry.startsWith("https://*.") && source.hostname.endsWith(entry.slice("https://*".length))),
+      );
+      assert(allowed, `неразрешен аудио източник: ${source.origin}`);
+      assert.match(find(".media-live-status").textContent, /свири/);
+    } else {
+      const frame = player.querySelector("iframe");
+      assert.equal(new URL(frame.src).origin, "https://www.youtube-nocookie.com");
+      assert.match(find(".media-live-status").textContent, /звукът/);
+    }
+    assert.equal(find(".media-live a"), null);
   }
+  [...window.document.querySelectorAll(".media-live-station")]
+    .find((button) => button.textContent === "KEXP").click();
   player.querySelector("audio").dispatchEvent(new window.Event("error"));
   assert.match(find(".media-live-status").textContent, /не тръгна/);
   find('[data-live-kind="tv"]').click();
@@ -68,5 +104,5 @@ test("Radio uses direct allowlisted audio and stops on category change or close"
   assert(find(".community-dialog").hidden);
   assert(find(".media-upload-input"));
   assert(find(".media-form"));
-  assert.equal(find(".media-live-links a").target, "_blank");
+  assert.equal(find(".media-live a"), null);
 });

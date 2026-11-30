@@ -503,12 +503,12 @@
   font-size: .875rem;
   line-height: 1.45;
 }
-.media-live-nav, .media-live-stations, .media-live-links {
+.media-live-nav, .media-live-stations {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
-.media-live button, .media-live-links a {
+.media-live button {
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid #52617c;
@@ -522,12 +522,9 @@
   background: #28466e;
   font-weight: 700;
 }
-.media-live :is(button, a, summary):focus-visible { outline: 2px solid #a5d9ff; outline-offset: 2px; }
+.media-live button:focus-visible { outline: 2px solid #a5d9ff; outline-offset: 2px; }
 .media-live-now { display: grid; gap: 8px; }
 .media-live-now[hidden] { display: none; }
 .media-live-now-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .media-live-video { display: block; width: 100%; aspect-ratio: 16 / 9; min-height: 200px; border: 0; border-radius: 8px; background: #090f1c; }
 .media-live-audio { width: 100%; }
-.media-live summary { cursor: pointer; padding: 8px 0; }
-.media-live-source { color: #a5d9ff; width: fit-content; }
-.media-live-links a { display: inline-flex; align-items: center; }

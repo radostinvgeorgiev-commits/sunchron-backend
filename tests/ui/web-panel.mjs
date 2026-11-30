@@ -117,7 +117,7 @@ export async function webPanel(browser, origin, viewport) {
     });
     await page.goto(new URL("/?avatar-preview=1", origin).href, { waitUntil: "domcontentloaded" });
     assert.equal(await page.locator("#assistantPickerBtn").count(), 0);
-    assert.ok(await page.locator("#modelPickerBtn").isVisible());
+    await page.locator("#modelPickerBtn").waitFor({ state: "visible" });
     await trigger.click();
     assert.equal(await panel.locator('[data-web="question"], [data-web="tasks"], .nv-web-question').count(), 0);
     await panel.locator('[data-web="close"]').click();
@@ -132,7 +132,7 @@ export async function webPanel(browser, origin, viewport) {
     await compose.fill("да");
     await compose.press("Enter");
     await page.getByText("Готово пробно резюме.", { exact: true }).waitFor();
-    assert.ok(await page.getByText("Отговаря: Моят аватар", { exact: true }).last().isVisible());
+    await page.getByText("Отговаря: Моят аватар", { exact: true }).last().waitFor({ state: "visible" });
     assert.equal(sent, 1);
   } finally { await page.close(); }
 }

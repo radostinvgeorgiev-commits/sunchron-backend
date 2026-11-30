@@ -85,3 +85,47 @@ test("preview asks for clarification and confirmation without sending an unresol
   assert.match(review("a", "Давай", [{ content: "1. Мобилно демо\n2. Тест на паметта" }]).reply, /Кое точно/);
   assert.match(review("a", "откажи").reply, /Не изпратих/);
 });
+
+test("topic boxes query the same Drive archive and retrieve an older fishing note without downloading finance", async () => {
+  const files = [];
+  const downloaded = [];
+  const queries = [];
+  const request = async (_id, address, options) => {
+    const url = new URL(address);
+    if (options.method === "POST") {
+      const [meta, body] = options.body.split("\r\n").filter((line) => line.startsWith("{")).map(JSON.parse);
+      const file = { id: `file-${files.length}`, appProperties: meta.appProperties, body };
+      files.unshift(file);
+      return Response.json(file);
+    }
+    const q = url.searchParams.get("q");
+    if (q) {
+      queries.push(q);
+      const conditions = (prefix) => [...q.matchAll(new RegExp(`key='(${prefix})' and value='([^']+)'`, "g"))];
+      const topics = conditions("topic2?");
+      const keys = conditions("k[0-4]");
+      const matches = (file, group) => group.some(([, key, value]) => file.appProperties[key] === value);
+      return Response.json({ files: files.filter((f) =>
+        (!topics.length || (q.includes("not (") ? !matches(f, topics) : matches(f, topics))) &&
+        (!keys.length || matches(f, keys))).slice(0, 12) });
+    }
+    const file = files.find((f) => url.pathname.endsWith(`/${f.id}`));
+    downloaded.push(file.body.topic);
+    return Response.json(file.body);
+  };
+  const drive = await connectAvatarDriveMemory({ ownerId: "test", googleSessionId: "main",
+    resolveSaveSession: async () => "save", request });
+  await drive.save("За риболов избрах спининг и блесна.");
+  for (let i = 0; i < 13; i++) await drive.save(`За счетоводството избрахме фактура за проба ${i}.`);
+  const fishing = await drive.read("Кое избрахме за риболов?");
+  assert.deepEqual(fishing.map(({ topic }) => topic), ["hobby"]);
+  assert.match(fishing[0].note, /спининг/);
+  assert.deepEqual(downloaded, ["hobby"]);
+  assert.match(queries.at(-1), /key='topic' and value='hobby'/);
+  assert.doesNotMatch(queries.at(-1), /value='finance'/);
+  downloaded.length = 0;
+  const finance = await drive.read("Фактури и счетоводство");
+  assert.ok(finance.length > 0);
+  assert.ok(downloaded.every((topic) => topic === "finance"));
+  assert.equal(files.length, 14);
+});

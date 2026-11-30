@@ -458,12 +458,20 @@
         localVid.srcObject = rtcStream;
         localVid.style.display = "block";
       }
-      rtcPc = new RTCPeerConnection({
-        iceServers: [
-          { urls: "stun:stun.l.google.com:19302" },
-          { urls: "stun:stun1.l.google.com:19302" },
-        ],
-      });
+      let iceServers = [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: "stun:stun1.l.google.com:19302" },
+      ];
+      try {
+        const iceRes = await fetch("/api/dm/ice-servers", { credentials: "same-origin" });
+        if (iceRes.ok) {
+          const iceData = await iceRes.json().catch(() => ({}));
+          if (Array.isArray(iceData.iceServers) && iceData.iceServers.length) {
+            iceServers = iceData.iceServers;
+          }
+        }
+      } catch {}
+      rtcPc = new RTCPeerConnection({ iceServers });
       for (const track of rtcStream.getTracks()) rtcPc.addTrack(track, rtcStream);
       rtcPc.ontrack = (ev) => {
         const remoteVid = $(".dm-remote-video");

@@ -1492,5 +1492,52 @@ Google Cloud Memory: постоянната памет на NovariumAI в Firest
 Паметта на игрите|Games memory
 Ниво|Level
 Стратегия|Strategy
+Мрежа|Feed
+Медия|Media
+Услуги|Services
+Общност|Community
+Теми|Topics
+Нова публикация|New post
+Какво искаш да споделиш?|What would you like to share?
+Снимка / Файл|Photo or file
+Публикувай|Publish
+Търси разговор или човек|Search conversations or people
+Хора в NovariumAI|People on NovariumAI
+Избери разговор|Choose a conversation
+Отвори разговор или избери човек, на когото да пишеш.|Open a conversation or choose someone to message.
+Назад към разговорите|Back to conversations
+История на съобщенията|Message history
+Прикачи снимка или файл|Attach a photo or file
+Гласово съобщение с превод|Voice message with translation
+Напиши съобщение…|Write a message…
+Премахни файла|Remove file
+Харесвания|Likes
+Коментирай|Comment
+Докладвай|Report
+Докладвано|Reported
+Скрита публикация|Hidden post
+Напиши коментар…|Write a comment…
+Няма намерени хора.|No people found.
+Да изтрия ли тази публикация?|Delete this post?
+Все още няма публикации в тази тема.|No posts in this topic yet.
+Все още нямаш разговори.|You have no conversations yet.
+Тук ще се появят хора, с които можеш да започнеш разговор.|People you can message will appear here.
+Покана за обаждане|Call invitation
+Реакция|Reaction
+Напиши първото съобщение до|Send the first message to
+Напиши нещо или прикачи снимка/файл.|Write something or attach a photo or file.
+Файл|File
+Изтегли файл|Download file
+Чуй на глас|Read aloud
+Преведено|Translated
+Видео разговор — Присъедини се|Join video call
+Аудио разговор — Присъедини се|Join audio call
+Гласово обаждане|Voice call
+Видео разговор|Video call
+Приеми|Accept
+Входящо обаждане от|Incoming call from
+Ново съобщение от|New message from
+Отвори чата|Open chat
+Социална мрежа и чат с хора|Community and direct messages
 `.trim().split("\n").map((line) => line.split("|")),
 );

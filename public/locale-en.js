@@ -1539,5 +1539,33 @@ Google Cloud Memory: постоянната памет на NovariumAI в Firest
 Ново съобщение от|New message from
 Отвори чата|Open chat
 Социална мрежа и чат с хора|Community and direct messages
+Позвъни|Call
+Заглуши микрофона|Mute microphone
+Заглуши|Mute
+Превеждай|Translate
+Озвучи|Read aloud
+Край|End call
+Живи преведени субтитри|Live translated captions
+Подготовка на микрофона и камерата…|Preparing the microphone and camera…
+Няма връзка. Опитай да се обадиш отново.|Could not connect. Try calling again.
+Обаждането вече не е активно.|This call is no longer active.
+Връзката за обаждане е временно недостъпна.|The call connection is temporarily unavailable.
+Този браузър не поддържа обаждания.|This browser does not support calls.
+Възстановяване на връзката…|Reconnecting…
+Връзката прекъсна. Опитай отново.|The connection dropped. Please try again.
+Разреши достъп до микрофона и камерата в браузъра.|Allow microphone and camera access in your browser.
+Няма намерен микрофон или камера.|No microphone or camera was found.
+Обаждането е отказано.|Call declined.
+Разговорът приключи.|The call has ended.
+Входящо видеообаждане от|Incoming video call from
+Преводът временно е недостъпен. Показваме оригинала.|Translation is temporarily unavailable. Showing the original.
+Браузърът не поддържа гласово разпознаване.|This browser does not support speech recognition.
+Включи микрофона, за да пуснеш субтитри.|Turn on the microphone to enable captions.
+Субтитрите не можаха да се изпратят.|Captions could not be sent.
+Гласовото разпознаване прекъсна. Провери достъпа до микрофона и опитай отново.|Speech recognition stopped. Check microphone access and try again.
+Гласовото разпознаване не можа да стартира.|Speech recognition could not start.
+Видео разговор с|Video call with
+Аудио разговор с|Voice call with
+Звъни…|Ringing…
 `.trim().split("\n").map((line) => line.split("|")),
 );

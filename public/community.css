@@ -394,6 +394,97 @@
   background: var(--community-input);
 }
 
+.community-dialog .community-call-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--community-line);
+  border-radius: 12px;
+  color: var(--community-accent);
+  background: var(--community-input);
+  font-size: .79rem;
+  white-space: nowrap;
+}
+
+.community-dialog .community-call-action:hover,
+.community-dialog :is(.community-call-action, .dm-mic-btn)[aria-pressed="true"] {
+  color: var(--community-text);
+  background: #3d316d;
+  border-color: var(--community-violet);
+}
+
+.dm-call-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: flex;
+  flex-direction: column;
+  background: var(--community-bg);
+}
+
+.dm-call-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--community-line);
+  background: var(--community-panel);
+}
+
+.dm-call-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.community-dialog .dm-call-close-btn { color: #fff; background: #991f45; }
+.dm-call-stage { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.dm-remote-video { width: 100%; height: 100%; object-fit: contain; }
+.dm-call-state {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+.dm-call-state .dm-call-avatar { width: 84px; height: 84px; font-size: 1.65rem; }
+.dm-call-status-text { padding: 8px 12px; background: var(--community-panel); border-radius: 10px; }
+.dm-local-video {
+  position: absolute;
+  inset-inline-end: 12px;
+  bottom: 12px;
+  width: clamp(80px, 24vw, 172px);
+  max-height: 80%;
+  aspect-ratio: 3 / 4;
+  border: 1px solid var(--community-line);
+  object-fit: cover;
+  border-radius: 12px;
+}
+.dm-call-subtitles {
+  flex: 0 0 clamp(110px, 28dvh, 240px);
+  overflow: auto;
+  padding: 10px 14px max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--community-line);
+  background: var(--community-panel);
+}
+.dm-call-subtitles h2 { margin: 0 0 8px; color: var(--community-accent); font-size: .9rem; }
+.dm-call-captions { display: grid; gap: 6px; }
+
+@media (max-width: 520px) {
+  .community-dialog .community-call-action { padding-inline: 7px; font-size: .72rem; }
+  .dm-call-toolbar { padding: 8px; }
+  .dm-call-controls { gap: 4px; }
+  .dm-peer-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
 /* Live channels use the existing Community palette and spacing. */
 .media-live {
   display: grid;

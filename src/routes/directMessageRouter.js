@@ -1,12 +1,20 @@
 import crypto from "node:crypto";
 import express from "express";
-import { getDirectMessageService } from "../services/directMessageService.js";
+import { getDirectMessageService, userHandleFor } from "../services/directMessageService.js";
 import { createFirestoreDocumentStore } from "../services/firestoreDocumentStore.js";
 import { getPushNotificationService } from "../services/pushNotificationService.js";
 
+import { DEFAULT_GEMINI_CHAT_MODEL } from "../services/novariumService.js";
+
 const RTC_COLLECTION = "synchron-rtc-signals-v1";
 
-export function createDirectMessageRouter({ service = getDirectMessageService() } = {}) {
+export function createDirectMessageRouter({
+  service = getDirectMessageService(),
+  rtcStore,
+  env = process.env,
+  fetchImpl = globalThis.fetch,
+  now = Date.now,
+} = {}) {
   const router = express.Router();
 
   router.get("/ice-servers", (req, res) => {
@@ -14,9 +22,9 @@ export function createDirectMessageRouter({ service = getDirectMessageService() 
       { urls: "stun:stun.l.google.com:19302" },
       { urls: "stun:stun1.l.google.com:19302" },
     ];
-    const host = String(process.env.TURN_HOST || "").trim();
-    const port = String(process.env.TURN_PORT || "3478").trim();
-    const secret = String(process.env.TURN_SECRET || "").trim();
+    const host = String(env.TURN_HOST || "").trim();
+    const port = String(env.TURN_PORT || "3478").trim();
+    const secret = String(env.TURN_SECRET || "").trim();
     if (host && secret) {
       const expiry = Math.floor(Date.now() / 1000) + 7200;
       const username = `${expiry}:nv`;
@@ -92,19 +100,22 @@ export function createDirectMessageRouter({ service = getDirectMessageService() 
   router.post("/translate", async (req, res) => {
     try {
       const text = String(req.body?.text || "").trim().slice(0, 1000);
-      const targetLang = String(req.body?.targetLang || "bg").trim().toLowerCase().slice(0, 12);
+      const requestedLang = String(req.body?.targetLang || "bg").trim().toLowerCase();
+      const targetLang = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$/u.test(requestedLang) ? requestedLang : "bg";
       if (!text) return res.json({ translated: "", sameLanguage: true });
       const cacheKey = `${targetLang}::${text}`;
       if (translateCache.has(cacheKey)) {
         return res.json(translateCache.get(cacheKey));
       }
-      const apiKey = String(process.env.GEMINI_API_KEY || "").trim();
-      if (!apiKey) return res.json({ translated: text, sameLanguage: true });
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      const apiKey = String(env.GEMINI_API_KEY || "").trim();
+      if (!apiKey) return res.json({ translated: text, sameLanguage: true, unavailable: true });
+      const model = env.GEMINI_MODEL || DEFAULT_GEMINI_CHAT_MODEL;
+      const response = await fetchImpl(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          signal: AbortSignal.timeout(10_000),
           body: JSON.stringify({
             contents: [
               {
@@ -121,8 +132,8 @@ export function createDirectMessageRouter({ service = getDirectMessageService() 
         },
       );
       const payload = await response.json().catch(() => ({}));
-      const translated =
-        payload?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || text;
+      const translated = payload?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+      if (!response.ok || !translated) return res.json({ translated: text, sameLanguage: true, unavailable: true });
       const result = {
         translated,
         sameLanguage: translated.toLowerCase() === text.toLowerCase(),
@@ -131,87 +142,98 @@ export function createDirectMessageRouter({ service = getDirectMessageService() 
       translateCache.set(cacheKey, result);
       return res.json(result);
     } catch {
-      return res.json({ translated: String(req.body?.text || ""), sameLanguage: true });
+      return res.json({ translated: String(req.body?.text || "").slice(0, 1000), sameLanguage: true, unavailable: true });
     }
   });
 
-  // Firestore-backed WebRTC signaling so multi-instance Cloud Run always connects peers.
-  const rtcMem = new Map();
-  let rtcStore = null;
-  const getRtcStore = () => {
-    if (rtcStore) return rtcStore;
-    try {
-      rtcStore = createFirestoreDocumentStore();
-      return rtcStore;
-    } catch {
-      return null;
-    }
-  };
-
-  const readRtcRoom = async (roomId) => {
-    const store = getRtcStore();
-    if (!store) return rtcMem.get(roomId) || { events: [], updatedAt: Date.now() };
-    try {
-      const row = await store.get(RTC_COLLECTION, roomId);
-      const data = row?.data || row;
-      if (data && Array.isArray(data.events)) return data;
-    } catch {}
-    return rtcMem.get(roomId) || { events: [], updatedAt: Date.now() };
-  };
-
-  const writeRtcRoom = async (roomId, room) => {
-    rtcMem.set(roomId, room);
-    const store = getRtcStore();
-    if (!store) return;
-    try {
-      await store.commitOperations([
-        { type: "set", collection: RTC_COLLECTION, id: roomId, data: room },
-      ]);
-    } catch {}
-  };
-
-  // Per-room serialized write queue + dedicated offer/answer slots so parallel ICE
-  // candidates can NEVER overwrite the WebRTC offer or answer in Firestore.
-  const rtcQueues = new Map();
-  const withRoomLock = (roomId, fn) => {
-    const prev = rtcQueues.get(roomId) || Promise.resolve();
-    const next = prev.then(fn, fn);
-    rtcQueues.set(roomId, next.catch(() => {}));
-    return next;
-  };
+  // Firestore preconditions serialize signals even when Cloud Run serves the
+  // two participants on different instances.
+  const getRtcStore = () => (rtcStore ||= createFirestoreDocumentStore({ env }));
+  const roomLifetime = 4 * 60 * 60 * 1000;
+  const callError = (res, status, error) => res.status(status).json({ error });
+  const callIdentity = (owner) => userHandleFor(owner?.email || owner?.memoryOwnerId || owner?.id);
+  const allowedInRoom = (room, me) => !room?.participants || room.participants.includes(me);
+  const isBoundRoom = (roomId) => roomId.startsWith("nv2_");
+  const validRoom = (roomId) => /^[a-zA-Z0-9_-]{1,48}$/u.test(roomId);
 
   router.post("/rtc/:room", async (req, res) => {
-    const roomId = String(req.params.room || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
-    if (!roomId) return res.status(400).json({ error: "Невалидна стая." });
-    const sender = String(req.owner?.email || req.owner?.id || "user").toLowerCase();
-    const type = String(req.body?.type || "");
+    const roomId = req.params.room;
+    const me = callIdentity(req.owner);
+    const { type, peer, eventId } = req.body || {};
     const payload = req.body?.payload ?? null;
-    const seq = await withRoomLock(roomId, async () => {
-      const room = await readRtcRoom(roomId);
-      room.events = Array.isArray(room.events) ? [...room.events] : [];
-      const nextSeq = (room.events[room.events.length - 1]?.seq || 0) + 1;
-      const ev = { seq: nextSeq, sender, type, payload };
-      room.events.push(ev);
-      if (type === "offer") room.offerEvent = ev;
-      if (type === "answer") room.answerEvent = ev;
-      if (room.events.length > 150) room.events = room.events.slice(-150);
-      room.updatedAt = Date.now();
-      await writeRtcRoom(roomId, room);
-      return nextSeq;
-    });
-    res.json({ ok: true, seq });
+    const validPayload = type === "caption"
+      ? typeof payload === "string" && payload.length > 0 && payload.length <= 1000
+      : payload && typeof payload === "object" && !Array.isArray(payload);
+    if (!me) return callError(res, 401, "Нужен е вход в профила.");
+    if (!validRoom(roomId) || !["offer", "answer", "ice", "hangup", "caption"].includes(type) ||
+        !validPayload || JSON.stringify(payload).length > 20_000) {
+      return callError(res, 400, "Невалиден сигнал за обаждане.");
+    }
+    const retryId = typeof eventId === "string" && /^[a-z0-9-]{1,48}$/iu.test(eventId) ? eventId : null;
+    const store = getRtcStore();
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        const record = await store.get(RTC_COLLECTION, roomId, { includeMetadata: true });
+        const room = record?.data;
+        const currentAt = now();
+        if (!allowedInRoom(room, me) || (!room && isBoundRoom(roomId) && type !== "offer")) {
+          return callError(res, 404, "Обаждането не е намерено.");
+        }
+        const currentEvents = room?.events || [];
+        const duplicate = retryId && currentEvents.find((event) => event.sender === me && event.id === retryId);
+        if (duplicate) return res.json({ ok: true, seq: duplicate.seq });
+        if (room && (room.ended || currentAt - room.updatedAt > roomLifetime)) {
+          return callError(res, 410, "Разговорът приключи.");
+        }
+
+        const participants = room?.participants ?? (
+          isBoundRoom(roomId) && typeof peer === "string" && /^u_[a-f0-9]{12}$/u.test(peer) && peer !== me
+            ? [me, peer] : null
+        );
+        if (isBoundRoom(roomId) && !participants) {
+          return callError(res, 400, "Избери човек за обаждането.");
+        }
+        if (type === "caption" && !participants) return callError(res, 400, "Обаждането не поддържа субтитри.");
+
+        const seq = (room?.seq || currentEvents.at(-1)?.seq || 0) + 1;
+        const event = { seq, sender: me, type, payload, id: retryId };
+        const events = type === "hangup"
+          ? [...currentEvents.filter((item) => item.type !== "caption"), event].slice(-150)
+          : [...currentEvents, event].slice(-150);
+        const data = {
+          events, seq, participants, updatedAt: currentAt, ended: type === "hangup",
+          offerEvent: type === "offer" ? event : room?.offerEvent || null,
+          answerEvent: type === "answer" ? event : room?.answerEvent || null,
+        };
+        await store.set(RTC_COLLECTION, roomId, data, record ? { updateTime: record.updateTime } : { createOnly: true });
+        return res.json({ ok: true, seq });
+      } catch (error) {
+        if (!["ABORTED", "ALREADY_EXISTS", "FAILED_PRECONDITION"].includes(error?.upstreamErrorStatus)) throw error;
+      }
+    }
+    return callError(res, 503, "Обаждането е временно недостъпно.");
   });
 
   router.get("/rtc/:room", async (req, res) => {
-    const roomId = String(req.params.room || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
-    const since = Number(req.query?.since || 0);
-    const me = String(req.owner?.email || req.owner?.id || "user").toLowerCase();
-    const room = await readRtcRoom(roomId);
-    const list = Array.isArray(room.events) ? [...room.events] : [];
-    if (room.offerEvent && !list.some((e) => e.type === "offer")) list.unshift(room.offerEvent);
-    if (room.answerEvent && !list.some((e) => e.type === "answer")) list.unshift(room.answerEvent);
-    const events = list.filter((e) => e.seq > since && e.sender !== me);
-    res.json({ events });
+    const roomId = req.params.room;
+    const me = callIdentity(req.owner);
+    if (!me) return callError(res, 401, "Нужен е вход в профила.");
+    if (!validRoom(roomId)) return callError(res, 400, "Невалидна стая.");
+    const since = Math.max(0, Number(req.query?.since) || 0);
+    const room = (await getRtcStore().get(RTC_COLLECTION, roomId))?.data;
+    if (!allowedInRoom(room, me) || (!room && isBoundRoom(roomId))) {
+      return callError(res, 404, "Обаждането не е намерено.");
+    }
+    if (room && now() - room.updatedAt > roomLifetime) return callError(res, 410, "Разговорът приключи.");
+    const eventsBySeq = new Map((room?.events || []).map((event) => [event.seq, event]));
+    for (const event of [room?.offerEvent, room?.answerEvent]) {
+      if (event) eventsBySeq.set(event.seq, event);
+    }
+    const events = [...eventsBySeq.values()]
+      .filter((event) => event.seq > since && event.sender !== me && event.sender !== req.owner.email?.toLowerCase())
+      .sort((a, b) => a.seq - b.seq)
+      .map(({ seq, type, payload }) => ({ seq, type, payload }));
+    return res.json({ events, ended: Boolean(room?.ended) });
   });
 
   router.post("/:id/react", async (req, res) => {

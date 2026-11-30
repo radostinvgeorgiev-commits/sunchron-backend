@@ -2947,7 +2947,14 @@ function createAssistantTurn(text = "", showActions = true) {
         </button>
     `;
 
-  turn.append(message, actions);
+  if (globalThis.NovariumAvatarPreview) {
+    const byline = document.createElement("small");
+    byline.className = "avatar-reply-byline";
+    byline.textContent = chatText("Отговаря: Моят аватар");
+    turn.append(message, byline, actions);
+  } else {
+    turn.append(message, actions);
+  }
   elements.chatMessages.appendChild(turn);
   return { turn, message, actions };
 }
@@ -4763,12 +4770,23 @@ async function sendMessage({
   const recentHistory = conversationWindow(state.recentConversationMessages);
   const interaction = globalThis.SynchronWorkMode?.getRequestPayload();
   const sentSessionId = state.sessionId;
+  const avatarPreview = globalThis.NovariumAvatarPreview;
+  const review = avatarPreview && !resend && !image && !councilIntentId
+    ? avatarPreview.review(sentSessionId, messageText, recentHistory) : null;
+  if (review?.reply) {
+    appendMessage("user", messageText, null, { remember: false });
+    appendMessage("agent", review.reply, null, { remember: false });
+    elements.chatInput.value = "";
+    resizeChatInput();
+    elements.chatInput.focus();
+    return;
+  }
   let talkReply = "";
   // The card under the answer this message replies to: the server starts
   // only the items it has not queued or made when the message is a short yes.
   const answeredCard = latestMediaCard();
   const sentTurn = appendMessage("user", messageText, image, { remember: false }).closest(".user-turn");
-  const sentEntry = rememberConversationMessage("user", messageText);
+  const sentEntry = rememberConversationMessage("user", review?.prompt || messageText);
   if (!resend) {
     elements.chatInput.value = "";
     resizeChatInput();
@@ -4793,7 +4811,8 @@ async function sendMessage({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         sessionId: sentSessionId,
-        message: messageText,
+        message: review?.prompt || messageText,
+        ...(avatarPreview ? { primaryAvatar: true } : {}),
         language: chatLocale?.language,
         image,
         council: councilMode,
@@ -4910,6 +4929,12 @@ async function sendMessage({
           ) {
             showConversationPersistenceWarning(responseBubble);
             logAction("Разговорът не е запазен");
+          }
+          if (parsed.data?.driveMemoryStatus === "unavailable" || parsed.data?.driveMemoryStatus === "not_saved") {
+            const warning = document.createElement("small");
+            warning.setAttribute("role", "status");
+            warning.textContent = chatText("Споменът не е запазен в Drive.");
+            responseBubble.after(warning);
           }
           if (parsed.data?.task?.status === "completed") {
             logAction(

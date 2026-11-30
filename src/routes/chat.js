@@ -22,6 +22,10 @@ import {
 } from "../services/avatarProfileService.js";
 import { detectAvatarLearningSuggestion } from "../services/avatarLearningService.js";
 import {
+  avatarDrivePilotEnabled, avatarDriveReplyRule, connectAvatarDriveMemory,
+  renderAvatarDriveReference, splitAvatarDriveReply,
+} from "../services/avatarDriveMemoryService.js";
+import {
   buildSkillsContext,
   selectRelevantSkills,
 } from "../services/skillCatalogService.js";
@@ -510,6 +514,10 @@ export function buildAvatarMessages(
       mode: interaction.mode,
       language: interaction.language,
     }),
+    interaction.primaryAvatar
+      ? "Ти си личният аватар на човека. Моделът и специалистите са вътрешни инструменти, не отделни събеседници. Разбирай кратките реплики от наличния контекст, без да показваш вътрешната формулировка. Ако контекстът не стига, попитай кратко вместо да предполагаш."
+      : "",
+    interaction.driveMemoryRule || "",
     todayContext(interaction.language, interaction.now ?? new Date()),
     replyLanguageRule(interaction.language),
   ]
@@ -535,6 +543,9 @@ export function buildAvatarMessages(
     { role: "system", content: systemContext },
     ...(interaction.projectReference
       ? [{ role: "user", content: interaction.projectReference }]
+      : []),
+    ...(interaction.driveMemoryReference
+      ? [{ role: "user", content: interaction.driveMemoryReference }]
       : []),
     ...conversationHistory,
     {
@@ -2678,6 +2689,7 @@ router.post("/chat", async (req, res) => {
     rewrite,
     assistant,
     mediaCard,
+    primaryAvatar,
   } = req.body || {};
   // Only this account's own Google connection is used: this browser's, or
   // the account's newest one, which this browser then keeps (the person
@@ -3198,6 +3210,24 @@ router.post("/chat", async (req, res) => {
     media: image ? { images: false, video: false } : mediaAvailable,
     capabilitiesOff,
   });
+  const driveMemoryEnabled =
+    !explicitMemoryIntent && !image && !council && !rewrite &&
+    avatarDrivePilotEnabled(ownerId);
+  let driveMemory = null;
+  let driveMemoryNotes = [];
+  let driveMemoryStatus = driveMemoryEnabled ? "unavailable" : null;
+  if (driveMemoryEnabled) {
+    try {
+      driveMemory = await connectAvatarDriveMemory({ ownerId, googleSessionId });
+      if (driveMemory) {
+        driveMemoryNotes = await driveMemory.read(cleanMessage);
+        driveMemoryStatus = "ready";
+      }
+    } catch (error) {
+      driveMemory = null;
+      logSafeError("[Avatar Drive memory] Read failed", error);
+    }
+  }
   let messages = buildAvatarMessages(
     memories,
     effectiveHistory,
@@ -3213,6 +3243,9 @@ router.post("/chat", async (req, res) => {
       avatarProfile,
       fileContext: buildFileContext(filePassages),
       projectReference,
+      primaryAvatar: primaryAvatar === true,
+      driveMemoryRule: driveMemory ? avatarDriveReplyRule() : "",
+      driveMemoryReference: renderAvatarDriveReference(driveMemoryNotes),
       media: chatMedia,
       proposedStep,
       tools: toolInventory,
@@ -4383,6 +4416,8 @@ router.post("/chat", async (req, res) => {
       }
     }
     const identityReply = isRuntimeAiIdentityRequest(cleanMessage);
+    const memoryReplyParts = driveMemory ? splitAvatarDriveReply(aiResponse.text) : null;
+    if (memoryReplyParts) aiResponse = { ...aiResponse, text: memoryReplyParts.text };
     const fullReply = identityReply
       ? `Този отговор реално е обработен от ${aiResponse.provider} · ${aiResponse.model}.`
       : withGoogleAllowLinks(withTruncationNote(aiResponse, language), capabilityResults, language);
@@ -4397,6 +4432,15 @@ router.post("/chat", async (req, res) => {
       fullReply,
       ownerId,
     );
+    if (!identityReply && driveMemory && memoryReplyParts?.note && !aiResponse.truncated) {
+      try {
+        driveMemoryStatus = (await driveMemory.save(memoryReplyParts.note, cleanSessionId))
+          ? "saved" : "not_saved";
+      } catch (error) {
+        driveMemoryStatus = "not_saved";
+        logSafeError("[Avatar Drive memory] Write failed", error);
+      }
+    }
     // The card for this answer's pictures and video: when it describes some
     // this account can make and its own Next step offers to make them. Only
     // the person's press on the card, or a short yes to that offer, makes
@@ -4410,6 +4454,7 @@ router.post("/chat", async (req, res) => {
       ok: true,
       memoryCount: memories.length,
       autoMemoryCount,
+      ...(driveMemoryStatus ? { driveMemoryStatus } : {}),
       memoryAvailable,
       sources: describeAnswerSources({
         answer: fullReply,

@@ -67,6 +67,11 @@
   const links = $(".nv-web-links");
   const controls = $(".nv-web-controls");
   const question = $(".nv-web-question");
+  if (globalThis.NovariumAvatarPreview) {
+    panel.querySelector('[data-web="question"]')?.remove();
+    panel.querySelector('[data-web="tasks"]')?.remove();
+    question.remove();
+  }
   const data = $(".nv-web-data");
   const fileInput = $(".nv-web-file");
   let selectedView = "";
@@ -304,7 +309,7 @@
     }
   }
 
-  question.addEventListener("submit", async (event) => {
+  if (!globalThis.NovariumAvatarPreview) question.addEventListener("submit", async (event) => {
     event.preventDefault();
     const input = question.elements.question;
     const value = input.value.trim();
@@ -341,7 +346,9 @@
     if (action === "forward" && tab && tab.pointer + 1 < tab.history.length) navigate(tab.history[++tab.pointer], false);
     if (action === "reload" && tab?.pointer >= 0) navigate(tab.history[tab.pointer], false);
     if (action === "file") fileInput.click();
-    if (action === "question") { section("question"); question.elements.question.focus(); }
+    if (action === "question" && !globalThis.NovariumAvatarPreview) {
+      section("question"); question.elements.question.focus();
+    }
     if (action === "plugins") document.getElementById("toolsBtn")?.click();
     if (action === "tasks" || action === "uploads") void loadData(action);
   });

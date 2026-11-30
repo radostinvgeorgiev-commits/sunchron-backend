@@ -242,6 +242,51 @@
     if (tab === "media") void loadMedia();
   };
 
+  const shareToSocials = async ({ title = "NovariumAI", body = "", url = "https://novariumai.com/" } = {}) => {
+    const shareText = `${title ? `${title}\n` : ""}${body ? `${body}\n` : ""}${url}`.trim();
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: title || "NovariumAI", text: body || title, url });
+        return;
+      } catch {}
+    }
+    const existing = document.querySelector(".nv-social-share-bar");
+    if (existing) existing.remove();
+    const modal = document.createElement("div");
+    modal.className = "nv-social-share-bar";
+    modal.style.cssText =
+      "position:fixed;inset:0;z-index:320;background:rgba(5,6,15,0.78);display:flex;align-items:center;justify-content:center;padding:16px;";
+    const encUrl = encodeURIComponent(url);
+    const encText = encodeURIComponent(shareText);
+    modal.innerHTML = `
+      <div style="width:100%;max-width:360px;padding:16px;border-radius:16px;background:#11123a;border:1px solid rgba(0,240,255,0.45);color:#fff;display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <strong>📣 ${text("Сподели в социалните мрежи")}</strong>
+          <button type="button" class="nv-ss-close" style="border:0;background:transparent;color:#fff;font-size:1.1rem;cursor:pointer;">✕</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <a target="_blank" rel="noopener" href="https://www.facebook.com/sharer/sharer.php?u=${encUrl}&quote=${encText}" style="padding:9px;border-radius:10px;background:#1877f2;color:#fff;text-align:center;text-decoration:none;font-weight:700;">Facebook</a>
+          <a target="_blank" rel="noopener" href="https://wa.me/?text=${encText}" style="padding:9px;border-radius:10px;background:#25d366;color:#05060f;text-align:center;text-decoration:none;font-weight:700;">WhatsApp</a>
+          <a target="_blank" rel="noopener" href="https://t.me/share/url?url=${encUrl}&text=${encText}" style="padding:9px;border-radius:10px;background:#229ed9;color:#fff;text-align:center;text-decoration:none;font-weight:700;">Telegram</a>
+          <a target="_blank" rel="noopener" href="viber://forward?text=${encText}" style="padding:9px;border-radius:10px;background:#7360f2;color:#fff;text-align:center;text-decoration:none;font-weight:700;">Viber</a>
+          <a target="_blank" rel="noopener" href="https://twitter.com/intent/tweet?text=${encText}" style="padding:9px;border-radius:10px;background:#111;color:#fff;border:1px solid rgba(255,255,255,0.25);text-align:center;text-decoration:none;font-weight:700;">X / Twitter</a>
+          <a target="_blank" rel="noopener" href="https://www.linkedin.com/sharing/share-offsite/?url=${encUrl}" style="padding:9px;border-radius:10px;background:#0a66c2;color:#fff;text-align:center;text-decoration:none;font-weight:700;">LinkedIn</a>
+        </div>
+        <button type="button" class="nv-ss-copy primary">📋 ${text("Копирай за Instagram / TikTok")}</button>
+      </div>`;
+    modal.querySelector(".nv-ss-close")?.addEventListener("click", () => modal.remove());
+    modal.addEventListener("click", (ev) => {
+      if (ev.target === modal) modal.remove();
+    });
+    modal.querySelector(".nv-ss-copy")?.addEventListener("click", async (ev) => {
+      try {
+        await navigator.clipboard.writeText(shareText);
+        ev.currentTarget.textContent = `✓ ${text("Копирано! Постави в Instagram / TikTok")}`;
+      } catch {}
+    });
+    document.body.appendChild(modal);
+  };
+
   const mediaStatus = (msg) => {
     const el = $(".media-status");
     if (el) el.textContent = msg || "";
@@ -307,7 +352,17 @@
           });
           if (r.ok) renderMedia((await r.json()).videos);
         });
-        head.append(title, subBtn, likeBtn);
+        const shareMediaBtn = document.createElement("button");
+        shareMediaBtn.type = "button";
+        shareMediaBtn.textContent = `📣 ${text("Сподели")}`;
+        shareMediaBtn.addEventListener("click", () =>
+          void shareToSocials({
+            title: v.title || v.channelName,
+            body: `📺 ${v.title || v.channelName} — гледай в NovariumAI!`,
+            url: v.mediaUrl || (v.youtubeId ? `https://youtu.be/${v.youtubeId}` : "https://novariumai.com/"),
+          }),
+        );
+        head.append(title, subBtn, likeBtn, shareMediaBtn);
         if (v.canDelete) {
           const delBtn = document.createElement("button");
           delBtn.type = "button";
@@ -513,7 +568,17 @@
             status(err.message);
           }
         });
-        actions.appendChild(likeBtn);
+        const sharePostBtn = document.createElement("button");
+        sharePostBtn.type = "button";
+        sharePostBtn.textContent = `📣 ${text("Сподели")}`;
+        sharePostBtn.addEventListener("click", () =>
+          void shareToSocials({
+            title: post.title || "NovariumAI",
+            body: post.body || "",
+            url: "https://novariumai.com/",
+          }),
+        );
+        actions.append(likeBtn, sharePostBtn);
         if (post.canDelete) {
           const delBtn = document.createElement("button");
           delBtn.type = "button";

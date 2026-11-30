@@ -48,6 +48,27 @@
           </label>
           <button type="button" class="media-go-live-btn" style="padding:9px 14px;border-radius:999px;border:1px solid #ef4444;background:#b91c1c;color:#fff;font-weight:700;font-size:0.86rem;cursor:pointer;">🔴 ${text("Излъчвай на живо")}</button>
         </div>
+        <details style="margin-bottom:10px;padding:10px;border-radius:12px;border:1px solid rgba(0,240,255,0.3);background:rgba(17,18,58,0.82);">
+          <summary style="cursor:pointer;font-size:0.88rem;font-weight:700;">📡 ${text("ТВ канали и Радиа на живо (България)")}</summary>
+          <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:0.8rem;color:#00f0ff;font-weight:700;">📺 ${text("Телевизии на живо (официални излъчвания)")}</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              <a target="_blank" rel="noopener" href="https://tv.bnt.bg/bnt1" class="avatar-role-chip" style="text-decoration:none;">БНТ 1</a>
+              <a target="_blank" rel="noopener" href="https://nova.bg/live" class="avatar-role-chip" style="text-decoration:none;">NOVA На живо</a>
+              <a target="_blank" rel="noopener" href="https://btvplus.bg/live/" class="avatar-role-chip" style="text-decoration:none;">bTV На живо</a>
+              <a target="_blank" rel="noopener" href="https://www.bgonair.bg/tvonline" class="avatar-role-chip" style="text-decoration:none;">Bulgaria ON AIR</a>
+              <a target="_blank" rel="noopener" href="https://euronewsbulgaria.com/live" class="avatar-role-chip" style="text-decoration:none;">Euronews BG</a>
+            </div>
+            <div style="font-size:0.8rem;color:#00f0ff;font-weight:700;margin-top:4px;">📻 ${text("Радиа на живо (официални)")}</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              <a target="_blank" rel="noopener" href="https://player.bnr.bg/" class="avatar-role-chip" style="text-decoration:none;">БНР Хоризонт</a>
+              <a target="_blank" rel="noopener" href="https://darikradio.bg/listen" class="avatar-role-chip" style="text-decoration:none;">Дарик Радио</a>
+              <a target="_blank" rel="noopener" href="https://www.bgradio.bg/player" class="avatar-role-chip" style="text-decoration:none;">БГ Радио</a>
+              <a target="_blank" rel="noopener" href="https://www.radioenergy.bg/player" class="avatar-role-chip" style="text-decoration:none;">Радио Energy</a>
+              <a target="_blank" rel="noopener" href="https://www.radio1.bg/player" class="avatar-role-chip" style="text-decoration:none;">Радио 1</a>
+            </div>
+          </div>
+        </details>
         <details style="margin-bottom:10px;padding:10px;border-radius:12px;border:1px solid rgba(123,92,255,0.3);background:rgba(17,18,58,0.75);">
           <summary style="cursor:pointer;font-size:0.86rem;font-weight:700;">+ ${text("Или добави YouTube / Shorts линк")}</summary>
           <form class="media-form" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">

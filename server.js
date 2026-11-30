@@ -69,6 +69,7 @@ import { createGeminiLiveRouter } from "./src/routes/geminiLiveRouter.js";
 import { createDailyQuizRouter } from "./src/routes/dailyQuizRouter.js";
 import { createDirectMessageRouter } from "./src/routes/directMessageRouter.js";
 import { createMediaRouter } from "./src/routes/mediaRouter.js";
+import { createMarketplaceRouter } from "./src/routes/marketplaceRouter.js";
 import { createDailyPlanRouter } from "./src/routes/dailyPlanRouter.js";
 import { createImageGenerationRouter } from "./src/routes/imageGenerationRouter.js";
 import { getImageGenerationService } from "./src/services/imageGenerationService.js";
@@ -434,6 +435,12 @@ app.use(
   requireOwnerSession,
   privateApiRateLimiter,
   createMediaRouter(),
+);
+app.use(
+  "/api/market",
+  requireOwnerSession,
+  privateApiRateLimiter,
+  createMarketplaceRouter(),
 );
 app.use(
   "/api/avatar-profile",

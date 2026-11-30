@@ -34,6 +34,8 @@ import {
   prepareKnowledgeImport,
 } from "../services/knowledgeImportConfirmationService.js";
 
+import { avatarTopicMemoryOffered } from "../services/avatarTopicMemory.js";
+
 const router = express.Router();
 
 async function auditMemoryAction(event) {
@@ -288,8 +290,13 @@ router.get("/profile", async (req, res) => {
     const items = await listProfileMemories({
       scope,
       ownerId: req.owner.memoryOwnerId,
+      includeAutomatic: true,
     });
-    return res.json({ status: "ok", items });
+    return res.json({
+      status: "ok",
+      items,
+      ...(avatarTopicMemoryOffered(req.owner.memoryOwnerId) ? { automaticAvailable: true } : {}),
+    });
   } catch (error) {
     return sendMemoryError(res, error);
   }

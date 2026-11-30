@@ -60,6 +60,21 @@ export function createFirestoreMemoryStore({
     listProfileDocuments(ownerId, limit = 200) {
       return store.queryEqual(profileCollection, "ownerId", ownerId, limit);
     },
+    listAvatarTopicDocuments(ownerId, limit, startAfterId) {
+      return store.queryEqual(profileCollection, "avatarAutoOwnerId", ownerId, limit, {
+        orderBy: { field: "__name__", direction: "ASCENDING" },
+        startAfterId,
+      });
+    },
+    searchAvatarTopicDocuments(keys, limit = 40) {
+      return store.query(profileCollection, {
+        filters: [{ field: "avatarAutoKeys", op: "ARRAY_CONTAINS_ANY", value: keys }],
+        limit,
+      });
+    },
+    createAvatarTopicDocument(id, data) {
+      return store.set(profileCollection, id, data, { createOnly: true });
+    },
     async listConversationDocuments(ownerId, limit = 1_000) {
       // Keep production reads independent of optional composite Firestore indexes.
       // The owner-first scan is deliberately bounded for the current personal app.

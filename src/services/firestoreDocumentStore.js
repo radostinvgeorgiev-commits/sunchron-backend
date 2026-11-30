@@ -12,6 +12,7 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_COMMIT_WRITES = 500;
 const FIRESTORE_FILTER_OPERATORS = new Set([
   "EQUAL",
+  "ARRAY_CONTAINS_ANY",
   "LESS_THAN",
   "LESS_THAN_OR_EQUAL",
   "GREATER_THAN",
@@ -332,7 +333,7 @@ export function createFirestoreDocumentStore({
     databaseId,
     async query(
       collection,
-      { filters = [], limit = 200, orderBy, includeMetadata = false } = {},
+      { filters = [], limit = 200, orderBy, includeMetadata = false, startAfterId } = {},
     ) {
       const safeLimit = Math.min(Math.max(Number(limit) || 1, 1), 1_000);
       if (!Array.isArray(filters) || filters.length < 1) {
@@ -358,6 +359,9 @@ export function createFirestoreDocumentStore({
         };
       });
       const orderField = String(orderBy?.field || "").trim();
+      if (startAfterId && (orderField !== "__name__" || orderBy?.direction === "DESCENDING")) {
+        throw configurationError("Невалиден Firestore cursor.", "FIRESTORE_INVALID_QUERY");
+      }
       const direction =
         String(orderBy?.direction || "ASCENDING").toUpperCase() === "DESCENDING"
           ? "DESCENDING"
@@ -386,6 +390,9 @@ export function createFirestoreDocumentStore({
                   ],
                 }
               : {}),
+            ...(startAfterId
+              ? { startAt: { values: [{ referenceValue: documentName(collection, startAfterId) }], before: false } }
+              : {}),
             limit: safeLimit,
           },
         },
@@ -406,6 +413,7 @@ export function createFirestoreDocumentStore({
         limit,
         orderBy: options.orderBy,
         includeMetadata: options.includeMetadata,
+        startAfterId: options.startAfterId,
       });
     },
     async get(collection, id, options = {}) {

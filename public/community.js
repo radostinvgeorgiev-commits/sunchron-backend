@@ -16,7 +16,8 @@
       <header class="community-topbar" style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid rgba(123,92,255,0.32);background:rgba(15,17,52,0.96);flex:0 0 auto;">
         <button type="button" class="community-tab is-active" data-tab="feed" style="padding:7px 11px;border-radius:999px;border:1px solid rgba(0,240,255,0.5);background:rgba(123,92,255,0.3);color:#fff;font-weight:700;font-size:0.84rem;cursor:pointer;">🌐 ${text("Мрежа")}</button>
         <button type="button" class="community-tab" data-tab="chat" style="padding:7px 11px;border-radius:999px;border:1px solid rgba(123,92,255,0.35);background:transparent;color:#cbd5e1;font-weight:700;font-size:0.84rem;cursor:pointer;">💬 ${text("Чат")}</button>
-        <button type="button" class="community-tab" data-tab="media" style="padding:7px 11px;border-radius:999px;border:1px solid rgba(123,92,255,0.35);background:transparent;color:#cbd5e1;font-weight:700;font-size:0.84rem;cursor:pointer;">📺 ${text("Медия")}</button>
+        <button type="button" class="community-tab" data-tab="media" style="padding:7px 10px;border-radius:999px;border:1px solid rgba(123,92,255,0.35);background:transparent;color:#cbd5e1;font-weight:700;font-size:0.82rem;cursor:pointer;">📺 ${text("Медия")}</button>
+        <button type="button" class="community-tab" data-tab="market" style="padding:7px 10px;border-radius:999px;border:1px solid rgba(123,92,255,0.35);background:transparent;color:#cbd5e1;font-weight:700;font-size:0.82rem;cursor:pointer;">🛒 ${text("Пазар")}</button>
         <button type="button" class="share-close" aria-label="${text("Затвори")}" style="margin-left:auto;width:36px;height:36px;border-radius:50%;border:1px solid rgba(123,92,255,0.4);background:transparent;color:#fff;font-size:1.1rem;cursor:pointer;">✕</button>
       </header>
 
@@ -97,6 +98,34 @@
         </details>
         <p class="media-status" role="status" style="min-height:1.2em;font-size:0.88rem;color:#00f0ff;"></p>
         <div class="media-list" style="display:flex;flex-direction:column;gap:14px;"></div>
+      </section>
+
+      <section class="community-pane" data-pane="market" hidden style="flex:1 1 auto;overflow-y:auto;padding:14px;max-width:860px;width:100%;margin:0 auto;">
+        <p style="margin:0 0 10px;opacity:0.85;font-size:0.88rem;">🛒 ${text("Novarium Пазар — нашият собствен е-магазин. Публикувай продукт със снимка и цена и се свързвай директно в чата.")}</p>
+        <details style="margin-bottom:10px;padding:10px;border-radius:12px;border:1px solid rgba(0,240,255,0.35);background:rgba(17,18,58,0.85);">
+          <summary style="cursor:pointer;font-weight:700;font-size:0.9rem;">+ ${text("Добави продукт / услуга в магазина")}</summary>
+          <form class="market-form" style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+            <input name="title" type="text" maxlength="120" placeholder="${text("Име на продукта или услугата")}" required />
+            <div style="display:flex;gap:6px;">
+              <input name="price" type="number" step="0.01" min="0" placeholder="${text("Цена")}" required style="flex:1;" />
+              <select name="currency" class="avatar-role-select" style="width:90px;">
+                <option value="EUR">EUR</option>
+                <option value="BGN">BGN</option>
+                <option value="USD">USD</option>
+              </select>
+              <select name="category" class="avatar-role-select" style="flex:1;"></select>
+            </div>
+            <textarea name="description" rows="2" maxlength="1000" placeholder="${text("Описание (състояние, доставка, детайли…)")}"></textarea>
+            <label style="padding:8px 12px;border-radius:999px;border:1px solid rgba(0,240,255,0.4);background:rgba(123,92,255,0.2);cursor:pointer;font-size:0.85rem;text-align:center;">
+              📸 ${text("Снимка от галерията")}
+              <input name="file" type="file" accept="image/*" hidden />
+            </label>
+            <button type="submit" class="primary">🛒 ${text("Публикувай в Пазара")}</button>
+          </form>
+        </details>
+        <input type="search" class="market-search" placeholder="🔍 ${text("Търси продукт в Novarium Пазар…")}" style="width:100%;padding:9px 12px;border-radius:12px;border:1px solid rgba(123,92,255,0.4);background:#11123a;color:#fff;margin-bottom:8px;" />
+        <p class="market-status" role="status" style="min-height:1.2em;font-size:0.88rem;color:#00f0ff;"></p>
+        <div class="market-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;"></div>
       </section>
 
       <section class="community-pane" data-pane="chat" hidden style="flex:1 1 auto;display:flex;flex-direction:column;overflow:hidden;max-width:860px;width:100%;margin:0 auto;">
@@ -279,7 +308,150 @@
     if (tab === "chat") void loadChatDirectory();
     if (tab === "feed") void loadFeed();
     if (tab === "media") void loadMedia();
+    if (tab === "market") void loadMarket();
   };
+
+  let lastMarketData = { items: [], categories: [] };
+  const marketStatus = (msg) => {
+    const el = $(".market-status");
+    if (el) el.textContent = msg || "";
+  };
+
+  const renderMarket = (data = lastMarketData) => {
+    lastMarketData = data;
+    const { items = [], categories = [] } = data;
+    const sel = $('.market-form select[name="category"]');
+    if (sel && !sel.options.length && categories.length) {
+      for (const c of categories) {
+        const opt = document.createElement("option");
+        opt.value = c.id;
+        opt.textContent = text(c.label);
+        sel.appendChild(opt);
+      }
+    }
+    const q = ($(".market-search")?.value || "").trim().toLowerCase();
+    const visible = items.filter(
+      (i) => !q || String(i.title).toLowerCase().includes(q) || String(i.description).toLowerCase().includes(q),
+    );
+    const grid = $(".market-grid");
+    if (!grid) return;
+    if (!visible.length) {
+      grid.innerHTML = `<p style="opacity:0.75;">${text("Все още няма продукти. Бъди първият магазин в Novarium Пазар!")}</p>`;
+      return;
+    }
+    grid.replaceChildren(
+      ...visible.map((item) => {
+        const card = document.createElement("article");
+        card.style.cssText =
+          "padding:12px;border-radius:14px;background:rgba(17,18,58,0.92);border:1px solid rgba(123,92,255,0.32);display:flex;flex-direction:column;gap:8px;";
+        if (item.imageDataUrl) {
+          const img = document.createElement("img");
+          img.src = item.imageDataUrl;
+          img.alt = item.title;
+          img.style.cssText = "width:100%;height:150px;object-fit:cover;border-radius:10px;";
+          card.appendChild(img);
+        }
+        const title = document.createElement("strong");
+        title.textContent = item.title;
+        const price = document.createElement("div");
+        price.style.cssText = "font-size:1.05rem;font-weight:800;color:#00f0ff;";
+        price.textContent = `${item.price} ${item.currency}`;
+        const desc = document.createElement("p");
+        desc.style.cssText = "margin:0;font-size:0.84rem;opacity:0.85;";
+        desc.textContent = item.description || "";
+        const seller = document.createElement("small");
+        seller.style.opacity = "0.75";
+        seller.textContent = `👤 ${item.sellerName}`;
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;";
+        if (!item.mine) {
+          const buyBtn = document.createElement("button");
+          buyBtn.type = "button";
+          buyBtn.className = "primary";
+          buyBtn.style.cssText = "flex:1;padding:6px 10px;font-size:0.82rem;";
+          buyBtn.textContent = `💬 ${text("Пиши")}`;
+          buyBtn.addEventListener("click", () => {
+            setTab("chat");
+            void openRoom({ id: item.sellerId, name: item.sellerName, initials: item.sellerInitials });
+          });
+          row.appendChild(buyBtn);
+        }
+        const shareBtn = document.createElement("button");
+        shareBtn.type = "button";
+        shareBtn.style.cssText = "padding:6px 10px;font-size:0.82rem;";
+        shareBtn.textContent = "📣";
+        shareBtn.addEventListener("click", () =>
+          void shareToSocials({
+            title: `${item.title} — ${item.price} ${item.currency}`,
+            body: item.description || "Виж в Novarium Пазар!",
+            url: "https://novariumai.com/",
+          }),
+        );
+        row.appendChild(shareBtn);
+        if (item.canDelete) {
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.style.cssText = "padding:6px 10px;font-size:0.82rem;";
+          delBtn.textContent = "✕";
+          delBtn.addEventListener("click", async () => {
+            const r = await fetch(`/api/market/${encodeURIComponent(item.id)}`, {
+              method: "DELETE",
+              credentials: "same-origin",
+            });
+            if (r.ok) renderMarket(await r.json());
+          });
+          row.appendChild(delBtn);
+        }
+        card.append(title, price, desc, seller, row);
+        return card;
+      }),
+    );
+  };
+
+  const loadMarket = async () => {
+    marketStatus(text("Зареждане…"));
+    try {
+      const r = await fetch("/api/market", { credentials: "same-origin" });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || text("Грешка при зареждане."));
+      marketStatus("");
+      renderMarket(d);
+    } catch (err) {
+      marketStatus(err.message);
+    }
+  };
+
+  $(".market-search")?.addEventListener("input", () => renderMarket(lastMarketData));
+
+  $(".market-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    marketStatus(text("Публикуване…"));
+    try {
+      const file = form.elements.file?.files?.[0] || null;
+      const att = file ? await prepareAttachment(file) : null;
+      const r = await fetch("/api/market", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: form.elements.title.value,
+          price: form.elements.price.value,
+          currency: form.elements.currency.value,
+          category: form.elements.category.value,
+          description: form.elements.description.value,
+          imageDataUrl: att?.dataUrl || "",
+        }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || text("Грешка при публикуване."));
+      form.reset();
+      marketStatus(text("✓ Продуктът е добавен в Novarium Пазар!"));
+      renderMarket(d);
+    } catch (err) {
+      marketStatus(err.message);
+    }
+  });
 
   const shareToSocials = async ({ title = "NovariumAI", body = "", url = "https://novariumai.com/" } = {}) => {
     const shareText = `${title ? `${title}\n` : ""}${body ? `${body}\n` : ""}${url}`.trim();

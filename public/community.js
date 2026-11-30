@@ -49,9 +49,27 @@
           <button type="button" class="media-go-live-btn" style="padding:9px 14px;border-radius:999px;border:1px solid #ef4444;background:#b91c1c;color:#fff;font-weight:700;font-size:0.86rem;cursor:pointer;">🔴 ${text("Излъчвай на живо")}</button>
         </div>
         <details style="margin-bottom:10px;padding:10px;border-radius:12px;border:1px solid rgba(0,240,255,0.3);background:rgba(17,18,58,0.82);">
-          <summary style="cursor:pointer;font-size:0.88rem;font-weight:700;">📡 ${text("ТВ канали и Радиа на живо (България)")}</summary>
+          <summary style="cursor:pointer;font-size:0.88rem;font-weight:700;">📡 ${text("Световни и БГ ТВ канали и Радиа на живо")}</summary>
           <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px;">
-            <div style="font-size:0.8rem;color:#00f0ff;font-weight:700;">📺 ${text("Телевизии на живо (официални излъчвания)")}</div>
+            <div style="font-size:0.8rem;color:#00f0ff;font-weight:700;">🌍 ${text("Световни безплатни ТВ канали и пакети")}</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              <a target="_blank" rel="noopener" href="https://www.youtube.com/live" class="avatar-role-chip is-active" style="text-decoration:none;">YouTube Live (Google)</a>
+              <a target="_blank" rel="noopener" href="https://watch.plex.tv/live-tv" class="avatar-role-chip" style="text-decoration:none;">Plex Live TV (300+)</a>
+              <a target="_blank" rel="noopener" href="https://pluto.tv/" class="avatar-role-chip" style="text-decoration:none;">Pluto TV</a>
+              <a target="_blank" rel="noopener" href="https://plus.nasa.gov/scheduled-video/nasa-live/" class="avatar-role-chip" style="text-decoration:none;">NASA TV</a>
+              <a target="_blank" rel="noopener" href="https://www.euronews.com/live" class="avatar-role-chip" style="text-decoration:none;">Euronews</a>
+              <a target="_blank" rel="noopener" href="https://www.dw.com/en/live-tv/channel-english" class="avatar-role-chip" style="text-decoration:none;">DW News</a>
+              <a target="_blank" rel="noopener" href="https://www.france24.com/en/live" class="avatar-role-chip" style="text-decoration:none;">France 24</a>
+              <a target="_blank" rel="noopener" href="https://news.sky.com/watch-live" class="avatar-role-chip" style="text-decoration:none;">Sky News</a>
+              <a target="_blank" rel="noopener" href="https://www.aljazeera.com/live" class="avatar-role-chip" style="text-decoration:none;">Al Jazeera</a>
+              <a target="_blank" rel="noopener" href="https://www.bloomberg.com/live" class="avatar-role-chip" style="text-decoration:none;">Bloomberg TV</a>
+            </div>
+            <div style="font-size:0.8rem;color:#00f0ff;font-weight:700;margin-top:4px;">🌐 ${text("Световни радиа (хиляди станции)")}</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              <a target="_blank" rel="noopener" href="https://radio.garden/" class="avatar-role-chip is-active" style="text-decoration:none;">Radio Garden 🌍</a>
+              <a target="_blank" rel="noopener" href="https://tunein.com/radio/home/" class="avatar-role-chip" style="text-decoration:none;">TuneIn Radio</a>
+            </div>
+            <div style="font-size:0.8rem;color:#00f0ff;font-weight:700;margin-top:4px;">📺 ${text("Български ТВ на живо (официални)")}</div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;">
               <a target="_blank" rel="noopener" href="https://tv.bnt.bg/bnt1" class="avatar-role-chip" style="text-decoration:none;">БНТ 1</a>
               <a target="_blank" rel="noopener" href="https://nova.bg/live" class="avatar-role-chip" style="text-decoration:none;">NOVA На живо</a>

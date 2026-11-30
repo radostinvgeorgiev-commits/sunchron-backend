@@ -782,7 +782,7 @@
       box.scrollTop = box.scrollHeight;
       const captionsBox = $(".dm-call-captions");
       if (captionsBox && !$(".dm-call-overlay")?.hidden) {
-        const recent = messages.filter((m) => m.body && !m.body.includes("https://meet.jit.si/")).slice(-4);
+        const recent = messages.filter((m) => m.body && !parseCallLink(m.body)).slice(-4);
         const lines = await Promise.all(
           recent.map(async (m) => {
             const tr = !m.isMine ? await translateMessage(m.body) : { translated: m.body };

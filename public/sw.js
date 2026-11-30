@@ -26,3 +26,36 @@ self.addEventListener("fetch", (event) => {
     fetch(event.request).catch(() => caches.match(OFFLINE_URL)),
   );
 });
+
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch {
+    payload = { notification: { title: "NovariumAI", body: event.data?.text?.() || "" } };
+  }
+  const title = payload.notification?.title || "NovariumAI";
+  const body = payload.notification?.body || "Ново съобщение в NovariumAI";
+  const isCall = payload.data?.isCall === "1";
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      vibrate: isCall ? [300, 150, 300, 150, 300] : [120],
+      requireInteraction: isCall,
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if ("focus" in client) return client.focus();
+      }
+      return self.clients.openWindow("https://novariumai.com/");
+    }),
+  );
+});

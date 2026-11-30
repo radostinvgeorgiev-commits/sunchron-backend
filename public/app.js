@@ -31,6 +31,7 @@ const state = {
   olderConversationsOpen: false,
   recentConversationMessages: [],
   memoryItems: [],
+  automaticMemoryAvailable: false,
   knowledgeItems: [],
   knowledgePreview: [],
   knowledgeImportConfirmation: null,
@@ -2167,6 +2168,7 @@ async function openMemoryDrawer() {
         : Promise.resolve({ items: [] }),
     ]);
     state.memoryItems = Array.isArray(data.items) ? data.items : [];
+    state.automaticMemoryAvailable = data.automaticAvailable === true;
     state.knowledgeItems = Array.isArray(knowledge.items)
       ? knowledge.items
       : [];
@@ -2187,6 +2189,7 @@ function memoryProvenance(item) {
   const source = String(item?.source || "");
   const who = source === "system-canonical"
     ? chatText("основа на системата")
+    : source === "avatar-automatic" ? chatText("запомнено автоматично")
     : /confirmed|confirmation|approved|import|own-chat-command/u.test(source)
       ? chatText("потвърдено от теб")
       : source
@@ -2205,10 +2208,10 @@ function renderMemoryItems() {
     (item) => (item.scope || "personal") === "personal",
   );
   const project = state.memoryItems.filter((item) => item.scope === "project");
-  const memoryMode =
-    state.memoryWorkspace?.state?.preferences?.memoryMode === "disabled"
-      ? "disabled"
-      : "confirm";
+  const selectedMode = state.memoryWorkspace?.state?.preferences?.memoryMode;
+  const memoryMode = selectedMode === "disabled" ? "disabled"
+    : selectedMode === "automatic" && state.automaticMemoryAvailable ? "automatic"
+    : "confirm";
   const section = (title, items) => `
         <section class="drawer-section">
             <h3>${title} <span>${items.length}</span></h3>
@@ -2222,8 +2225,10 @@ function renderMemoryItems() {
                           ${item.readOnly ? '<span class="memory-badge">Текуща основа</span>' : ""}
                           <p>${escapeHtml(item.fact)}</p>
                           ${memoryProvenance(item)}
+                          ${item.source === "avatar-automatic" && item.topicLabels?.length
+                            ? `<small class="memory-provenance">${escapeHtml(item.topicLabels.join(" · "))}</small>` : ""}
                           ${
-                            !item.readOnly && state.avatarLink && isSharedWithAvatar(item.fact)
+                            !item.readOnly && item.source !== "avatar-automatic" && state.avatarLink && isSharedWithAvatar(item.fact)
                               ? `<small class="memory-shared">${localizedMarkup("Споделено с „Питай моя аватар“")}</small>`
                               : ""
                           }
@@ -2233,7 +2238,7 @@ function renderMemoryItems() {
                             ? ""
                             : `<span class="memory-card-actions">
                                 ${
-                                  state.avatarLink
+                                  state.avatarLink && item.source !== "avatar-automatic"
                                     ? `<button type="button" data-memory-share="${state.memoryItems.indexOf(item)}"
                                   aria-pressed="${isSharedWithAvatar(item.fact)}"
                                   aria-label="${escapeHtml(chatText(isSharedWithAvatar(item.fact) ? "Спри споделянето с аватара" : "Сподели с аватара"))}"
@@ -2259,11 +2264,16 @@ function renderMemoryItems() {
             }
         </section>`;
   elements.dataDrawerBody.innerHTML =
-    `<p class="memory-intro">${escapeHtml(chatText("Това е всичко, което NovariumAI помни за теб. Нищо не се записва без твое „да“, а всеки запис можеш да поправиш, изтриеш или споделиш с „Питай моя аватар“."))}</p>
+    `<p class="memory-intro">${escapeHtml(chatText(state.automaticMemoryAvailable
+      ? "Тук виждаш записаните спомени. Можеш да ги поправяш и изтриваш."
+      : "Това е всичко, което NovariumAI помни за теб. Нищо не се записва без твое „да“, а всеки запис можеш да поправиш, изтриеш или споделиш с „Питай моя аватар“."))}</p>
     <section class="memory-policy-card">
       <strong>${localizedMarkup("Правило за запомняне")}</strong>
-      <p>${localizedMarkup("NovariumAI никога не запомня сам. Записва само когато кажеш „Запомни: …“ или натиснеш „Запомни“ под отговор. Можеш и напълно да забраниш записването.")}</p>
+      <p>${localizedMarkup(state.automaticMemoryAvailable
+        ? "Ако включиш автоматичната памет, аватарът запазва важни решения и предпочитания по теми. Не записва автоматично здравни или чувствителни данни. Можеш да спреш новите записи по всяко време."
+        : "NovariumAI никога не запомня сам. Записва само когато кажеш „Запомни: …“ или натиснеш „Запомни“ под отговор. Можеш и напълно да забраниш записването.")}</p>
       <div class="memory-policy-actions">
+        ${state.automaticMemoryAvailable ? `<button type="button" data-memory-policy="automatic" aria-pressed="${memoryMode === "automatic"}">${localizedMarkup("Запомняй автоматично")}</button>` : ""}
         <button type="button" data-memory-policy="confirm" aria-pressed="${memoryMode === "confirm"}">${localizedMarkup("Само когато кажа")}</button>
         <button type="button" data-memory-policy="disabled" aria-pressed="${memoryMode === "disabled"}">${localizedMarkup("Не записвай")}</button>
       </div>
@@ -2506,7 +2516,8 @@ async function handleDataDrawerAction(event) {
   if (memoryPolicy) {
     const mode = memoryPolicy.dataset.memoryPolicy;
     if (
-      !["confirm", "disabled"].includes(mode) ||
+      !["confirm", "disabled", "automatic"].includes(mode) ||
+      (mode === "automatic" && !state.automaticMemoryAvailable) ||
       !state.memoryWorkspace?.state
     ) {
       return;
@@ -2526,7 +2537,8 @@ async function handleDataDrawerAction(event) {
       logAction(
         mode === "disabled"
           ? "Записът в паметта е изключен"
-          : "Паметта ще пита преди всеки запис",
+          : mode === "automatic" ? "Автоматичната памет е включена"
+            : "Паметта ще пита преди всеки запис",
       );
     } catch (error) {
       renderDrawerError(error.message);
@@ -2665,7 +2677,7 @@ async function handleDataDrawerAction(event) {
     // By its place in the list: two cards can come from one stored memory
     // („Казвам се Радко и живея …“), and each shares only its own words.
     const item = state.memoryItems[Number(shareButton.dataset.memoryShare)];
-    if (!item || item.readOnly) return;
+    if (!item || item.readOnly || item.source === "avatar-automatic") return;
     const shared = isSharedWithAvatar(item.fact);
     shareButton.disabled = true;
     try {

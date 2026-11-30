@@ -52,7 +52,7 @@ const LEGACY_MODEL_MIGRATIONS = new Map([
     "vertex-glm-5.2",
   ].map((model) => [model, "vertex-gemini-2.5-flash"]),
 ]);
-const VALID_MEMORY_MODES = new Set(["confirm", "disabled"]);
+const VALID_MEMORY_MODES = new Set(["confirm", "disabled", "automatic"]);
 
 const DEFAULT_AGENTS = Object.freeze([
   Object.freeze({

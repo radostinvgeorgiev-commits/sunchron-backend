@@ -77,7 +77,7 @@ export async function exportAccountData(
   const ownerId = identity.memoryOwnerId;
   const [memories, messages, workspace, suggestions, grants, plan, projects] =
     await Promise.all([
-      listMemories({ ownerId }),
+      listMemories({ ownerId, includeAutomatic: true }),
       listMessages(ownerId),
       optional(() => loadWorkspace(ownerId), null),
       optional(() => listSuggestions(ownerId), []),
@@ -116,6 +116,7 @@ export async function exportAccountData(
         scope: item.scope,
         createdAt: item.createdAt || null,
         updatedAt: item.updatedAt || null,
+        ...(Array.isArray(item.topics) ? { source: item.source, topics: item.topics } : {}),
       })),
     memorySuggestions: suggestions,
     conversations: [...conversations.entries()].map(([sessionId, items]) => ({

@@ -39,6 +39,8 @@ function compare(left, right) {
 
 const OPERATORS = Object.freeze({
   EQUAL: (value, expected) => value === expected,
+  ARRAY_CONTAINS_ANY: (value, expected) =>
+    Array.isArray(value) && Array.isArray(expected) && expected.some((item) => value.includes(item)),
   LESS_THAN: (value, expected) =>
     value !== undefined && value !== null && compare(value, expected) < 0,
   LESS_THAN_OR_EQUAL: (value, expected) =>
@@ -107,7 +109,7 @@ export function createLocalDocumentStore() {
     },
     async query(
       collection,
-      { filters = [], limit = 200, orderBy, includeMetadata = false } = {},
+      { filters = [], limit = 200, orderBy, includeMetadata = false, startAfterId } = {},
     ) {
       if (!Array.isArray(filters) || filters.length < 1) {
         throw invalidQuery("Firestore query изисква поне един точен филтър.");
@@ -129,7 +131,10 @@ export function createLocalDocumentStore() {
           checks.every(({ field, value, check }) => check(data[field], value)),
         );
       const orderField = String(orderBy?.field || "").trim();
-      if (orderField) {
+      if (orderField === "__name__") {
+        rows = rows.filter(({ id }) => !startAfterId || id > startAfterId)
+          .sort((a, b) => compare(a.id, b.id) * (orderBy?.direction === "DESCENDING" ? -1 : 1));
+      } else if (orderField) {
         const direction =
           String(orderBy?.direction || "ASCENDING").toUpperCase() ===
           "DESCENDING"
@@ -156,6 +161,7 @@ export function createLocalDocumentStore() {
         limit,
         orderBy: options.orderBy,
         includeMetadata: options.includeMetadata,
+        startAfterId: options.startAfterId,
       });
     },
     async get(collection, id, options = {}) {

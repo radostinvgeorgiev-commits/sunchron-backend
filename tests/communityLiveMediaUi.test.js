@@ -106,3 +106,13 @@ test("Radio uses direct allowlisted audio and stops on category change or close"
   assert(find(".media-form"));
   assert.equal(find(".media-live a"), null);
 });
+
+test("Bulgaria 24 opens the broadcaster's YouTube simulcast within Media", (t) => {
+  const { window, find } = openMedia(t);
+  const channel = [...window.document.querySelectorAll(".media-live-station")]
+    .find((button) => button.textContent === "България 24");
+  assert(channel);
+  channel.click();
+  assert.equal(new URL(find(".media-live-player iframe").src).pathname, "/embed/6qUjB5R8Dx8");
+  assert.equal(find(".media-live a"), null);
+});

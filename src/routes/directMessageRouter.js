@@ -1,6 +1,7 @@
 import express from "express";
 import { getDirectMessageService } from "../services/directMessageService.js";
 import { createFirestoreDocumentStore } from "../services/firestoreDocumentStore.js";
+import { getPushNotificationService } from "../services/pushNotificationService.js";
 
 const RTC_COLLECTION = "synchron-rtc-signals-v1";
 
@@ -34,12 +35,29 @@ export function createDirectMessageRouter({ service = getDirectMessageService() 
     }
   });
 
+  const pushService = getPushNotificationService();
+
+  router.post("/push-token", async (req, res) => {
+    try {
+      const result = await pushService.registerToken(req.owner, req.body?.token);
+      res.json(result);
+    } catch (error) {
+      res.status(error.status || 500).json({ error: error.message || "Неуспешно записване." });
+    }
+  });
+
   router.post("/", async (req, res) => {
     try {
       const message = await service.sendMessage(req.owner, {
         to: req.body?.to,
         body: req.body?.body,
         attachment: req.body?.attachment || null,
+      });
+      const isCall = String(message.body || "").includes("nvcall://");
+      void pushService.notifyUser(message.to, {
+        title: isCall ? `📞 Входящо обаждане от ${message.fromName}` : `💬 ${message.fromName}`,
+        body: isCall ? "Натисни, за да приемеш разговора в NovariumAI" : message.body || "📎 Файл/Снимка",
+        isCall,
       });
       res.status(201).json({ message });
     } catch (error) {

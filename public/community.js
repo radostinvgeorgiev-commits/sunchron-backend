@@ -726,6 +726,8 @@
   // broadcaster to the browser; Novarium does not proxy, record or rebroadcast it.
   const liveStations = {
     tv: [
+      // Official live simulcast: https://bulgaria24.tv/
+      { name: "България 24", videoId: "6qUjB5R8Dx8" },
       { name: "France 24 · English", videoId: "HvZt-nh9sGg" },
       { name: "France 24 · Français", videoId: "a47ckXKZjxI" },
       { name: "France 24 · Español", videoId: "zTv0hCakAhg" },

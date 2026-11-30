@@ -746,6 +746,10 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     await openToolsFromSidebar(page);
     await page.locator("#dataDrawerBody .tool-status-card").first().waitFor({ timeout: 5000 });
     await page.locator("#closeDataDrawerBtn").click({ timeout: 5000 });
+    expect(await page.locator("#sidebarBackdrop").isHidden(), "подложката на страничното меню блокира чата");
+    if (await page.locator("#mobileMenuBtn").isVisible()) {
+      expect((await page.locator("#mobileMenuBtn").getAttribute("aria-expanded")) === "false", "страничното меню остана отчетено като отворено");
+    }
   });
   await step(`${label}: „Моят Google“ показва бутона за свързване`, async () => {
     await openMine("google");

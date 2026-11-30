@@ -393,3 +393,50 @@
   color: var(--community-text);
   background: var(--community-input);
 }
+
+/* Live channels use the existing Community palette and spacing. */
+.media-live {
+  display: grid;
+  gap: 12px;
+  padding: clamp(12px, 3vw, 20px);
+  margin: 0 0 12px;
+  border: 1px solid #3b4964;
+  border-radius: 16px;
+  background: #151c2d;
+  color: #f4f7ff;
+}
+.media-live-header h2 { margin: 0 0 4px; font-size: 1.25rem; }
+.media-live-header p, .media-live-status {
+  margin: 0;
+  color: #c0cce0;
+  font-size: .875rem;
+  line-height: 1.45;
+}
+.media-live-nav, .media-live-stations, .media-live-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.media-live button, .media-live-links a {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #52617c;
+  border-radius: 8px;
+  background: #222d45;
+  color: #f4f7ff;
+  cursor: pointer;
+}
+.media-live button[aria-pressed="true"] {
+  border-color: #a5d9ff;
+  background: #28466e;
+  font-weight: 700;
+}
+.media-live :is(button, a, summary):focus-visible { outline: 2px solid #a5d9ff; outline-offset: 2px; }
+.media-live-now { display: grid; gap: 8px; }
+.media-live-now[hidden] { display: none; }
+.media-live-now-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.media-live-video { display: block; width: 100%; aspect-ratio: 16 / 9; min-height: 200px; border: 0; border-radius: 8px; background: #090f1c; }
+.media-live-audio { width: 100%; }
+.media-live summary { cursor: pointer; padding: 8px 0; }
+.media-live-source { color: #a5d9ff; width: fit-content; }
+.media-live-links a { display: inline-flex; align-items: center; }

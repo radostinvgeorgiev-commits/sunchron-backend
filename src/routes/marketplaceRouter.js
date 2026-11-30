@@ -21,6 +21,8 @@ export function createMarketplaceRouter({ service = getMarketplaceService() } = 
         category: req.body?.category,
         description: req.body?.description,
         imageDataUrl: req.body?.imageDataUrl,
+        kind: req.body?.kind,
+        city: req.body?.city,
       });
       res.status(201).json({ items, categories: MARKET_CATEGORIES });
     } catch (error) {

@@ -39,6 +39,9 @@ test("the side menu has the person's own things and the + menu stays short", asy
   assert.doesNotMatch(js, /mine-group|data-plus="(?:link|community|routines)"/u);
   assert.match(js, /data-plus="avatar"/u);
   assert.match(js, /data-plus="causes"/u);
+  assert.doesNotMatch(js, /data-plus="(?:day|week|todos|google|addons|dm)"/u);
+  assert.doesNotMatch(html, /id="communityToolbarBtn"/u);
+  assert.match(js, /"Отвори чата с хора", "dm"/u);
   assert.match(js, /data-plus="models"/u);
   const menu = js.slice(js.indexOf("menu.innerHTML"), js.indexOf("composer.prepend(menu)"));
   assert.doesNotMatch(menu, /data-plus="(avatar|day|google|causes)"/u);
@@ -97,7 +100,7 @@ test("workspace cleanup: single new-chat next to mic, + absorbs chat actions, Go
   assert.doesNotMatch(html, /id="rightRail(?:Toggle|Btn)?"/u);
   const more = html.match(/<details id="sidebarMore"[\s\S]*?<\/details>/u)?.[0];
   const order = ["sidebarPluginsBtn", "webPanelBtn", "sidebarLogoutBtn"];
-  for (const id of [...order, "profileStatusBtn", "myDataBtn", "projectsMenuBtn", "communityToolbarBtn"]) {
+  for (const id of [...order, "profileStatusBtn", "myDataBtn", "projectsMenuBtn"]) {
     assert.ok(more?.includes(`id="${id}"`), id);
   }
   assert.ok(order.every((id, i) => !i || more.indexOf(id) > more.indexOf(order[i - 1])));

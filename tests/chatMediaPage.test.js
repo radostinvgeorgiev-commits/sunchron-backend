@@ -616,6 +616,7 @@ function sendPage(t, respond) {
   const noop = () => {};
   const helpers = {
     document,
+    CustomEvent: document.defaultView.CustomEvent,
     globalThis: {},
     state,
     elements,

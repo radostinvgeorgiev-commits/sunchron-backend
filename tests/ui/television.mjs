@@ -34,9 +34,10 @@ export async function television(page, label) {
       video.muted = true;
       video.play().catch(() => { /* The player reports the source failure. */ });
       return new Promise((resolve) => {
-        const timer = setTimeout(() => resolve({ playing: false, readyState: video.readyState, width: video.videoWidth, error: video.error?.code || null }), 10000);
-        const success = () => { if (video.videoWidth > 0 && video.currentTime > 0) { clearTimeout(timer); resolve({ playing: true, readyState: video.readyState, width: video.videoWidth }); } };
-        video.addEventListener("timeupdate", success, { once: true });
+        const snapshot = () => ({ playing: !video.paused && video.videoWidth > 0 && video.currentTime > 0, readyState: video.readyState, width: video.videoWidth, time: video.currentTime, error: video.error?.code || null });
+        const timer = setTimeout(() => { video.removeEventListener("timeupdate", success); resolve(snapshot()); }, 10000);
+        const success = () => { if (snapshot().playing) { clearTimeout(timer); video.removeEventListener("timeupdate", success); resolve(snapshot()); } };
+        video.addEventListener("timeupdate", success);
         success();
       });
     });

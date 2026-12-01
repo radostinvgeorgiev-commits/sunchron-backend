@@ -1974,7 +1974,10 @@
 
   document.addEventListener("novarium:community", () => void openCommunity("feed"));
   document.addEventListener("novarium:dm", () => void openCommunity("chat"));
-  document.getElementById("televisionBtn")?.addEventListener("click", () => void openCommunity("media"));
+  document.getElementById("televisionBtn")?.addEventListener("click", () => {
+    if (document.getElementById("sidebar")?.classList.contains("mobile-visible")) document.getElementById("mobileMenuBtn")?.click();
+    void openCommunity("media");
+  });
 
   // Background poller (every 8s) for incoming messages & incoming calls
   // even when the user is on the main AI chat screen.

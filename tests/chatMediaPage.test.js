@@ -447,7 +447,7 @@ test("the next message carries the latest answer's card: what it has queued, is 
   const send = slice("async function sendMessage(", "function rememberConversationMessage(");
   assert.match(
     send,
-    /const answeredCard = latestMediaCard\(\);\n  const sentTurn = appendMessage\("user", messageText, image, \{ remember: false \}\)\.closest\("\.user-turn"\);\n  const sentEntry = rememberConversationMessage\("user", review\?\.prompt \|\| messageText\);/u,
+    /const answeredCard = latestMediaCard\(\);\n  const sentTurn = appendMessage\("user", messageText, image, \{ remember: false \}\)\.closest\("\.user-turn"\);\n  const sentEntry = rememberConversationMessage\("user", messageText\);/u,
   );
   assert.match(send, /\.\.\.\(answeredCard \? \{ mediaCard: \{ made: busyMediaKeys\(answeredCard\) \} \} : \{\}\),/u);
   assert.match(

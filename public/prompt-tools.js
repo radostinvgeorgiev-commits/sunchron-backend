@@ -66,7 +66,7 @@
   });
 
   // ---- Assistants -------------------------------------------------------
-  if (!globalThis.NovariumAvatarPreview) {
+  {
   let assistants = [];
   let current = null;
   const ui = () => globalThis.SynchronUi || (globalThis.SynchronUi = {});

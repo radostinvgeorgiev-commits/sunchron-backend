@@ -32,7 +32,6 @@
         <i class="fa-solid fa-terminal" aria-hidden="true"></i>${tr("Терминал")}
         <i class="fa-solid fa-arrow-up-right-from-square nv-web-terminal-out" aria-hidden="true"></i>
       </a>
-      <button type="button" data-web="question"><i class="fa-regular fa-comment" aria-hidden="true"></i>${tr("Страничен въпрос")}</button>
       <button type="button" data-web="plugins"><i class="fa-solid fa-puzzle-piece" aria-hidden="true"></i>${tr("Плъгини")}</button>
       <button type="button" data-web="tasks"><i class="fa-solid fa-list-check" aria-hidden="true"></i>${tr("Фонови задачи")}</button>
       <button type="button" data-web="uploads"><i class="fa-regular fa-folder-open" aria-hidden="true"></i>${tr("Качени файлове")}</button>
@@ -47,13 +46,6 @@
     <div class="nv-web-browser nv-web-view" hidden></div>
     <div class="nv-web-file-view nv-web-view" hidden></div>
     <input class="nv-web-file" type="file" accept=".txt,.md,.csv,.json,.log,.html,.xml,.png,.jpg,.jpeg,.webp,.gif" hidden>
-    <form class="nv-web-question" hidden>
-      <label for="nvWebQuestion">${tr("Страничен въпрос")}</label>
-      <textarea id="nvWebQuestion" name="question" maxlength="2000" rows="3" required></textarea>
-      <p>${tr("Изпраща въпроса до AI, без да променя този чат или паметта.")}</p>
-      <button type="submit">${tr("Попитай")}</button>
-      <output aria-live="polite"></output>
-    </form>
     <section class="nv-web-data" hidden></section>`;
   document.body.append(panel);
 
@@ -66,26 +58,18 @@
   const maxTabs = 8;
   const links = $(".nv-web-links");
   const controls = $(".nv-web-controls");
-  const question = $(".nv-web-question");
-  if (globalThis.NovariumAvatarPreview) {
-    panel.querySelector('[data-web="question"]')?.remove();
-    panel.querySelector('[data-web="tasks"]')?.remove();
-    question.remove();
-  }
   const data = $(".nv-web-data");
   const fileInput = $(".nv-web-file");
   let selectedView = "";
   const tabs = [];
   let activeTab;
   let dataRequest;
-  let questionRequest;
 
   function status(value) { $(".nv-web-note").textContent = value ? tr(value) : ""; }
   function section(name) {
     selectedView = name;
     links.hidden = !["home", "blank"].includes(name);
     controls.hidden = name !== "browser";
-    question.hidden = name !== "question";
     data.hidden = !["tasks", "uploads"].includes(name);
     view.hidden = name !== "file";
     browserView.hidden = name !== "browser";
@@ -215,9 +199,6 @@
     document.body.classList.remove("nv-web-open");
     trigger.setAttribute("aria-expanded", "false");
     reset();
-    questionRequest?.abort();
-    question.reset();
-    question.querySelector("output").textContent = "";
     data.replaceChildren();
     if (restoreFocus && !shell.hidden) trigger.focus();
   }
@@ -309,32 +290,6 @@
     }
   }
 
-  if (!globalThis.NovariumAvatarPreview) question.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const input = question.elements.question;
-    const value = input.value.trim();
-    const button = question.querySelector("button");
-    const output = question.querySelector("output");
-    if (!value || button.disabled) return;
-    button.disabled = true;
-    output.textContent = tr("Изчаквам отговор…");
-    const controller = new AbortController();
-    questionRequest = controller;
-    try {
-      const response = await fetch("/chat/side-question", {
-        method: "POST", credentials: "same-origin", signal: controller.signal,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: value, language: document.documentElement.lang || "bg" }),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (controller.signal.aborted) return;
-      output.textContent = response.ok && typeof result.text === "string" ? result.text
-        : result.error || tr("Не получих отговор. Опитай отново.");
-    } catch {
-      if (!controller.signal.aborted) output.textContent = tr("Не получих отговор. Опитай отново.");
-    } finally { button.disabled = false; }
-  });
-
   panel.addEventListener("click", (event) => {
     const action = event.target.closest("[data-web]")?.dataset.web;
     if (action === "close") close();
@@ -346,9 +301,6 @@
     if (action === "forward" && tab && tab.pointer + 1 < tab.history.length) navigate(tab.history[++tab.pointer], false);
     if (action === "reload" && tab?.pointer >= 0) navigate(tab.history[tab.pointer], false);
     if (action === "file") fileInput.click();
-    if (action === "question" && !globalThis.NovariumAvatarPreview) {
-      section("question"); question.elements.question.focus();
-    }
     if (action === "plugins") document.getElementById("toolsBtn")?.click();
     if (action === "tasks" || action === "uploads") void loadData(action);
   });

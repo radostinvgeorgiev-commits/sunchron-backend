@@ -1397,3 +1397,22 @@ body:has(#appShell:not([hidden])) #dataDrawer #dataDrawerBody span.tool-link-sta
 #appShell #chat-container .message-actions button[data-action="copy"] .action-label {
   display: none !important;
 }
+
+
+#appShell .avatar-composer-label {
+  display: block;
+  margin: 0 0 .3rem;
+  padding-inline: .5rem;
+  color: var(--nv-text, #e0eeff);
+  font-size: .75rem;
+  font-weight: 600;
+}
+
+#appShell .avatar-reply-byline {
+  display: block;
+  margin: .25rem .25rem 0;
+  color: var(--nv-muted, #b9c9e6);
+  font-size: .75rem;
+}
+
+body[data-interaction-mode="work"] #appShell .avatar-composer-label { display: none; }

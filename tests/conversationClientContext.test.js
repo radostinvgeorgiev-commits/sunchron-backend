@@ -15,7 +15,7 @@ test("the browser sends bounded visible turns before a short follow-up", async (
     /const recentHistory = conversationWindow\(state\.recentConversationMessages\);/u,
   );
   assert.match(source, /const RECENT_TURNS = 12;\nconst RECENT_PAGE_LINES = 24;/u);
-  assert.match(source, /message: review\?\.prompt \|\| messageText,[\s\S]*recentHistory,/u);
+  assert.match(source, /message: messageText,[\s\S]*recentHistory,/u);
   assert.match(
     source,
     /rememberConversationMessage\("assistant", fullText\);/u,

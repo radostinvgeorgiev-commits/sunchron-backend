@@ -20,6 +20,7 @@ import {
   shortYesTurns,
 } from "../../src/services/chatMediaProposals.js";
 import { useEnglishReplyFallback } from "../../src/config/replyLanguage.js";
+import { reviewAvatarTurn } from "../../src/services/avatarChatConversation.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "public");
 const json = (res, body, status = 200) => {
@@ -103,9 +104,10 @@ export function startStubServer(port = 0) {
   // The saved turns of each conversation, as the server keeps them: the page
   // restores them after a reload. The page's own picture lines are not saved.
   const conversations = new Map();
-  const remember = (sent, reply) => {
+  const avatarRobotSessions = new Set();
+  const remember = (sent, reply, source) => {
     const turns = conversations.get(sent.sessionId) || [];
-    turns.push({ role: "user", content: sent.message }, { role: "assistant", content: reply });
+    turns.push({ role: "user", content: sent.message }, { role: "assistant", content: reply, ...(source ? { source } : {}) });
     conversations.set(sent.sessionId, turns);
   };
   const todos = [];
@@ -626,6 +628,25 @@ export function startStubServer(port = 0) {
           if (event === "done") b.doneAt = Date.now();
           res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
         };
+        if (b.primaryAvatar && b.message === "Специална проба на аватара: два варианта") {
+          avatarRobotSessions.add(b.sessionId);
+          const text = "1. Реклама\n2. Описание";
+          remember(b, text, "avatar-final");
+          send("token", { token: text });
+          send("done", { ok: true, provider: "gemini", model: "fixture" });
+          return res.end();
+        }
+        if (b.primaryAvatar && avatarRobotSessions.has(b.sessionId)) {
+          const review = reviewAvatarTurn(b.message, conversations.get(b.sessionId) || []);
+          const text = review.reply || (review.resolved ? "Край: описание без продажби." : "");
+          if (text) {
+            remember(b, text, review.source || "avatar-final");
+            send("token", { token: text });
+            send("done", review.reply ? { ok: true, mode: "avatar-clarification" }
+              : { ok: true, provider: "gemini", model: "fixture" });
+            return res.end();
+          }
+        }
         if (b.council) {
           send("token", { token: "## NovariumAI Council\n\n### Claude · m1\nОтговор А.\n\n### Gemini · m2\nОтговор Б.\n\n### ✅ Съгласни\n- Да\n\n## Обща препоръка (high)\nДобре." });
           send("done", { ok: true, mode: "council", council: { responses: [

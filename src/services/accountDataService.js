@@ -1,3 +1,4 @@
+import { forgetAvatarDriveFolder } from "./avatarDriveCommands.js";
 import {
   clearProfileMemories,
   deleteAllConversations,
@@ -226,6 +227,7 @@ export async function deleteAccount(
     clearAddons = (ownerId) => getAddonService().clear(ownerId),
     clearClaudeWork = (ownerId) => getClaudeWorkService().clear(ownerId),
     forgetAvatarProfile = (ownerId) => getAvatarProfileService().forget(ownerId),
+    forgetDriveFolder = forgetAvatarDriveFolder,
     // „Разкачи“ and „Свържи“ in „Инструменти“ (toolSwitchService.js).
     forgetToolSwitches = (ownerId) => getToolSwitchService().forget(ownerId),
   } = {},
@@ -274,6 +276,7 @@ export async function deleteAccount(
   await clearAddons(ownerId);
   await clearClaudeWork(ownerId);
   await forgetAvatarProfile(ownerId);
+  await forgetDriveFolder(ownerId);
   await forgetToolSwitches(ownerId);
 
   const removed = await client.auth.deleteAccount(accessToken);

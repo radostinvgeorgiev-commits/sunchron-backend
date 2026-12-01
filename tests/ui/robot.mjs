@@ -31,18 +31,20 @@ function expect(condition, message) {
 }
 
 const AVATAR_ACTIONS = [
-  "avatar", "day", "week", "todos", "link", "google", "addons", "causes", "community", "routines",
+  "avatar", "day", "week", "todos", "google", "addons", "causes",
 ];
 const AVATAR_FIELDS = ["about", "style", "goals", "habits", "limits"];
 
 async function checkAvatarMenu(page) {
-  const group = page.locator(".mine-group");
+  const group = page.locator("#sidebarMore");
+  expect((await page.locator(".mine-group").count()) === 0, "има отделен блок „Моят аватар“");
+  expect((await page.locator(".sidebar-nav > details").count()) === 1, "в менюто има отделна група извън „Още“");
   const keys = await group.locator("button[data-plus]").evaluateAll((buttons) =>
     buttons.map((button) => button.dataset.plus),
   );
   expect(
     keys.length === AVATAR_ACTIONS.length && AVATAR_ACTIONS.every((key) => keys.includes(key)),
-    `неочаквани действия в „Моят аватар“: ${keys.join(", ")}`,
+    `неочаквани действия в „Още“: ${keys.join(", ")}`,
   );
   expect((await group.locator("#memoryBtn").count()) === 1, "„Памет“ не е в групата");
 }
@@ -120,11 +122,11 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
       await page.click("#mobileMenuBtn");
       await page.waitForTimeout(300);
     }
-    const mine = page.locator("details.mine-group");
+    const mine = page.locator("#sidebarMore");
     if ((await mine.count()) && !(await mine.evaluate((element) => element.open))) {
-      await page.click("details.mine-group > summary");
+      await page.click("#sidebarMore > summary");
     }
-    await page.click(`.mine-group [data-plus="${key}"]`);
+    await page.click(`#sidebarMore [data-plus="${key}"]`);
   };
   const send = async (text) => {
     await page.fill("#chatInput", text);
@@ -867,7 +869,9 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
   // Close the window even when a check above failed, so the next steps can click.
   if (await page.locator(".todo-dialog").isVisible()) await page.locator(".todo-dialog .share-close").click();
   await step(`${label}: „Питай моя аватар“: линк, въпрос от посетител и спиране`, async () => {
-    await openMine("link");
+    expect(await page.locator('#sidebarMore [data-plus="link"]').count() === 0, "има отделен таб за разговор с аватара");
+    await openMine("avatar");
+    await page.locator(".avatar-dialog .avatar-visitor-link").click();
     const box = page.locator(".avatar-link-dialog");
     await box.waitFor({ state: "visible", timeout: 5000 });
     await box.locator("#avatarLinkName").fill("Мария");
@@ -1393,11 +1397,11 @@ async function liveSignedIn(origin) {
       await page.click("#mobileMenuBtn");
       await page.waitForTimeout(300);
     }
-    const mine = page.locator("details.mine-group");
+    const mine = page.locator("#sidebarMore");
     if ((await mine.count()) && !(await mine.evaluate((element) => element.open))) {
-      await page.click("details.mine-group > summary");
+      await page.click("#sidebarMore > summary");
     }
-    await page.click(`.mine-group [data-plus="${key}"]`);
+    await page.click(`#sidebarMore [data-plus="${key}"]`);
   };
   await step("Жив сайт: вход с тестовия профил", async () => {
     await openSignIn(page);
@@ -1413,12 +1417,30 @@ async function liveSignedIn(origin) {
     await page.locator("#chatInput").waitFor({ state: "visible", timeout: 20000 });
     expect(await page.locator("#sendBtn").isVisible(), "няма бутон за изпращане");
   });
+  await step("Жив сайт: аватарът уточнява в долния чат", async () => {
+    const fresh = page.locator("#newChatBtn:visible, #mobileNewChatBtn:visible").first();
+    await fresh.click();
+    expect(await page.locator(".avatar-composer-label").isVisible(), "аватарът не се вижда в композитора");
+    const send = async (value) => {
+      await page.waitForFunction(() => !document.getElementById("chatInput").disabled);
+      await page.fill("#chatInput", value);
+      await page.click("#sendBtn");
+    };
+    await send("Направи го");
+    await page.locator('[data-avatar-stage="clarification"]').last().waitFor({ timeout: 15000 });
+    await send("Отговори само с думите: NovariumAI работи.");
+    await page.waitForFunction(() => document.querySelectorAll('[data-avatar-stage="clarification"]').length >= 2);
+    await send("да");
+    const final = page.locator('[data-avatar-stage="final"]').last();
+    await final.waitFor({ timeout: 30000 });
+    expect((await final.innerText()).includes("NovariumAI работи"), "уточненото не стигна до крайния модел");
+  });
   await step("Жив сайт: вътрешният браузър се отваря, без да затвори чата", async () => {
     const panel = page.locator("#nvWebPanel");
     const compose = page.locator("#chatInput");
     try {
       await page.locator("#webPanelBtn").click();
-      expect(await panel.locator('[data-web="question"]').isVisible(), "няма меню в панела");
+      expect((await panel.locator('[data-web="question"]').count()) === 0, "има втори AI разговор в панела");
       await panel.locator('[data-web="browser"]').click();
       const preview = panel.frameLocator(".nv-web-browser iframe:not([hidden])").frameLocator("#nvWebContent");
       await preview.locator("#publicTitle").waitFor({ timeout: 10000 });
@@ -1466,7 +1488,7 @@ async function liveSignedIn(origin) {
     await page.keyboard.press("Escape");
     expect(await page.locator("#talkBtn").isHidden(), "гласовият бутон не е скрит");
   });
-  await step("Жив сайт: групата „Моят аватар“ е пълна", async () => {
+  await step("Жив сайт: групата „Още“ събира личните настройки", async () => {
     await checkAvatarMenu(page);
   });
   await step("Жив сайт: „Моите задачи“ записва и трие задача", async () => {
@@ -1739,6 +1761,34 @@ async function composerRow(origin) {
   }
 }
 
+async function avatarConversationFlow(origin, viewport) {
+  const { page, errors } = await openPage(origin, viewport);
+  const completed = () => page.waitForFunction(() => !document.getElementById("chatInput").disabled);
+  const send = async (value) => {
+    await completed();
+    await page.fill("#chatInput", value);
+    await page.click("#sendBtn");
+  };
+  try {
+    expect(await page.locator(".avatar-composer-label").isVisible(), "аватарът не се вижда като събеседник");
+    await send("Специална проба на аватара: два варианта");
+    await page.locator('[data-avatar-stage="final"]').last().waitFor();
+    await send("Направи го");
+    const prompt = page.locator('[data-avatar-stage="clarification"]').last();
+    await prompt.waitFor();
+    expect((await prompt.innerText()).includes("Отговаря: Моят аватар"), "не е означено кой пита");
+    expect(await prompt.locator(".message-actions").isHidden(), "уточнението има подвеждащи действия");
+    await send("Описание без продажби");
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-avatar-stage="clarification"]')].at(-1)?.innerText.includes("Разбрах"));
+    await send("да");
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-avatar-stage="final"]')].at(-1)?.innerText.includes("Край: описание без продажби."));
+    expect((await page.locator('[data-avatar-stage="final"]').last().innerText()).includes("Модел"), "няма ясно означен модел");
+    expect(!errors.length, errors[0]);
+  } finally {
+    await page.close();
+  }
+}
+
 if (publicOrigin) {
   await publicChecks(publicOrigin);
   await statusPage(publicOrigin, true);
@@ -1748,6 +1798,8 @@ if (publicOrigin) {
   const stub = await startStubServer();
   await signedInFlows(stub.origin, stub.requests, "Телефон", { width: 390, height: 844 }, stub.feedback, stub.media, stub.memoryWrites);
   await signedInFlows(stub.origin, stub.requests, "Компютър", { width: 1280, height: 800 }, stub.feedback, stub.media, stub.memoryWrites);
+  await step("Моят аватар: уточнение и краен отговор на телефон", () => avatarConversationFlow(stub.origin, { width: 390, height: 844 }));
+  await step("Моят аватар: уточнение и краен отговор на компютър", () => avatarConversationFlow(stub.origin, { width: 1280, height: 800 }));
   await step("Мрежа: браузър и чат едновременно на компютър", () => webPanel(browser, stub.origin, { width: 1280, height: 800 }));
   await step("Мрежа: браузър и чат едновременно на телефон", () => webPanel(browser, stub.origin, { width: 390, height: 844 }));
   await communityChat(stub.origin, { width: 320, height: 740 });

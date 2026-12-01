@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import vm from "node:vm";
 import { avatarDrivePilotEnabled, connectAvatarDriveMemory, renderAvatarDriveReference,
   splitAvatarDriveReply } from "../src/services/avatarDriveMemoryService.js";
 import { buildAvatarMessages } from "../src/routes/chat.js";
@@ -47,23 +46,10 @@ test("mock Drive persists across connections; isolates accounts, ignores foreign
   assert.deepEqual(await first.read("синя тема"), []);
 });
 
-test("preview asks for clarification and confirmation without sending an unresolved request", () => {
-  const src = readFileSync(new URL("../public/avatar-chat-preview.js", import.meta.url), "utf8");
-  const load = (search) => {
-    const scope = { location: { search }, URLSearchParams, document: { documentElement: { dataset: {} } } };
-    vm.runInNewContext(src, scope);
-    return scope.NovariumAvatarPreview;
-  };
-  assert.equal(load(""), undefined);
-  const { review } = load("?avatar-preview=1");
-  assert.equal(review("a", "Напиши кратко резюме на идеята.").reply, undefined);
-  assert.match(review("a", "Направи го").reply, /Кое точно/);
-  assert.match(review("a", "да").reply, /Кой е точният резултат/);
-  assert.equal(review("a", "Демо без продажби").prompt, undefined);
-  assert.equal(review("b", "да").prompt, undefined);
-  assert.match(review("a", "да").prompt, /потвърдено от човека: Демо без продажби/);
-  assert.match(review("a", "Давай", [{ content: "1. Мобилно демо\n2. Тест на паметта" }]).reply, /Кое точно/);
-  assert.match(review("a", "откажи").reply, /Не изпратих/);
+test("the old avatar preview address uses the main page without a separate chat script", () => {
+  const page = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.match(page, /Пишеш на: Моят аватар/u);
+  assert.doesNotMatch(page, /avatar-chat-preview\.js/u);
 });
 
 function mockDrive(expectedGrant) {

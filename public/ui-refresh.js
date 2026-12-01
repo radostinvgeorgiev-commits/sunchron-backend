@@ -118,7 +118,7 @@
       },
       true,
     );
-    // One handler for the "+" menu and the "Моят аватар" side group.
+    // One handler for the "+" menu and the collapsed "Още" menu.
     const run = (key) => {
       if (key === "file") $("imageInput")?.click();
       if (key === "council") council?.click();
@@ -146,9 +146,6 @@
       }
       if (key === "addons") {
         document.dispatchEvent(new CustomEvent("novarium:addons"));
-      }
-      if (key === "link") {
-        document.dispatchEvent(new CustomEvent("novarium:avatar-link"));
       }
       if (key === "causes") {
         document.dispatchEvent(new CustomEvent("novarium:causes"));
@@ -187,15 +184,11 @@
       run(item.dataset.plus);
     });
 
-    // "Моят аватар": compact collapsible group in the side menu, matching "Още".
-    const nav = document.querySelector(".sidebar-nav");
-    if (nav) {
-      const mine = document.createElement("details");
-      mine.className = "mine-group sidebar-group";
-      mine.setAttribute("role", "group");
-      mine.setAttribute("aria-label", text("Моят аватар"));
-      mine.innerHTML = `
-        <summary><i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>${text("Моят аватар")}</span></summary>
+    // Keep the side menu short: the only avatar conversation is the chat.
+    const more = $("sidebarMore");
+    const moreSummary = more?.querySelector("summary");
+    if (moreSummary) {
+      moreSummary.insertAdjacentHTML("afterend", `
         <button type="button" data-plus="avatar">
           <i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>${text("Кой съм аз")}</span>
         </button>
@@ -208,9 +201,6 @@
         <button type="button" data-plus="todos">
           <i class="fa-solid fa-list-check" aria-hidden="true"></i><span>${text("Моите задачи")}</span>
         </button>
-        <button type="button" data-plus="link">
-          <i class="fa-solid fa-link" aria-hidden="true"></i><span>${text("Питай моя аватар")}</span>
-        </button>
         <button type="button" data-plus="google">
           <i class="fa-brands fa-google" aria-hidden="true"></i><span>${text("Моят Google")}</span>
         </button>
@@ -219,46 +209,24 @@
         </button>
         <button type="button" data-plus="causes">
           <i class="fa-solid fa-hand-holding-heart" aria-hidden="true"></i><span>${text("Каузи")}</span>
-        </button>
-        <button type="button" data-plus="community">
-          <i class="fa-solid fa-users" aria-hidden="true"></i><span>${text("Общност")}</span>
-        </button>
-        <button type="button" data-plus="routines">
-          <i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span>${text("Рутини")}</span>
-        </button>`;
-      if (globalThis.NovariumAvatarPreview) {
-        mine.querySelector('[data-plus="link"]')?.remove();
-        mine.querySelector('[data-plus="todos"]')?.remove();
-      }
-      // "Памет" (what the avatar remembers) belongs here too.
-      const memory = $("memoryBtn");
-      if (memory) mine.appendChild(memory);
-      const pluginsBtn = $("pluginsMenuBtn");
-      pluginsBtn?.addEventListener("click", (event) => {
-        event.stopPropagation();
-        if ($("sidebar")?.classList.contains("mobile-visible")) $("mobileMenuBtn")?.click();
-        if (globalThis.NovariumAvatarPreview) $("toolsBtn")?.click();
-        else document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
-      });
-      const inbox = $("inboxBtn");
-      const anchorNav = pluginsBtn || $("projectsMenuBtn") || inbox;
-      if (anchorNav) anchorNav.after(mine);
-      else nav.prepend(mine);
-      // "Свържи AI" is for linking other AI apps; it goes under "Още".
-      const more = nav.querySelector(".sidebar-group");
+        </button>`);
       const connections = $("connectionsBtn");
-      if (more && connections) {
+      if (connections) {
         connections.classList.remove("sidebar-primary");
-        more.querySelector("summary")?.after(connections);
+        moreSummary.after(connections);
       }
-      mine.addEventListener("click", (event) => {
+      more.addEventListener("click", (event) => {
         const item = event.target.closest("[data-plus]");
         if (!item) return;
-        // On a phone the side menu covers the chat; close it first.
         if ($("sidebar")?.classList.contains("mobile-visible")) $("mobileMenuBtn")?.click();
         run(item.dataset.plus);
       });
     }
+    $("pluginsMenuBtn")?.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if ($("sidebar")?.classList.contains("mobile-visible")) $("mobileMenuBtn")?.click();
+      document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
+    });
     chip.querySelector("button").addEventListener("click", () => {
       if (council?.getAttribute("aria-pressed") === "true") council.click();
       syncChip();

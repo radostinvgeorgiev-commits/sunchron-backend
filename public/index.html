@@ -80,7 +80,7 @@
     <link rel="stylesheet" href="/readability.css?v=20261125" />
     <link rel="stylesheet" href="/addons.css?v=20261127d" />
     <link rel="stylesheet" href="/landing.css?v=20261129a" />
-    <link rel="stylesheet" href="/app-neon.css?v=20261129-mobile-bar" />
+    <link rel="stylesheet" href="/app-neon.css?v=20261201-avatar-chat" />
     <link rel="stylesheet" href="/book.css?v=20261128b" />
     <link rel="stylesheet" href="/community.css?v=20261130-inline" />
     <link rel="stylesheet" href="/web-panel.css?v=20261130a" />
@@ -506,7 +506,7 @@
             <i class="fa-solid fa-plug" aria-hidden="true"></i
             ><span>Свържи AI</span>
           </button>
-          <details class="sidebar-group">
+          <details id="sidebarMore" class="sidebar-group">
             <summary><i class="fa-solid fa-sliders" aria-hidden="true"></i> Още</summary>
           <button id="focusBtn" type="button" data-owner-only>
             <i class="fa-solid fa-bullseye"></i><span>Дневник на задачите</span>
@@ -738,6 +738,7 @@
         </div>
 
         <div class="composer-wrap">
+          <label for="chatInput" class="avatar-composer-label">Пишеш на: Моят аватар</label>
           <div class="chat-input-area">
             <button
               id="attachBtn"
@@ -757,7 +758,7 @@
             <textarea
               id="chatInput"
               rows="1"
-              aria-label="Съобщение до NovariumAI"
+              aria-label="Съобщение до моя аватар"
               placeholder=""
               autocomplete="off"
               enterkeyhint="send"
@@ -964,12 +965,11 @@
     <script src="/markdown-renderer.js?v=20260728-xss"></script>
     <script src="/work-mode.js?v=20261129-clean3"></script>
     <script src="/code-workspace.js"></script>
-    <script src="/avatar-chat-preview.js?v=1"></script>
     <script src="/assets/20261127-media-v4/app.js"></script>
     <script src="/accessibility.js?v=20260728-font-stepper"></script>
     <script src="/assets/20260730-connections-v1/work-center.js"></script>
     <script src="/task-journal.js?v=20260728-task-journal"></script>
-    <script src="/web-panel.js?v=20261130a-avatar-preview"></script>
+    <script src="/web-panel.js?v=20261201-one-chat"></script>
     <script src="/ai-spend.js?v=20261129-clean4"></script>
     <script src="/pwa.js?v=20261129-install2"></script>
     <script src="/ui-refresh.js?v=20261129-routines-avatar-preview"></script>
@@ -979,7 +979,7 @@
     <script src="/meeting-notes.js?v=20261126"></script>
     <script src="/knowledge-files.js?v=20261126c"></script>
     <script type="module" src="/archive-reader.mjs?v=20261128a"></script>
-    <script src="/avatar-profile.js?v=20261129-share"></script>
+    <script src="/avatar-profile.js?v=20261201-visitor-settings"></script>
     <script src="/causes.js?v=20261129-ledger"></script>
     <script src="/community.js?v=20261130-bg-radio-tv"></script>
     <script src="/notifications-helper.js?v=20261129"></script>

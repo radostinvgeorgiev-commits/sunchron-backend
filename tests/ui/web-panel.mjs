@@ -7,10 +7,6 @@ export async function webPanel(browser, origin, viewport) {
       route.fulfill({ json: { items: [{ title: "Тестова фонова задача", status: "running" }] } }));
     await page.route("**/api/knowledge-files", (route) =>
       route.fulfill({ json: { files: [{ name: "тестов документ.txt" }] } }));
-    await page.route("**/chat/side-question", (route) => {
-      assert.equal(route.request().postDataJSON().message, "Отделен въпрос");
-      return route.fulfill({ json: { text: "Самостоятелен отговор" } });
-    });
     let firstLoads = 0;
     await page.route("https://example.org/", (route) => {
       firstLoads += 1;
@@ -24,7 +20,6 @@ export async function webPanel(browser, origin, viewport) {
     await compose.fill("Незавършена чернова в чата");
     await trigger.click();
     const panel = page.locator("#nvWebPanel");
-    const ask = panel.locator(".nv-web-question");
     const address = panel.locator('input[name="address"]');
     const home = panel.locator('[data-web="home"]');
     await address.waitFor();
@@ -34,7 +29,7 @@ export async function webPanel(browser, origin, viewport) {
     else assert.ok(left.y + left.height <= right.y + 1, JSON.stringify({ left, right }));
     assert.equal(await compose.inputValue(), "Незавършена чернова в чата");
     await compose.click();
-    for (const id of ["file", "browser", "question", "plugins", "tasks", "uploads"]) {
+    for (const id of ["file", "browser", "plugins", "tasks", "uploads"]) {
       assert.equal(await panel.locator(`[data-web="${id}"]`).isVisible(), true);
     }
     const terminal = panel.locator("[data-web-terminal]");
@@ -82,11 +77,7 @@ export async function webPanel(browser, origin, viewport) {
     });
     await panel.locator("pre").getByText("<b>Само текст</b>", { exact: true }).waitFor();
     await home.click();
-    await panel.locator('[data-web="question"]').click();
-    await ask.locator("textarea").fill("Отделен въпрос");
-    await ask.locator("button").click();
-    await ask.locator("output").getByText("Самостоятелен отговор", { exact: true }).waitFor();
-    await home.click();
+    assert.equal(await panel.locator('[data-web="question"], .nv-web-question').count(), 0);
     await panel.locator('[data-web="tasks"]').click();
     await panel.getByText("Тестова фонова задача", { exact: false }).waitFor();
     await home.click();
@@ -105,34 +96,11 @@ export async function webPanel(browser, origin, viewport) {
     assert.equal(await panel.locator(".nv-web-browser iframe").count(), 0);
     assert.equal(await compose.inputValue(), "Незавършена чернова в чата");
 
-    let sent = 0;
-    await page.route("**/chat/chat", (route) => {
-      sent++;
-      const payload = route.request().postDataJSON();
-      assert.equal(payload.primaryAvatar, true);
-      assert.match(payload.message, /Уточнение, потвърдено от човека: Демо без продажби/);
-      assert.ok(payload.model);
-      return route.fulfill({ contentType: "text/event-stream; charset=utf-8",
-        body: 'event: token\ndata: {"token":"Готово пробно резюме."}\n\nevent: done\ndata: {"ok":true}\n\n' });
-    });
     await page.goto(new URL("/?avatar-preview=1", origin).href, { waitUntil: "domcontentloaded" });
-    assert.equal(await page.locator("#assistantPickerBtn").count(), 0);
     await page.locator("#modelPickerBtn").waitFor({ state: "visible" });
+    await page.locator(".avatar-composer-label").waitFor({ state: "visible" });
     await trigger.click();
-    assert.equal(await panel.locator('[data-web="question"], [data-web="tasks"], .nv-web-question').count(), 0);
-    await panel.locator('[data-web="close"]').click();
-    await compose.fill("Направи го");
-    await compose.press("Enter");
-    await page.getByText("Кое точно имаш предвид?", { exact: false }).waitFor();
-    assert.equal(sent, 0);
-    await compose.fill("Демо без продажби");
-    await compose.press("Enter");
-    await page.getByText("Разбрах уточнението така", { exact: false }).waitFor();
-    assert.equal(sent, 0);
-    await compose.fill("да");
-    await compose.press("Enter");
-    await page.getByText("Готово пробно резюме.", { exact: true }).waitFor();
-    await page.getByText("Отговаря: Моят аватар", { exact: true }).last().waitFor({ state: "visible" });
-    assert.equal(sent, 1);
+    assert.equal(await panel.locator('[data-web="question"], .nv-web-question').count(), 0);
+    assert.equal(await panel.locator('[data-web="tasks"]').count(), 1);
   } finally { await page.close(); }
 }

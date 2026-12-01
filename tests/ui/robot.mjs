@@ -47,6 +47,8 @@ async function checkAvatarMenu(page) {
     `неочаквани действия в „Още“: ${keys.join(", ")}`,
   );
   expect((await group.locator("#memoryBtn").count()) === 1, "„Памет“ не е в групата");
+  expect((await group.locator("#focusBtn, #permissionsBtn, #workCenterBtn").count()) === 0,
+    "има дублиращи се стари панели в „Още“");
 }
 
 async function waitForAvatarFields(dialog) {

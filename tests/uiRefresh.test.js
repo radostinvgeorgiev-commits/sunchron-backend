@@ -44,6 +44,19 @@ test("the side menu has the person's own things and the + menu stays short", asy
   assert.doesNotMatch(menu, /data-plus="(avatar|day|google|causes)"/u);
 });
 
+test("Още does not offer duplicate owner panels, but internal controls remain", () => {
+  const sidebar = html.match(/<details id="sidebarMore"[\s\S]*?<\/details>/u)?.[0];
+  const hooks = html.match(/<div class="tool-hooks" hidden aria-hidden="true">[\s\S]*?<\/div>/u)?.[0];
+  assert.ok(sidebar);
+  assert.ok(hooks);
+  for (const id of ["focusBtn", "workCenterBtn", "permissionsBtn"]) {
+    assert.ok(!sidebar.includes(`id="${id}"`));
+    assert.ok(hooks.includes(`id="${id}"`));
+  }
+  assert.match(sidebar, /id="toolsBtn"/u);
+  assert.match(sidebar, /id="memoryBtn"/u);
+});
+
 test("ordinary accounts do not see the Chat/Work switch", async () => {
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(new URL("../public/ui-refresh.css", import.meta.url), "utf8");

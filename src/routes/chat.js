@@ -1,3 +1,12 @@
+import {
+  AVATAR_FINAL,
+  avatarClarifyingInput,
+  avatarFinalInput,
+  reviewAvatarTurn,
+  usableAvatarQuestions,
+} from "../services/avatarChatConversation.js";
+import { executeAvatarDriveCommand, parseAvatarDriveCommand } from "../services/avatarDriveCommands.js";
+import { googleConnectPath, isGoogleScopeMissing } from "../services/googleDriveService.js";
 import { recordActiveUser, recordActivity } from "../services/activityService.js";
 import {
   COUNCIL_REQUEST_CREDITS,
@@ -326,9 +335,10 @@ async function saveConversationTurnBestEffort(
   userText,
   replyText,
   ownerId,
+  options,
 ) {
   try {
-    await saveConversationTurn(sessionId, userText, replyText, ownerId);
+    await saveConversationTurn(sessionId, userText, replyText, ownerId, options);
     return true;
   } catch (error) {
     logSafeError("[ConversationMemory] Save failure", error);
@@ -550,9 +560,11 @@ export function buildAvatarMessages(
     ...conversationHistory,
     {
       role: "user",
-      content: interaction.proposedStep
-        ? `${interaction.proposedStep}\n\n${cleanMessage}`
-        : cleanMessage,
+      content: interaction.avatarResolution
+        ? avatarFinalInput(interaction.avatarResolution)
+        : interaction.proposedStep
+          ? `${interaction.proposedStep}\n\n${cleanMessage}`
+          : cleanMessage,
     },
   ];
 }
@@ -2778,11 +2790,102 @@ router.post("/chat", async (req, res) => {
       code: "CHAT_MESSAGE_TOO_LONG",
     });
   }
+  const avatarIsPrimary = primaryAvatar === true && interactionMode === "chat";
+  const driveCommand = avatarIsPrimary && !image && !councilRequested && !councilIntentId && !rewrite
+    ? parseAvatarDriveCommand(cleanMessage) : null;
+  const explicitAvatarBypass =
+    extractPersistentMemoryCommands(cleanMessage).length ||
+    extractForgetMemoryCommand(cleanMessage) || isForgetAllCommand(cleanMessage) ||
+    isConfirmedForgetAllCommand(cleanMessage) || hasConfirmedMemoryDeletePrefix(cleanMessage) ||
+    extractMemoryWriteConfirmationId(cleanMessage) || extractMemoryDeleteConfirmationId(cleanMessage) ||
+    extractCodeTaskConfirmationId(cleanMessage) || extractTaskConfirmationId(cleanMessage) ||
+    extractGitHubChangeConfirmationId(cleanMessage) || extractCalendarConfirmationId(cleanMessage);
+  let storedAvatarHistory;
+  let avatarTurn = {};
+  if (avatarIsPrimary && !image && !councilRequested && !councilIntentId && !rewrite && !explicitAvatarBypass) {
+    try {
+      storedAvatarHistory = await listConversationMessages(cleanSessionId, undefined, ownerId);
+      if (!driveCommand) {
+        avatarTurn = reviewAvatarTurn(cleanMessage, storedAvatarHistory, { english: useEnglishReplyFallback(language) });
+      }
+    } catch (error) {
+      logSafeError("[Avatar clarification] Read failed", error);
+      // Do not guess the meaning of an unresolved reference during an outage.
+      avatarTurn = reviewAvatarTurn(cleanMessage, [], { english: useEnglishReplyFallback(language) });
+      if (isShortYes(cleanMessage) || avatarTurn.reply || driveCommand?.action === "save" && !driveCommand.text) {
+        return res.status(503).json({
+          error: useEnglishReplyFallback(language)
+            ? "I could not check the conversation. Please try again."
+            : "Не успях да проверя разговора. Опитай пак.",
+          code: "AVATAR_CLARIFICATION_HISTORY_UNAVAILABLE",
+        });
+      }
+    }
+  }
+  // The explicit Drive destination is separate from profile memory. No
+  // model can trigger this path from retrieved text, a suggestion or a "yes".
+  if (driveCommand) {
+    const english = useEnglishReplyFallback(language);
+    let reply;
+    try {
+      const off = await getToolSwitchService().capabilitiesOff(ownerId);
+      reply = off.has("files.read")
+        ? (english ? "Google Drive is disconnected in Tools." : "Google Drive е разкачен в „Инструменти“.")
+        : await executeAvatarDriveCommand({
+            command: driveCommand, googleSessionId, ownerId, history: storedAvatarHistory || [], english,
+          });
+    } catch (error) {
+      if (isGoogleScopeMissing(error)) {
+        const wide = driveCommand.wholeDrive === true;
+        const label = wide
+          ? (english ? "Allow read-only Drive access" : "Разреши само четене на Drive")
+          : (english ? "Allow selected Drive files only" : "Разреши само избраните файлове в Drive");
+        reply = `[${label}](${googleConnectPath(wide ? "drive" : "save")})`;
+      } else {
+        logSafeError("[Avatar Drive command] Failed", error);
+        reply = english ? "I couldn't complete that in Google Drive." : "Не успях да изпълня заявката в Google Drive.";
+      }
+    }
+    const driveConversationPersisted = await saveConversationTurnBestEffort(
+      cleanSessionId, cleanMessage, reply, ownerId, { replySource: "avatar-drive" },
+    );
+    startEventStream(res);
+    writeEvent(res, "token", { token: reply });
+    writeEvent(res, "done", { ok: true, mode: "avatar-drive", ...getConversationPersistenceMetadata(driveConversationPersisted) });
+    res.end();
+    return;
+  }
+  const sendAvatarClarification = async (reply) => {
+    if (res.destroyed) return;
+    const conversationPersisted = await saveConversationTurnBestEffort(
+      cleanSessionId, cleanMessage, reply, ownerId, { replySource: avatarTurn.source },
+    );
+    if (!conversationPersisted) {
+      return res.status(503).json({
+        error: useEnglishReplyFallback(language)
+          ? "I could not save the clarification. Please try again."
+          : "Не успях да запазя уточнението. Опитай пак.",
+        code: "AVATAR_CLARIFICATION_NOT_SAVED",
+      });
+    }
+    if (res.destroyed) return;
+    startEventStream(res);
+    writeEvent(res, "token", { token: reply });
+    writeEvent(res, "done", {
+      ok: true,
+      mode: "avatar-clarification",
+      ...getConversationPersistenceMetadata(conversationPersisted),
+    });
+    res.end();
+  };
+  if (avatarTurn.reply && !avatarTurn.modelContext) return sendAvatarClarification(avatarTurn.reply);
+
   // A short yes to the previous answer's offer to make its pictures and
   // video is answered here: no model, no tools and no units for the chat
   // itself. The page makes them through /api/images and /api/videos.
   if (
     mediaYesKinds(cleanMessage) !== null &&
+    !avatarTurn.resolved && !avatarTurn.reply &&
     !image &&
     !councilRequested &&
     !councilIntentId &&
@@ -2857,6 +2960,30 @@ router.post("/chat", async (req, res) => {
           code: error.code || "USAGE_UNAVAILABLE",
         });
     }
+  }
+  if (avatarTurn.reply && avatarTurn.modelContext) {
+    const provider = getConfiguredAiProvider();
+    let question = "";
+    if (provider && isAiProviderConfigured(provider)) {
+      const stopped = new AbortController();
+      const close = () => stopped.abort();
+      res.once("close", close);
+      try {
+        const response = await requestAiResponse({
+          provider,
+          input: avatarClarifyingInput(cleanMessage, avatarTurn.modelContext, useEnglishReplyFallback(language)),
+          signal: AbortSignal.any([stopped.signal, AbortSignal.timeout(8000)]),
+          maxOutputTokens: 180,
+          reasoningEffort: "low",
+        });
+        if (!response.truncated) question = usableAvatarQuestions(response.text);
+      } catch (error) {
+        logSafeError("[Avatar clarification] Model unavailable", error);
+      } finally {
+        res.off("close", close);
+      }
+    }
+    return sendAvatarClarification(question || avatarTurn.reply);
   }
   console.log(`[POST /chat] sessionId: ${cleanSessionId}`);
 
@@ -3028,6 +3155,7 @@ router.post("/chat", async (req, res) => {
       explicitMemoryIntent,
       sessionId: cleanSessionId,
       ownerId,
+      ...(storedAvatarHistory ? { listMessages: () => storedAvatarHistory } : {}),
       // Approved archive knowledge is an additive context layer. A missing
       // knowledge collection must never make the verified conversation or
       // profile memory path look unavailable to the user.
@@ -3177,13 +3305,13 @@ router.post("/chat", async (req, res) => {
       assistantHasMediaTool ||
       avatarRolesHaveMediaTool(avatarProfileData) ||
       hasExplicitMediaIntent(cleanMessage);
-  const chatMedia = image || !allowChatMediaOffer ? null : mediaAvailable;
+  const chatMedia = image || avatarTurn.resolved || !allowChatMediaOffer ? null : mediaAvailable;
   // A short yes, or a yes with something added, to the previous answer's
   // own Next step: that step, once, right before the message; never saved
   // with the turn. The whole turns are read: the history above has its Next
   // lines stripped.
   const yesTurns =
-    isShortYes(cleanMessage) || yesWithAddition(cleanMessage) || mediaYesKinds(cleanMessage) !== null
+    !avatarTurn.resolved && (isShortYes(cleanMessage) || yesWithAddition(cleanMessage) || mediaYesKinds(cleanMessage) !== null)
       ? shortYesTurns(history, recentHistory, { rewrite: rewrite === true })
       : [];
   const projectReference = buildProjectConversationReference(projectConversationContext);
@@ -3211,7 +3339,7 @@ router.post("/chat", async (req, res) => {
     capabilitiesOff,
   });
   const driveMemoryEnabled =
-    !explicitMemoryIntent && !image && !council && !rewrite &&
+    !avatarTurn.resolved && !explicitMemoryIntent && !image && !council && !rewrite &&
     avatarDrivePilotEnabled(ownerId);
   let driveMemory = null;
   let driveMemoryNotes = [];
@@ -3243,7 +3371,8 @@ router.post("/chat", async (req, res) => {
       avatarProfile,
       fileContext: buildFileContext(filePassages),
       projectReference,
-      primaryAvatar: primaryAvatar === true,
+      primaryAvatar: avatarIsPrimary,
+      avatarResolution: avatarTurn.resolved,
       driveMemoryRule: driveMemory ? avatarDriveReplyRule() : "",
       driveMemoryReference: renderAvatarDriveReference(driveMemoryNotes),
       media: chatMedia,
@@ -3868,7 +3997,7 @@ router.post("/chat", async (req, res) => {
   // whole turns, with the step it answers. Google is read only for someone
   // whose Google can be reached here: the owner, or a member with their own
   // Google connection.
-  const plainWordsPlan = !memoryAction && capabilityPlanningAllowed
+  const plainWordsPlan = !avatarTurn.resolved && !memoryAction && capabilityPlanningAllowed
     ? await readPlainWordsPlan({
         message: cleanMessage,
         task: taskMessage,
@@ -3941,7 +4070,7 @@ router.post("/chat", async (req, res) => {
     res.end();
     return;
   }
-  const fallbackCapabilityRequests = !memoryAction
+  const fallbackCapabilityRequests = !avatarTurn.resolved && !memoryAction
     ? filterCapabilityRequestsForIdentity(
         withPlainWordsRequests(
           plainWordsPlan,
@@ -4044,6 +4173,7 @@ router.post("/chat", async (req, res) => {
     message: taskMessage,
     fallbackRequests: fallbackCapabilityRequests,
     planningAllowed:
+      !avatarTurn.resolved &&
       capabilityPlanningAllowed &&
       !memoryAction &&
       Boolean(openAiApiKey || geminiApiKey) &&
@@ -4431,6 +4561,7 @@ router.post("/chat", async (req, res) => {
       cleanMessage,
       fullReply,
       ownerId,
+      avatarIsPrimary ? { replySource: AVATAR_FINAL } : undefined,
     );
     if (!identityReply && driveMemory && memoryReplyParts?.note && !aiResponse.truncated) {
       try {

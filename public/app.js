@@ -502,7 +502,12 @@ async function restoreConversation() {
           item.role === "assistant" ? "agent" : "user",
           item.role === "assistant" ? localizedNextLines(item.content) : item.content,
           null,
-          { remember: false },
+          {
+            remember: false,
+            avatarStage: item.source?.startsWith("avatar-clarification-") ? "clarification"
+              : item.source === "avatar-final" ? "final"
+              : item.source === "avatar-drive" ? "drive" : "",
+          },
         );
         rememberConversationMessage(item.role, item.content);
       }
@@ -2947,16 +2952,17 @@ function createAssistantTurn(text = "", showActions = true) {
         </button>
     `;
 
-  if (globalThis.NovariumAvatarPreview) {
-    const byline = document.createElement("small");
-    byline.className = "avatar-reply-byline";
-    byline.textContent = chatText("Отговаря: Моят аватар");
-    turn.append(message, byline, actions);
-  } else {
-    turn.append(message, actions);
-  }
+  turn.append(message, actions);
   elements.chatMessages.appendChild(turn);
   return { turn, message, actions };
+}
+
+function markAvatarChatTurn(turn, stage) {
+  turn.dataset.avatarStage = stage;
+  const byline = document.createElement("small");
+  byline.className = "avatar-reply-byline";
+  byline.textContent = chatText(stage === "final" ? "Краен отговор" : "Отговаря: Моят аватар");
+  turn.querySelector(".message-actions").before(byline);
 }
 
 function showCouncilExecutionAction(message, councilIntentId) {
@@ -3137,7 +3143,7 @@ function showAiResponseSource(message, provider, model, linkedProjectContext) {
     claude: "Claude",
   };
   source.textContent = [
-    chatText("Отговаря агентът"),
+    chatText(turn.dataset.avatarStage === "final" ? "Модел" : "Отговаря агентът"),
     providerNames[cleanProvider] || cleanProvider,
     cleanModel,
     context,
@@ -4770,23 +4776,13 @@ async function sendMessage({
   const recentHistory = conversationWindow(state.recentConversationMessages);
   const interaction = globalThis.SynchronWorkMode?.getRequestPayload();
   const sentSessionId = state.sessionId;
-  const avatarPreview = globalThis.NovariumAvatarPreview;
-  const review = avatarPreview && !resend && !image && !councilIntentId
-    ? avatarPreview.review(sentSessionId, messageText, recentHistory) : null;
-  if (review?.reply) {
-    appendMessage("user", messageText, null, { remember: false });
-    appendMessage("agent", review.reply, null, { remember: false });
-    elements.chatInput.value = "";
-    resizeChatInput();
-    elements.chatInput.focus();
-    return;
-  }
+  const primaryAvatar = !interaction?.mode || interaction.mode === "chat";
   let talkReply = "";
   // The card under the answer this message replies to: the server starts
   // only the items it has not queued or made when the message is a short yes.
   const answeredCard = latestMediaCard();
   const sentTurn = appendMessage("user", messageText, image, { remember: false }).closest(".user-turn");
-  const sentEntry = rememberConversationMessage("user", review?.prompt || messageText);
+  const sentEntry = rememberConversationMessage("user", messageText);
   if (!resend) {
     elements.chatInput.value = "";
     resizeChatInput();
@@ -4811,8 +4807,8 @@ async function sendMessage({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         sessionId: sentSessionId,
-        message: review?.prompt || messageText,
-        ...(avatarPreview ? { primaryAvatar: true } : {}),
+        message: messageText,
+        ...(primaryAvatar ? { primaryAvatar: true } : {}),
         language: chatLocale?.language,
         image,
         council: councilMode,
@@ -4856,6 +4852,7 @@ async function sendMessage({
     let streamBuffer = "";
     let fullText = "";
     let completed = false;
+    let avatarClarification = false;
 
     const processEvents = () => {
       streamBuffer = streamBuffer.replace(/\r\n/g, "\n");
@@ -4889,6 +4886,16 @@ async function sendMessage({
           logAction(parsed.data.message);
         } else if (parsed.event === "done") {
           completed = true;
+          avatarClarification = parsed.data?.mode === "avatar-clarification";
+          if (avatarClarification) {
+            markAvatarChatTurn(assistantTurn.turn, "clarification");
+            assistantTurn.turn.classList.remove("chat-answer");
+            continue;
+          }
+          if (parsed.data?.mode === "avatar-drive") markAvatarChatTurn(assistantTurn.turn, "drive");
+          if (primaryAvatar && parsed.data?.provider && parsed.data?.mode !== "council") {
+            markAvatarChatTurn(assistantTurn.turn, "final");
+          }
           globalThis.SynchronWorkMode?.onDone(parsed.data, {
             projectId: interaction?.workContext?.project.id,
             sessionId: sentSessionId,
@@ -4901,7 +4908,7 @@ async function sendMessage({
             parsed.data?.linkedProjectContext,
           );
           showAnswerSources(responseBubble, parsed.data?.sources);
-          if (interaction?.mode !== "work") offerTodos(responseBubble, fullText);
+          if (interaction?.mode !== "work" && parsed.data?.mode !== "avatar-drive") offerTodos(responseBubble, fullText);
           showMemoryCandidates(responseBubble, parsed.data?.memoryCandidates);
           if (parsed.data?.avatarLearning?.fact) {
             document.dispatchEvent(
@@ -4910,7 +4917,7 @@ async function sendMessage({
               }),
             );
           }
-          showNextStep(responseBubble, fullText, parsed.data);
+          if (parsed.data?.mode !== "avatar-drive") showNextStep(responseBubble, fullText, parsed.data);
           // The server's own reply to a yes: the next yes looks past it to
           // the card above when it has no card of its own.
           if (parsed.data?.mode === "media-yes") assistantTurn.turn.classList.add("media-yes-reply");
@@ -4984,8 +4991,8 @@ async function sendMessage({
     }
 
     rememberConversationMessage("assistant", fullText);
-    responseActions.hidden = false;
-    logAction("Получен AI отговор");
+    responseActions.hidden = avatarClarification;
+    logAction(avatarClarification ? "Получено уточнение от аватара" : "Получен AI отговор");
     talkReply = fullText;
     await loadConversations();
   } catch (error) {
@@ -5083,7 +5090,8 @@ function rememberConversationMessage(role, text, { page = false } = {}) {
 function appendMessage(role, text, image = null, options = {}) {
   if (options.remember !== false) rememberConversationMessage(role, text);
   if (role === "agent") {
-    const assistantTurn = createAssistantTurn(text, true);
+    const assistantTurn = createAssistantTurn(text, options.avatarStage !== "clarification");
+    if (options.avatarStage) markAvatarChatTurn(assistantTurn.turn, options.avatarStage);
     if (options.media) {
       assistantTurn.turn.classList.add("media-turn");
       assistantTurn.actions

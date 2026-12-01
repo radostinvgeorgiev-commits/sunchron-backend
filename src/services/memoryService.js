@@ -1292,6 +1292,7 @@ export async function saveConversationTurn(
   userText,
   replyText,
   ownerId = OWNER_ID,
+  { replySource } = {},
 ) {
   const timestamp = Date.now();
   const documents = [
@@ -1312,6 +1313,7 @@ export async function saveConversationTurn(
         sessionId,
         role: "assistant",
         content: replyText,
+        ...(replySource ? { source: replySource } : {}),
         createdAt: new Date(timestamp + 1).toISOString(),
       },
     },

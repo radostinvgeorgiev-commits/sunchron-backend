@@ -1413,6 +1413,24 @@ async function liveSignedIn(origin) {
     await page.locator("#chatInput").waitFor({ state: "visible", timeout: 20000 });
     expect(await page.locator("#sendBtn").isVisible(), "няма бутон за изпращане");
   });
+  await step("Жив сайт: аватарът уточнява в долния чат", async () => {
+    const fresh = page.locator("#newChatBtn:visible, #mobileNewChatBtn:visible").first();
+    await fresh.click();
+    expect(await page.locator(".avatar-composer-label").isVisible(), "аватарът не се вижда в композитора");
+    const send = async (value) => {
+      await page.waitForFunction(() => !document.getElementById("chatInput").disabled);
+      await page.fill("#chatInput", value);
+      await page.click("#sendBtn");
+    };
+    await send("Направи го");
+    await page.locator('[data-avatar-stage="clarification"]').last().waitFor({ timeout: 15000 });
+    await send("Отговори само с думите: NovariumAI работи.");
+    await page.waitForFunction(() => document.querySelectorAll('[data-avatar-stage="clarification"]').length >= 2);
+    await send("да");
+    const final = page.locator('[data-avatar-stage="final"]').last();
+    await final.waitFor({ timeout: 30000 });
+    expect((await final.innerText()).includes("NovariumAI работи"), "уточненото не стигна до крайния модел");
+  });
   await step("Жив сайт: вътрешният браузър се отваря, без да затвори чата", async () => {
     const panel = page.locator("#nvWebPanel");
     const compose = page.locator("#chatInput");
@@ -1739,6 +1757,34 @@ async function composerRow(origin) {
   }
 }
 
+async function avatarConversationFlow(origin, viewport) {
+  const { page, errors } = await openPage(origin, viewport);
+  const completed = () => page.waitForFunction(() => !document.getElementById("chatInput").disabled);
+  const send = async (value) => {
+    await completed();
+    await page.fill("#chatInput", value);
+    await page.click("#sendBtn");
+  };
+  try {
+    expect(await page.locator(".avatar-composer-label").isVisible(), "аватарът не се вижда като събеседник");
+    await send("Специална проба на аватара: два варианта");
+    await page.locator('[data-avatar-stage="final"]').last().waitFor();
+    await send("Направи го");
+    const prompt = page.locator('[data-avatar-stage="clarification"]').last();
+    await prompt.waitFor();
+    expect((await prompt.innerText()).includes("Отговаря: Моят аватар"), "не е означено кой пита");
+    expect(await prompt.locator(".message-actions").isHidden(), "уточнението има подвеждащи действия");
+    await send("Описание без продажби");
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-avatar-stage="clarification"]')].at(-1)?.innerText.includes("Разбрах"));
+    await send("да");
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-avatar-stage="final"]')].at(-1)?.innerText.includes("Край: описание без продажби."));
+    expect((await page.locator('[data-avatar-stage="final"]').last().innerText()).includes("Модел"), "няма ясно означен модел");
+    expect(!errors.length, errors[0]);
+  } finally {
+    await page.close();
+  }
+}
+
 if (publicOrigin) {
   await publicChecks(publicOrigin);
   await statusPage(publicOrigin, true);
@@ -1748,6 +1794,8 @@ if (publicOrigin) {
   const stub = await startStubServer();
   await signedInFlows(stub.origin, stub.requests, "Телефон", { width: 390, height: 844 }, stub.feedback, stub.media, stub.memoryWrites);
   await signedInFlows(stub.origin, stub.requests, "Компютър", { width: 1280, height: 800 }, stub.feedback, stub.media, stub.memoryWrites);
+  await step("Моят аватар: уточнение и краен отговор на телефон", () => avatarConversationFlow(stub.origin, { width: 390, height: 844 }));
+  await step("Моят аватар: уточнение и краен отговор на компютър", () => avatarConversationFlow(stub.origin, { width: 1280, height: 800 }));
   await step("Мрежа: браузър и чат едновременно на компютър", () => webPanel(browser, stub.origin, { width: 1280, height: 800 }));
   await step("Мрежа: браузър и чат едновременно на телефон", () => webPanel(browser, stub.origin, { width: 390, height: 844 }));
   await communityChat(stub.origin, { width: 320, height: 740 });

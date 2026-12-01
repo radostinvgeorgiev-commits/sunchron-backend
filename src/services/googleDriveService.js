@@ -1218,6 +1218,21 @@ export async function listDriveFiles(id, fetchImpl = fetch) {
   return Array.isArray(data.files) ? data.files : [];
 }
 
+// The folder-only chat path must not use a whole-Drive grant, even if an
+// unrelated Drive tool on the same account has one.
+export async function avatarWholeDriveReadSessionFor(mainId) {
+  const grant = mainId ? grantedScopes((await loadSession(mainId))?.scope) : new Set();
+  return grant.has(GOOGLE_EXTRA_SCOPES.drive) ? mainId : null;
+}
+
+export async function folderFileSessionFor(mainId) {
+  const id = await fileSaveSessionFor(mainId);
+  const grant = id ? grantedScopes((await loadSession(id))?.scope) : new Set();
+  const broad = ["drive", "drive.readonly", "drive.metadata", "drive.metadata.readonly"]
+    .some((suffix) => grant.has(`https://www.googleapis.com/auth/${suffix}`));
+  return grant.has(GOOGLE_EXTRA_SCOPES.save) && !broad ? id : null;
+}
+
 const YOUTUBE_API_URL = "https://www.googleapis.com/youtube/v3";
 
 function youtubeConnectError() {
@@ -1404,9 +1419,12 @@ export function answerTablesToCsv(text) {
 // drive.file lets NovariumAI touch only the files it creates.
 export async function saveAnswerToGoogle(
   id,
-  { kind = "doc", title = "", text = "" } = {},
+  { kind = "doc", title = "", text = "", parentId = "" } = {},
   fetchImpl = fetch,
 ) {
+  if (parentId && !/^[A-Za-z0-9_-]{4,180}$/u.test(parentId)) {
+    throw new GoogleDriveError("Невалидна папка в Drive.", 400, "INVALID_FILE_ID");
+  }
   const target = SAVE_KINDS[kind];
   const body = String(text || "");
   if (!target || !body.trim() || body.length > MAX_SAVE_CHARS) {
@@ -1430,7 +1448,7 @@ export async function saveAnswerToGoogle(
     `--${boundary}`,
     "Content-Type: application/json; charset=UTF-8",
     "",
-    JSON.stringify({ name, mimeType: target.mimeType }),
+    JSON.stringify({ name, mimeType: target.mimeType, ...(parentId ? { parents: [parentId] } : {}) }),
     `--${boundary}`,
     `Content-Type: ${target.source}; charset=UTF-8`,
     "",
@@ -1440,7 +1458,7 @@ export async function saveAnswerToGoogle(
   ].join("\r\n");
   const response = await googleFetch(
     id,
-    `${DRIVE_UPLOAD_URL}?uploadType=multipart&fields=id,name,webViewLink`,
+    `${DRIVE_UPLOAD_URL}?uploadType=multipart&fields=id,name,webViewLink${parentId ? ",parents" : ""}`,
     {
       method: "POST",
       headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
@@ -1450,6 +1468,9 @@ export async function saveAnswerToGoogle(
     "Google Drive",
   );
   const data = await response.json();
+  if (parentId && (!data.id || !data.parents?.includes(parentId))) {
+    throw new GoogleDriveError("Google Drive не потвърди целевата папка.", 502, "DRIVE_SAVE_NOT_VERIFIED");
+  }
   return { id: data.id, name: data.name || name, url: data.webViewLink || null, kind };
 }
 
@@ -1498,7 +1519,7 @@ export async function downloadOwnDriveVideo(id, fileId, fetchImpl = fetch) {
     throw new GoogleDriveError("Невалиден Google Drive файл.", 400, "INVALID_FILE_ID");
   }
   const meta = await (
-    await googleFetch(id, `${DRIVE_API_URL}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size`, {}, fetchImpl, "Google Drive")
+    await googleFetch(id, `${DRIVE_API_URL}/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size${allowedParentIds ? ",parents,trashed" : ""}`, {}, fetchImpl, "Google Drive")
   ).json();
   if (meta.mimeType !== "video/mp4" || Number(meta.size) > 256 * 1024 * 1024) {
     throw new GoogleDriveError("Това не е видео от NovariumAI.", 400, "GOOGLE_NOT_VIDEO");
@@ -1560,7 +1581,7 @@ export function isGoogleScopeMissing(error) {
   return error instanceof GoogleDriveError && error.code === "GOOGLE_SCOPE_REQUIRED";
 }
 
-export async function downloadDriveFile(id, fileId, fetchImpl = fetch) {
+export async function downloadDriveFile(id, fileId, fetchImpl = fetch, { allowedParentIds } = {}) {
   if (!/^[A-Za-z0-9_-]+$/u.test(fileId || "")) {
     throw new GoogleDriveError(
       "Невалиден Google Drive файл.",
@@ -1570,11 +1591,14 @@ export async function downloadDriveFile(id, fileId, fetchImpl = fetch) {
   }
   const metaResponse = await driveFetch(
     id,
-    `/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size`,
+    `/files/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size${allowedParentIds ? ",parents,trashed" : ""}`,
     {},
     fetchImpl,
   );
   const meta = await metaResponse.json();
+  if (allowedParentIds && (meta.trashed || !meta.parents?.some((parent) => allowedParentIds.includes(parent)))) {
+    throw new GoogleDriveError("Файлът не е в избраната папка.", 403, "DRIVE_OUTSIDE_FOLDER");
+  }
   if (!SUPPORTED_MIME_TYPES.has(meta.mimeType)) {
     throw new GoogleDriveError(
       "Този тип файл още не се поддържа.",

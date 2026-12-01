@@ -124,6 +124,11 @@ Google не прие файла. Опитай пак.|Google did not accept the 
 Моите задачи|My tasks
 Питай моя аватар|Ask my avatar
 Отговаря: Моят аватар|Reply from: My avatar
+Пишеш на: Моят аватар|You are messaging: My avatar
+Съобщение до моя аватар|Message to my avatar
+Краен отговор|Final answer
+Модел|Model
+Получено уточнение от аватара|Received a clarification from your avatar
 Споменът не е запазен в Drive.|The memory was not saved to Drive.
 Дай линк на друг човек и той ще може да пита твоя аватар. Аватарът отговаря само с това, което напишеш тук. Паметта, файловете, пощата и разговорите ти не се ползват. Можеш да спреш линка по всяко време.|Give someone a link and they can ask your avatar. It answers only from what you write here. Your memory, files, mail and chats are never used. You can stop the link at any time.
 Как да се представя аватарът|How the avatar introduces itself

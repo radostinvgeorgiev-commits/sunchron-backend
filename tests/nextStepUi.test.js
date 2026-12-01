@@ -1164,7 +1164,7 @@ test("a restored answer shows the page's Next label, and the history sent back k
   // server can match it to the saved turns and strip its "Следва:" line.
   assert.match(
     app,
-    /localizedNextLines\(item\.content\) : item\.content,\s*null,\s*\{ remember: false \},\s*\);\s*rememberConversationMessage\(item\.role, item\.content\);/u,
+    /localizedNextLines\(item\.content\) : item\.content,\s*null,\s*\{\s*remember: false,\s*avatarStage:[^}]+\},\s*\);\s*rememberConversationMessage\(item\.role, item\.content\);/u,
   );
   // A translation with a "Следва:" line inside it, and no Next line of its own.
   const translation =

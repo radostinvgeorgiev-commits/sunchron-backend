@@ -47,23 +47,17 @@ test("mock Drive persists across connections; isolates accounts, ignores foreign
   assert.deepEqual(await first.read("синя тема"), []);
 });
 
-test("preview asks for clarification and confirmation without sending an unresolved request", () => {
+test("the old avatar preview link retains its layout marker only", () => {
   const src = readFileSync(new URL("../public/avatar-chat-preview.js", import.meta.url), "utf8");
   const load = (search) => {
     const scope = { location: { search }, URLSearchParams, document: { documentElement: { dataset: {} } } };
     vm.runInNewContext(src, scope);
-    return scope.NovariumAvatarPreview;
+    return scope;
   };
-  assert.equal(load(""), undefined);
-  const { review } = load("?avatar-preview=1");
-  assert.equal(review("a", "Напиши кратко резюме на идеята.").reply, undefined);
-  assert.match(review("a", "Направи го").reply, /Кое точно/);
-  assert.match(review("a", "да").reply, /Кой е точният резултат/);
-  assert.equal(review("a", "Демо без продажби").prompt, undefined);
-  assert.equal(review("b", "да").prompt, undefined);
-  assert.match(review("a", "да").prompt, /потвърдено от човека: Демо без продажби/);
-  assert.match(review("a", "Давай", [{ content: "1. Мобилно демо\n2. Тест на паметта" }]).reply, /Кое точно/);
-  assert.match(review("a", "откажи").reply, /Не изпратих/);
+  assert.equal(load("").NovariumAvatarPreview, undefined);
+  const preview = load("?avatar-preview=1");
+  assert.equal(preview.NovariumAvatarPreview, true);
+  assert.equal(preview.document.documentElement.dataset.avatarPreview, "true");
 });
 
 function mockDrive(expectedGrant) {

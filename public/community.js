@@ -374,7 +374,6 @@
       pane.hidden = pane.dataset.pane !== tab;
     });
     if (tab === "chat") {
-      setToolbarBadge(false);
       void loadChatDirectory();
       if (activePeer) {
         void loadRoomMessages();
@@ -1345,7 +1344,6 @@
     $(".dm-peer-avatar").textContent = peer.initials || initials(peer.name);
     $(".dm-peer-name").textContent = peer.name || text("Потребител");
     $(".dm-peer-name").focus();
-    setToolbarBadge(false);
     startRoomPolling();
     await loadRoomMessages();
   };
@@ -1996,16 +1994,6 @@
   document.addEventListener("novarium:community", () => void openCommunity("feed"));
   document.addEventListener("novarium:dm", () => void openCommunity("chat"));
 
-  // The community still has one entry and keeps its unread badge, now in the left menu.
-  const mountToolbarButton = () => {
-    const button = document.getElementById("communityToolbarBtn");
-    button?.addEventListener("click", () => {
-      if (document.getElementById("sidebar")?.classList.contains("mobile-visible")) {
-        document.getElementById("mobileMenuBtn")?.click();
-      }
-      void openCommunity("chat");
-    });
-  };
   // Background poller (every 8s) for incoming messages & incoming calls
   // even when the user is on the main AI chat screen.
   const alertBanner = document.createElement("div");
@@ -2051,22 +2039,6 @@
     tone();
     ringInterval = setInterval(tone, 1400);
     ringTimeout = setTimeout(stopRing, 18_000);
-  };
-
-  const setToolbarBadge = (show) => {
-    const btn = document.getElementById("communityToolbarBtn");
-    if (!btn) return;
-    btn.style.position = "relative";
-    let dot = btn.querySelector(".dm-unread-dot");
-    if (show && !dot) {
-      dot = document.createElement("span");
-      dot.className = "dm-unread-dot";
-      dot.style.cssText =
-        "position:absolute;top:2px;right:2px;width:10px;height:10px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px #ef4444;";
-      btn.appendChild(dot);
-    } else if (!show && dot) {
-      dot.remove();
-    }
   };
 
   const seenCalls = new Set();
@@ -2122,7 +2094,6 @@
           showCallBanner(incomingCall, peer, t.lastAt);
         } else if (bgInitialized && (dialog.hidden || activeTab !== "chat" || activePeer?.id !== t.peer) && (alertBanner.hidden || !alertBanner.querySelector(".dm-accept-call"))) {
           delete alertBanner.dataset.callRoom;
-          setToolbarBadge(true);
           playPing();
           alertBanner.innerHTML = `
             <strong class="dm-banner-title"></strong>
@@ -2156,9 +2127,4 @@
   });
   setInterval(() => void checkIncoming(), 7000);
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", mountToolbarButton);
-  } else {
-    mountToolbarButton();
-  }
 })();

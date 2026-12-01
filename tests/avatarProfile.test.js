@@ -160,7 +160,7 @@ test("the profile reaches the AI as the person's own description, not as rules",
   }
 });
 
-test("the route, the page and the menu are wired for every signed-in account", () => {
+test("the route, the page and the chat command are wired for every signed-in account", () => {
   const server = read("../server.js");
   assert.match(
     server,
@@ -168,6 +168,6 @@ test("the route, the page and the menu are wired for every signed-in account", (
   );
   assert.match(read("../src/routes/chat.js"), /getAvatarProfileService\(\)\.readSafe\(ownerId\)/u);
   assert.match(read("../public/avatar-profile.js"), /fetch\("\/api\/avatar-profile"/u);
-  assert.match(read("../public/ui-refresh.js"), /data-plus="avatar"/u);
+  assert.match(read("../public/ui-refresh.js"), /"Отвори профила на аватара", "avatar"/u);
   assert.match(read("../public/index.html"), /avatar-profile\.js/u);
 });

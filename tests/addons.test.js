@@ -202,6 +202,6 @@ test("the page offers „Добавки“ to every account and the server mount
   const ui = readFileSync("public/ui-refresh.js", "utf8");
   const server = readFileSync("server.js", "utf8");
   assert.match(html, /addons\.js/u);
-  assert.match(ui, /data-plus="addons"/u);
+  assert.match(ui, /"Добавки", "addons"/u);
   assert.match(server, /"\/api\/addons",\s*requireOwnerSession,\s*privateApiRateLimiter/u);
 });

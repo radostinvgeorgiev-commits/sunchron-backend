@@ -4760,6 +4760,17 @@ async function sendMessage({
   const image = resend ? resend.image || null : state.pendingImage;
   if ((!text && !image) || state.chatBusy) return;
 
+  if (!resend && !image && !state.councilMode && !modelOverride &&
+      globalThis.SynchronWorkMode?.getRequestPayload()?.mode !== "work" &&
+      !document.dispatchEvent(new CustomEvent("novarium:chat-shortcut", {
+        detail: text,
+        cancelable: true,
+      }))) {
+    elements.chatInput.value = "";
+    resizeChatInput();
+    return;
+  }
+
   const messageText =
     text ||
     (image?.mimeType === "application/pdf"

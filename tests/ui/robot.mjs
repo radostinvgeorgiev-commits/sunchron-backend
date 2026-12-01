@@ -30,9 +30,17 @@ function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-const AVATAR_ACTIONS = [
-  "avatar", "day", "week", "todos", "google", "addons", "causes",
-];
+const SIDEBAR_ACTIONS = ["causes"];
+const CHAT_SHORTCUTS = {
+  day: "Моят ден", week: "Моята седмица", todos: "Моите задачи",
+  google: "Моят Google", addons: "Добавки", dm: "Отвори чата с хора",
+  avatar: "Отвори профила на аватара",
+};
+
+async function sendShortcut(page, key) {
+  await page.locator("#chatInput").fill(CHAT_SHORTCUTS[key]);
+  await page.locator("#sendBtn").click();
+}
 const AVATAR_FIELDS = ["about", "style", "goals", "habits", "limits"];
 
 async function checkAvatarMenu(page) {
@@ -43,10 +51,12 @@ async function checkAvatarMenu(page) {
     buttons.map((button) => button.dataset.plus),
   );
   expect(
-    keys.length === AVATAR_ACTIONS.length && AVATAR_ACTIONS.every((key) => keys.includes(key)),
+    keys.length === SIDEBAR_ACTIONS.length && SIDEBAR_ACTIONS.every((key) => keys.includes(key)),
     `неочаквани действия в „Още“: ${keys.join(", ")}`,
   );
   expect((await group.locator("#memoryBtn").count()) === 1, "„Памет“ не е в групата");
+  expect((await page.locator('#communityToolbarBtn, .sidebar [data-plus="avatar"], .sidebar [data-plus="day"], .sidebar [data-plus="week"], .sidebar [data-plus="todos"], .sidebar [data-plus="google"], .sidebar [data-plus="addons"]').count()) === 0,
+    "премахнатите бутони са преместени или върнати");
   expect((await group.locator("#focusBtn, #permissionsBtn, #workCenterBtn").count()) === 0,
     "има дублиращи се стари панели в „Още“");
 }
@@ -130,8 +140,8 @@ async function openPage(origin, viewport, path = "/") {
 async function signedInFlows(origin, requests, label, viewport, feedback, media, memoryWrites = []) {
   const { page, errors } = await openPage(origin, viewport);
   const last = () => page.locator(".assistant-turn").last();
-  // The person's own things are in the "Моят аватар" group of the side menu.
   const openMine = async (key) => {
+    if (CHAT_SHORTCUTS[key]) return sendShortcut(page, key);
     if (await page.locator("#mobileMenuBtn").isVisible()) {
       await page.click("#mobileMenuBtn");
       await page.waitForTimeout(300);
@@ -1374,8 +1384,7 @@ async function communityChat(origin, viewport) {
       });
 
       await page.goto(origin, { waitUntil: "domcontentloaded" });
-      await openLeftDropdown(page);
-      await page.locator("#communityToolbarBtn").click({ timeout: 5000 });
+      await sendShortcut(page, "dm");
       const dialog = page.locator(".community-dialog");
       const directory = dialog.locator(".dm-list-view");
       await directory.getByRole("button", { name: "Мария" }).click({ timeout: 5000 });
@@ -1411,6 +1420,7 @@ async function liveSignedIn(origin) {
   }
   const { page, errors } = await openPage(origin, { width: 390, height: 844 });
   const openMine = async (key) => {
+    if (CHAT_SHORTCUTS[key]) return sendShortcut(page, key);
     if (await page.locator("#mobileMenuBtn").isVisible()) {
       await page.click("#mobileMenuBtn");
       await page.waitForTimeout(300);
@@ -1472,11 +1482,9 @@ async function liveSignedIn(origin) {
   });
   await step("Жив сайт: чатът и социалната мрежа зареждат", async () => {
     const panel = page.locator(".community-dialog");
-    const toolbar = page.locator("#communityToolbarBtn");
     try {
       const directory = page.waitForResponse((response) => response.url().endsWith("/api/dm/people"), { timeout: 10000 });
-      await openLeftDropdown(page);
-      await toolbar.click({ timeout: 5000 });
+      await sendShortcut(page, "dm");
       expect((await directory).ok(), "списъкът с хора не се зареди");
       expect(await panel.locator(".dm-search").isVisible(), "няма търсене на разговори");
       const ice = await page.evaluate(async () => {

@@ -128,7 +128,7 @@ test("the route is for every signed-in account and charged as a request", () => 
   const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
   assert.match(read("../server.js"), /"\/api\/daily-plan",\s*requireOwnerSession,\s*paidAiRateLimiter,\s*createDailyPlanRouter/u);
   assert.match(read("../src/routes/dailyPlanRouter.js"), /router\.post\("\/", publicAiBudgetContext/u);
-  assert.match(read("../public/ui-refresh.js"), /data-plus="day"/u);
+  assert.match(read("../public/ui-refresh.js"), /"Моят ден", "day"/u);
 });
 
 test("„Моята седмица“ reads seven days of the calendar and asks for a weekly review", async () => {

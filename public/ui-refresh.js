@@ -23,9 +23,7 @@
     menu.className = "plus-menu";
     menu.hidden = true;
     menu.setAttribute("role", "menu");
-    // Everyday actions only. The person's own things (avatar, day, Google,
-    // causes) live in the "Моят аватар" group of the side menu, and the
-    // specialist is picked at the top next to the model.
+    // Everyday actions only; removed shortcuts are not duplicated here.
     menu.innerHTML = `
       <button type="button" role="menuitem" data-plus="file">
         <i class="fa-solid fa-paperclip" aria-hidden="true"></i>
@@ -118,7 +116,7 @@
       },
       true,
     );
-    // One handler for the "+" menu and the collapsed "Още" menu.
+    // Route menus and chat shortcuts to the same actions.
     const run = (key) => {
       if (key === "file") $("imageInput")?.click();
       if (key === "council") council?.click();
@@ -153,8 +151,8 @@
       if (key === "community") {
         document.dispatchEvent(new CustomEvent("novarium:community"));
       }
-      if (key === "routines") {
-        document.dispatchEvent(new CustomEvent("novarium:routines"));
+      if (key === "dm") {
+        document.dispatchEvent(new CustomEvent("novarium:dm"));
       }
       if (key === "avatar") {
         document.dispatchEvent(new CustomEvent("novarium:avatar-profile"));
@@ -184,30 +182,34 @@
       run(item.dataset.plus);
     });
 
-    // Keep the side menu short: the only avatar conversation is the chat.
+    // Exact navigation phrases preserve access without resurrecting buttons
+    // in another menu. Other messages are handled by the avatar as usual.
+    const chatShortcuts = [
+      ["Моят ден", "day"],
+      ["Моята седмица", "week"],
+      ["Моите задачи", "todos"],
+      ["Моят Google", "google"],
+      ["Добавки", "addons"],
+      ["Отвори общността", "community"],
+      ["Отвори чата с хора", "dm"],
+      ["Отвори профила на аватара", "avatar"],
+    ];
+    document.addEventListener("novarium:chat-shortcut", (event) => {
+      const phrase = event.detail.toLowerCase().replace(/[.!]$/u, "").trim();
+      const [, match] = chatShortcuts.find(([label]) =>
+        phrase === label.toLowerCase() || phrase === text(label).toLowerCase(),
+      ) ?? [];
+      if (!match) return;
+      event.preventDefault();
+      run(match);
+    });
+
+    // Keep the causes entry in the side menu.
     const more = $("sidebarMore");
     const moreSummary = more?.querySelector("summary");
     if (moreSummary) {
       const profileEnd = $("myDataBtn") || moreSummary;
       profileEnd.insertAdjacentHTML("afterend", `
-        <button type="button" data-plus="avatar">
-          <i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>${text("Кой съм аз")}</span>
-        </button>
-        <button type="button" data-plus="day">
-          <i class="fa-solid fa-sun" aria-hidden="true"></i><span>${text("Моят ден")}</span>
-        </button>
-        <button type="button" data-plus="week">
-          <i class="fa-solid fa-calendar-week" aria-hidden="true"></i><span>${text("Моята седмица")}</span>
-        </button>
-        <button type="button" data-plus="todos">
-          <i class="fa-solid fa-list-check" aria-hidden="true"></i><span>${text("Моите задачи")}</span>
-        </button>
-        <button type="button" data-plus="google">
-          <i class="fa-brands fa-google" aria-hidden="true"></i><span>${text("Моят Google")}</span>
-        </button>
-        <button type="button" data-plus="addons">
-          <i class="fa-solid fa-puzzle-piece" aria-hidden="true"></i><span>${text("Добавки")}</span>
-        </button>
         <button type="button" data-plus="causes">
           <i class="fa-solid fa-hand-holding-heart" aria-hidden="true"></i><span>${text("Каузи")}</span>
         </button>`);

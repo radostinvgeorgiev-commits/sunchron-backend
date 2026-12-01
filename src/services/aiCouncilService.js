@@ -6,6 +6,7 @@ import {
   isVertexAiConfigured,
   resolveVertexAiModel,
 } from "./vertexAiGeminiService.js";
+import { resolveWorkAgentModel } from "./workModeService.js";
 import { replyLanguageInstruction } from "../config/replyLanguage.js";
 
 const MAX_REQUEST_LENGTH = 6_000;
@@ -61,6 +62,7 @@ const COUNCIL_SCHEMA = Object.freeze({
 
 const PROVIDER_LABELS = Object.freeze({
   gemini: "Vertex Gemini",
+  "vertex-open": "Vertex Gemma",
 });
 const requestVertexResponse = (options) =>
   requestAiResponse({ ...options, provider: "vertex-gemini" });
@@ -246,6 +248,7 @@ export async function runAiCouncil({
   selectedProviders = ["gemini"],
   advisorRequesters = {
     gemini: requestVertexResponse,
+    "vertex-open": (options) => requestAiResponse({ ...options, provider: "vertex-open" }),
   },
   geminiModel = resolveVertexAiModel(env),
   advisorTimeoutMs = getAiProviderTimeoutMs(
@@ -270,10 +273,15 @@ export async function runAiCouncil({
       provider: "gemini",
       model: geminiModel,
     },
+    "vertex-open": {
+      provider: "vertex-open",
+      model: resolveWorkAgentModel("vertex-gemma-4-26b"),
+    },
   };
   if (
-    providerIds.length !== 1 ||
-    providerIds[0] !== "gemini"
+    !providerIds.length || providerIds.length > 2 ||
+    new Set(providerIds).size !== providerIds.length ||
+    providerIds.some((id) => !Object.hasOwn(available, id))
   ) {
     throw new AiCouncilError(
       "Невалиден избор на AI двигатели.",
@@ -305,7 +313,7 @@ export async function runAiCouncil({
       const text = boundedAdvisorText(response?.text);
       if (!text) {
         throw new AiCouncilError(
-          "Vertex Gemini не върна текстов отговор.",
+          "Избраният модел не върна текстов отговор.",
           502,
           "AI_COUNCIL_ADVISOR_EMPTY",
         );
@@ -350,16 +358,20 @@ export async function runAiCouncil({
     );
   }
   const response = normalizedResponses[0];
+  const multiple = normalizedResponses.length > 1;
   return Object.freeze({
     question: task,
     responses: normalizedResponses,
     unavailableProviders,
     partial: unavailableProviders.length > 0,
-    recommendation: response.text,
-    rationale:
-      language && language !== "bg"
+    recommendation: multiple ? "" : response.text,
+    rationale: multiple
+      ? (language && language !== "bg"
+        ? "Two selected models answered separately. No combined recommendation was generated."
+        : "Двата избрани модела отговориха поотделно. Няма автоматична обща препоръка.")
+      : (language && language !== "bg"
         ? "One Google model answered; independent verification is unavailable."
-        : "Отговори един модел на Google; няма независима проверка.",
+        : "Отговори един модел на Google; няма независима проверка."),
     risks: Object.freeze([]),
     nextSteps: Object.freeze([]),
     confidence: "low",
@@ -405,6 +417,14 @@ export function formatAiCouncilReply(council, language) {
     ]
       .filter(Boolean)
       .join("\n\n");
+  }
+  if ((council?.responses || []).length > 1 && !council.recommendation) {
+    return [
+      "## NovariumAI Council",
+      answers,
+      english ? "## Side-by-side answers" : "## Отговори за сравнение",
+      council.rationale,
+    ].filter(Boolean).join("\n\n");
   }
   const list = (title, items) =>
     items?.length ? `### ${title}\n${items.map((item) => `- ${item}`).join("\n")}` : "";

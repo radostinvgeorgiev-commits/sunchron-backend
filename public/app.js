@@ -765,8 +765,8 @@ function clearPendingImage() {
 function openStatus() {
   const activeElement = document.activeElement;
   statusReturnFocus =
-    activeElement === elements.profileStatusBtn
-      ? elements.toggleStatusBtn
+    activeElement === elements.profileStatusBtn && elements.sidebar.classList.contains("mobile-visible")
+      ? elements.mobileMenuBtn
       : activeElement &&
           activeElement !== document.body &&
           typeof activeElement.focus === "function"
@@ -2892,6 +2892,8 @@ function setChatBusy(isBusy) {
   elements.newChatBtn.disabled = isBusy;
   elements.attachBtn.disabled = isBusy;
   elements.voiceBtn.disabled = isBusy;
+  const liveVoice = document.getElementById("liveVoiceMenuBtn");
+  if (liveVoice) liveVoice.disabled = isBusy;
   globalThis.SynchronWorkMode?.setBusy(isBusy);
 }
 

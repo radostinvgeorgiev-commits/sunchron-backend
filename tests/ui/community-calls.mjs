@@ -58,6 +58,9 @@ export async function communityCalls(browser, origin) {
       await route.fulfill({ status: response.status, json: await response.json() });
     });
     await page.goto(origin + `/?lang=${lang}`, { waitUntil: "domcontentloaded" });
+    const mobile = page.locator("#mobileMenuBtn");
+    if (await mobile.isVisible()) await mobile.click();
+    await page.locator("#sidebarMore > summary").click();
     await page.locator("#communityToolbarBtn").click({ timeout: 8000 });
     await page.locator(".dm-people").getByRole("button", { name: peer }).click({ timeout: 8000 });
     return page;

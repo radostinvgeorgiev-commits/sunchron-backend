@@ -1257,7 +1257,7 @@
 
     elements.chatModeBtn?.addEventListener("click", () => setMode("chat"));
     elements.workModeToolbarBtn?.addEventListener("click", () =>
-      setMode("work"),
+      setMode(workState.mode === "work" ? "chat" : "work"),
     );
     elements.workModeBtn?.addEventListener("click", () => setMode("work"));
     elements.workContextBtn?.addEventListener("click", openManager);

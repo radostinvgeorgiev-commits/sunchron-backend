@@ -188,7 +188,8 @@
     const more = $("sidebarMore");
     const moreSummary = more?.querySelector("summary");
     if (moreSummary) {
-      moreSummary.insertAdjacentHTML("afterend", `
+      const profileEnd = $("myDataBtn") || moreSummary;
+      profileEnd.insertAdjacentHTML("afterend", `
         <button type="button" data-plus="avatar">
           <i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>${text("Кой съм аз")}</span>
         </button>
@@ -213,7 +214,7 @@
       const connections = $("connectionsBtn");
       if (connections) {
         connections.classList.remove("sidebar-primary");
-        moreSummary.after(connections);
+        profileEnd.after(connections);
       }
       more.addEventListener("click", (event) => {
         const item = event.target.closest("[data-plus]");
@@ -222,11 +223,7 @@
         run(item.dataset.plus);
       });
     }
-    $("pluginsMenuBtn")?.addEventListener("click", (event) => {
-      event.stopPropagation();
-      if ($("sidebar")?.classList.contains("mobile-visible")) $("mobileMenuBtn")?.click();
-      document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
-    });
+    $("sidebarPluginsBtn")?.addEventListener("click", () => $("toolsBtn")?.click());
     chip.querySelector("button").addEventListener("click", () => {
       if (council?.getAttribute("aria-pressed") === "true") council.click();
       syncChip();
@@ -417,11 +414,15 @@
     const pickers = [
       document.querySelector(".model-title"),
       document.querySelector(".assistant-title"),
+      document.getElementById("workModeToolbarBtn"),
+      document.getElementById("councilModeBtn"),
     ].filter(Boolean);
-    for (const picker of pickers) if (picker.parentElement !== slot) slot.append(picker);
+    for (const [index, picker] of pickers.entries()) {
+      if (slot.children[index] !== picker) slot.insertBefore(picker, slot.children[index] || null);
+    }
   };
   place();
   // The specialist picker is added by another script; place it when it lands.
   new MutationObserver(place).observe(header, { childList: true });
-  new MutationObserver(place).observe(inputArea, { childList: true });
+  new MutationObserver(place).observe(inputArea, { childList: true, subtree: true });
 })();

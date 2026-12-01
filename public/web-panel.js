@@ -185,6 +185,9 @@
 
   function open() {
     if (shell.hidden) return;
+    if (document.getElementById("sidebar")?.classList.contains("mobile-visible")) {
+      document.getElementById("mobileMenuBtn")?.click();
+    }
     reset();
     // This is a launcher, not a shell endpoint. Access is verified by Google.
     $("[data-web-terminal]").hidden = document.body.dataset.userRole !== "owner";

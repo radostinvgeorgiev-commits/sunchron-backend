@@ -55,3 +55,42 @@ test("external providers are rejected by the Google-only Council", async () => {
     { code: "AI_COUNCIL_INVALID_PROVIDERS" },
   );
 });
+
+test("the composer can send the same question to Gemini and Gemma independently", async () => {
+  const calls = [];
+  const requester = (text) => async ({ model, input }) => {
+    calls.push({ model, input });
+    return { text, model };
+  };
+  const council = await runAiCouncil({
+    message: "Дай гледна точка.",
+    env: VERTEX_ENV,
+    selectedProviders: ["vertex-gemini", "vertex-open"],
+    advisorRequesters: {
+      gemini: requester("Първа гледна точка."),
+      "vertex-open": requester("Втора гледна точка."),
+    },
+  });
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].model, /gemma-4/u);
+  assert.equal(calls[0].input[0].content, calls[1].input[0].content);
+  assert.equal(council.recommendation, "");
+  const reply = formatAiCouncilReply(council);
+  assert.match(reply, /Vertex Gemini[\s\S]*Vertex Gemma/u);
+  assert.match(reply, /Няма автоматична обща препоръка/u);
+});
+
+test("if Gemini or Gemma fails, the Council still returns the available reply", async () => {
+  const council = await runAiCouncil({
+    message: "Сравни А и Б.",
+    env: VERTEX_ENV,
+    selectedProviders: ["gemini", "vertex-open"],
+    advisorRequesters: {
+      gemini: async () => ({ text: "А е достъпно.", model: "gemini" }),
+      "vertex-open": async () => { throw Object.assign(new Error("not available"), { code: "VERTEX_OPEN_MODEL_NOT_FOUND" }); },
+    },
+  });
+  assert.deepEqual(council.unavailableProviders, ["vertex-open"]);
+  assert.equal(council.partial, true);
+  assert.match(formatAiCouncilReply(council), /Не отговориха: Vertex Gemma/u);
+});

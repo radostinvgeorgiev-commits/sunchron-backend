@@ -93,10 +93,20 @@ test("workspace cleanup: single new-chat next to mic, + absorbs chat actions, Go
   assert.match(html, /id="chatInput"[\s\S]*?placeholder=""/u);
   assert.match(css, /\.next-step-card:not\(:has\(\.next-step-confirm\)\),\s*\.media-proposals \{ display: none !important; \}/u);
 
-  // Top-right Google-style profile circle without duplicate inbox item.
-  const rightRail = html.slice(html.indexOf('id="rightRail"'), html.indexOf("</aside>", html.indexOf('id="rightRail"')));
-  assert.match(rightRail, /nv-profile-circle/u);
-  assert.doesNotMatch(rightRail, /data-rail-for="inboxBtn"/u);
+  // The old profile popup and right rail do not exist; its actions are to the left.
+  assert.doesNotMatch(html, /id="rightRail(?:Toggle|Btn)?"/u);
+  const more = html.match(/<details id="sidebarMore"[\s\S]*?<\/details>/u)?.[0];
+  const order = ["sidebarPluginsBtn", "webPanelBtn", "sidebarLogoutBtn"];
+  for (const id of [...order, "profileStatusBtn", "myDataBtn", "projectsMenuBtn", "communityToolbarBtn"]) {
+    assert.ok(more?.includes(`id="${id}"`), id);
+  }
+  assert.ok(order.every((id, i) => !i || more.indexOf(id) > more.indexOf(order[i - 1])));
+  const header = html.match(/<header class="chat-toolbar">[\s\S]*?<\/header>/u)?.[0];
+  assert.ok(header);
+  assert.doesNotMatch(header, /chatModeBtn|workModeToolbarBtn|liveVoiceMenuBtn|communityToolbarBtn|webPanelBtn/u);
+  const composer = html.match(/<div class="chat-input-area">[\s\S]*?<\/div>/u)?.[0];
+  assert.match(composer, /id="liveVoiceMenuBtn"/u);
+  assert.match(composer, /id="workModeToolbarBtn"/u);
 
   // Calm neon working breathe only while busy.
   assert.match(app, /getElementById\("chat-container"\)\?\.classList\.toggle\("is-busy", isBusy\)/u);

@@ -1996,27 +1996,15 @@
   document.addEventListener("novarium:community", () => void openCommunity("feed"));
   document.addEventListener("novarium:dm", () => void openCommunity("chat"));
 
-  // Mount a 1-click "💬 Общност и чат" button directly in the top chat bar
-  // right next to the Live Voice mic button so it is always visible.
+  // The community still has one entry and keeps its unread badge, now in the left menu.
   const mountToolbarButton = () => {
-    const toolbar = document.querySelector("#chat-container .chat-toolbar, .chat-toolbar");
-    if (!toolbar || toolbar.querySelector("#communityToolbarBtn")) return;
-    const btn = document.createElement("button");
-    btn.id = "communityToolbarBtn";
-    btn.type = "button";
-    btn.className = "community-toolbar-btn";
-    btn.setAttribute("aria-label", text("Социална мрежа и чат с хора"));
-    btn.title = text("Социална мрежа и чат с хора");
-    btn.style.cssText =
-      "display:inline-flex;align-items:center;justify-content:center;height:36px;min-width:36px;padding:0 10px;border-radius:999px;border:1px solid rgba(0,240,255,0.45);background:rgba(123,92,255,0.22);color:inherit;cursor:pointer;flex:0 0 auto;";
-    btn.innerHTML = `<i class="fa-solid fa-users" aria-hidden="true"></i>`;
-    btn.addEventListener("click", () => void openCommunity("chat"));
-    const anchor =
-      toolbar.querySelector("#liveVoiceMenuBtn") ||
-      toolbar.querySelector("#chatOptions") ||
-      toolbar.querySelector("#rightRailBtn");
-    if (anchor) toolbar.insertBefore(btn, anchor);
-    else toolbar.appendChild(btn);
+    const button = document.getElementById("communityToolbarBtn");
+    button?.addEventListener("click", () => {
+      if (document.getElementById("sidebar")?.classList.contains("mobile-visible")) {
+        document.getElementById("mobileMenuBtn")?.click();
+      }
+      void openCommunity("chat");
+    });
   };
   // Background poller (every 8s) for incoming messages & incoming calls
   // even when the user is on the main AI chat screen.

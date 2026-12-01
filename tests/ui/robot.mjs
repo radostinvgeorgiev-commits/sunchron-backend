@@ -82,6 +82,17 @@ async function withAvatarProfile(page, openMine, testProfile) {
   }
 }
 
+async function openLeftDropdown(page) {
+  const sidebar = page.locator("#sidebar");
+  const mobile = page.locator("#mobileMenuBtn");
+  if (await mobile.isVisible() && !(await sidebar.evaluate((node) => node.classList.contains("mobile-visible")))) {
+    await mobile.click();
+  }
+  const menu = page.locator("#sidebarMore");
+  if (!(await menu.evaluate((node) => node.open))) await menu.locator(":scope > summary").click();
+  return menu;
+}
+
 async function openToolsFromSidebar(page) {
   const mobileMenu = page.locator("#mobileMenuBtn");
   if (await mobileMenu.isVisible() && !(await page.locator("#sidebar").evaluate((node) => node.classList.contains("mobile-visible")))) {
@@ -288,7 +299,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect(menu.includes("Vertex Gemini") && !menu.includes("Gemini 3.5 Flash Lite"), `в „Работа“ се виждат чат модели: ${menu}`);
     await page.locator("#modelPickerMenu button", { hasText: "Vertex Gemini" }).click();
     expect((await page.textContent("#modelPickerLabel")).includes("Vertex Gemini"), "моделът за работа не се избра");
-    await page.click("#chatModeBtn");
+    await page.click("#workModeToolbarBtn");
     await page.waitForTimeout(300);
     await page.click("#modelPickerBtn");
     menu = await page.locator("#modelPickerMenu").innerText();
@@ -296,11 +307,12 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     await page.keyboard.press("Escape");
   });
   await step(`${label}: обикновен акаунт няма превключвател „Чат/Работа“`, async () => {
-    expect(await page.locator("#interactionModeBar").isVisible(), "собственикът не вижда превключвателя");
+    expect(await page.locator(".composer-pickers #workModeToolbarBtn").isVisible(), "собственикът не вижда „Работа“ долу");
+    expect(await page.locator("#interactionModeBar").isHidden(), "старият превключвател още е видим");
     await page.click("#workModeToolbarBtn");
     await page.evaluate(() => (document.body.dataset.userRole = "member"));
     await page.waitForTimeout(200);
-    expect(!(await page.locator("#interactionModeBar").isVisible()), "превключвателят се вижда на член");
+    expect(!(await page.locator("#workModeToolbarBtn").isVisible()), "превключвателят се вижда на член");
     expect((await page.evaluate(() => document.body.dataset.interactionMode)) === "chat", "членът остана в Работа");
     await page.evaluate(() => (document.body.dataset.userRole = "owner"));
   });
@@ -511,16 +523,18 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
   });
   // Close the panel even when a check above failed, so the next steps can click.
   if (await page.locator(".book-dialog").isVisible()) await page.locator(".book-dialog .share-close").click();
-  await step(`${label}: странични менюта в ъглите, език и „Изход“ вътре`, async () => {
-    const phoneView = await page.locator("#rightRailBtn").isVisible();
-    if (phoneView) await page.click("#rightRailBtn");
-    else await page.click("#rightRailToggle");
-    await page.waitForTimeout(400);
-    expect(await page.locator("#rightRail .nv-rail-logout").isVisible(), "няма „Изход“");
-    expect(await page.locator("#rightRail .language-select").isVisible(), "няма смяна на езика");
-    if (phoneView) await page.mouse.click(20, 400);
+  await step(`${label}: едно ляво падащо меню, микрофон и „Работа“ долу`, async () => {
+    const mobile = await page.locator("#mobileMenuBtn").isVisible();
+    const menu = await openLeftDropdown(page);
+    expect(await menu.locator("#sidebarLogoutBtn").isVisible(), "няма „Изход“ вляво");
+    expect(await menu.locator(".language-select").isVisible(), "няма смяна на езика вляво");
+    expect(await menu.locator("#webPanelBtn + #sidebarLogoutBtn").count() === 1, "„Изход“ не е точно под „Браузър“");
+    expect(await menu.locator("#sidebarPluginsBtn").isVisible(), "няма „Плъгини“");
+    expect(await page.locator(".chat-toolbar :is(#communityToolbarBtn, #liveVoiceMenuBtn, #rightRailBtn, #workModeToolbarBtn)").count() === 0, "има стари бутони горе");
+    expect(await page.locator(".chat-input-area #liveVoiceMenuBtn").isVisible(), "микрофонът не е долу");
+    expect(await page.locator(".composer-pickers #workModeToolbarBtn").isVisible(), "„Работа“ не е до специалистите");
+    if (mobile) await page.evaluate(() => document.getElementById("mobileMenuBtn")?.click());
     else {
-      await page.click("#rightRailToggle");
       await page.click("#sidebarRailBtn");
       await page.waitForTimeout(400);
       const width = await page.locator("#sidebar").evaluate((element) => element.getBoundingClientRect().width);
@@ -997,12 +1011,12 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect((await last().locator(".answer-sources").count()) === 0, "има източници там, където няма такива");
   });
   await step(`${label}: Съвет в колони`, async () => {
-    await page.click("#attachBtn");
-    await page.click('[data-plus="models"]');
-    await page.click('[data-plus="council"]');
+    await page.locator(".composer-pickers #councilModeBtn").click();
+    await page.locator('input[name="councilProvider"][value="vertex-open"]').check();
     await send("Въпрос за Съвета");
     await page.waitForTimeout(900);
     expect(requests.at(-1).council === true, "Съветът не е включен в заявката");
+    expect(requests.at(-1).councilProviders?.join(",") === "vertex-gemini,vertex-open", "двата двигателя не са изпратени");
     expect((await page.locator(".council-card").count()) === 2, "няма две колони");
   });
   await step(`${label}: лайковете под отговора са скрити`, async () => {
@@ -1359,6 +1373,7 @@ async function communityChat(origin, viewport) {
       });
 
       await page.goto(origin, { waitUntil: "domcontentloaded" });
+      await openLeftDropdown(page);
       await page.locator("#communityToolbarBtn").click({ timeout: 5000 });
       const dialog = page.locator(".community-dialog");
       const directory = dialog.locator(".dm-list-view");
@@ -1441,6 +1456,7 @@ async function liveSignedIn(origin) {
     const panel = page.locator("#nvWebPanel");
     const compose = page.locator("#chatInput");
     try {
+      await openLeftDropdown(page);
       await page.locator("#webPanelBtn").click();
       expect((await panel.locator('[data-web="question"]').count()) === 0, "има втори AI разговор в панела");
       await panel.locator('[data-web="browser"]').click();
@@ -1458,6 +1474,7 @@ async function liveSignedIn(origin) {
     const toolbar = page.locator("#communityToolbarBtn");
     try {
       const directory = page.waitForResponse((response) => response.url().endsWith("/api/dm/people"), { timeout: 10000 });
+      await openLeftDropdown(page);
       await toolbar.click({ timeout: 5000 });
       expect((await directory).ok(), "списъкът с хора не се зареди");
       expect(await panel.locator(".dm-search").isVisible(), "няма търсене на разговори");

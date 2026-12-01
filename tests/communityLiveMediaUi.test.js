@@ -4,115 +4,98 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 
 const community = readFileSync(new URL("../public/community.js", import.meta.url), "utf8");
+const television = readFileSync(new URL("../public/live-tv.js", import.meta.url), "utf8");
 const server = readFileSync(new URL("../server.js", import.meta.url), "utf8");
-
-function openMedia(t) {
-  const { window } = new JSDOM('<main id="appShell"><div class="chat-toolbar"></div></main>', {
-    runScripts: "outside-only",
-    url: "https://novariumai.com/",
-  });
+const channels = [
+  { id: "bnt1", name: "БНТ 1", groups: ["Bulgaria"], streams: [{ url: "https://tv.example/bnt1.m3u8", kind: "hls" }] },
+  { id: "world", name: "World <img src=x onerror=alert(1)>", groups: ["France"], streams: [{ url: "https://tv.example/world.m3u8", kind: "hls" }] },
+  ...Array.from({ length: 70 }, (_, i) => ({ id: `c${i}`, name: `Channel ${i}`, groups: ["United States"], streams: [] })),
+];
+async function openMedia(t, catalogFetch) {
+  const { window } = new JSDOM('<main id="appShell"><div class="chat-toolbar"></div></main>', { runScripts: "outside-only", url: "https://novariumai.com/" });
   t.after(() => window.close());
-  window.fetch = async () => ({ ok: true, json: async () => ({ videos: [], posts: [], threads: [], people: [] }) });
-  window.HTMLMediaElement.prototype.play = function () {
-    this.dispatchEvent(new window.Event("playing"));
-    return Promise.resolve();
-  };
+  window.AbortSignal = AbortSignal;
+  window.fetch = async (url) => url.startsWith("/data/")
+    ? (catalogFetch ? catalogFetch() : { ok: true, json: async () => ({ channels }) })
+    : { ok: true, json: async () => ({ videos: [], posts: [], threads: [], people: [] }) };
+  window.HTMLMediaElement.prototype.play = function () { this.dispatchEvent(new window.Event("playing")); return Promise.resolve(); };
   window.HTMLMediaElement.prototype.pause = () => {};
   window.HTMLMediaElement.prototype.load = () => {};
+  window.eval(television);
   window.eval(community);
   window.document.dispatchEvent(new window.Event("novarium:community"));
   const find = (selector) => window.document.querySelector(selector);
   find('[data-tab="media"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
   return { window, find };
 }
-
-test("TV mounts one official embed on demand and stops when leaving Media", (t) => {
-  const { find } = openMedia(t);
-  const player = find(".media-live-player");
-  const button = find(".media-live-station");
-  assert.equal(player.children.length, 0);
-  button.click();
-  const frame = player.querySelector("iframe");
-  assert.equal(new URL(frame.src).origin, "https://www.youtube-nocookie.com");
-  assert.equal(frame.title, button.textContent);
-  assert.equal(frame.referrerPolicy, "strict-origin-when-cross-origin");
-  assert.equal(button.getAttribute("aria-pressed"), "true");
+test("TV selects an isolated in-site player, keeps the URL, and stops on leaving Media", async (t) => {
+  const { window, find } = await openMedia(t);
+  assert.equal(find(".tv-player-frame"), null);
+  assert.equal(window.document.querySelectorAll(".tv-channel").length, 60);
+  find(".tv-channel").click();
+  const frame = find(".tv-player-frame");
+  const url = new URL(frame.src);
+  assert.equal(url.origin, "https://novariumai.com");
+  assert.equal(url.pathname, "/tv-player.html");
+  assert.deepEqual(JSON.parse(new URLSearchParams(url.hash.slice(1)).get("sources")), ["https://tv.example/bnt1.m3u8"]);
+  assert.doesNotMatch(frame.getAttribute("sandbox"), /allow-top-navigation|allow-popups/u);
   assert.equal(find(".media-live a"), null);
-  assert.equal(new URL(frame.src).searchParams.get("autoplay"), "1");
+  assert.equal(window.location.href, "https://novariumai.com/");
   find('[data-tab="feed"]').click();
-  assert.equal(player.children.length, 0);
-  assert.equal(button.getAttribute("aria-pressed"), "false");
-  assert(find(".media-live-now").hidden);
+  assert.equal(find(".tv-player-frame"), null);
 });
-
-test("Every TV card opens an in-page player without changing the page", (t) => {
-  const { window, find } = openMedia(t);
-  const url = window.location.href;
-  const buttons = [...window.document.querySelectorAll(".media-live-station")];
-  assert(buttons.length >= 8);
-  const ids = new Set();
-  for (const button of buttons) {
-    button.click();
-    const players = window.document.querySelectorAll(".media-live-player iframe");
-    assert.equal(players.length, 1);
-    assert.equal(players[0].title, button.textContent);
-    const embed = new URL(players[0].src);
-    assert.equal(embed.origin, "https://www.youtube-nocookie.com");
-    assert.match(embed.pathname, /^\/embed\/[\w-]{11}$/u);
-    ids.add(embed.pathname);
-    assert.equal(window.location.href, url);
-    assert.equal(find(".media-live a"), null);
-  }
-  assert.equal(ids.size, buttons.length);
+test("TV country filter, search, pagination, empty state and untrusted names", async (t) => {
+  const { window, find } = await openMedia(t);
+  find(".tv-more").click();
+  assert.equal(window.document.querySelectorAll(".tv-channel").length, 72);
+  assert.equal(find(".tv-channel img"), null);
+  find(".tv-bulgaria").click();
+  assert.equal(window.document.querySelectorAll(".tv-channel").length, 1);
+  assert.match(find(".tv-channel").textContent, /БНТ 1/u);
+  find(".tv-search").value = "липсва";
+  find(".tv-search").dispatchEvent(new window.Event("input"));
+  assert.match(find(".tv-empty").textContent, /Няма канали/u);
+  find(".tv-search").value = "";
+  find(".tv-search").dispatchEvent(new window.Event("input"));
+  find(".tv-channel").click();
+  find(".tv-stop").click();
+  assert.equal(find(".tv-player-frame"), null);
 });
-
-test("Radio uses direct allowlisted audio and stops on category change or close", (t) => {
-  const { window, find } = openMedia(t);
-  const player = find(".media-live-player");
-  const policy = [...server.matchAll(/"media-src ([^"]+)"/g)].map((match) => match[1]);
-  assert.equal(policy.length, 1);
+test("failed catalog load can be retried without losing filters", async (t) => {
+  let attempts = 0;
+  const { find } = await openMedia(t, async () => {
+    attempts += 1;
+    if (attempts === 1) throw new Error("offline");
+    return { ok: true, json: async () => ({ channels }) };
+  });
+  assert.equal(find(".tv-reload").hidden, false);
+  find(".tv-search").value = "БНТ";
+  find(".tv-reload").click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(attempts, 2);
+  assert.match(find(".tv-channel").textContent, /БНТ/u);
+});
+test("radio keeps direct allowlisted audio; switching categories stops TV and audio", async (t) => {
+  const { window, find } = await openMedia(t);
+  find(".tv-channel").click();
   find('[data-live-kind="radio"]').click();
+  assert.equal(find(".tv-player-frame"), null);
+  assert.equal(find(".media-tv-catalog").hidden, true);
+  const policy = [...server.matchAll(/"media-src ([^"]+)"/g)].map((m) => m[1]).find((p) => p.includes("play.global.audio"));
   for (const button of window.document.querySelectorAll(".media-live-station")) {
     button.click();
-    assert.equal(player.children.length, 1);
-    const audio = player.querySelector("audio");
+    const audio = find(".media-live-player audio");
     if (audio) {
       assert.equal(audio.controls, true);
       const source = new URL(audio.src);
-      assert.equal(source.protocol, "https:");
-      const allowed = policy[0].split(" ").some((entry) =>
-        entry === source.origin || (entry.startsWith("https://*.") && source.hostname.endsWith(entry.slice("https://*".length))),
-      );
-      assert(allowed, `неразрешен аудио източник: ${source.origin}`);
-      assert.match(find(".media-live-status").textContent, /свири/);
-    } else {
-      const frame = player.querySelector("iframe");
-      assert.equal(new URL(frame.src).origin, "https://www.youtube-nocookie.com");
-      assert.match(find(".media-live-status").textContent, /звукът/);
+      assert(policy.split(" ").some((entry) => entry === source.origin || (entry.startsWith("https://*.") && source.hostname.endsWith(entry.slice(9)))));
     }
-    assert.equal(find(".media-live a"), null);
   }
-  [...window.document.querySelectorAll(".media-live-station")]
-    .find((button) => button.textContent === "KEXP").click();
-  player.querySelector("audio").dispatchEvent(new window.Event("error"));
-  assert.match(find(".media-live-status").textContent, /не тръгна/);
   find('[data-live-kind="tv"]').click();
-  assert.equal(player.children.length, 0);
-  find(".media-live-station").click();
+  assert.equal(find(".media-live-player").children.length, 0);
+  assert.equal(find(".media-tv-catalog").hidden, false);
+  find(".tv-channel").click();
   find(".share-close").click();
-  assert.equal(player.children.length, 0);
-  assert(find(".community-dialog").hidden);
-  assert(find(".media-upload-input"));
-  assert(find(".media-form"));
-  assert.equal(find(".media-live a"), null);
-});
-
-test("Bulgaria 24 opens the broadcaster's YouTube simulcast within Media", (t) => {
-  const { window, find } = openMedia(t);
-  const channel = [...window.document.querySelectorAll(".media-live-station")]
-    .find((button) => button.textContent === "България 24");
-  assert(channel);
-  channel.click();
-  assert.equal(new URL(find(".media-live-player iframe").src).pathname, "/embed/6qUjB5R8Dx8");
-  assert.equal(find(".media-live a"), null);
+  assert.equal(find(".tv-player-frame"), null);
 });

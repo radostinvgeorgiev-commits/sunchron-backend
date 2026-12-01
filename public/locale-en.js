@@ -2,6 +2,36 @@ window.NovariumLanguages = ["ar", "bg", "de", "el", "en", "es", "fr", "hi", "it"
 window.NovariumEnglish = new Map(
   `
 Език на интерфейса|Interface language
+Светът на един екран.|The world on one screen.
+Телевизионен екран|Television screen
+Накъде ще те отведе светът?|Where will the world take you?
+Избери канал и гледай тук.|Choose a channel and watch here.
+СЕГА ГЛЕДАШ|NOW WATCHING
+Избери канал|Choose a channel
+Предишен канал|Previous channel
+Следващ канал|Next channel
+Цял екран|Full screen
+Международни канали от Free-TV. Достъпността зависи от излъчването и региона.|Worldwide channels from Free-TV. Availability depends on the broadcast and your region.
+Телевизионни канали|TV channels
+Канали|Channels
+Търси канал…|Search channels…
+Търси канал|Search channels
+Държава или пакет|Country or package
+Всички държави и пакети|All countries and packages
+България|Bulgaria
+Зареждане на каналите…|Loading channels…
+Покажи още|Show more
+Няма съвместим защитен поток|No compatible secure stream
+Намерени|Found
+Няма канали за това търсене.|No channels match your search.
+Каналите не се заредиха. Опитай отново.|The channels could not be loaded. Try again.
+Свързване с канала…|Connecting to the channel…
+Използвай бутона за цял екран в плеъра.|Use the full-screen button inside the player.
+Натисни Play в плеъра.|Press Play inside the player.
+Излъчването се отваря в плеъра.|The broadcast opens inside the player.
+Каналът не е достъпен в момента или е ограничен за този регион.|The channel is currently unavailable or restricted in this region.
+За този канал няма съвместим защитен поток. Избери друг канал.|No compatible secure stream is available for this channel. Choose another channel.
+Телевизия и радио от целия свят, на един екран.|TV and radio from around the world, on one screen.
 NovariumAI · Твоята лична AI система|NovariumAI · Your personal AI workspace
 ЛИЧНА AI ОПЕРАЦИОННА СИСТЕМА|YOUR PERSONAL AI WORKSPACE
 Един AI център за разговори, памет и реална работа.|One AI workspace for conversations, projects, and everyday work.

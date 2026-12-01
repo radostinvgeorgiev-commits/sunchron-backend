@@ -135,7 +135,10 @@ app.use((req, res, next) => {
   // Only the split-view gateway may request external frames. Only the public
   // home page and the gateway can be framed, and only by Novarium itself.
   const browserGateway = req.path === "/web-panel.html";
-  const sameOriginFrame = browserGateway || req.path === "/";
+  // Only this isolated, same-origin video document may fetch worldwide streams.
+  // The main app keeps its existing narrow network policy; no server-side proxy.
+  const tvPlayer = req.path === "/tv-player.html";
+  const sameOriginFrame = browserGateway || tvPlayer || req.path === "/";
   res.setHeader(
     "Content-Security-Policy",
     [
@@ -147,9 +150,9 @@ app.use((req, res, next) => {
       "script-src 'self'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: https:",
-      "connect-src 'self' wss://generativelanguage.googleapis.com",
-      browserGateway ? "frame-src 'self' https:" : "frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com",
-      "media-src 'self' blob: data: https://storage.googleapis.com https://play.global.audio https://cdn.bweb.bg https://a1.asurahosting.com:8360 https://icecast.radiofrance.fr https://kexp.streamguys1.com https://stream0.wfmu.org https://*.srg-ssr.ch",
+      tvPlayer ? "connect-src https:" : "connect-src 'self' wss://generativelanguage.googleapis.com",
+      browserGateway ? "frame-src 'self' https:" : tvPlayer ? "frame-src https://www.youtube-nocookie.com https://player.twitch.tv https://www.dailymotion.com" : "frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com",
+      tvPlayer ? "media-src blob: https:" : "media-src 'self' blob: data: https://storage.googleapis.com https://play.global.audio https://cdn.bweb.bg https://a1.asurahosting.com:8360 https://icecast.radiofrance.fr https://kexp.streamguys1.com https://stream0.wfmu.org https://*.srg-ssr.ch",
       "font-src 'self' data:",
       "worker-src 'self'",
       "manifest-src 'self'",

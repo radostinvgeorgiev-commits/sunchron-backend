@@ -59,7 +59,7 @@
         </div>
       </section>
 
-      <section class="community-pane" data-pane="media" hidden style="flex:1 1 auto;overflow-y:auto;padding:14px;max-width:760px;width:100%;margin:0 auto;">
+      <section class="community-pane" data-pane="media" hidden style="flex:1 1 auto;overflow-y:auto;padding:14px;max-width:1180px;width:100%;margin:0 auto;">
         <p style="margin:0 0 10px;opacity:0.85;font-size:0.88rem;">📺 ${text("Novarium Стрийминг — качвай собствени видеа от телефона, излъчвай на живо или споделяй YouTube.")}</p>
         <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
           <label class="primary" style="display:inline-flex;align-items:center;gap:6px;padding:9px 14px;border-radius:999px;cursor:pointer;font-weight:700;font-size:0.86rem;">
@@ -71,12 +71,13 @@
         <section class="media-live" aria-labelledby="mediaLiveTitle">
           <div class="media-live-header">
             <h2 id="mediaLiveTitle">${text("Novarium ТВ и радио")}</h2>
-            <p>${text("Гледай и слушай безплатни официални излъчвания тук, без да напускаш NovariumAI.")}</p>
+            <p>${text("Телевизия и радио от целия свят, на един екран.")}</p>
           </div>
           <div class="media-live-nav" role="group" aria-label="${text("Вид програма")}">
             <button type="button" data-live-kind="tv" aria-pressed="true">${icon("tv")} ${text("Телевизия")}</button>
             <button type="button" data-live-kind="radio" aria-pressed="false">${icon("radio")} ${text("Радио")}</button>
           </div>
+          <div class="media-tv-catalog"></div>
           <div class="media-live-now" hidden>
             <div class="media-live-now-controls">
               <strong class="media-live-name"></strong>
@@ -385,7 +386,7 @@
       else stopRecognition();
     }
     if (tab === "feed") void loadFeed();
-    if (tab === "media") void loadMedia();
+    if (tab === "media") { void loadMedia(); void tvCatalog?.load(); }
     if (tab === "market") void loadMarket();
     if (tab === "services") void loadServices();
   };
@@ -724,31 +725,7 @@
   // Only official, explicitly listed sources. Media travels directly from the
   // broadcaster to the browser; Novarium does not proxy, record or rebroadcast it.
   const liveStations = {
-    tv: [
-      // Official live simulcast: https://bulgaria24.tv/
-      { name: "България 24", videoId: "6qUjB5R8Dx8" },
-      { name: "France 24 · English", videoId: "HvZt-nh9sGg" },
-      { name: "France 24 · Français", videoId: "a47ckXKZjxI" },
-      { name: "France 24 · Español", videoId: "zTv0hCakAhg" },
-      { name: "France 24 · العربية", videoId: "93g513Uth98" },
-      { name: "DW News", videoId: "LuKwFajn37U" },
-      { name: "DW Español", videoId: "yZh3xsFqCt8" },
-      { name: "Euronews · English", videoId: "pykpO5kQJ98" },
-      { name: "Sky News", videoId: "53SxFKpbKDE" },
-      { name: "Al Jazeera · English", videoId: "gCNeDWCI0vo" },
-      { name: "Bloomberg Television", videoId: "QB5BNdBFujE" },
-      { name: "TRT World", videoId: "inJSphFFhaw" },
-      { name: "NHK World-Japan", videoId: "IimtbuqYIE8" },
-      { name: "CGTN · English", videoId: "0i7n3r01L2U" },
-      { name: "CNA Singapore", videoId: "-PWMxjBgr0k" },
-      { name: "ABC News · Australia", videoId: "vOTiJkg1voo" },
-      { name: "Africanews · English", videoId: "NQjabLGdP5g" },
-      { name: "TVP World", videoId: "tvXWIgsWuK0" },
-      { name: "UATV · English", videoId: "uK7u5Cu4xh0" },
-      { name: "CBC News · Canada", videoId: "5vfaDsMhCF4" },
-      { name: "TRT Haber", videoId: "wQyRme4Sans" },
-      { name: "NASA · ISS Live", videoId: "M3HKLzjvKPc" },
-    ],
+    tv: [], // Replaced by the complete Free-TV catalog below.
     radio: [
       { name: "БГ Радио", stream: "https://play.global.audio/bgradio128" },
       { name: "Радио 1", stream: "https://play.global.audio/radio1128" },
@@ -779,7 +756,9 @@
   let liveKind = "tv";
   let liveButton;
   let liveTimer;
+  let tvCatalog;
   const stopLiveMedia = () => {
+    tvCatalog?.stop();
     clearTimeout(liveTimer);
     const player = $(".media-live-player");
     const audio = player.querySelector("audio");
@@ -839,6 +818,7 @@
     });
   };
   const renderLiveStations = () => {
+    $(".media-tv-catalog").hidden = liveKind !== "tv";
     for (const button of dialog.querySelectorAll("[data-live-kind]")) {
       button.setAttribute("aria-pressed", String(button.dataset.liveKind === liveKind));
     }
@@ -863,6 +843,7 @@
     stopLiveMedia();
     button?.focus();
   });
+  tvCatalog = globalThis.NovariumLiveTV?.create($(".media-tv-catalog"));
   renderLiveStations();
 
   const renderMedia = (videos = []) => {
@@ -1993,6 +1974,10 @@
 
   document.addEventListener("novarium:community", () => void openCommunity("feed"));
   document.addEventListener("novarium:dm", () => void openCommunity("chat"));
+  document.getElementById("televisionBtn")?.addEventListener("click", () => {
+    if (document.getElementById("sidebar")?.classList.contains("mobile-visible")) document.getElementById("mobileMenuBtn")?.click();
+    void openCommunity("media");
+  });
 
   // Background poller (every 8s) for incoming messages & incoming calls
   // even when the user is on the main AI chat screen.

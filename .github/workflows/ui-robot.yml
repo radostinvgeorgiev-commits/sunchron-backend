@@ -50,3 +50,12 @@ jobs:
           ROBOT_TEST_EMAIL: ${{ secrets.ROBOT_TEST_EMAIL }}
           ROBOT_TEST_PASSWORD: ${{ secrets.ROBOT_TEST_PASSWORD }}
         run: node tests/ui/robot.mjs --public https://novariumai.com
+
+      - name: Keep television desktop and phone screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: television-${{ github.run_id }}
+          path: test-results/television-*.png
+          if-no-files-found: ignore
+          retention-days: 7

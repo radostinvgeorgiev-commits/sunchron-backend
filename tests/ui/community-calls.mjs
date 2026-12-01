@@ -58,6 +58,7 @@ export async function communityCalls(browser, origin) {
       await route.fulfill({ status: response.status, json: await response.json() });
     });
     await page.goto(origin + `/?lang=${lang}`, { waitUntil: "domcontentloaded" });
+    await page.locator("#chatInput").waitFor({ state: "visible", timeout: 10000 });
     const mobile = page.locator("#mobileMenuBtn");
     if (await mobile.isVisible()) await mobile.click();
     await page.locator("#sidebarMore > summary").click();

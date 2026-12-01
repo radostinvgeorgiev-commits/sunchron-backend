@@ -83,6 +83,7 @@ async function withAvatarProfile(page, openMine, testProfile) {
 }
 
 async function openLeftDropdown(page) {
+  await page.locator("#chatInput").waitFor({ state: "visible", timeout: 10000 });
   const sidebar = page.locator("#sidebar");
   const mobile = page.locator("#mobileMenuBtn");
   if (await mobile.isVisible() && !(await sidebar.evaluate((node) => node.classList.contains("mobile-visible")))) {

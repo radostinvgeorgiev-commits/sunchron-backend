@@ -9,6 +9,12 @@
   english.set("Сървър офлайн", "Server offline");
   english.set("Действия за разговора", "Conversation actions");
   english.set("Изтегли разговора", "Download conversation");
+  const shortcutPhrases = [
+    ["Отвори общността", "Open the community"],
+    ["Отвори чата с хора", "Open the people chat"],
+    ["Отвори профила на аватара", "Open the avatar profile"],
+  ];
+  for (const [label, fallback] of shortcutPhrases) english.set(label, fallback);
   let saved;
   try {
     if (supported.has(requested))
@@ -58,6 +64,25 @@
     "Download conversation",
   ];
 
+  const shortcutLabels = {
+    ar: ["افتح المجتمع", "افتح الدردشة مع الآخرين", "افتح ملف الأفاتار"],
+    de: ["Öffne die Community", "Öffne den Chat mit anderen", "Öffne das Avatarprofil"],
+    el: ["Άνοιξε την κοινότητα", "Άνοιξε τη συνομιλία με άλλους", "Άνοιξε το προφίλ του avatar"],
+    es: ["Abre la comunidad", "Abre el chat con otras personas", "Abre el perfil del avatar"],
+    fr: ["Ouvre la communauté", "Ouvre le chat avec les autres", "Ouvre le profil de l’avatar"],
+    hi: ["समुदाय खोलें", "लोगों के साथ चैट खोलें", "अवतार की प्रोफ़ाइल खोलें"],
+    it: ["Apri la community", "Apri la chat con altre persone", "Apri il profilo dell’avatar"],
+    nl: ["Open de community", "Open de chat met anderen", "Open het avatarprofiel"],
+    pl: ["Otwórz społeczność", "Otwórz czat z innymi", "Otwórz profil awatara"],
+    pt: ["Abre a comunidade", "Abre o chat com outras pessoas", "Abre o perfil do avatar"],
+    ro: ["Deschide comunitatea", "Deschide chatul cu alte persoane", "Deschide profilul avatarului"],
+    sr: ["Отвори заједницу", "Отвори чет са другим људима", "Отвори профил аватара"],
+    tr: ["Topluluğu aç", "İnsanlarla sohbeti aç", "Avatar profilini aç"],
+    uk: ["Відкрий спільноту", "Відкрий чат з іншими людьми", "Відкрий профіль аватара"],
+    ur: ["کمیونٹی کھولیں", "لوگوں سے چیٹ کھولیں", "اوتار کا پروفائل کھولیں"],
+    zh: ["打开社区", "打开与他人的聊天", "打开头像资料"],
+  };
+
   async function load() {
     if (language !== "en" && language !== "bg") {
       try {
@@ -66,6 +91,9 @@
         const translated = await response.json();
         currentLabels[language]?.forEach((label, index) => {
           translated[currentLabelKeys[index]] = label;
+        });
+        shortcutLabels[language]?.forEach((label, index) => {
+          translated[shortcutPhrases[index][1]] = label;
         });
         catalog = new Map(
           Array.from(english, ([key, fallback]) => [

@@ -116,7 +116,7 @@
       },
       true,
     );
-    // One handler for the "+" menu and the collapsed "Още" menu.
+    // Route menus and chat shortcuts to the same actions.
     const run = (key) => {
       if (key === "file") $("imageInput")?.click();
       if (key === "council") council?.click();
@@ -184,7 +184,7 @@
 
     // Exact navigation phrases preserve access without resurrecting buttons
     // in another menu. Other messages are handled by the avatar as usual.
-    const chatShortcuts = new Map([
+    const chatShortcuts = [
       ["Моят ден", "day"],
       ["Моята седмица", "week"],
       ["Моите задачи", "todos"],
@@ -192,23 +192,24 @@
       ["Добавки", "addons"],
       ["Отвори общността", "community"],
       ["Отвори чата с хора", "dm"],
-    ].flatMap(([label, key]) => [label, text(label)].map((value) => [value.toLowerCase(), key])));
+      ["Отвори профила на аватара", "avatar"],
+    ];
     document.addEventListener("novarium:chat-shortcut", (event) => {
-      const match = chatShortcuts.get(event.detail.toLowerCase().replace(/[.!]$/u, "").trim());
+      const phrase = event.detail.toLowerCase().replace(/[.!]$/u, "").trim();
+      const [, match] = chatShortcuts.find(([label]) =>
+        phrase === label.toLowerCase() || phrase === text(label).toLowerCase(),
+      ) ?? [];
       if (!match) return;
       event.preventDefault();
       run(match);
     });
 
-    // Keep the side menu short: the only avatar conversation is the chat.
+    // Keep the causes entry in the side menu.
     const more = $("sidebarMore");
     const moreSummary = more?.querySelector("summary");
     if (moreSummary) {
       const profileEnd = $("myDataBtn") || moreSummary;
       profileEnd.insertAdjacentHTML("afterend", `
-        <button type="button" data-plus="avatar">
-          <i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>${text("Кой съм аз")}</span>
-        </button>
         <button type="button" data-plus="causes">
           <i class="fa-solid fa-hand-holding-heart" aria-hidden="true"></i><span>${text("Каузи")}</span>
         </button>`);

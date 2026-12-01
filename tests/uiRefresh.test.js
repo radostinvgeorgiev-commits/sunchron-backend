@@ -37,9 +37,9 @@ test("the side menu has the person's own things and the + menu stays short", asy
   assert.match(html, /<details id="sidebarMore" class="sidebar-group">/u);
   assert.match(js, /const more = \$\("sidebarMore"\);/u);
   assert.doesNotMatch(js, /mine-group|data-plus="(?:link|community|routines)"/u);
-  assert.match(js, /data-plus="avatar"/u);
+  assert.match(js, /"Отвори профила на аватара", "avatar"/u);
   assert.match(js, /data-plus="causes"/u);
-  assert.doesNotMatch(js, /data-plus="(?:day|week|todos|google|addons|dm)"/u);
+  assert.doesNotMatch(js, /data-plus="(?:avatar|day|week|todos|google|addons|dm)"/u);
   assert.doesNotMatch(html, /id="communityToolbarBtn"/u);
   assert.match(js, /"Отвори чата с хора", "dm"/u);
   assert.match(js, /data-plus="models"/u);

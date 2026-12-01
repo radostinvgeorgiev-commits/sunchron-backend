@@ -30,10 +30,11 @@ function expect(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-const AVATAR_ACTIONS = ["avatar", "causes"];
+const SIDEBAR_ACTIONS = ["causes"];
 const CHAT_SHORTCUTS = {
   day: "Моят ден", week: "Моята седмица", todos: "Моите задачи",
   google: "Моят Google", addons: "Добавки", dm: "Отвори чата с хора",
+  avatar: "Отвори профила на аватара",
 };
 
 async function sendShortcut(page, key) {
@@ -50,11 +51,11 @@ async function checkAvatarMenu(page) {
     buttons.map((button) => button.dataset.plus),
   );
   expect(
-    keys.length === AVATAR_ACTIONS.length && AVATAR_ACTIONS.every((key) => keys.includes(key)),
+    keys.length === SIDEBAR_ACTIONS.length && SIDEBAR_ACTIONS.every((key) => keys.includes(key)),
     `неочаквани действия в „Още“: ${keys.join(", ")}`,
   );
   expect((await group.locator("#memoryBtn").count()) === 1, "„Памет“ не е в групата");
-  expect((await page.locator('#communityToolbarBtn, .sidebar [data-plus="day"], .sidebar [data-plus="week"], .sidebar [data-plus="todos"], .sidebar [data-plus="google"], .sidebar [data-plus="addons"]').count()) === 0,
+  expect((await page.locator('#communityToolbarBtn, .sidebar [data-plus="avatar"], .sidebar [data-plus="day"], .sidebar [data-plus="week"], .sidebar [data-plus="todos"], .sidebar [data-plus="google"], .sidebar [data-plus="addons"]').count()) === 0,
     "премахнатите бутони са преместени или върнати");
   expect((await group.locator("#focusBtn, #permissionsBtn, #workCenterBtn").count()) === 0,
     "има дублиращи се стари панели в „Още“");

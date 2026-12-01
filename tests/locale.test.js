@@ -48,6 +48,32 @@ async function render(
   return dom;
 }
 
+test("chat shortcuts open panels in the chosen language and leave normal chat alone", async () => {
+  const uiRefresh = await readPublic("ui-refresh.js");
+  for (const [language, profile, peopleChat] of [
+    ["bg", "Отвори профила на аватара", "Отвори чата с хора"],
+    ["en", "Open the avatar profile", "Open the people chat"],
+    ["de", "Öffne das Avatarprofil", "Öffne den Chat mit anderen"],
+  ]) {
+    const { window } = await render(landing, { path: `/?lang=${language}` });
+    try {
+      window.eval(uiRefresh);
+      const events = [];
+      window.document.addEventListener("novarium:avatar-profile", () => events.push("profile"));
+      window.document.addEventListener("novarium:dm", () => events.push("chat"));
+      const send = (detail) => window.document.dispatchEvent(
+        new window.CustomEvent("novarium:chat-shortcut", { detail, cancelable: true }),
+      );
+      assert.equal(send(profile), false);
+      assert.equal(send(peopleChat), false);
+      assert.equal(send(language === "bg" ? "Кой съм аз" : "Who am I"), true);
+      assert.deepEqual(events, ["profile", "chat"]);
+    } finally {
+      window.close();
+    }
+  }
+});
+
 test("selects a browser language, falls back to English, and honors a saved explicit choice", async () => {
   const bg = await render(landing, { browserLanguage: "bg-BG" });
   assert.equal(bg.window.document.documentElement.lang, "bg");

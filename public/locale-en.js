@@ -126,6 +126,7 @@ Google не прие файла. Опитай пак.|Google did not accept the 
 Настрой линка за посетители|Manage visitor link
 Отговаря: Моят аватар|Reply from: My avatar
 Пишеш на: Моят аватар|You are messaging: My avatar
+Лични инструменти|Personal tools
 Съобщение до моя аватар|Message to my avatar
 Краен отговор|Final answer
 Модел|Model

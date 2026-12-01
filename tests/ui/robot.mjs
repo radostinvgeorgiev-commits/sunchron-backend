@@ -1438,7 +1438,7 @@ async function liveSignedIn(origin) {
     const compose = page.locator("#chatInput");
     try {
       await page.locator("#webPanelBtn").click();
-      expect(await panel.locator('[data-web="question"]').isVisible(), "няма меню в панела");
+      expect((await panel.locator('[data-web="question"]').count()) === 0, "има втори AI разговор в панела");
       await panel.locator('[data-web="browser"]').click();
       const preview = panel.frameLocator(".nv-web-browser iframe:not([hidden])").frameLocator("#nvWebContent");
       await preview.locator("#publicTitle").waitFor({ timeout: 10000 });

@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import vm from "node:vm";
 import { avatarDrivePilotEnabled, connectAvatarDriveMemory, renderAvatarDriveReference,
   splitAvatarDriveReply } from "../src/services/avatarDriveMemoryService.js";
 import { buildAvatarMessages } from "../src/routes/chat.js";
@@ -47,17 +46,10 @@ test("mock Drive persists across connections; isolates accounts, ignores foreign
   assert.deepEqual(await first.read("синя тема"), []);
 });
 
-test("the old avatar preview link retains its layout marker only", () => {
-  const src = readFileSync(new URL("../public/avatar-chat-preview.js", import.meta.url), "utf8");
-  const load = (search) => {
-    const scope = { location: { search }, URLSearchParams, document: { documentElement: { dataset: {} } } };
-    vm.runInNewContext(src, scope);
-    return scope;
-  };
-  assert.equal(load("").NovariumAvatarPreview, undefined);
-  const preview = load("?avatar-preview=1");
-  assert.equal(preview.NovariumAvatarPreview, true);
-  assert.equal(preview.document.documentElement.dataset.avatarPreview, "true");
+test("the old avatar preview address uses the main page without a separate chat script", () => {
+  const page = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.match(page, /Пишеш на: Моят аватар/u);
+  assert.doesNotMatch(page, /avatar-chat-preview\.js/u);
 });
 
 function mockDrive(expectedGrant) {

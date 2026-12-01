@@ -184,15 +184,15 @@
       run(item.dataset.plus);
     });
 
-    // "Моят аватар": compact collapsible group in the side menu, matching "Още".
+    // Personal utilities and settings, not a second avatar chat.
     const nav = document.querySelector(".sidebar-nav");
     if (nav) {
       const mine = document.createElement("details");
       mine.className = "mine-group sidebar-group";
       mine.setAttribute("role", "group");
-      mine.setAttribute("aria-label", text("Моят аватар"));
+      mine.setAttribute("aria-label", text("Лични инструменти"));
       mine.innerHTML = `
-        <summary><i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>${text("Моят аватар")}</span></summary>
+        <summary><i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>${text("Лични инструменти")}</span></summary>
         <button type="button" data-plus="avatar">
           <i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>${text("Кой съм аз")}</span>
         </button>
@@ -220,9 +220,6 @@
         <button type="button" data-plus="routines">
           <i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span>${text("Рутини")}</span>
         </button>`;
-      if (globalThis.NovariumAvatarPreview) {
-        mine.querySelector('[data-plus="todos"]')?.remove();
-      }
       // "Памет" (what the avatar remembers) belongs here too.
       const memory = $("memoryBtn");
       if (memory) mine.appendChild(memory);
@@ -230,8 +227,7 @@
       pluginsBtn?.addEventListener("click", (event) => {
         event.stopPropagation();
         if ($("sidebar")?.classList.contains("mobile-visible")) $("mobileMenuBtn")?.click();
-        if (globalThis.NovariumAvatarPreview) $("toolsBtn")?.click();
-        else document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
+        document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
       });
       const inbox = $("inboxBtn");
       const anchorNav = pluginsBtn || $("projectsMenuBtn") || inbox;

@@ -31,18 +31,20 @@ function expect(condition, message) {
 }
 
 const AVATAR_ACTIONS = [
-  "avatar", "day", "week", "todos", "google", "addons", "causes", "community", "routines",
+  "avatar", "day", "week", "todos", "google", "addons", "causes",
 ];
 const AVATAR_FIELDS = ["about", "style", "goals", "habits", "limits"];
 
 async function checkAvatarMenu(page) {
-  const group = page.locator(".mine-group");
+  const group = page.locator("#sidebarMore");
+  expect((await page.locator(".mine-group").count()) === 0, "има отделен блок „Моят аватар“");
+  expect((await page.locator(".sidebar-nav > details").count()) === 1, "в менюто има отделна група извън „Още“");
   const keys = await group.locator("button[data-plus]").evaluateAll((buttons) =>
     buttons.map((button) => button.dataset.plus),
   );
   expect(
     keys.length === AVATAR_ACTIONS.length && AVATAR_ACTIONS.every((key) => keys.includes(key)),
-    `неочаквани действия в „Моят аватар“: ${keys.join(", ")}`,
+    `неочаквани действия в „Още“: ${keys.join(", ")}`,
   );
   expect((await group.locator("#memoryBtn").count()) === 1, "„Памет“ не е в групата");
 }
@@ -120,11 +122,11 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
       await page.click("#mobileMenuBtn");
       await page.waitForTimeout(300);
     }
-    const mine = page.locator("details.mine-group");
+    const mine = page.locator("#sidebarMore");
     if ((await mine.count()) && !(await mine.evaluate((element) => element.open))) {
-      await page.click("details.mine-group > summary");
+      await page.click("#sidebarMore > summary");
     }
-    await page.click(`.mine-group [data-plus="${key}"]`);
+    await page.click(`#sidebarMore [data-plus="${key}"]`);
   };
   const send = async (text) => {
     await page.fill("#chatInput", text);
@@ -867,7 +869,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
   // Close the window even when a check above failed, so the next steps can click.
   if (await page.locator(".todo-dialog").isVisible()) await page.locator(".todo-dialog .share-close").click();
   await step(`${label}: „Питай моя аватар“: линк, въпрос от посетител и спиране`, async () => {
-    expect(await page.locator('.mine-group [data-plus="link"]').count() === 0, "има отделен таб за разговор с аватара");
+    expect(await page.locator('#sidebarMore [data-plus="link"]').count() === 0, "има отделен таб за разговор с аватара");
     await openMine("avatar");
     await page.locator(".avatar-dialog .avatar-visitor-link").click();
     const box = page.locator(".avatar-link-dialog");
@@ -1395,11 +1397,11 @@ async function liveSignedIn(origin) {
       await page.click("#mobileMenuBtn");
       await page.waitForTimeout(300);
     }
-    const mine = page.locator("details.mine-group");
+    const mine = page.locator("#sidebarMore");
     if ((await mine.count()) && !(await mine.evaluate((element) => element.open))) {
-      await page.click("details.mine-group > summary");
+      await page.click("#sidebarMore > summary");
     }
-    await page.click(`.mine-group [data-plus="${key}"]`);
+    await page.click(`#sidebarMore [data-plus="${key}"]`);
   };
   await step("Жив сайт: вход с тестовия профил", async () => {
     await openSignIn(page);
@@ -1486,7 +1488,7 @@ async function liveSignedIn(origin) {
     await page.keyboard.press("Escape");
     expect(await page.locator("#talkBtn").isHidden(), "гласовият бутон не е скрит");
   });
-  await step("Жив сайт: групата „Моят аватар“ е пълна", async () => {
+  await step("Жив сайт: групата „Още“ събира личните настройки", async () => {
     await checkAvatarMenu(page);
   });
   await step("Жив сайт: „Моите задачи“ записва и трие задача", async () => {

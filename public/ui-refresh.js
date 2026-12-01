@@ -147,9 +147,6 @@
       if (key === "addons") {
         document.dispatchEvent(new CustomEvent("novarium:addons"));
       }
-      if (key === "link") {
-        document.dispatchEvent(new CustomEvent("novarium:avatar-link"));
-      }
       if (key === "causes") {
         document.dispatchEvent(new CustomEvent("novarium:causes"));
       }
@@ -208,9 +205,6 @@
         <button type="button" data-plus="todos">
           <i class="fa-solid fa-list-check" aria-hidden="true"></i><span>${text("Моите задачи")}</span>
         </button>
-        <button type="button" data-plus="link">
-          <i class="fa-solid fa-link" aria-hidden="true"></i><span>${text("Питай моя аватар")}</span>
-        </button>
         <button type="button" data-plus="google">
           <i class="fa-brands fa-google" aria-hidden="true"></i><span>${text("Моят Google")}</span>
         </button>
@@ -227,7 +221,6 @@
           <i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span>${text("Рутини")}</span>
         </button>`;
       if (globalThis.NovariumAvatarPreview) {
-        mine.querySelector('[data-plus="link"]')?.remove();
         mine.querySelector('[data-plus="todos"]')?.remove();
       }
       // "Памет" (what the avatar remembers) belongs here too.

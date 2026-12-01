@@ -123,6 +123,7 @@ Google не прие файла. Опитай пак.|Google did not accept the 
 Моята седмица|My week
 Моите задачи|My tasks
 Питай моя аватар|Ask my avatar
+Настрой линка за посетители|Manage visitor link
 Отговаря: Моят аватар|Reply from: My avatar
 Пишеш на: Моят аватар|You are messaging: My avatar
 Съобщение до моя аватар|Message to my avatar

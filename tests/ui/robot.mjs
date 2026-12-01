@@ -31,7 +31,7 @@ function expect(condition, message) {
 }
 
 const AVATAR_ACTIONS = [
-  "avatar", "day", "week", "todos", "link", "google", "addons", "causes", "community", "routines",
+  "avatar", "day", "week", "todos", "google", "addons", "causes", "community", "routines",
 ];
 const AVATAR_FIELDS = ["about", "style", "goals", "habits", "limits"];
 
@@ -867,7 +867,9 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
   // Close the window even when a check above failed, so the next steps can click.
   if (await page.locator(".todo-dialog").isVisible()) await page.locator(".todo-dialog .share-close").click();
   await step(`${label}: „Питай моя аватар“: линк, въпрос от посетител и спиране`, async () => {
-    await openMine("link");
+    expect(await page.locator('.mine-group [data-plus="link"]').count() === 0, "има отделен таб за разговор с аватара");
+    await openMine("avatar");
+    await page.locator(".avatar-dialog .avatar-visitor-link").click();
     const box = page.locator(".avatar-link-dialog");
     await box.waitFor({ state: "visible", timeout: 5000 });
     await box.locator("#avatarLinkName").fill("Мария");

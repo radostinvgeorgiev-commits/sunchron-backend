@@ -27,6 +27,7 @@
       <form class="avatar-form"></form>
       <p class="share-status" role="status"></p>
       <div class="share-actions">
+        <button type="button" class="avatar-visitor-link"></button>
         <button type="button" class="avatar-clear"></button>
         <button type="button" class="avatar-save primary"></button>
       </div>
@@ -39,6 +40,7 @@
   );
   $(".avatar-save").textContent = text("Запази");
   $(".avatar-clear").textContent = text("Изтрий всичко");
+  $(".avatar-visitor-link").textContent = text("Настрой линка за посетители");
   const status = (message) => ($(".share-status").textContent = message || "");
 
   let selectedAddedRoles = [];
@@ -378,6 +380,10 @@
   );
   $(".avatar-clear").addEventListener("click", () => save({}, text("Профилът е изтрит.")));
   const close = () => (dialog.hidden = true);
+  $(".avatar-visitor-link").addEventListener("click", () => {
+    close();
+    document.dispatchEvent(new CustomEvent("novarium:avatar-link"));
+  });
   $(".share-close").addEventListener("click", close);
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog) close();

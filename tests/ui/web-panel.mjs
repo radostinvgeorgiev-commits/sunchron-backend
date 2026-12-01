@@ -16,9 +16,18 @@ export async function webPanel(browser, origin, viewport) {
       route.fulfill({ contentType: "text/html; charset=utf-8", body: "<h1>Втори тестов сайт</h1>" }));
     await page.goto(origin, { waitUntil: "domcontentloaded" });
     const trigger = page.locator("#webPanelBtn");
+    const openBrowser = async () => {
+      const sidebar = page.locator("#sidebar");
+      const mobile = page.locator("#mobileMenuBtn");
+      if (await mobile.isVisible() && !(await sidebar.evaluate((node) => node.classList.contains("mobile-visible")))) await mobile.click();
+      const menu = page.locator("#sidebarMore");
+      if (!(await menu.evaluate((node) => node.open))) await menu.locator(":scope > summary").click();
+      await trigger.click();
+    };
+
     const compose = page.locator("#chatInput");
     await compose.fill("Незавършена чернова в чата");
-    await trigger.click();
+    await openBrowser();
     const panel = page.locator("#nvWebPanel");
     const address = panel.locator('input[name="address"]');
     const home = panel.locator('[data-web="home"]');
@@ -39,7 +48,7 @@ export async function webPanel(browser, origin, viewport) {
     assert.equal(await terminal.getAttribute("rel"), "noopener noreferrer");
     await panel.locator('[data-web="close"]').click();
     await page.evaluate(() => { document.body.dataset.userRole = "member"; });
-    await trigger.click();
+    await openBrowser();
     assert.equal(await terminal.isVisible(), false);
     await panel.locator('[data-web="plugins"]').click();
     await page.locator("#dataDrawer").waitFor();
@@ -99,7 +108,7 @@ export async function webPanel(browser, origin, viewport) {
     await page.goto(new URL("/?avatar-preview=1", origin).href, { waitUntil: "domcontentloaded" });
     await page.locator("#modelPickerBtn").waitFor({ state: "visible" });
     await page.locator(".avatar-composer-label").waitFor({ state: "visible" });
-    await trigger.click();
+    await openBrowser();
     assert.equal(await panel.locator('[data-web="question"], .nv-web-question').count(), 0);
     assert.equal(await panel.locator('[data-web="tasks"]').count(), 1);
   } finally { await page.close(); }

@@ -148,9 +148,10 @@ test("the start page fits one screen: the rest opens in side panels, and every p
   for (const page of ["help", "plans", "developers", "privacy", "terms", "cookies", "transparency", "status", "avatar", "shared"]) {
     assert.match(await read(`${page}.html`), /href="\/neon-pages\.css\?v=/u, page);
   }
-  // Inside: a button in each top corner, language and exit in the right rail.
+  // Inside: language and logout live in the left drop-down.
   assert.match(html, /id="sidebarRailBtn"/u);
-  assert.match(html, /id="rightRail"[\s\S]{0,600}data-language-switch/u);
-  assert.match(html, /data-rail-for="sidebarLogoutBtn"/u);
+  assert.match(html, /id="sidebarMore"[\s\S]*?data-language-switch/u);
+  assert.match(html, /id="webPanelBtn"[\s\S]*?id="sidebarLogoutBtn"/u);
+  assert.doesNotMatch(html, /id="rightRail"/u);
   assert.match(await read("app-neon.css"), /@keyframes nv-pulse/u);
 });

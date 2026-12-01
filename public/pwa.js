@@ -108,7 +108,7 @@ if ("serviceWorker" in navigator) {
 
   const mountButton = () => {
     if (isStandalone()) return;
-    const rail = document.getElementById("rightRail");
+    const rail = document.getElementById("sidebarMore");
     if (!rail || rail.querySelector("#installPwaBtn")) return;
     const btn = document.createElement("button");
     btn.id = "installPwaBtn";
@@ -118,9 +118,7 @@ if ("serviceWorker" in navigator) {
     btn.addEventListener("click", () => {
       void install();
     });
-    const logoutBtn = rail.querySelector(".nv-rail-logout, [data-rail-for='sidebarLogoutBtn']");
-    if (logoutBtn) rail.insertBefore(btn, logoutBtn);
-    else rail.appendChild(btn);
+    rail.appendChild(btn);
   };
 
   if (document.readyState === "loading") {

@@ -3945,7 +3945,7 @@ router.post("/chat", async (req, res) => {
       });
       let councilIntent = null;
       try {
-        councilIntent = await createCouncilIntent({
+        if (councilResult.recommendation) councilIntent = await createCouncilIntent({
           ownerId,
           sessionId: cleanSessionId,
           question: councilResult.question,

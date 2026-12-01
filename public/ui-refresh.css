@@ -46,7 +46,6 @@
 }
 
 /* Council lives in the "+" menu now; the toolbar keeps the mode switch. */
-#councilModeBtn { display: none !important; }
 
 /* Sidebar: brand on top, compact grouped navigation right below it,
    and recent chat history at the bottom. */
@@ -91,8 +90,8 @@
 .app-shell .chat-input-area {
   --composer-circle: 40px;
   display: grid !important;
-  grid-template-columns: auto auto minmax(0, 1fr) auto auto auto;
-  grid-template-areas: "text text text text text text" "attach pick . newchat ring send";
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto auto auto;
+  grid-template-areas: "text text text text text text text" "attach pick . newchat mic ring send";
   align-items: center;
   gap: 8px 6px;
   padding: 10px 10px 8px !important;
@@ -713,8 +712,8 @@ body.talk-mode .voice-btn.listening {
   .app-shell .chat-input-area {
     --composer-circle: 38px;
     display: grid !important;
-    grid-template-columns: auto auto minmax(0, 1fr) auto auto auto;
-    grid-template-areas: "text text text text text text" "attach pick . newchat ring send";
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto auto auto;
+    grid-template-areas: "text text text text text text text" "attach pick . newchat mic ring send";
     align-items: center; gap: 4px 4px; padding: 8px 6px 6px !important;
   }
   .app-shell .chat-input-area #chatInput { grid-area: text; width: 100%; min-height: 40px; padding: 6px 6px 2px; font-size: 1rem; }
@@ -722,7 +721,7 @@ body.talk-mode .voice-btn.listening {
   .app-shell .chat-input-area #newChatBtn { grid-area: newchat; }
   .app-shell .chat-input-area #aiSpendRing { grid-area: ring; }
   .app-shell .chat-input-area #sendBtn { grid-area: send; }
-  .app-shell .chat-input-area :is(#attachBtn, #newChatBtn, #sendBtn, #modelPickerBtn, #assistantPickerBtn),
+  .app-shell .chat-input-area :is(#attachBtn, #newChatBtn, #sendBtn, #modelPickerBtn, #assistantPickerBtn, #workModeToolbarBtn, #liveVoiceMenuBtn),
   .app-shell .chat-input-area #aiSpendRing > summary {
     box-sizing: border-box !important;
     width: var(--composer-circle) !important; height: var(--composer-circle) !important;
@@ -755,4 +754,51 @@ body.talk-mode .voice-btn.listening {
   /* The header has room again, so Чат/Работа keep their names. */
   .chat-toolbar > .interaction-mode-bar .interaction-mode-switch button { width: auto !important; padding: 0 10px !important; gap: 6px; }
   .chat-toolbar > .interaction-mode-bar .interaction-mode-switch button span { display: inline !important; }
+}
+
+
+#appShell .composer-pickers :is(#workModeToolbarBtn, #councilModeBtn) {
+  display: inline-flex; align-items: center; gap: .35rem; justify-content: center;
+  min-height: 34px; padding: 0 .65rem; border: 1px solid rgba(123, 92, 255, .6);
+  color: inherit; background: transparent; border-radius: 999px;
+  white-space: nowrap; flex: 0 0 auto; font-weight: 700;
+}
+#appShell .composer-pickers :is(#workModeToolbarBtn, #councilModeBtn)[aria-pressed="true"] {
+  color: #a4eafe; background: rgba(0, 240, 255, .10); border-color: #a4eafe;
+}
+#appShell .composer-pickers #workModeToolbarBtn[hidden],
+body[data-user-role="member"] #appShell .composer-pickers #workModeToolbarBtn {
+  display: none !important;
+}
+#appShell .chat-input-area #liveVoiceMenuBtn {
+  grid-area: mic;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid rgba(123, 92, 255, .6); border-radius: 50%;
+  color: inherit; background: rgba(123, 92, 255, .13);
+}
+#appShell #sidebarMore > #webPanelBtn span { display: inline; }
+#appShell.nv-left-folded #sidebarMore > #webPanelBtn span { display: none; }
+#appShell #sidebarMore .profile-language { border-top: 1px solid rgba(123, 92, 255, .3); }
+#appShell.nv-left-folded #sidebarMore .profile-language { display: none; }
+@media (max-width: 600px) {
+  #appShell .composer-pickers :is(#workModeToolbarBtn, #councilModeBtn) {
+    box-sizing: border-box !important; height: var(--composer-circle) !important;
+    min-height: var(--composer-circle) !important; width: var(--composer-circle) !important;
+    flex: 0 0 var(--composer-circle) !important; padding: 0 !important;
+  }
+  #appShell .composer-pickers :is(#workModeToolbarBtn, #councilModeBtn) span { display: none; }
+}
+
+
+@media (min-width: 881px) {
+  #appShell #chat-container > .chat-toolbar { display: none !important; }
+}
+
+
+@media (max-width: 430px) {
+  .app-shell .chat-input-area {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-areas: "text text text text" "attach pick pick pick" "newchat mic ring send";
+  }
+  .app-shell .chat-input-area :is(#newChatBtn, #liveVoiceMenuBtn, #aiSpendRing, #sendBtn) { justify-self: end; }
 }

@@ -23,7 +23,7 @@
             <div class="tv-controls"><button type="button" class="tv-previous" aria-label="${text("Предишен канал")}" title="${text("Предишен канал")}" disabled>${icon("backward-step")}</button><button type="button" class="tv-next" aria-label="${text("Следващ канал")}" title="${text("Следващ канал")}" disabled>${icon("forward-step")}</button><button type="button" class="tv-stop" aria-label="${text("Спри")}" title="${text("Спри")}" disabled>${icon("stop")}</button><button type="button" class="tv-fullscreen" aria-label="${text("Цял екран")}" title="${text("Цял екран")}" disabled>${icon("expand")}</button></div>
           </div>
           <p class="tv-playback-status" role="status"></p>
-          <p class="tv-caption">${text("Международни канали от Free-TV. Достъпността зависи от излъчването и региона.")}</p>
+          <p class="tv-caption">${text("Канали от Free-TV и IPTV-org. Достъпността зависи от източника и региона.")}</p>
         </div>
         <aside class="tv-guide" aria-label="${text("Телевизионни канали")}">
           <div class="tv-guide-heading"><strong>${text("Канали")}</strong><span class="tv-total">…</span></div>
@@ -69,6 +69,17 @@
       selected = channel;
       find(".tv-now-name").textContent = channel.name;
       find(".tv-now-group").textContent = groupsLabel(channel);
+      find(".tv-previous").disabled = false;
+      find(".tv-next").disabled = false;
+      for (const button of root.querySelectorAll(".tv-channel")) button.setAttribute("aria-pressed", String(button.dataset.channelId === channel.id));
+      if (channel.access === "provider") {
+        find(".tv-playback-status").textContent = text("Този канал изисква потвърден достъп от доставчика. Не е включен като свободно излъчване.");
+        return;
+      }
+      if (!usable(channel) && channel.streams.some((source) => source.url.startsWith("http:"))) {
+        find(".tv-playback-status").textContent = text("Каталогът предлага само незащитен HTTP адрес за този канал. Браузърът не може да го зареди в защитения сайт.");
+        return;
+      }
       frame = make("iframe", "tv-player-frame");
       frame.title = channel.name;
       frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
@@ -81,7 +92,6 @@
       root.classList.add("is-playing");
       find(".tv-playback-status").textContent = text("Свързване с канала…");
       for (const button of root.querySelectorAll(".tv-controls button")) button.disabled = false;
-      for (const button of root.querySelectorAll(".tv-channel")) button.setAttribute("aria-pressed", String(button.dataset.channelId === channel.id));
     }
     function render() {
       const searchKey = (value) => value.toLocaleLowerCase().replace(/бнт/gu, "bnt").replace(/тв/gu, "tv").replace(/\s+/gu, "");
@@ -99,7 +109,11 @@
         details.append(make("strong", "", channel.name), make("small", "", groupsLabel(channel)));
         button.append(details);
         const indicator = make("span", `tv-channel-indicator${usable(channel) ? "" : " is-unavailable"}`);
-        if (!usable(channel)) indicator.title = text("Няма съвместим защитен поток");
+        if (!usable(channel)) {
+          const reason = text(channel.access === "provider" ? "Достъп от доставчика" : "Няма съвместим защитен поток");
+          indicator.title = reason;
+          button.title = reason;
+        }
         indicator.setAttribute("aria-hidden", "true");
         button.append(indicator);
         button.addEventListener("click", () => select(channel));
@@ -117,7 +131,7 @@
       find(".tv-catalog-status").textContent = text("Зареждане на каналите…");
       loading = (async () => {
         try {
-          const response = await fetch("/data/live-tv-catalog.json?v=20261201", { credentials: "omit", signal: AbortSignal.timeout(15_000) });
+          const response = await fetch("/data/live-tv-catalog.json?v=20261201-bg", { credentials: "omit", signal: AbortSignal.timeout(15_000) });
           if (!response.ok) throw new Error("CATALOG_HTTP");
           const data = await response.json();
           if (!Array.isArray(data.channels) || !data.channels.length) throw new Error("CATALOG_EMPTY");
@@ -159,6 +173,8 @@
       const states = {
         connecting: "Свързване с канала…", playing: "На живо", blocked: "Натисни Play в плеъра.", embedded: "Излъчването се отваря в плеъра.",
         unavailable: "Каналът не е достъпен в момента или е ограничен за този регион.", unsupported: "За този канал няма съвместим защитен поток. Избери друг канал.",
+        denied: "Източникът отказва достъп до канала.", missing: "Адресът на излъчването вече не е наличен при източника.",
+        network: "Излъчването не може да се получи от източника.", codec: "Браузърът не поддържа формата на този поток.",
       };
       if (states[event.data.state]) find(".tv-playback-status").textContent = text(states[event.data.state]);
     });

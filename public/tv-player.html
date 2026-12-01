@@ -4,13 +4,17 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>NovariumAI · Телевизия</title>
-  <link rel="stylesheet" href="/tv-player.css?v=20261201" />
-  <script type="module" src="/tv-player.mjs?v=20261201"></script>
+  <link rel="stylesheet" href="/tv-player.css?v=20261201-hd" />
+  <script type="module" src="/tv-player.mjs?v=20261201-hd"></script>
 </head>
 <body>
   <main id="screen" aria-label="Телевизионен плеър">
     <video id="video" controls playsinline preload="none" crossorigin="anonymous" hidden></video>
     <div id="embed" hidden></div>
+    <div id="picture-controls" hidden>
+      <button id="sound" type="button" hidden>Включи звука</button>
+      <span id="resolution" aria-live="polite"></span>
+    </div>
     <div class="player-message">
       <p id="status" role="status">Свързване с канала…</p>
       <button id="retry" type="button" hidden>Опитай отново</button>

@@ -2,6 +2,14 @@ window.NovariumLanguages = ["ar", "bg", "de", "el", "en", "es", "fr", "hi", "it"
 window.NovariumEnglish = new Map(
   `
 Език на интерфейса|Interface language
+Канали от Free-TV и IPTV-org. Достъпността зависи от източника и региона.|Channels from Free-TV and IPTV-org. Availability depends on the source and region.
+Този канал изисква потвърден достъп от доставчика. Не е включен като свободно излъчване.|This channel requires verified access from its provider. It is not included as a free broadcast.
+Достъп от доставчика|Provider access required
+Каталогът предлага само незащитен HTTP адрес за този канал. Браузърът не може да го зареди в защитения сайт.|The catalog only provides an insecure HTTP address for this channel. The browser cannot load it on the secure site.
+Източникът отказва достъп до канала.|The source denied access to this channel.
+Адресът на излъчването вече не е наличен при източника.|The stream address is no longer available at the source.
+Излъчването не може да се получи от източника.|The stream could not be received from the source.
+Браузърът не поддържа формата на този поток.|The browser does not support this stream format.
 Светът на един екран.|The world on one screen.
 Телевизионен екран|Television screen
 Накъде ще те отведе светът?|Where will the world take you?

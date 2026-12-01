@@ -69,3 +69,16 @@ test("only the split browser gateway may frame external HTTPS sites", async () =
   assert.equal(privateRoute.headers["x-frame-options"], "DENY");
   assert.match(privateRoute.headers["content-security-policy"], /frame-ancestors 'none';/);
 });
+
+test("worldwide TV networking is isolated to the same-origin player document", async () => {
+  const [player, home, privateRoute] = await Promise.all([
+    request(app).get("/tv-player.html"), request(app).get("/"), request(app).get("/memory"),
+  ]);
+  assert.equal(player.status, 200);
+  assert.equal(player.headers["x-frame-options"], "SAMEORIGIN");
+  assert.match(player.headers["content-security-policy"], /frame-ancestors 'self';/u);
+  assert.match(player.headers["content-security-policy"], /connect-src https:;/u);
+  assert.match(player.headers["content-security-policy"], /media-src blob: https:;/u);
+  assert.doesNotMatch(player.headers["content-security-policy"], /script-src[^;]*https:/u);
+  for (const response of [home, privateRoute]) assert.doesNotMatch(response.headers["content-security-policy"], /connect-src https:;/u);
+});

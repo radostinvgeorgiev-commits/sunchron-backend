@@ -5,6 +5,7 @@
 //                                      → signed-out checks on the live site
 import { communityCalls } from "./community-calls.mjs";
 import { webPanel } from "./web-panel.mjs";
+import { television } from "./television.mjs";
 import { makeZip } from "./make-zip.mjs";
 import { FULL_DESCRIPTIONS, MEDIA_DESCRIPTIONS, startStubServer } from "./stub-server.mjs";
 
@@ -1445,6 +1446,7 @@ async function liveSignedIn(origin) {
     await page.locator("#chatInput").waitFor({ state: "visible", timeout: 20000 });
     expect(await page.locator("#sendBtn").isVisible(), "няма бутон за изпращане");
   });
+  await step("Жив сайт: телевизията се отваря с бутон и пази гледането в сайта", () => television(page, "live"));
   await step("Жив сайт: аватарът уточнява в долния чат", async () => {
     const fresh = page.locator("#newChatBtn:visible, #mobileNewChatBtn:visible").first();
     await fresh.click();
@@ -1826,6 +1828,12 @@ if (publicOrigin) {
   const stub = await startStubServer();
   await signedInFlows(stub.origin, stub.requests, "Телефон", { width: 390, height: 844 }, stub.feedback, stub.media, stub.memoryWrites);
   await signedInFlows(stub.origin, stub.requests, "Компютър", { width: 1280, height: 800 }, stub.feedback, stub.media, stub.memoryWrites);
+  for (const [label, viewport] of [["phone", { width: 390, height: 844 }], ["desktop", { width: 1280, height: 800 }]]) {
+    await step(`Телевизия: каталог, канали и вътрешен плеър (${label})`, async () => {
+      const { page } = await openPage(stub.origin, viewport);
+      try { await television(page, label); } finally { await page.close(); }
+    });
+  }
   await step("Моят аватар: уточнение и краен отговор на телефон", () => avatarConversationFlow(stub.origin, { width: 390, height: 844 }));
   await step("Моят аватар: уточнение и краен отговор на компютър", () => avatarConversationFlow(stub.origin, { width: 1280, height: 800 }));
   await step("Мрежа: браузър и чат едновременно на компютър", () => webPanel(browser, stub.origin, { width: 1280, height: 800 }));

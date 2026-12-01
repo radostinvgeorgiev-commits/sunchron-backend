@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="bg">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NovariumAI · Телевизия</title>
+  <link rel="stylesheet" href="/tv-player.css?v=20261201" />
+  <script type="module" src="/tv-player.mjs?v=20261201"></script>
+</head>
+<body>
+  <main id="screen" aria-label="Телевизионен плеър">
+    <video id="video" controls playsinline preload="none" crossorigin="anonymous" hidden></video>
+    <div id="embed" hidden></div>
+    <div class="player-message">
+      <p id="status" role="status">Свързване с канала…</p>
+      <button id="retry" type="button" hidden>Опитай отново</button>
+    </div>
+  </main>
+</body>
+</html>

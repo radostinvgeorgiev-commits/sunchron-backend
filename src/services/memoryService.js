@@ -1386,8 +1386,11 @@ export async function listConversationMessages(
 }
 
 export async function listAllConversationMessages(ownerId = OWNER_ID) {
+  const store = getFirestoreStoreOrThrow();
   const documents =
-    await getFirestoreStoreOrThrow().listConversationDocuments(ownerId);
+    typeof store.listAllConversationDocuments === "function"
+      ? await store.listAllConversationDocuments(ownerId)
+      : await store.listConversationDocuments(ownerId);
   return documents.map((document) =>
     conversationMessageToCognitiveRecord({
       id: document.id,

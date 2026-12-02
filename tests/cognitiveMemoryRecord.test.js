@@ -82,6 +82,7 @@ test("conversation and task stores use the same episodic contract", () => {
   assert.equal(conversation.layer, "episodic");
   assert.equal(conversation.kind, "event");
   assert.equal(conversation.status, "active");
+  assert.equal(conversation.sessionId, "session-1");
   assert.equal(task.layer, "episodic");
   assert.equal(task.kind, "outcome");
   assert.equal(task.confidence, "observed");

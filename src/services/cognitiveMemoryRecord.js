@@ -247,6 +247,7 @@ export function conversationMessageToCognitiveRecord(message) {
   return hydrateCognitiveMemoryRecord(
     {
       id: message.id,
+      sessionId: message.sessionId,
       fact: String(message.content || ""),
       content: String(message.content || ""),
       scope: "personal",

@@ -3,6 +3,18 @@ import test from "node:test";
 import express from "express";
 import request from "supertest";
 import { readFile } from "node:fs/promises";
+import { createLocalDocumentStore } from "../src/services/localDocumentStore.js";
+import { createFirestoreMemoryStore } from "../src/services/firestoreMemoryStore.js";
+import {
+  listAllConversationMessages,
+  saveConversationTurn,
+  setFirestoreMemoryStoreForTests,
+} from "../src/services/memoryService.js";
+import {
+  saveWorkspaceState,
+  setFirestoreWorkspaceStoreForTests,
+} from "../src/services/workspaceStateService.js";
+import { createFirestoreWorkspaceStore } from "../src/services/firestoreWorkspaceStore.js";
 
 import {
   ACCOUNT_DELETE_PHRASE,
@@ -222,6 +234,93 @@ test("account routes download a file and clear the session after deletion", asyn
     .send({ password: "p", confirm: "ИЗТРИЙ" })
     .expect(200);
   assert.match(String(deleted.headers["set-cookie"]), /synchron_user_session=;/u);
+});
+
+test("account export downloads every old and new conversation while automatic memory is disabled", async (t) => {
+  const documents = createLocalDocumentStore();
+  const memoryStore = createFirestoreMemoryStore({ documentStore: documents });
+  const workspaceStore = createFirestoreWorkspaceStore({
+    documentStore: documents,
+  });
+  setFirestoreMemoryStoreForTests(memoryStore);
+  setFirestoreWorkspaceStoreForTests(workspaceStore);
+  t.after(() => {
+    setFirestoreMemoryStoreForTests(null);
+    setFirestoreWorkspaceStoreForTests(null);
+  });
+
+  const ownerId = member.memoryOwnerId;
+  const oldMessages = Array.from({ length: 1001 }, (_, index) => ({
+    id: `old-export-${String(index).padStart(4, "0")}`,
+    data: {
+      ownerId,
+      sessionId: "old-conversation",
+      role: index % 2 ? "assistant" : "user",
+      content: `Стар разговор ${index}`,
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+    },
+  }));
+  for (let index = 0; index < oldMessages.length; index += 400) {
+    await memoryStore.commitConversationDocuments(
+      oldMessages.slice(index, index + 400),
+    );
+  }
+  await saveWorkspaceState(ownerId, {
+    preferences: { memoryMode: "disabled" },
+  });
+  await saveConversationTurn(
+    "new-conversation",
+    "Нов въпрос",
+    "Нов отговор",
+    ownerId,
+  );
+
+  const app = express();
+  app.use((req, _res, next) => {
+    req.owner = member;
+    next();
+  });
+  app.use(
+    "/api/account",
+    createAccountRouter({
+      exportData: (identity) =>
+        exportAccountData(identity, {
+          listMessages: listAllConversationMessages,
+          listMemories: async () => [],
+          listSuggestions: async () => [],
+          listGrants: async () => [],
+          usage: async () => ({ plan: "free", remaining: 30 }),
+          listProjects: async () => [],
+          loadAvatarProfile: async () => ({}),
+          now: () => new Date("2026-12-02T13:00:00.000Z"),
+        }),
+    }),
+  );
+
+  const response = await request(app).get("/api/account/export").expect(200);
+  assert.match(
+    response.headers["content-disposition"],
+    /novarium-data-2026-12-02\.json/u,
+  );
+  assert.equal(response.body.workspace.preferences.memoryMode, "disabled");
+  const oldConversation = response.body.conversations.find(
+    ({ sessionId }) => sessionId === "old-conversation",
+  );
+  const newConversation = response.body.conversations.find(
+    ({ sessionId }) => sessionId === "new-conversation",
+  );
+  assert.equal(oldConversation.messages.length, 1001);
+  assert.equal(oldConversation.messages[0].content, "Стар разговор 0");
+  assert.equal(
+    oldConversation.messages.at(-1).content,
+    "Стар разговор 1000",
+  );
+  assert.deepEqual(
+    newConversation.messages.map(({ content }) => content),
+    ["Нов въпрос", "Нов отговор"],
+  );
+  assert.equal(newConversation.messages[0].layer, "episodic");
+  assert.equal(newConversation.messages[0].kind, "event");
 });
 
 test("legal pages are published and linked from registration", async () => {

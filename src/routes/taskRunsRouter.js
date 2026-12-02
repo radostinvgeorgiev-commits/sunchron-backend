@@ -64,6 +64,8 @@ export function createTaskRunsRouter({
         title: req.body?.title,
         mode: req.body?.mode,
         steps: req.body?.steps,
+        dueAt: req.body?.dueAt,
+        nextAction: req.body?.nextAction,
       });
       return res.status(201).json({ item });
     } catch (error) {
@@ -93,6 +95,15 @@ export function createTaskRunsRouter({
         message: req.body?.message,
         source: req.body?.source,
         waitingConfirmation: req.body?.waitingConfirmation,
+        sessionId: req.body?.sessionId,
+        missingInputs: req.body?.missingInputs,
+        dueAt: req.body?.dueAt,
+        nextAction: req.body?.nextAction,
+        verificationEvidence: req.body?.verificationEvidence,
+        stepKey: req.body?.stepKey,
+        stepCompleted: req.body?.stepCompleted,
+        verified: req.body?.verified,
+        verification: req.body?.verification,
       });
       return res.json({ item });
     } catch (error) {
@@ -118,6 +129,9 @@ export function createTaskRunsRouter({
       const item = await resume({
         ownerId: ownerId(req),
         runId: req.params.runId,
+        sessionId: req.body?.sessionId,
+        missingInputs: req.body?.missingInputs,
+        verificationEvidence: req.body?.verificationEvidence,
       });
       return res.json({ item });
     } catch (error) {

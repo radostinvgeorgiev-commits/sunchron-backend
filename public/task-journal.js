@@ -1,22 +1,22 @@
 (() => {
   const STORAGE_KEY = "synchronTaskJournalV1";
   const ROADMAP_VERSION_KEY = "synchronTaskJournalRoadmapVersion";
-  const ROADMAP_VERSION = 3;
+  const ROADMAP_VERSION = 4;
   const CURRENT_NEXT_TASK_ID = "novarium-current-next-step";
   const STATUS_ORDER = ["now", "waiting", "done"];
   const STATUS_META = Object.freeze({
     now: {
-      label: "Сега",
+      label: "Следва",
       description: "Работим по тези задачи",
       icon: "fa-solid fa-bolt",
     },
     waiting: {
-      label: "Чака",
+      label: "Чакам",
       description: "Следващи или блокирани задачи",
       icon: "fa-regular fa-clock",
     },
     done: {
-      label: "Завършено",
+      label: "Готово",
       description: "Проверени и приключени задачи",
       icon: "fa-solid fa-check",
     },
@@ -114,6 +114,11 @@
   if (!button || !drawer || !backdrop || !title || !body || !sidebar) return;
 
   let tasks = loadTasks();
+  let taskRuns = [];
+  let reminders = [];
+  let remoteError = "";
+  let pendingReminderFingerprint = "";
+  let pendingReminderKey = "";
 
   function cloneDefaults() {
     return DEFAULT_TASKS.map((task) => ({ ...task }));
@@ -208,9 +213,9 @@
   }
 
   function nextStatusLabel(status) {
-    if (status === "now") return "Премести в „Чака“";
-    if (status === "waiting") return "Отбележи като завършено";
-    return "Върни в „Сега“";
+    if (status === "now") return "Премести в „Чакам“";
+    if (status === "waiting") return "Отбележи като готово";
+    return "Върни в „Следва“";
   }
 
   function createTaskCard(task) {
@@ -310,11 +315,11 @@
     );
     const progress = createElement("div", "task-progress");
     progress.append(
-      createElement("strong", "", `${taskCount("done")} завършени`),
+      createElement("strong", "", `${taskCount("done")} готови`),
       createElement(
         "span",
         "",
-        `${taskCount("now")} активни · ${taskCount("waiting")} чакат`,
+        `${taskCount("now")} следват · ${taskCount("waiting")} чакат`,
       ),
     );
     summary.append(summaryText, progress);
@@ -342,10 +347,12 @@
     STATUS_ORDER.forEach((status) => board.appendChild(createColumn(status)));
     body.appendChild(board);
 
+    renderPersistentWork();
+
     const note = createElement(
       "p",
       "task-storage-note",
-      "Промените се запазват автоматично на това устройство.",
+      "Личните бележки се пазят на това устройство; задачите на аватара и напомнянията се пазят в Firestore.",
     );
     body.appendChild(note);
   }
@@ -357,6 +364,7 @@
     backdrop.hidden = false;
     sidebar.classList.remove("mobile-visible");
     renderJournal();
+    void refreshRemoteWork();
   }
 
   function openCurrentNext() {
@@ -387,14 +395,191 @@
     renderJournal();
   }
 
+  async function refreshRemoteWork() {
+    try {
+      const [taskResponse, reminderResponse] = await Promise.all([
+        fetch("/api/task-runs", { cache: "no-store" }),
+        fetch("/api/reminders", { cache: "no-store" }),
+      ]);
+      if (!taskResponse.ok || !reminderResponse.ok) {
+        throw new Error("Устойчивите задачи и напомняния временно не са достъпни.");
+      }
+      const [taskData, reminderData] = await Promise.all([
+        taskResponse.json(),
+        reminderResponse.json(),
+      ]);
+      taskRuns = Array.isArray(taskData.items) ? taskData.items : [];
+      reminders = Array.isArray(reminderData.items) ? reminderData.items : [];
+      remoteError = "";
+    } catch (error) {
+      remoteError = error.message || "Устойчивите задачи не са достъпни.";
+    }
+    if (!drawer.hidden) renderJournal();
+  }
+
+  function renderPersistentWork() {
+    const section = createElement("section", "task-persistent-work");
+    section.appendChild(createElement("h3", "", "Задачи на аватара"));
+    if (remoteError) {
+      section.appendChild(createElement("p", "task-remote-error", remoteError));
+    }
+    const labels = {
+      done: ["completed"],
+      waiting: ["waiting_input", "waiting_confirmation", "paused", "partial"],
+      now: ["queued", "planning", "running"],
+    };
+    const board = createElement("div", "task-persistent-board");
+    for (const [status, statuses] of Object.entries(labels)) {
+      const column = createElement("section", `task-persistent-column task-${status}`);
+      column.appendChild(createElement("h4", "", STATUS_META[status].label));
+      const runs = taskRuns.filter((run) => statuses.includes(run.status));
+      if (!runs.length) {
+        column.appendChild(createElement("p", "task-empty", "Няма задачи."));
+      }
+      for (const run of runs) {
+        const card = createElement("article", "task-persistent-card");
+        card.appendChild(createElement("strong", "", run.title));
+        const detail =
+          run.missingInputs?.join(" · ") ||
+          run.nextAction ||
+          run.verificationEvidence?.map((evidence) => evidence.source).join(", ") ||
+          run.checkpoints?.at(-1)?.message ||
+          "Запазена задача.";
+        card.appendChild(createElement("p", "", detail));
+        if (run.dueAt) {
+          card.appendChild(
+            createElement("small", "", `Срок: ${new Date(run.dueAt).toLocaleString()}`),
+          );
+        }
+        column.appendChild(card);
+      }
+      if (status === "waiting") {
+        for (const run of taskRuns.filter((item) => item.status === "failed")) {
+          const card = createElement("article", "task-persistent-card");
+          card.append(
+            createElement("strong", "", run.title),
+            createElement("p", "", run.nextAction || run.checkpoints?.at(-1)?.message || "Изпълнението е неуспешно."),
+          );
+          column.appendChild(card);
+        }
+      }
+      board.appendChild(column);
+    }
+    section.appendChild(board);
+
+    section.appendChild(createElement("h3", "", "Устойчиви напомняния"));
+    const form = createElement("form", "task-reminder-form");
+    form.dataset.reminderForm = "";
+    const reminderTitle = createElement("input");
+    reminderTitle.name = "title";
+    reminderTitle.type = "text";
+    reminderTitle.maxLength = 240;
+    reminderTitle.placeholder = "За какво да напомня?";
+    reminderTitle.required = true;
+    const dueAt = createElement("input");
+    dueAt.name = "dueAt";
+    dueAt.type = "datetime-local";
+    dueAt.required = true;
+    const submit = createElement("button", "", "Запази напомнянето");
+    submit.type = "submit";
+    form.append(reminderTitle, dueAt, submit);
+    section.appendChild(form);
+
+    const reminderList = createElement("div", "task-reminder-list");
+    if (!reminders.length) {
+      reminderList.appendChild(createElement("p", "task-empty", "Няма напомняния."));
+    }
+    for (const reminder of reminders) {
+      const card = createElement("article", "task-persistent-card");
+      const label = reminder.status === "delivered" ? "Доставено" : "Чака";
+      card.append(
+        createElement("strong", "", reminder.title),
+        createElement(
+          "p",
+          "",
+          `${label} · ${new Date(reminder.dueAt).toLocaleString()}`,
+        ),
+      );
+      if (
+        reminder.status === "scheduled" &&
+        Date.parse(reminder.dueAt) <= Date.now()
+      ) {
+        const delivered = createElement("button", "task-reminder-delivered", "Отбележи като доставено");
+        delivered.type = "button";
+        delivered.dataset.reminderDelivered = reminder.id;
+        card.appendChild(delivered);
+      }
+      reminderList.appendChild(card);
+    }
+    section.appendChild(reminderList);
+    body.appendChild(section);
+  }
+
+  async function saveReminder(form) {
+    const title = form.elements.title.value.trim();
+    const date = new Date(form.elements.dueAt.value);
+    if (!title || Number.isNaN(date.getTime())) return;
+    const fingerprint = `${title}\0${date.toISOString()}`;
+    if (fingerprint !== pendingReminderFingerprint) {
+      pendingReminderFingerprint = fingerprint;
+      pendingReminderKey = globalThis.crypto?.randomUUID
+        ? globalThis.crypto.randomUUID()
+        : `reminder-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    }
+    try {
+      const response = await fetch("/api/reminders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          dueAt: date.toISOString(),
+          idempotencyKey: pendingReminderKey,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Напомнянето не беше записано.");
+      pendingReminderFingerprint = "";
+      pendingReminderKey = "";
+      await refreshRemoteWork();
+    } catch (error) {
+      remoteError = error.message;
+      renderJournal();
+    }
+  }
+
+  async function markReminderDelivered(reminderId) {
+    try {
+      const response = await fetch(
+        `/api/reminders/${encodeURIComponent(reminderId)}/delivered`,
+        { method: "POST" },
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Напомнянето не беше отбелязано.");
+      await refreshRemoteWork();
+    } catch (error) {
+      remoteError = error.message;
+      renderJournal();
+    }
+  }
+
   body.addEventListener("submit", (event) => {
     const form = event.target.closest("[data-task-add-form]");
-    if (!form) return;
-    event.preventDefault();
-    addTask(form);
+    const reminderForm = event.target.closest("[data-reminder-form]");
+    if (form) {
+      event.preventDefault();
+      addTask(form);
+    } else if (reminderForm) {
+      event.preventDefault();
+      void saveReminder(reminderForm);
+    }
   });
 
   body.addEventListener("click", (event) => {
+    const deliveredButton = event.target.closest("[data-reminder-delivered]");
+    if (deliveredButton) {
+      void markReminderDelivered(deliveredButton.dataset.reminderDelivered);
+      return;
+    }
     const moveButton = event.target.closest("[data-task-move]");
     if (moveButton) {
       const task = tasks.find(

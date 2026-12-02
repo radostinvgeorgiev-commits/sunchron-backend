@@ -13,6 +13,10 @@ const MAX_REASON_LENGTH = 1_000;
 const MAX_CHECKPOINT_MESSAGE_LENGTH = 2_000;
 const MAX_STEPS = 50;
 const MAX_CHECKPOINTS = 100;
+const MISSING_VERIFICATION_INPUT =
+  "Проверен източник и поне един потвърден факт.";
+const INVALID_MISSING_INPUTS =
+  "Списъкът с липсващи входове е невалиден и трябва да бъде проверен.";
 const SAFE_ID_PATTERN = /^[a-z0-9][a-z0-9:_-]{0,159}$/iu;
 
 export const TASK_RUN_STATUSES = Object.freeze([
@@ -21,6 +25,7 @@ export const TASK_RUN_STATUSES = Object.freeze([
   "running",
   "paused",
   "waiting_confirmation",
+  "waiting_input",
   "partial",
   "completed",
   "failed",
@@ -30,22 +35,25 @@ export const TASK_RUN_STATUSES = Object.freeze([
 const STATUS_SET = new Set(TASK_RUN_STATUSES);
 const TERMINAL_STATUSES = new Set(["completed", "cancelled"]);
 const TRANSITIONS = Object.freeze({
-  queued: new Set(["planning", "running", "paused", "cancelled"]),
-  planning: new Set(["running", "paused", "failed", "cancelled"]),
+  queued: new Set(["planning", "running", "paused", "waiting_input", "cancelled"]),
+  planning: new Set(["running", "paused", "waiting_input", "failed", "cancelled"]),
   running: new Set([
     "planning",
     "paused",
     "waiting_confirmation",
+    "waiting_input",
     "partial",
     "completed",
     "failed",
     "cancelled",
   ]),
+  waiting_input: new Set(["planning", "running", "paused", "completed", "cancelled"]),
   paused: new Set(["planning", "running", "cancelled"]),
   waiting_confirmation: new Set([
     "planning",
     "running",
     "paused",
+    "waiting_input",
     "partial",
     "completed",
     "failed",
@@ -163,6 +171,10 @@ function normalizeSteps(steps) {
         : step?.title || step?.message || `Стъпка ${index + 1}`;
     return {
       id: `step-${index + 1}`,
+      stepKey:
+        step && typeof step === "object" && (step.stepKey || step.id)
+          ? cleanId(step.stepKey || step.id, "stepKey")
+          : `step-${index + 1}`,
       title: cleanText(title, MAX_CHECKPOINT_MESSAGE_LENGTH, "стъпка", {
         required: true,
       }),
@@ -171,11 +183,12 @@ function normalizeSteps(steps) {
   });
 }
 
-function checkpointFromInput({ status, stepIndex, message, source, at }) {
+function checkpointFromInput({ status, stepIndex, message, source, at, stepKey }) {
   return Object.freeze({
     at,
     status,
     stepIndex,
+    ...(stepKey ? { stepKey } : {}),
     message: cleanText(message, MAX_CHECKPOINT_MESSAGE_LENGTH, "описание", {
       required: true,
     }),
@@ -193,6 +206,46 @@ function safeWaitingConfirmation(value) {
     ...(action ? { action } : {}),
     ...(resource ? { resource } : {}),
     ...(summary ? { summary } : {}),
+  });
+}
+
+function safeMissingInputs(value) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return [INVALID_MISSING_INPUTS];
+  if (value.length > MAX_STEPS || value.some((item) => typeof item !== "string")) {
+    return [INVALID_MISSING_INPUTS];
+  }
+  return value
+    .map((item) => cleanText(item, MAX_CHECKPOINT_MESSAGE_LENGTH, "липсващ вход"))
+    .filter(Boolean);
+}
+
+function normalizeMissingInputsInput(value) {
+  if (
+    !Array.isArray(value) ||
+    value.length > MAX_STEPS ||
+    value.some((item) => typeof item !== "string")
+  ) {
+    throw new TaskRunError(
+      "Липсващите входове трябва да са списък от текстове.",
+      400,
+      "TASK_RUN_MISSING_INPUT_INVALID",
+    );
+  }
+  return safeMissingInputs(value);
+}
+
+function safeVerificationEvidence(value) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, MAX_STEPS).flatMap((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return [];
+    const source = cleanText(item.source, 500, "източник");
+    const facts = (Array.isArray(item.facts) ? item.facts : [])
+      .slice(0, MAX_STEPS)
+      .map((fact) => cleanText(fact, MAX_CHECKPOINT_MESSAGE_LENGTH, "потвърден факт"))
+      .filter(Boolean);
+    if (!source && !facts.length) return [];
+    return [{ source, facts, verified: item.verified === true }];
   });
 }
 
@@ -221,6 +274,18 @@ function taskRunFromData(id, data = {}) {
     currentStep: Number.isInteger(data.currentStep) ? data.currentStep : 0,
     pausedReason: data.pausedReason || null,
     waitingConfirmation: safeWaitingConfirmation(data.waitingConfirmation),
+    missingInputs: Object.freeze(safeMissingInputs(data.missingInputs)),
+    dueAt: data.dueAt || null,
+    nextAction: data.nextAction || null,
+    verificationEvidence: Object.freeze(
+      safeVerificationEvidence(data.verificationEvidence).map((item) =>
+        Object.freeze({ ...item, facts: Object.freeze(item.facts) }),
+      ),
+    ),
+    stepKey: data.stepKey || null,
+    completedStepKeys: Object.freeze(
+      Array.isArray(data.completedStepKeys) ? data.completedStepKeys.slice(0, MAX_STEPS) : [],
+    ),
     steps: Object.freeze(
       (Array.isArray(data.steps) ? data.steps : []).map((step) =>
         Object.freeze({
@@ -246,7 +311,7 @@ function taskRunFromData(id, data = {}) {
 
 async function loadOwnedTaskRun(ownerId, runId, env) {
   const id = cleanId(runId, "runId");
-  const document = await requireFirestore(env).get(id);
+  const document = await requireFirestore(env).get(id, { includeMetadata: true });
   if (!document || document.data?.ownerHash !== ownerHash(ownerId)) {
     throw new TaskRunError(
       "Изпълнението не е намерено.",
@@ -254,16 +319,44 @@ async function loadOwnedTaskRun(ownerId, runId, env) {
       "TASK_RUN_NOT_FOUND",
     );
   }
-  return { id, data: document.data };
+  return { id, data: document.data, updateTime: document.updateTime || null };
 }
 
-function saveTaskRun(id, data, env) {
-  return requireFirestore(env).set(id, data);
+function saveTaskRun(id, data, env, options = {}) {
+  return requireFirestore(env).set(id, data, options);
+}
+
+async function saveTaskRunOutcome(id, ownerId, outcome, env, now) {
+  const latest = await loadOwnedTaskRun(ownerId, id, env);
+  const outcomes = Array.isArray(latest.data.outcomes)
+    ? [...latest.data.outcomes]
+    : [];
+  const index = outcomes.findIndex((item) => item?.id === outcome.id);
+  if (index >= 0) outcomes[index] = outcome;
+  else outcomes.push(outcome);
+  const updated = {
+    ...latest.data,
+    outcomes: outcomes.slice(-20),
+    updatedAt: timestamp(now),
+  };
+  await saveTaskRun(id, updated, env, {
+    ...(latest.updateTime ? { updateTime: latest.updateTime } : {}),
+  });
+  return updated;
 }
 
 function timestamp(now) {
   const value = now();
   return typeof value === "string" ? value : new Date(value).toISOString();
+}
+
+function safeDueAt(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) {
+    throw new TaskRunError("Невалиден срок.", 400, "TASK_RUN_DUE_AT_INVALID");
+  }
+  return new Date(parsed).toISOString();
 }
 
 export async function createTaskRun(
@@ -274,6 +367,8 @@ export async function createTaskRun(
     title,
     mode = "chat",
     steps = [],
+    dueAt = null,
+    nextAction,
   } = {},
   {
     env = process.env,
@@ -300,6 +395,12 @@ export async function createTaskRun(
     currentStep: 0,
     pausedReason: null,
     waitingConfirmation: null,
+    missingInputs: [],
+    dueAt: null,
+    nextAction: normalizedSteps[0]?.title || null,
+    verificationEvidence: [],
+    stepKey: normalizedSteps[0]?.stepKey || null,
+    completedStepKeys: [],
     steps: normalizedSteps,
     checkpoints: [
       checkpointFromInput({
@@ -313,6 +414,12 @@ export async function createTaskRun(
     createdAt: at,
     updatedAt: at,
   };
+  data.dueAt = safeDueAt(dueAt);
+  if (nextAction !== undefined) {
+    data.nextAction =
+      cleanText(nextAction, MAX_CHECKPOINT_MESSAGE_LENGTH, "следващо действие") ||
+      null;
+  }
   await saveTaskRun(id, data, env);
   return taskRunFromData(id, data);
 }
@@ -367,6 +474,13 @@ export async function recordTaskRunCheckpoint(
     waitingConfirmation = null,
     verified = false,
     verification = [],
+    missingInputs,
+    dueAt,
+    nextAction,
+    verificationEvidence,
+    stepKey,
+    stepCompleted = false,
+    sessionId,
     resumeOutcome = null,
   } = {},
   { env = process.env, now = () => new Date().toISOString() } = {},
@@ -376,16 +490,62 @@ export async function recordTaskRunCheckpoint(
     0,
     Math.min(Number(stepIndex) || 0, MAX_STEPS),
   );
-  const { id, data: current } = await loadOwnedTaskRun(ownerId, runId, env);
+  const { id, data: current, updateTime } = await loadOwnedTaskRun(ownerId, runId, env);
+  const cleanStepKey = stepKey
+    ? cleanId(stepKey, "stepKey")
+    : current.steps?.[safeStepIndex]?.stepKey || null;
+  if (
+    cleanStepKey &&
+    !current.steps?.some((step) => step.stepKey === cleanStepKey)
+  ) {
+    throw new TaskRunError("Стъпката не принадлежи на задачата.", 400, "TASK_RUN_STEP_KEY_INVALID");
+  }
+  const completedStepKeys = Array.isArray(current.completedStepKeys)
+    ? current.completedStepKeys
+    : [];
+  if (cleanStepKey && completedStepKeys.includes(cleanStepKey)) {
+    return taskRunFromData(id, current);
+  }
+  let cleanMissingInputs =
+    missingInputs === undefined
+      ? safeMissingInputs(current.missingInputs)
+      : normalizeMissingInputsInput(missingInputs);
+  const cleanEvidence =
+    verificationEvidence === undefined
+      ? safeVerificationEvidence(current.verificationEvidence)
+      : safeVerificationEvidence(verificationEvidence);
+  const hasSourceBackedEvidence = cleanEvidence.some(
+    (item) => item.verified && item.source && item.facts.length,
+  );
+  if (missingInputs === undefined && hasSourceBackedEvidence) {
+    cleanMissingInputs = cleanMissingInputs.filter(
+      (item) => item !== MISSING_VERIFICATION_INPUT,
+    );
+  }
+  let effectiveStatus = cleanNextStatus;
+  let effectiveMessage = message;
+  if (
+    cleanNextStatus === "completed" &&
+    (cleanMissingInputs.length ||
+      !hasSourceBackedEvidence)
+  ) {
+    effectiveStatus = "waiting_input";
+    const missing = [
+      ...cleanMissingInputs,
+      ...(!hasSourceBackedEvidence ? [MISSING_VERIFICATION_INPUT] : []),
+    ];
+    cleanMissingInputs = [...new Set(missing)];
+    effectiveMessage = `Задачата чака: ${cleanMissingInputs.join("; ")}`;
+  }
   const currentStatus = STATUS_SET.has(current.status)
     ? current.status
     : "queued";
   if (
-    cleanNextStatus !== currentStatus &&
-    !TRANSITIONS[currentStatus]?.has(cleanNextStatus)
+    effectiveStatus !== currentStatus &&
+    !TRANSITIONS[currentStatus]?.has(effectiveStatus)
   ) {
     throw new TaskRunError(
-      `Изпълнението не може да премине от ${currentStatus} към ${cleanNextStatus}.`,
+      `Изпълнението не може да премине от ${currentStatus} към ${effectiveStatus}.`,
       409,
       "TASK_RUN_INVALID_TRANSITION",
     );
@@ -393,36 +553,68 @@ export async function recordTaskRunCheckpoint(
   const at = timestamp(now);
   const checkpoint = checkpointFromInput({
     at,
-    status: cleanNextStatus,
+    status: effectiveStatus,
     stepIndex: safeStepIndex,
-    message,
+    message: effectiveMessage,
     source,
+    stepKey: cleanStepKey,
   });
+  const cleanDueAt =
+    dueAt === undefined ? current.dueAt || null : safeDueAt(dueAt);
+  const cleanNextAction =
+    nextAction === undefined
+      ? effectiveStatus === "completed"
+        ? null
+        : current.nextAction || null
+      : cleanText(nextAction, MAX_CHECKPOINT_MESSAGE_LENGTH, "следващо действие") || null;
+  const nextCompletedStepKeys =
+    stepCompleted && cleanStepKey
+      ? [...new Set([...completedStepKeys, cleanStepKey])].slice(-MAX_STEPS)
+      : completedStepKeys;
   const steps = (Array.isArray(current.steps) ? current.steps : []).map(
     (step, index) => ({
       ...step,
       status:
-        cleanNextStatus === "completed"
+        effectiveStatus === "completed"
           ? "completed"
+          : stepCompleted && step.stepKey === cleanStepKey
+            ? "completed"
           : index < safeStepIndex
             ? "completed"
-            : index === safeStepIndex && cleanNextStatus === "running"
+            : index === safeStepIndex && effectiveStatus === "running"
               ? "running"
               : step.status || "pending",
     }),
   );
+  const nextPendingStepIndex = steps.findIndex((step) => step.status !== "completed");
+  const effectiveStepIndex =
+    stepCompleted && nextPendingStepIndex >= 0
+      ? nextPendingStepIndex
+      : safeStepIndex;
   const updated = {
     ...current,
     id,
-    status: cleanNextStatus,
-    currentStep: safeStepIndex,
-    pausedReason: cleanNextStatus === "paused" ? checkpoint.message : null,
+    ...(sessionId !== undefined
+      ? { sessionId: cleanText(sessionId, MAX_SESSION_ID_LENGTH, "sessionId") || null }
+      : {}),
+    status: effectiveStatus,
+    currentStep: effectiveStepIndex,
+    pausedReason: effectiveStatus === "paused" ? checkpoint.message : null,
     waitingConfirmation:
-      cleanNextStatus === "waiting_confirmation"
+      effectiveStatus === "waiting_confirmation"
         ? safeWaitingConfirmation(
             waitingConfirmation || current.waitingConfirmation,
           )
         : null,
+    missingInputs: cleanMissingInputs,
+    dueAt: cleanDueAt,
+    nextAction:
+      nextAction === undefined && stepCompleted
+        ? steps[effectiveStepIndex]?.title || null
+        : cleanNextAction,
+    verificationEvidence: cleanEvidence,
+    stepKey: cleanStepKey || current.stepKey || null,
+    completedStepKeys: nextCompletedStepKeys,
     steps,
     checkpoints: [
       ...(Array.isArray(current.checkpoints) ? current.checkpoints : []),
@@ -432,7 +624,7 @@ export async function recordTaskRunCheckpoint(
     updatedAt: at,
   };
   const outcomeVerified = hasVerifiedOutcomeEvidence({
-    status: cleanNextStatus,
+    status: effectiveStatus,
     verified,
     message: checkpoint.message,
     source: checkpoint.source,
@@ -478,7 +670,7 @@ export async function recordTaskRunCheckpoint(
     const outcome = {
       id: outcomeId,
       status: "active",
-      resultStatus: cleanNextStatus,
+      resultStatus: effectiveStatus,
       layer: "episodic",
       kind: "outcome",
       confidence: "observed",
@@ -500,7 +692,7 @@ export async function recordTaskRunCheckpoint(
       ...(Array.isArray(current.outcomes) ? current.outcomes : []),
       outcome,
     ].slice(-20);
-    await saveTaskRun(id, updated, env);
+    await saveTaskRun(id, updated, env, { ...(updateTime ? { updateTime } : {}) });
     if (lesson.inboxStatus === "pending") {
       try {
         const proposal = await suggestMemory(
@@ -520,20 +712,22 @@ export async function recordTaskRunCheckpoint(
         );
         outcome.lesson.inboxStatus = "proposed";
         outcome.lesson.suggestionId = proposal.id;
-        updated.outcomes[updated.outcomes.length - 1] = outcome;
-        await saveTaskRun(id, updated, env);
+        Object.assign(
+          updated,
+          await saveTaskRunOutcome(id, ownerId, outcome, env, now),
+        );
       } catch (error) {
         outcome.lesson.inboxStatus = "failed";
         outcome.lesson.proposalErrorCode =
           typeof error?.code === "string"
             ? error.code.slice(0, 80)
             : "MEMORY_SUGGESTION_FAILED";
-        updated.outcomes[updated.outcomes.length - 1] = outcome;
-        await saveTaskRun(id, updated, env);
+        Object.assign(
+          updated,
+          await saveTaskRunOutcome(id, ownerId, outcome, env, now),
+        );
         throw error;
       }
-    } else {
-      await saveTaskRun(id, updated, env);
     }
     return taskRunFromData(id, updated);
   }
@@ -559,8 +753,18 @@ export async function pauseTaskRun(
   );
 }
 
-export async function resumeTaskRun({ ownerId, runId } = {}, options = {}) {
+export async function resumeTaskRun(
+  { ownerId, runId, sessionId, missingInputs, verificationEvidence } = {},
+  options = {},
+) {
   const current = await getTaskRun({ ownerId, runId }, options);
+  if (
+    current.status === "waiting_input" &&
+    current.missingInputs.length &&
+    missingInputs === undefined
+  ) {
+    return current;
+  }
   const nextStatus = current.status === "failed" ? "planning" : "running";
   const resumeOutcome = current.latestVerifiedOutcome;
   const resumeMessage = resumeOutcome
@@ -575,6 +779,13 @@ export async function resumeTaskRun({ ownerId, runId } = {}, options = {}) {
       message: resumeMessage,
       source: "user",
       resumeOutcome,
+      sessionId,
+      nextAction:
+        Array.isArray(missingInputs) && missingInputs.length === 0
+          ? current.steps[current.currentStep]?.title || current.nextAction
+          : current.nextAction,
+      ...(missingInputs !== undefined ? { missingInputs } : {}),
+      ...(verificationEvidence !== undefined ? { verificationEvidence } : {}),
     },
     options,
   );

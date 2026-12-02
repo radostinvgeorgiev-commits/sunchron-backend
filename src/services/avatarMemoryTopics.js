@@ -56,3 +56,7 @@ export function avatarMemoryTopics(value) {
 export function avatarClassifiedMemoryTopicIds() {
   return Object.keys(TOPICS);
 }
+
+export function avatarMemorySectionIds() {
+  return [...avatarClassifiedMemoryTopicIds(), "general"];
+}

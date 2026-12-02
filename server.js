@@ -56,6 +56,7 @@ import systemRouter from "./src/routes/systemRouter.js";
 import workspacesRouter from "./src/routes/workspacesRouter.js";
 import tasksRouter from "./src/routes/tasksRouter.js";
 import taskRunsRouter from "./src/routes/taskRunsRouter.js";
+import prospectiveRemindersRouter from "./src/routes/prospectiveRemindersRouter.js";
 import { createShareRouter, createSharedReadRouter } from "./src/routes/shareRouter.js";
 import { createShareService } from "./src/services/shareService.js";
 import createVoiceRouter from "./src/routes/voiceRouter.js";
@@ -599,6 +600,12 @@ app.use(
   requireOwnerSession,
   privateApiRateLimiter,
   taskRunsRouter,
+);
+app.use(
+  "/api/reminders",
+  requireOwnerSession,
+  privateApiRateLimiter,
+  prospectiveRemindersRouter,
 );
 app.use(
   "/api/tester-auth",

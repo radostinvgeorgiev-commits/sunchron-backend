@@ -427,6 +427,67 @@
   color: #c0362c;
   background: #fff0ef;
 }
+.memory-tabs {
+  margin: 18px 0 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.memory-tabs button {
+  padding: 8px 11px;
+  border: 1px solid #d5dce5;
+  border-radius: 999px;
+  color: #334155;
+  background: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+.memory-tabs button[aria-pressed="true"] {
+  border-color: #111;
+  color: #fff;
+  background: #111;
+}
+.memory-topic-browser {
+  margin: 22px 0;
+}
+.memory-topic-browser > h3 {
+  margin: 0 0 10px;
+}
+.memory-topic {
+  margin: 6px 0;
+  border: 1px solid #e6e6e6;
+  border-radius: 10px;
+}
+.memory-topic > summary {
+  padding: 10px 12px;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  font-weight: 650;
+}
+.memory-topic > summary small {
+  color: #64748b;
+  font-weight: 400;
+}
+.memory-topic > section {
+  padding: 0 10px;
+}
+.memory-why {
+  margin-top: 6px;
+}
+.memory-why summary {
+  color: #475569;
+  font-size: 12px;
+  cursor: pointer;
+}
+.memory-card-actions button[data-memory-delete] {
+  width: auto;
+  min-width: 56px;
+  flex-basis: auto;
+  padding: 0 8px;
+  color: #b42318;
+}
 .memory-policy-card {
   margin-bottom: 14px;
   padding: 14px;

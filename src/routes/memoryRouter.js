@@ -36,6 +36,11 @@ import {
 } from "../services/knowledgeImportConfirmationService.js";
 
 import { avatarTopicMemoryOffered } from "../services/avatarTopicMemory.js";
+import {
+  avatarMemorySectionIds,
+  avatarMemoryTopicLabel,
+  avatarMemoryTopics,
+} from "../services/avatarMemoryTopics.js";
 
 const router = express.Router();
 
@@ -309,16 +314,27 @@ router.get("/profile", async (req, res) => {
       typeof req.query.projectId === "string"
         ? req.query.projectId.trim()
         : undefined;
-    const items = await listProfileMemories({
+    const records = await listProfileMemories({
       scope,
       ownerId: req.owner.memoryOwnerId,
       includeAutomatic: true,
       ...(req.query.includeHistory === "true" ? { includeHistory: true } : {}),
       ...(projectId !== undefined ? { projectId } : {}),
     });
+    const items = records.map((item) => {
+      const topicIds = avatarMemoryTopics(item.fact);
+      return {
+        ...item,
+        topicIds: topicIds.length ? topicIds : ["general"],
+      };
+    });
     return res.json({
       status: "ok",
       items,
+      topics: avatarMemorySectionIds().map((id) => ({
+        id,
+        label: avatarMemoryTopicLabel(id),
+      })),
       ...(avatarTopicMemoryOffered(req.owner.memoryOwnerId) ? { automaticAvailable: true } : {}),
     });
   } catch (error) {

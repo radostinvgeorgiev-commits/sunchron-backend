@@ -31,6 +31,10 @@ const state = {
   olderConversationsOpen: false,
   recentConversationMessages: [],
   memoryItems: [],
+  memoryTopics: [],
+  memoryTab: "facts",
+  taskRuns: [],
+  reminders: [],
   showMemoryHistory: false,
   automaticMemoryAvailable: false,
   knowledgeItems: [],
@@ -2188,7 +2192,14 @@ async function openMemoryDrawer() {
   openDataDrawer("Памет");
   renderDrawerLoading();
   try {
-    const [response, workspaceResponse, knowledgeResponse, avatarResponse] = await Promise.all([
+    const [
+      response,
+      workspaceResponse,
+      knowledgeResponse,
+      avatarResponse,
+      taskRunsResponse,
+      remindersResponse,
+    ] = await Promise.all([
       fetch(
         `/memory/profile${state.showMemoryHistory ? "?includeHistory=true" : ""}`,
         { cache: "no-store" },
@@ -2196,18 +2207,29 @@ async function openMemoryDrawer() {
       fetch("/api/workspaces", { cache: "no-store" }),
       fetch("/memory/knowledge", { cache: "no-store" }).catch(() => null),
       fetch("/api/avatar-link", { cache: "no-store", credentials: "same-origin" }).catch(() => null),
+      fetch("/api/task-runs", { cache: "no-store" }).catch(() => null),
+      fetch("/api/reminders", { cache: "no-store" }).catch(() => null),
     ]);
     if (!response.ok || !workspaceResponse.ok) {
       throw new Error("Паметта временно не е достъпна.");
     }
-    const [data, workspace, knowledge] = await Promise.all([
+    const [data, workspace, knowledge, taskRuns, reminders] = await Promise.all([
       response.json(),
       workspaceResponse.json(),
       knowledgeResponse?.ok
         ? knowledgeResponse.json().catch(() => ({ items: [] }))
         : Promise.resolve({ items: [] }),
+      taskRunsResponse?.ok
+        ? taskRunsResponse.json().catch(() => ({ items: [] }))
+        : Promise.resolve({ items: [] }),
+      remindersResponse?.ok
+        ? remindersResponse.json().catch(() => ({ items: [] }))
+        : Promise.resolve({ items: [] }),
     ]);
     state.memoryItems = Array.isArray(data.items) ? data.items : [];
+    state.memoryTopics = Array.isArray(data.topics) ? data.topics : [];
+    state.taskRuns = Array.isArray(taskRuns.items) ? taskRuns.items : [];
+    state.reminders = Array.isArray(reminders.items) ? reminders.items : [];
     state.automaticMemoryAvailable = data.automaticAvailable === true;
     state.knowledgeItems = Array.isArray(knowledge.items)
       ? knowledge.items
@@ -2319,8 +2341,11 @@ function renderMemoryItems() {
                         <div>
                           ${item.readOnly ? '<span class="memory-badge">Текуща основа</span>' : ""}
                           <p>${escapeHtml(item.fact)}</p>
-                          ${memoryProvenance(item)}
-                          ${cognitiveMemoryLabel(item)}
+                          <details class="memory-why">
+                            <summary>Защо го каза това?</summary>
+                            ${memoryProvenance(item)}
+                            ${cognitiveMemoryLabel(item)}
+                          </details>
                           ${item.source === "avatar-automatic" && item.topicLabels?.length
                             ? `<small class="memory-provenance">${escapeHtml(item.topicLabels.join(" · "))}</small>` : ""}
                           ${
@@ -2356,9 +2381,7 @@ function renderMemoryItems() {
                                     : ""
                                 }
                                 <button type="button" data-memory-delete="${escapeHtml(item.id)}"
-                                  aria-label="Изтрий този спомен" title="Изтрий">
-                                  <i class="fa-regular fa-trash-can"></i>
-                                </button>
+                                  aria-label="Забрави този спомен" title="Забрави">Забрави</button>
                               </span>`
                         }
                     </article>`,
@@ -2367,6 +2390,64 @@ function renderMemoryItems() {
                 : '<div class="drawer-empty">Няма записани спомени.</div>'
             }
         </section>`;
+  const facts = state.memoryItems.filter((item) =>
+    ["fact", "decision", "relation", "goal", "event", "outcome"].includes(item.kind),
+  );
+  const rules = state.memoryItems.filter((item) =>
+    ["rule", "preference", "style", "lesson"].includes(item.kind),
+  );
+  const waitingTasks = state.taskRuns.filter((item) =>
+    ["waiting_input", "waiting_confirmation", "paused", "partial"].includes(item.status),
+  );
+  const queueMarkup = `
+    <section class="drawer-section">
+      <h3>Какво чака / напомняния <span>${waitingTasks.length + state.reminders.filter((item) => item.status === "scheduled").length}</span></h3>
+      ${waitingTasks.map((item) => `
+        <article class="memory-card">
+          <div><span class="memory-badge">Чака</span><p>${escapeHtml(item.title)}</p>
+            <small>${escapeHtml(item.missingInputs?.join(" · ") || item.nextAction || "Продължава от запазения checkpoint.")}</small>
+          </div>
+        </article>`).join("")}
+      ${state.reminders.map((item) => `
+        <article class="memory-card">
+          <div><span class="memory-badge">${escapeHtml(item.status === "delivered" ? "Доставено" : "Напомняне")}</span>
+            <p>${escapeHtml(item.title)}</p><small>${escapeHtml(new Date(item.dueAt).toLocaleString())}</small>
+          </div>
+        </article>`).join("")}
+      ${waitingTasks.length || state.reminders.length ? "" : '<div class="drawer-empty">Няма чакащи задачи или напомняния.</div>'}
+    </section>`;
+  const memoryTab = state.memoryTab || "facts";
+  const tabContent =
+    memoryTab === "rules"
+      ? section("Моите правила", rules)
+      : memoryTab === "waiting"
+        ? queueMarkup
+        : section("Решения и факти", facts);
+  const memoryTabs = `
+    <nav class="memory-tabs" aria-label="Раздели на паметта">
+      <button type="button" data-memory-tab="facts" aria-pressed="${memoryTab === "facts"}">Решения и факти</button>
+      <button type="button" data-memory-tab="rules" aria-pressed="${memoryTab === "rules"}">Моите правила</button>
+      <button type="button" data-memory-tab="waiting" aria-pressed="${memoryTab === "waiting"}">Какво чака / напомняния</button>
+    </nav>
+    ${tabContent}`;
+  const totalTopicRecords = state.memoryItems.length;
+  const topicBrowser = state.memoryTopics.length
+    ? `<section class="memory-topic-browser">
+        <h3>Памет по секции <span>${state.memoryTopics.length}</span></h3>
+        ${state.memoryTopics.map((topic) => {
+          const matching = state.memoryItems.filter((item) =>
+            item.topicIds?.includes(topic.id),
+          );
+          const share = totalTopicRecords
+            ? Math.round((matching.length / totalTopicRecords) * 100)
+            : 0;
+          return `<details class="memory-topic">
+            <summary><span>${escapeHtml(topic.label)}</span><small>${matching.length} записа · ${share}% от видимите</small></summary>
+            ${matching.length ? section(escapeHtml(topic.label), matching) : '<p class="drawer-empty">Няма записи в тази секция.</p>'}
+          </details>`;
+        }).join("")}
+      </section>`
+    : "";
   elements.dataDrawerBody.innerHTML =
     `<p class="memory-intro">${escapeHtml(chatText(state.automaticMemoryAvailable
       ? "Тук виждаш записаните спомени. Можеш да ги поправяш и изтриваш."
@@ -2385,6 +2466,8 @@ function renderMemoryItems() {
         ${localizedMarkup(state.showMemoryHistory ? "Скрий историята" : "Покажи историята")}
       </button>
     </section>` +
+    memoryTabs +
+    topicBrowser +
     renderKnowledgeImportCard() +
     section("За теб", personal) +
     section("За проекта", project) +
@@ -2597,6 +2680,12 @@ function showPermissionInfo(action) {
 async function handleDataDrawerAction(event) {
   if (await handleConnectionAction(event)) return;
   if (await handleInboxAction(event)) return;
+  const memoryTab = event.target.closest("[data-memory-tab]");
+  if (memoryTab) {
+    state.memoryTab = memoryTab.dataset.memoryTab;
+    renderMemoryItems();
+    return;
+  }
   if (event.target.closest("[data-memory-history-toggle]")) {
     state.showMemoryHistory = !state.showMemoryHistory;
     await openMemoryDrawer();

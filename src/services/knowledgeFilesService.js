@@ -135,7 +135,12 @@ export function buildFileContext(passages) {
   ].join("\n\n");
 }
 
-export function createKnowledgeFilesService({ store, env = process.env, now = () => Date.now() } = {}) {
+export function createKnowledgeFilesService({
+  store,
+  env = process.env,
+  now = () => Date.now(),
+  searchByEmbedding = findPassagesByEmbedding,
+} = {}) {
   let runtimeStore = store;
   const db = () => (runtimeStore ||= createFirestoreDocumentStore({ env }));
   const indexId = (ownerId) => `index-${ownerKey(ownerId)}`;
@@ -206,7 +211,7 @@ export function createKnowledgeFilesService({ store, env = process.env, now = ()
       );
       const cleaned = loaded.filter(Boolean);
       try {
-        const embedded = await findPassagesByEmbedding(cleaned, question);
+        const embedded = await searchByEmbedding(cleaned, question);
         if (embedded.length) return embedded;
       } catch {
         // Embeddings are optional: word-overlap search remains available.

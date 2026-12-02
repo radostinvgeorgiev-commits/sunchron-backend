@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   AVATAR_FINAL,
   avatarClarifyingInput,
@@ -253,6 +254,12 @@ import {
   listTaskRuns,
   recordTaskRunCheckpoint,
 } from "../services/taskRunService.js";
+import {
+  getProspectiveReminderService,
+  isProspectiveReminderRequest,
+  parseProspectiveReminderText,
+  ProspectiveReminderError,
+} from "../services/prospectiveReminderService.js";
 import { CodexAgentError } from "../services/codexAgentService.js";
 import {
   canPlanCapabilities,
@@ -3704,6 +3711,65 @@ router.post("/chat", async (req, res) => {
       memoryCandidateCount: memoryCandidates.length,
     });
   };
+  if (isProspectiveReminderRequest(cleanMessage)) {
+    let draft;
+    try {
+      draft = parseProspectiveReminderText(cleanMessage);
+    } catch (error) {
+      if (!(error instanceof ProspectiveReminderError)) throw error;
+      const conversationPersisted = await saveConversationTurnBestEffort(
+        cleanSessionId,
+        cleanMessage,
+        error.message,
+        ownerId,
+      );
+      sendEvent("token", { token: error.message });
+      sendDone({
+        ok: false,
+        mode: "prospective-reminder",
+        code: error.code,
+        ...getConversationPersistenceMetadata(conversationPersisted),
+      });
+      res.end();
+      return;
+    }
+    if (draft) {
+      try {
+        const idempotencyKey = createHash("sha256")
+          .update(`${ownerId}\0${cleanSessionId}\0${cleanMessage}`)
+          .digest("hex");
+        const reminder = await getProspectiveReminderService().create(ownerId, {
+          ...draft,
+          idempotencyKey,
+        });
+        const fullReply = `Записах напомнянето „${reminder.title}“ за ${new Date(reminder.dueAt).toLocaleString("bg-BG", { timeZone: "Europe/Sofia" })}. То се пази в постоянната ти памет.`;
+        const conversationPersisted = await saveConversationTurnBestEffort(
+          cleanSessionId,
+          cleanMessage,
+          fullReply,
+          ownerId,
+        );
+        sendEvent("token", { token: fullReply });
+        sendDone({
+          ok: true,
+          mode: "prospective-reminder",
+          reminder,
+          ...getConversationPersistenceMetadata(conversationPersisted),
+        });
+      } catch (error) {
+        logSafeError("[Reminder] Save failure", error);
+        const fullReply = "Не записах напомнянето, защото постоянната памет временно не е достъпна.";
+        sendEvent("token", { token: fullReply });
+        sendDone({
+          ok: false,
+          mode: "prospective-reminder",
+          code: typeof error?.code === "string" ? error.code : "REMINDER_SAVE_FAILED",
+        });
+      }
+      res.end();
+      return;
+    }
+  }
   const sendHeartbeat = () => {
     if (!res.writableEnded && !res.destroyed) {
       res.write(`: heartbeat ${Date.now()}\n\n`);
@@ -4352,6 +4418,7 @@ router.post("/chat", async (req, res) => {
     source = "orchestrator",
     verified = false,
     verification = [],
+    verificationEvidence,
   }) => {
     if (!durableTaskRunId || !status || !message) return;
     taskRunWriteChain = taskRunWriteChain
@@ -4365,6 +4432,9 @@ router.post("/chat", async (req, res) => {
           source,
           verified,
           verification,
+          ...(verificationEvidence !== undefined
+            ? { verificationEvidence }
+            : {}),
         }),
       )
       .catch((error) => {
@@ -4436,6 +4506,17 @@ router.post("/chat", async (req, res) => {
             ) &&
             task.steps.some((step) => step.status === "failed"),
       verification: Array.isArray(task?.steps) ? task.steps : [],
+      verificationEvidence: Array.isArray(task?.verificationEvidence)
+        ? task.verificationEvidence
+        : status === "completed" && task?.verified === true
+          ? (task.steps || [])
+              .filter((step) => step?.status === "completed")
+              .map((step) => ({
+                source: step.tool || step.capability || "capability-result",
+                facts: [`Проверената стъпка „${step.capability || step.tool || "инструмент"}“ завърши успешно.`],
+                verified: true,
+              }))
+          : [],
     });
     await Promise.allSettled(pendingTaskRunWrites.splice(0));
   };
@@ -4575,6 +4656,19 @@ router.post("/chat", async (req, res) => {
     await finalizeDurableTaskRun({
       status: sent ? "completed" : "failed",
       totalSteps: taskExecution.task?.totalSteps,
+      verified: sent,
+      steps: sent
+        ? [{ capability: ownCapability, status: "completed", tool: "gmail.send" }]
+        : taskExecution.task?.steps || [],
+      verificationEvidence: sent
+        ? [
+            {
+              source: "gmail.send",
+              facts: ["Gmail потвърди, че писмото е изпратено."],
+              verified: true,
+            },
+          ]
+        : [],
     });
     const conversationPersisted = await saveConversationTurnBestEffort(
       cleanSessionId,

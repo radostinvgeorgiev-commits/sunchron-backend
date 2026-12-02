@@ -268,6 +268,93 @@
   font-size: 11px;
 }
 
+.task-persistent-work {
+  margin-top: 22px;
+}
+
+.task-persistent-work > h3 {
+  margin: 18px 0 10px;
+  font-size: 18px;
+}
+
+.task-persistent-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.task-persistent-column,
+.task-reminder-list {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #f8fafc;
+}
+
+.task-persistent-column h4 {
+  margin: 0 0 9px;
+}
+
+.task-persistent-card {
+  margin-bottom: 8px;
+  padding: 11px;
+  border: 1px solid #e5e7eb;
+  border-radius: 11px;
+  background: #fff;
+}
+
+.task-persistent-card:last-child {
+  margin-bottom: 0;
+}
+
+.task-persistent-card p {
+  margin: 5px 0 0;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.task-persistent-card small {
+  display: block;
+  margin-top: 6px;
+  color: #64748b;
+}
+
+.task-reminder-form {
+  margin-bottom: 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, auto) auto;
+  gap: 8px;
+}
+
+.task-reminder-form input,
+.task-reminder-form button,
+.task-reminder-delivered {
+  min-height: 42px;
+  padding: 8px 11px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  font: inherit;
+}
+
+.task-reminder-form button,
+.task-reminder-delivered {
+  color: #fff;
+  background: #111;
+  cursor: pointer;
+}
+
+.task-reminder-delivered {
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.task-remote-error {
+  color: #b42318;
+}
+
 @media (max-width: 520px) {
   .task-journal-summary {
     grid-template-columns: 1fr;
@@ -278,6 +365,8 @@
   }
 
   .task-add-row,
+  .task-persistent-board,
+  .task-reminder-form,
   .task-card {
     grid-template-columns: 1fr;
   }

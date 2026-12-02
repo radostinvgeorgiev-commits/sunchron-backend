@@ -76,6 +76,19 @@ test("failed catalog load can be retried without losing filters", async (t) => {
   assert.equal(attempts, 2);
   assert.match(find(".tv-channel").textContent, /БНТ/u);
 });
+test("TV explains provider-only and insecure HTTP entries without opening external pages", async (t) => {
+  const { window, find } = await openMedia(t, async () => ({ ok: true, json: async () => ({ channels: [
+    { id: "provider", name: "Provider TV", groups: ["Bulgaria"], access: "provider", streams: [] },
+    { id: "http", name: "HTTP TV", groups: ["Bulgaria"], streams: [{ url: "http://tv.example/main.m3u8", kind: "unavailable" }] },
+  ] }) }));
+  window.document.querySelectorAll(".tv-channel")[0].click();
+  assert.match(find(".tv-playback-status").textContent, /достъп от доставчика/u);
+  assert.equal(find(".tv-player-frame"), null);
+  window.document.querySelectorAll(".tv-channel")[1].click();
+  assert.match(find(".tv-playback-status").textContent, /HTTP адрес/u);
+  assert.equal(find(".tv-player-frame"), null);
+  assert.equal(window.location.href, "https://novariumai.com/");
+});
 test("radio keeps direct allowlisted audio; switching categories stops TV and audio", async (t) => {
   const { window, find } = await openMedia(t);
   find(".tv-channel").click();

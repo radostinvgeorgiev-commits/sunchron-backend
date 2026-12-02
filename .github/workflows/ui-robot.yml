@@ -56,6 +56,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: television-${{ github.run_id }}
-          path: test-results/television-*.png
+          path: test-results/television-*
           if-no-files-found: ignore
           retention-days: 7

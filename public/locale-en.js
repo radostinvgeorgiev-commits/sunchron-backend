@@ -21,6 +21,8 @@ window.NovariumEnglish = new Map(
 наблюдавано|observed
 изведено|inferred
 системна основа|system foundation
+Нужно е решение за противоречие|A conflicting memory needs your decision
+По-ранна памет|Earlier memory
 Канали от Free-TV и IPTV-org. Достъпността зависи от източника и региона.|Channels from Free-TV and IPTV-org. Availability depends on the source and region.
 Този канал изисква потвърден достъп от доставчика. Не е включен като свободно излъчване.|This channel requires verified access from its provider. It is not included as a free broadcast.
 Достъп от доставчика|Provider access required

@@ -50,6 +50,11 @@ function normalizeItems(items) {
   );
 }
 
+function cleanProjectId(value) {
+  const id = String(value || "").trim().slice(0, 160);
+  return /^[a-z0-9][a-z0-9:_-]{0,159}$/iu.test(id) ? id : "";
+}
+
 function confirmationError(error) {
   if (error instanceof MemoryWriteConfirmationError) return error;
   const statusByCode = {
@@ -96,12 +101,18 @@ export async function prepareMemoryWrite({
   ownerId,
   items,
   replaceId,
+  projectId = "",
   createConfirmation = createDurableConfirmation,
   loadWorkspace = loadWorkspaceState,
   env = process.env,
 }) {
   await assertMemoryWriteAllowed(ownerId, loadWorkspace, env);
   const normalizedItems = normalizeItems(items);
+  const cleanProject = normalizedItems.every(
+    (item) => item.scope === "project",
+  )
+    ? cleanProjectId(projectId)
+    : "";
   const cleanReplaceId =
     typeof replaceId === "string" ? replaceId.trim().slice(0, 200) : "";
   if (cleanReplaceId && normalizedItems.length !== 1) {
@@ -119,9 +130,13 @@ export async function prepareMemoryWrite({
       resource: {
         ownerFingerprint: fingerprintOwner(ownerId),
         itemCount: normalizedItems.length,
+        ...(cleanProject ? { projectId: cleanProject } : {}),
         ...(cleanReplaceId ? { replaceId: cleanReplaceId } : {}),
       },
-      params: { items: normalizedItems },
+      params: {
+        items: normalizedItems,
+        ...(cleanProject ? { projectId: cleanProject } : {}),
+      },
     });
   } catch (error) {
     throw confirmationError(error);
@@ -225,6 +240,16 @@ export async function confirmMemoryWrite({
     );
   }
   const items = normalizeItems(confirmation.params?.items);
+  const projectId = cleanProjectId(confirmation.params?.projectId);
+  if (
+    cleanProjectId(confirmation.resource?.projectId) !== projectId
+  ) {
+    throw new MemoryWriteConfirmationError(
+      "Проектният контекст на потвърждението е невалиден.",
+      400,
+      "MEMORY_CONFIRMATION_PROJECT_MISMATCH",
+    );
+  }
   if (confirmation.resource?.itemCount !== items.length) {
     throw new MemoryWriteConfirmationError(
       "Съдържанието на потвърждението е невалидно.",
@@ -254,6 +279,13 @@ export async function confirmMemoryWrite({
           items[0].fact,
           items[0].scope,
           ownerId,
+          {
+            sourceRefs: [
+              { type: "conversation", id: sessionId },
+              { type: "memory-confirmation", id: confirmationId },
+            ],
+            ...(projectId ? { projectId } : {}),
+          },
         );
         return Object.freeze([
           {
@@ -266,7 +298,19 @@ export async function confirmMemoryWrite({
       }
       const savedItems = [];
       for (const item of items) {
-        const saved = await saveMemory(item.fact, source, item.scope, ownerId);
+        const saved = await saveMemory(
+          item.fact,
+          source,
+          item.scope,
+          ownerId,
+          {
+            sourceRefs: [
+              { type: "conversation", id: sessionId },
+              { type: "memory-confirmation", id: confirmationId },
+            ],
+            ...(projectId ? { projectId } : {}),
+          },
+        );
         savedItems.push({
           id: saved.id,
           fact: saved.fact,

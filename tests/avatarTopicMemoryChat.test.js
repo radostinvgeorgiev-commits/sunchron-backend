@@ -16,8 +16,39 @@ const { default: app } = await import("../server.js");
 const { createGitHubSession } = await import("../src/services/githubOAuthService.js");
 const { saveWorkspaceState } = await import("../src/services/workspaceStateService.js");
 const { deleteProfileMemory } = await import("../src/services/memoryService.js");
+const { setMemorySuggestionStoreForTests } =
+  await import("../src/services/memorySuggestionService.js");
+
+function memorySuggestionStore() {
+  const rows = new Map();
+  return {
+    async queryEqual(collection, field, value) {
+      return [...rows.entries()]
+        .filter(
+          ([key, data]) =>
+            key.startsWith(`${collection}/`) && data[field] === value,
+        )
+        .map(([key, data]) => ({
+          id: key.split("/").at(-1),
+          data: structuredClone(data),
+        }));
+    },
+    async get(collection, id) {
+      const data = rows.get(`${collection}/${id}`);
+      return data ? { id, data: structuredClone(data) } : null;
+    },
+    async set(collection, id, data) {
+      rows.set(`${collection}/${id}`, structuredClone(data));
+    },
+    async delete(collection, id) {
+      rows.delete(`${collection}/${id}`);
+    },
+  };
+}
 
 test("signed-in chat recalls the decision across conversations and providers, only with automatic memory enabled", async (t) => {
+  setMemorySuggestionStoreForTests(memorySuggestionStore());
+  t.after(() => setMemorySuggestionStoreForTests(null));
   const who = "primary-user";
   const session = await createGitHubSession(
     { access_token: "test-owner-token" },
@@ -36,7 +67,10 @@ test("signed-in chat recalls the decision across conversations and providers, on
     const host = new URL(url).hostname;
     calls.push({ host, body: JSON.parse(options.body) });
     if (host === "api.openai.com") {
-      const text = "Разбрах." + (shouldReplyWithNote ? `\n[[NOVARIUM_TOPIC_MEMORY]]${decision}[[/NOVARIUM_TOPIC_MEMORY]]` : "");
+      const note = String(
+        calls.at(-1).body.input?.at?.(-1)?.content || decision,
+      );
+      const text = "Разбрах." + (shouldReplyWithNote ? `\n[[NOVARIUM_TOPIC_MEMORY]]${note}[[/NOVARIUM_TOPIC_MEMORY]]` : "");
       return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text }] }] });
     }
     assert.equal(host, "generativelanguage.googleapis.com");
@@ -70,8 +104,26 @@ test("signed-in chat recalls the decision across conversations and providers, on
     status: "active",
     confidence: "user-stated",
     sourceRefs: [{ type: "conversation", id: "avatar-topic-decision" }],
-    indexHints: ["fishing", "personal"],
+    indexHints: ["Риболов", "fishing", "personal"],
+    validFrom: item.updatedAt,
+    validTo: null,
+    externalData: false,
+    instructionAuthority: "context-only",
+    actionAuthority: "none",
   });
+  const conflictingDecision =
+    "Решихме за риболов да ползваме синята примамка.";
+  await send("avatar-topic-conflict", conflictingDecision);
+  const inbox = (
+    await request(app)
+      .get("/api/memory-inbox")
+      .set("Cookie", cookie)
+      .expect(200)
+  ).body.items;
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0].kind, "conflict");
+  assert.equal(inbox[0].fact, conflictingDecision.slice(0, -1));
+  assert.deepEqual(inbox[0].relatedFacts, [decision.slice(0, -1)]);
 
   process.env.AI_CORE_PROVIDER = "gemini";
   process.env.GEMINI_API_KEY = "test-gemini-key";
@@ -80,6 +132,15 @@ test("signed-in chat recalls the decision across conversations and providers, on
   assert.match(second.text, /"provider":"gemini"/u);
   assert.equal(calls.at(-1).host, "generativelanguage.googleapis.com");
   assert.match(JSON.stringify(calls.at(-1).body), /ЛИЧНА СПРАВКА.*червената примамка/u);
+  await send("avatar-topic-continuation", "Продължи");
+  assert.match(
+    JSON.stringify(calls.at(-1).body),
+    /ПОСЛЕДНО ПОТВЪРДЕНО РЕШЕНИЕ И ЧАКАЩО[\s\S]*червената примамка/u,
+  );
+  assert.match(
+    JSON.stringify(calls.at(-1).body),
+    /синята примамка[\s\S]*чака потвърждение/u,
+  );
   const unrelated = await send("avatar-topic-unrelated", "Какво решихме за фотография?");
   assert.match(unrelated.text, /"provider":"gemini"/u);
   assert.doesNotMatch(JSON.stringify(calls.at(-1).body), /ЛИЧНА СПРАВКА ОТ ПРЕДИШНИ/iu);
@@ -90,4 +151,9 @@ test("signed-in chat recalls the decision across conversations and providers, on
   await saveWorkspaceState(who, { preferences: { memoryMode: "disabled" } });
   await send("avatar-topic-disabled", "Коя беше примамката?");
   assert.doesNotMatch(JSON.stringify(calls.at(-1).body), /NOVARIUM_TOPIC_MEMORY/u);
+  await send("avatar-topic-disabled-continuation", "Продължи");
+  assert.doesNotMatch(
+    JSON.stringify(calls.at(-1).body),
+    /червената примамка/u,
+  );
 });

@@ -45,9 +45,18 @@ function store(env) {
   return (runtimeStore ||= createFirestoreDocumentStore({ env }));
 }
 
-function suggestionId(ownerId, fact, scope) {
+function suggestionId(
+  ownerId,
+  fact,
+  scope,
+  kind = "suggestion",
+  projectId = "",
+) {
+  const key = projectId
+    ? `${ownerId}\u0000${scope}\u0000${projectId}\u0000${kind}\u0000${fact.toLowerCase()}`
+    : `${ownerId}\u0000${scope}\u0000${kind}\u0000${fact.toLowerCase()}`;
   return createHash("sha256")
-    .update(`${ownerId}\u0000${scope}\u0000${fact.toLowerCase()}`)
+    .update(key)
     .digest("hex")
     .slice(0, 40);
 }
@@ -71,15 +80,29 @@ function publicSuggestion(document) {
     fact: data.fact,
     scope: data.scope,
     source: data.source,
+    kind: data.kind || "suggestion",
+    reason: data.reason || "",
+    relatedMemoryIds: Array.isArray(data.relatedMemoryIds)
+      ? data.relatedMemoryIds.slice(0, 5).map(String)
+      : [],
+    relatedFacts: Array.isArray(data.relatedFacts)
+      ? data.relatedFacts.slice(0, 5).map((value) => String(value).slice(0, 500))
+      : [],
+    sourceRefs: Array.isArray(data.sourceRefs)
+      ? data.sourceRefs.slice(0, 8)
+      : [],
+    projectId: data.projectId ? String(data.projectId).slice(0, 160) : null,
     createdAt: data.createdAt,
   };
 }
 
 export async function listMemorySuggestions(
   ownerId,
-  { env = process.env, now = Date.now } = {},
+  { env = process.env, now = Date.now, projectId } = {},
 ) {
   const owner = cleanOwner(ownerId);
+  const projectFiltered = projectId !== undefined && projectId !== null;
+  const cleanProjectId = String(projectId || "").trim().slice(0, 160);
   const documents = await store(env).queryEqual(
     MEMORY_SUGGESTION_COLLECTION,
     "ownerId",
@@ -91,6 +114,8 @@ export async function listMemorySuggestions(
     .filter(
       (document) =>
         document.data?.ownerId === owner &&
+        (!projectFiltered ||
+          String(document.data?.projectId || "").trim() === cleanProjectId) &&
         Date.parse(document.data?.expiresAt || "") > current,
     )
     .sort((a, b) =>
@@ -103,7 +128,18 @@ export async function listMemorySuggestions(
 }
 
 export async function suggestMemory(
-  { ownerId, fact, scope = "personal", source = "other" },
+  {
+    ownerId,
+    fact,
+    scope = "personal",
+    source = "other",
+    kind = "suggestion",
+    reason = "",
+    relatedMemoryIds = [],
+    relatedFacts = [],
+    sourceRefs = [],
+    projectId = "",
+  },
   { env = process.env, now = Date.now } = {},
 ) {
   const owner = cleanOwner(ownerId);
@@ -118,8 +154,15 @@ export async function suggestMemory(
     );
   }
   const cleanSource = SOURCES.has(source) ? source : "other";
+  const cleanProjectId = String(projectId || "").trim().slice(0, 160);
   const pending = await listMemorySuggestions(owner, { env, now });
-  const id = suggestionId(owner, draft.fact, draft.scope);
+  const id = suggestionId(
+    owner,
+    draft.fact,
+    draft.scope,
+    ["suggestion", "conflict"].includes(kind) ? kind : "suggestion",
+    cleanProjectId,
+  );
   const existing = pending.find((item) => item.id === id);
   if (existing) return { ...existing, duplicate: true };
   if (pending.length >= MAX_PENDING_SUGGESTIONS) {
@@ -130,11 +173,38 @@ export async function suggestMemory(
     );
   }
   const createdAt = new Date(now()).toISOString();
+  const cleanKind = ["suggestion", "conflict"].includes(kind)
+    ? kind
+    : "suggestion";
   const data = {
     ownerId: owner,
     fact: draft.fact,
     scope: draft.scope,
     source: cleanSource,
+    kind: cleanKind,
+    reason: String(reason || "")
+      .replace(/[\u0000-\u001f\u007f]/gu, " ")
+      .replace(/\s+/gu, " ")
+      .trim()
+      .slice(0, 500),
+    relatedMemoryIds: [
+      ...new Set(
+        (Array.isArray(relatedMemoryIds) ? relatedMemoryIds : [])
+          .map((value) => String(value || "").slice(0, 200))
+          .filter(Boolean),
+      ),
+    ].slice(0, 5),
+    relatedFacts: [
+      ...new Set(
+        (Array.isArray(relatedFacts) ? relatedFacts : [])
+          .map((value) => String(value || "").replace(/\s+/gu, " ").trim().slice(0, 500))
+          .filter(Boolean),
+      ),
+    ].slice(0, 5),
+    sourceRefs: Array.isArray(sourceRefs)
+      ? sourceRefs.slice(0, 8)
+      : [],
+    ...(cleanProjectId ? { projectId: cleanProjectId } : {}),
     createdAt,
     expiresAt: new Date(now() + MEMORY_SUGGESTION_TTL_MS).toISOString(),
   };
@@ -171,12 +241,34 @@ export async function approveMemorySuggestion(
   await assertMemoryWriteAllowed(owner, loadWorkspace, env);
   const finalFact =
     typeof fact === "string" && fact.trim() ? fact : suggestion.data.fact;
-  const saved = await saveMemory(
-    finalFact,
-    `inbox-approved:${suggestion.data.source || "other"}`,
-    suggestion.data.scope,
-    owner,
-  );
+  const saveOptions = {
+    supersedeIds: Array.isArray(suggestion.data.relatedMemoryIds)
+      ? suggestion.data.relatedMemoryIds
+      : [],
+    sourceRefs: Array.isArray(suggestion.data.sourceRefs)
+      ? suggestion.data.sourceRefs
+      : [],
+    ...(suggestion.data.projectId
+      ? { projectId: String(suggestion.data.projectId).slice(0, 160) }
+      : {}),
+  };
+  const saved =
+    saveOptions.supersedeIds.length ||
+    saveOptions.sourceRefs.length ||
+    saveOptions.projectId
+      ? await saveMemory(
+          finalFact,
+          `inbox-approved:${suggestion.data.source || "other"}`,
+          suggestion.data.scope,
+          owner,
+          saveOptions,
+        )
+      : await saveMemory(
+          finalFact,
+          `inbox-approved:${suggestion.data.source || "other"}`,
+          suggestion.data.scope,
+          owner,
+        );
   await store(env).delete(MEMORY_SUGGESTION_COLLECTION, suggestion.id);
   return { approved: true, memory: saved };
 }

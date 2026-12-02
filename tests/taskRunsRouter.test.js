@@ -31,13 +31,22 @@ test("task run routes always inject the verified owner", async () => {
 
   await request(app)
     .post("/api/task-runs")
-    .send({ ownerId: "attacker", title: "Провери задачата", steps: ["Първа"] })
+    .send({
+      ownerId: "attacker",
+      title: "Провери задачата",
+      projectId: "project-a",
+      steps: ["Първа"],
+    })
     .expect(201);
-  await request(app).get("/api/task-runs?status=paused&limit=10").expect(200);
+  await request(app)
+    .get("/api/task-runs?status=paused&limit=10&projectId=project-a")
+    .expect(200);
 
   assert.equal(calls[0][1].ownerId, "verified-owner");
+  assert.equal(calls[0][1].projectId, "project-a");
   assert.equal(calls[1][1].ownerId, "verified-owner");
   assert.equal(calls[1][1].status, "paused");
+  assert.equal(calls[1][1].projectId, "project-a");
 });
 
 test("task run routes expose checkpoint, pause, resume and cancel actions", async () => {

@@ -10,6 +10,7 @@ import {
 import {
   clearProfileMemories,
   deleteProfileMemory,
+  findCognitiveMemories,
   findAutomaticAvatarMemories,
   listProfileMemories,
   saveAutomaticAvatarMemory,
@@ -78,6 +79,11 @@ test("only a whole decision from the current user can be saved; secrets and heal
     "> " + decision,
     "Цитирам човека:\n" + decision,
     "Пробен текст:\n```\n" + decision + "\n```",
+    "Може ли да изпратиш този имейл?",
+    "Изпрати ми документа по-късно.",
+    "Разрешавам ти да публикуваш от мое име.",
+    "Имаш право да платиш тази фактура.",
+    "Днес използваме синята примамка, но утре може да се промени.",
   ]) {
     assert.equal(topicMemoryDraft(text, text.includes(decision) ? decision : text), null, text);
   }
@@ -171,8 +177,339 @@ test("same collection: topic recall, deduplication, separate accounts, edit and 
   ]);
   assert.deepEqual(await findAutomaticAvatarMemories(ownerId, "Какво за астрологията?"), []);
   assert.equal(await saveAutomaticAvatarMemory(draft), true);
-  assert.equal(await clearProfileMemories("personal", ownerId), 3);
+  assert.equal(await clearProfileMemories("personal", ownerId), 4);
   assert.deepEqual(await listProfileMemories({ ownerId, includeAutomatic: true }), []);
+});
+
+test("a confirmed replacement keeps a superseded history link", async (t) => {
+  const store = createLocalDocumentStore();
+  setFirestoreMemoryStoreForTests(
+    createFirestoreMemoryStore({ documentStore: store }),
+  );
+  t.after(() => setFirestoreMemoryStoreForTests(null));
+  const ownerId = "history-owner";
+  const first = await saveProfileMemory(
+    "Любимият ми цвят е син",
+    "explicit-chat-command",
+    "personal",
+    ownerId,
+  );
+  const second = await saveProfileMemory(
+    "Любимият ми цвят е зелен",
+    "explicit-chat-command",
+    "personal",
+    ownerId,
+  );
+
+  const active = await listProfileMemories({
+    ownerId,
+    scope: "personal",
+  });
+  assert.deepEqual(active.map(({ fact }) => fact), [
+    "Любимият ми цвят е зелен",
+  ]);
+  assert.equal(active[0].status, "active");
+  assert.ok(active[0].validFrom);
+  assert.ok(active[0].supersedesId);
+
+  const history = await listProfileMemories({
+    ownerId,
+    scope: "personal",
+    includeHistory: true,
+  });
+  assert.equal(history.length, 2);
+  const archived = history.find(({ status }) => status === "superseded");
+  assert.equal(archived?.fact, "Любимият ми цвят е син");
+  assert.ok(archived.validTo);
+  assert.equal(archived.supersededBy, second.id);
+  assert.equal(second.replaced, true);
+  assert.equal(second.supersededCount, 1);
+  assert.equal(first.id, second.id);
+  assert.equal(await deleteProfileMemory(second.id, ownerId), true);
+  assert.deepEqual(
+    await listProfileMemories({
+      ownerId,
+      scope: "personal",
+      includeHistory: true,
+    }),
+    [],
+  );
+});
+
+test("project-scoped facts use separate keys and cannot supersede each other", async (t) => {
+  const store = createLocalDocumentStore();
+  setFirestoreMemoryStoreForTests(
+    createFirestoreMemoryStore({ documentStore: store }),
+  );
+  t.after(() => setFirestoreMemoryStoreForTests(null));
+  const ownerId = "project-owner";
+  const a = await saveProfileMemory(
+    "Текущата цел на проекта е release A",
+    "explicit-chat-command",
+    "project",
+    ownerId,
+    { projectId: "project-a" },
+  );
+  const b = await saveProfileMemory(
+    "Текущата цел на проекта е release B",
+    "explicit-chat-command",
+    "project",
+    ownerId,
+    { projectId: "project-b" },
+  );
+
+  assert.notEqual(a.id, b.id);
+  assert.equal(a.memoryKey, undefined);
+  const aDocument = await store.get("synchron-profile-memory-v1", a.id);
+  const bDocument = await store.get("synchron-profile-memory-v1", b.id);
+  assert.notEqual(aDocument.data.memoryKey, bDocument.data.memoryKey);
+  const records = await listProfileMemories({
+    ownerId,
+    scope: "project",
+    includeHistory: true,
+  });
+  assert.deepEqual(
+    new Set(records.map(({ projectId }) => projectId)),
+    new Set(["project-a", "project-b"]),
+  );
+});
+
+test("confirmed writes persist bounded embedding metadata when Vertex is available", async (t) => {
+  const store = createLocalDocumentStore();
+  setFirestoreMemoryStoreForTests(
+    createFirestoreMemoryStore({ documentStore: store }),
+  );
+  t.after(() => setFirestoreMemoryStoreForTests(null));
+  const ownerId = "embedding-owner";
+  let embeddingCalls = 0;
+  const saved = await saveProfileMemory(
+    "Предпочитам кратки отговори.",
+    "explicit-chat-command",
+    "personal",
+    ownerId,
+    {
+      env: {
+        VERTEX_AI_ENABLED: "true",
+        VERTEX_AI_PROJECT_ID: "project-123",
+        VERTEX_AI_LOCATION: "global",
+      },
+      embed: async () => {
+        embeddingCalls++;
+        return [[0.1, 0.2, 0.3]];
+      },
+      now: () => "2026-12-02T10:00:00.000Z",
+    },
+  );
+
+  assert.equal(saved.embeddingModel, "text-embedding-004");
+  assert.equal(saved.embedding, undefined);
+  assert.equal(saved.hasEmbedding, true);
+  const row = await store.get("synchron-profile-memory-v1", saved.id);
+  assert.deepEqual(row.data.embedding, [0.1, 0.2, 0.3]);
+  assert.match(row.data.embeddingInputHash, /^[a-f0-9]{64}$/u);
+  assert.equal(row.data.embeddingUpdatedAt, "2026-12-02T10:00:00.000Z");
+  await saveProfileMemory(
+    "Предпочитам кратки отговори.",
+    "explicit-chat-command",
+    "personal",
+    ownerId,
+    {
+      env: {
+        VERTEX_AI_ENABLED: "true",
+        VERTEX_AI_PROJECT_ID: "project-123",
+        VERTEX_AI_LOCATION: "global",
+      },
+      embed: async () => {
+        embeddingCalls++;
+        return [[9, 9, 9]];
+      },
+    },
+  );
+  assert.equal(embeddingCalls, 1);
+});
+
+test("startup memory self-test does not make an embedding call", async (t) => {
+  const store = createLocalDocumentStore();
+  setFirestoreMemoryStoreForTests(
+    createFirestoreMemoryStore({ documentStore: store }),
+  );
+  t.after(() => setFirestoreMemoryStoreForTests(null));
+  let calls = 0;
+  const saved = await saveProfileMemory(
+    "Моят автоматичен тестов код е A-123",
+    "memory-self-test",
+    "personal",
+    "test-owner",
+    {
+      env: {
+        VERTEX_AI_ENABLED: "true",
+        VERTEX_AI_PROJECT_ID: "project-123",
+        VERTEX_AI_LOCATION: "global",
+      },
+      embed: async () => {
+        calls++;
+        return [[0.1, 0.2]];
+      },
+    },
+  );
+
+  assert.equal(calls, 0);
+  assert.equal(saved.hasEmbedding, false);
+});
+
+test("semantic retrieval uses persisted owner vectors before exact words", async (t) => {
+  const store = createLocalDocumentStore();
+  setFirestoreMemoryStoreForTests(
+    createFirestoreMemoryStore({ documentStore: store }),
+  );
+  t.after(() => setFirestoreMemoryStoreForTests(null));
+  const ownerId = "semantic-owner";
+  const env = {
+    VERTEX_AI_ENABLED: "true",
+    VERTEX_AI_PROJECT_ID: "project-123",
+    VERTEX_AI_LOCATION: "global",
+  };
+  await saveAutomaticAvatarMemory({
+    ownerId,
+    message: "Решихме за риболов да ползваме червената примамка.",
+    note: "Решихме за риболов да ползваме червената примамка.",
+    env,
+    embed: async () => [[1, 0]],
+  });
+
+  const result = await findCognitiveMemories(
+    ownerId,
+    "Кое използваме, когато излизаме за улов?",
+    {
+      env,
+      embed: async () => [[0.98, 0.02]],
+      limit: 3,
+    },
+  );
+  assert.equal(result[0].record.layer, "semantic");
+  assert.equal(result[0].record.kind, "decision");
+  assert.match(result[0].record.fact, /червената примамка/u);
+  assert.ok(result[0].semanticScore > 0.9);
+  assert.deepEqual(
+    await findCognitiveMemories(
+      "other-owner",
+      "Кое използваме, когато излизаме за улов?",
+      {
+        env,
+        embed: async () => [[0.98, 0.02]],
+      },
+    ),
+    [],
+  );
+});
+
+test("a conflicting automatic decision waits in conflict review", async (t) => {
+  const store = createLocalDocumentStore();
+  setFirestoreMemoryStoreForTests(
+    createFirestoreMemoryStore({ documentStore: store }),
+  );
+  t.after(() => setFirestoreMemoryStoreForTests(null));
+  const ownerId = "conflict-owner";
+  const conflicts = [];
+  assert.equal(
+    await saveAutomaticAvatarMemory({
+      ownerId,
+      sessionId: "session-1",
+      message: "Решихме за риболов да ползваме червената примамка.",
+      note: "Решихме за риболов да ползваме червената примамка.",
+    }),
+    true,
+  );
+  assert.equal(
+    await saveAutomaticAvatarMemory({
+      ownerId,
+      sessionId: "session-2",
+      message: "Решихме за риболов да ползваме синята примамка.",
+      note: "Решихме за риболов да ползваме синята примамка.",
+      onConflict: async (proposal) => conflicts.push(proposal),
+    }),
+    false,
+  );
+  assert.equal(conflicts.length, 1);
+  assert.match(conflicts[0].fact, /синята/u);
+  assert.equal(conflicts[0].conflicts.length, 1);
+  assert.match(conflicts[0].conflicts[0].fact, /червената/u);
+  assert.deepEqual(
+    (await findAutomaticAvatarMemories(ownerId, "Коя е примамката?")).map(
+      ({ fact }) => fact,
+    ),
+    ["Решихме за риболов да ползваме червената примамка"],
+  );
+});
+
+test("approved conflict replacement supersedes the old automatic record", async (t) => {
+  const store = createLocalDocumentStore();
+  setFirestoreMemoryStoreForTests(
+    createFirestoreMemoryStore({ documentStore: store }),
+  );
+  t.after(() => setFirestoreMemoryStoreForTests(null));
+  const ownerId = "approved-conflict-owner";
+  await saveAutomaticAvatarMemory({
+    ownerId,
+    sessionId: "old-session",
+    message: "Решихме за риболов да ползваме червената примамка.",
+    note: "Решихме за риболов да ползваме червената примамка.",
+  });
+  const [old] = await findAutomaticAvatarMemories(
+    ownerId,
+    "Коя примамка?",
+  );
+  const saved = await saveProfileMemory(
+    "Решихме за риболов да ползваме синята примамка.",
+    "inbox-approved:novarium",
+    "personal",
+    ownerId,
+    {
+      supersedeIds: [old.id],
+      sourceRefs: [{ type: "conversation", id: "new-session" }],
+    },
+  );
+
+  assert.equal(saved.supersededCount, 1);
+  assert.equal(
+    (await findAutomaticAvatarMemories(ownerId, "Коя примамка?")).length,
+    0,
+  );
+  const history = await listProfileMemories({
+    ownerId,
+    includeAutomatic: true,
+    includeHistory: true,
+  });
+  assert.equal(
+    history.find(({ id }) => id === old.id)?.status,
+    "superseded",
+  );
+  assert.equal(
+    (
+      await store.get(
+        "synchron-profile-memory-v1",
+        old.id,
+      )
+    ).data.avatarAutoOwnerId,
+    undefined,
+  );
+  assert.equal(
+    (
+      await store.get(
+        "synchron-profile-memory-v1",
+        old.id,
+      )
+    ).data.cognitiveHistoryOwnerId,
+    ownerId,
+  );
+  assert.equal(
+    history.find(({ id }) => id === old.id)?.supersededBy,
+    saved.id,
+  );
+  assert.equal(
+    history.find(({ id }) => id === saved.id)?.supersedesId,
+    old.id,
+  );
 });
 
 test("auto-owner documents paginate without using up the manual profile window", async (t) => {

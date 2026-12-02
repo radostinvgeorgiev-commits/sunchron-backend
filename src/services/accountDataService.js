@@ -24,7 +24,10 @@ import { getAddonService } from "./addonService.js";
 import { getClaudeWorkService } from "./claudeWorkService.js";
 import { getAvatarProfileService } from "./avatarProfileService.js";
 import { getToolSwitchService } from "./toolSwitchService.js";
-import { avatarProfileToCognitiveRecords } from "./cognitiveMemoryRecord.js";
+import {
+  avatarProfileToCognitiveRecords,
+  publicCognitiveMemoryRecord,
+} from "./cognitiveMemoryRecord.js";
 
 // Self-service GDPR rights for member accounts: a full copy of the data AI
 // CORE holds about the account (Art. 15/20) and erasure (Art. 17). Payment
@@ -90,7 +93,12 @@ export async function exportAccountData(
     avatarProfile,
   ] =
     await Promise.all([
-      listMemories({ ownerId, includeAutomatic: true }),
+      listMemories({
+        ownerId,
+        includeAutomatic: true,
+        includeHistory: true,
+        fullExport: true,
+      }),
       listMessages(ownerId),
       optional(() => loadWorkspace(ownerId), null),
       optional(() => listSuggestions(ownerId), []),
@@ -112,12 +120,18 @@ export async function exportAccountData(
       content: message.content,
       createdAt: message.createdAt,
       ...(message.source ? { source: message.source } : {}),
+      externalData: message.externalData === true,
       layer: message.layer,
       kind: message.kind,
       status: message.status,
       confidence: message.confidence,
       sourceRefs: message.sourceRefs,
       indexHints: message.indexHints,
+      ...(message.projectId ? { projectId: message.projectId } : {}),
+      validFrom: message.validFrom || null,
+      validTo: message.validTo || null,
+      instructionAuthority: message.instructionAuthority,
+      actionAuthority: message.actionAuthority,
     });
   }
   return {
@@ -130,20 +144,7 @@ export async function exportAccountData(
     },
     memories: (Array.isArray(memories) ? memories : [])
       .filter((item) => item?.source !== "system-canonical")
-      .map((item) => ({
-        id: item.id,
-        fact: item.fact,
-        scope: item.scope,
-        createdAt: item.createdAt || null,
-        updatedAt: item.updatedAt || null,
-        ...(Array.isArray(item.topics) ? { source: item.source, topics: item.topics } : {}),
-        layer: item.layer,
-        kind: item.kind,
-        status: item.status,
-        confidence: item.confidence,
-        sourceRefs: item.sourceRefs,
-        indexHints: item.indexHints,
-      })),
+      .map((item) => publicCognitiveMemoryRecord(item)),
     memorySuggestions: suggestions,
     avatarProfile,
     cognitiveProfileMemory: avatarProfileToCognitiveRecords(avatarProfile),

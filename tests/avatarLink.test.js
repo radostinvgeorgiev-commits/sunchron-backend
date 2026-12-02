@@ -307,7 +307,13 @@ test("a replace, a new topic or a hand-typed line never publishes a memory the p
     // leaves when one of its memories goes.
     await saveProfileMemory("Интересувам се от футбол", "test", "personal", "vera");
     const chess = await saveProfileMemory("Интересувам се от шах", "test", "personal", "vera");
-    const joined = (await listProfileMemories({ scope: "personal", ownerId: "vera" })).find((item) => item.memoryKey === "personal:interest:summary");
+    const joined = (
+      await listProfileMemories({ scope: "personal", ownerId: "vera" })
+    ).find(
+      (item) =>
+        item.category === "interest" &&
+        /шах.*футбол|футбол.*шах/u.test(item.fact),
+    );
     assert.ok(joined, "no joined card");
     await t.service.share("vera", { fact: joined.fact });
     assert.match(await t.knowledge(), /шах, футбол|футбол, шах/u);

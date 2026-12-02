@@ -34,6 +34,7 @@ test("application exposes working memory and permission controls", async () => {
   assert.match(script, /cognitiveMemoryLabel/u);
   assert.match(script, /Семантична памет/u);
   assert.match(script, /Процедурна памет/u);
+  assert.match(script, /Нужно е решение за противоречие/u);
   assert.match(script, /memoryId: item\.id/u);
   assert.match(script, /MEMORY_WRITE_CONFIRMATION_REQUIRED/u);
   assert.doesNotMatch(script, /x-confirm-memory-delete/u);

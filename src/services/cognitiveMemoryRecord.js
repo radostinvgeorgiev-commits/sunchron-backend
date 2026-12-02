@@ -25,6 +25,27 @@ const MAX_SOURCE_REFS = 8;
 const MAX_HINTS = 16;
 const MAX_HINT_LENGTH = 80;
 const MAX_REFERENCE_ID_LENGTH = 200;
+const MAX_SUPERSEDES = 64;
+const MAX_EMBEDDING_DIMENSIONS = 4_096;
+const MAX_MODEL_LENGTH = 120;
+const MAX_TIMESTAMP_LENGTH = 40;
+const MAX_PROJECT_ID_LENGTH = 160;
+const EXTERNAL_SOURCE_TYPES = new Set([
+  "email",
+  "gmail",
+  "file",
+  "document",
+  "web",
+  "tool",
+  "mcp",
+  "drive",
+  "google-drive",
+  "calendar",
+  "external",
+  "chatgpt",
+  "claude",
+]);
+const PROCEDURAL_KINDS = new Set(["rule", "preference", "style", "lesson"]);
 
 function clean(value, maxLength) {
   return String(value ?? "")
@@ -69,6 +90,59 @@ export function normalizeCognitiveIndexHints(value) {
       )
       .filter(Boolean),
   ).slice(0, MAX_HINTS);
+}
+
+function normalizeCognitiveReferenceIds(value) {
+  return unique(
+    (Array.isArray(value) ? value : []).map((item) =>
+      clean(item, MAX_REFERENCE_ID_LENGTH),
+    ),
+  ).slice(0, MAX_SUPERSEDES);
+}
+
+export function normalizeCognitiveEmbedding(value) {
+  if (!Array.isArray(value) || value.length > MAX_EMBEDDING_DIMENSIONS) return [];
+  const values = value.map(Number);
+  return values.every((item) => Number.isFinite(item)) ? values : [];
+}
+
+export function publicCognitiveMemoryRecord(record) {
+  if (!record || typeof record !== "object" || Array.isArray(record)) return record;
+  const {
+    embedding,
+    embeddingInputHash,
+    embeddingUpdatedAt,
+    memoryKey: _memoryKey,
+    storedMemoryKey: _storedMemoryKey,
+    updateTime: _updateTime,
+    ownerId: _ownerId,
+    avatarAutoOwnerId: _avatarAutoOwnerId,
+    avatarAutoKeys: _avatarAutoKeys,
+    cognitiveHistoryOwnerId: _cognitiveHistoryOwnerId,
+    normalizedFact: _normalizedFact,
+    ...safe
+  } = record;
+  if (safe.cognitive && typeof safe.cognitive === "object") {
+    const {
+      embedding: _nestedEmbedding,
+      embeddingInputHash: _nestedHash,
+      embeddingUpdatedAt: _nestedUpdatedAt,
+      memoryKey: _nestedMemoryKey,
+      storedMemoryKey: _nestedStoredMemoryKey,
+      ...cognitive
+    } = safe.cognitive;
+    safe.cognitive = cognitive;
+  }
+  return {
+    ...safe,
+    hasEmbedding:
+      record.hasEmbedding === true ||
+      normalizeCognitiveEmbedding(embedding).length > 0 ||
+      Boolean(embeddingInputHash),
+    embeddingModel: clean(record.embeddingModel, MAX_MODEL_LENGTH) || null,
+    embeddingUpdatedAt:
+      clean(embeddingUpdatedAt, MAX_TIMESTAMP_LENGTH) || null,
+  };
 }
 
 export function inferCognitiveMemoryKind({
@@ -171,22 +245,77 @@ export function inferCognitiveMemoryConfidence({
   return "user-confirmed";
 }
 
+export function isExternalCognitiveSource({
+  source,
+  sourceRefs = [],
+  recordType = "profile",
+} = {}) {
+  const sourceName = clean(source, 120).toLowerCase();
+  if (
+    /(?:gmail|google-drive|drive-file|email|web-search|archive-import|tool-result|mcp|external|document)/u.test(
+      sourceName,
+    )
+  ) {
+    return true;
+  }
+  if (["file", "document", "email", "web", "tool"].includes(recordType)) {
+    return true;
+  }
+  if (
+    recordType === "conversation" &&
+    ["claude", "chatgpt", "other"].includes(sourceName)
+  ) {
+    return true;
+  }
+  return normalizeCognitiveSourceRefs(sourceRefs).some(({ type }) =>
+    EXTERNAL_SOURCE_TYPES.has(type.toLowerCase()),
+  );
+}
+
 export function buildCognitiveMemoryMetadata(input = {}) {
   const category = clean(input.category, 80);
   const scope = clean(input.scope, 40);
   const topicHints = Array.isArray(input.topics) ? input.topics : [];
   const factHints = Array.isArray(input.indexHints) ? input.indexHints : [];
-  const layer = inferCognitiveMemoryLayer({ ...input, category });
-  const kind = inferCognitiveMemoryKind({ ...input, category, layer });
-  const status = inferCognitiveMemoryStatus(input);
-  const confidence = inferCognitiveMemoryConfidence(input);
   const sourceRefs = normalizeCognitiveSourceRefs(input.sourceRefs);
+  const externalData =
+    input.externalData === true ||
+    isExternalCognitiveSource({
+      source: input.source,
+      sourceRefs,
+      recordType: input.recordType,
+    });
+  const rawKind = inferCognitiveMemoryKind({ ...input, category });
+  const kind =
+    externalData && PROCEDURAL_KINDS.has(rawKind) ? "fact" : rawKind;
+  const layer =
+    externalData && ["rule", "preference", "style", "lesson"].includes(rawKind)
+      ? "semantic"
+      : inferCognitiveMemoryLayer({ ...input, category, kind });
+  const status = inferCognitiveMemoryStatus(input);
+  const confidence = externalData
+    ? "observed"
+    : inferCognitiveMemoryConfidence(input);
   const indexHints = normalizeCognitiveIndexHints([
     ...factHints,
     ...topicHints,
     category,
     scope,
   ]);
+  const embedding = normalizeCognitiveEmbedding(input.embedding);
+  const validFrom =
+    clean(
+      input.validFrom || input.updatedAt || input.createdAt,
+      MAX_TIMESTAMP_LENGTH,
+    ) || null;
+  const validTo = clean(input.validTo, MAX_TIMESTAMP_LENGTH) || null;
+  const projectId = clean(input.projectId, MAX_PROJECT_ID_LENGTH) || null;
+  const instructionAuthority =
+    !externalData &&
+    layer === "procedural" &&
+    ["system", "user-confirmed", "user-stated"].includes(confidence)
+      ? "confirmed-procedure"
+      : "context-only";
 
   const cognitive = {
     layer,
@@ -195,10 +324,36 @@ export function buildCognitiveMemoryMetadata(input = {}) {
     confidence,
     sourceRefs,
     indexHints,
+    validFrom,
+    validTo,
+    externalData,
+    instructionAuthority,
+    actionAuthority: "none",
   };
+  if (projectId) cognitive.projectId = projectId;
+  const embeddingModel = clean(input.embeddingModel, MAX_MODEL_LENGTH);
+  const embeddingInputHash = clean(input.embeddingInputHash, 80);
+  const embeddingUpdatedAt = clean(
+    input.embeddingUpdatedAt,
+    MAX_TIMESTAMP_LENGTH,
+  );
+  if (embedding.length) cognitive.embedding = embedding;
+  if (embeddingModel) cognitive.embeddingModel = embeddingModel;
+  if (embeddingInputHash) cognitive.embeddingInputHash = embeddingInputHash;
+  if (embeddingUpdatedAt) cognitive.embeddingUpdatedAt = embeddingUpdatedAt;
+  const supersedesIds = normalizeCognitiveReferenceIds(input.supersedesIds);
   const supersedesId = clean(input.supersedesId, MAX_REFERENCE_ID_LENGTH);
   const supersededBy = clean(input.supersededBy, MAX_REFERENCE_ID_LENGTH);
-  if (supersedesId) cognitive.supersedesId = supersedesId;
+  if (supersedesId && !supersedesIds.includes(supersedesId)) {
+    supersedesIds.unshift(supersedesId);
+  }
+  const boundedSupersedesIds = supersedesIds.slice(0, MAX_SUPERSEDES);
+  if (boundedSupersedesIds.length) {
+    cognitive.supersedesIds = boundedSupersedesIds;
+  }
+  if (supersedesId || supersedesIds.length) {
+    cognitive.supersedesId = supersedesId || boundedSupersedesIds[0];
+  }
   if (supersededBy) cognitive.supersededBy = supersededBy;
   return Object.freeze(cognitive);
 }
@@ -219,6 +374,22 @@ export function hydrateCognitiveMemoryRecord(
       record.indexHints ||
       record.cognitive?.indexHints ||
       record.data?.indexHints,
+    supersedesIds:
+      record.supersedesIds ||
+      record.cognitive?.supersedesIds ||
+      record.data?.supersedesIds,
+    supersedesId:
+      record.supersedesId ||
+      record.cognitive?.supersedesId ||
+      record.data?.supersedesId,
+    supersededBy:
+      record.supersededBy ||
+      record.cognitive?.supersededBy ||
+      record.data?.supersededBy,
+    externalData:
+      record.externalData === true ||
+      record.cognitive?.externalData === true ||
+      record.data?.externalData === true,
     layer: record.layer || record.cognitive?.layer,
     kind: record.kind || record.cognitive?.kind,
     status: record.status || record.cognitive?.status,
@@ -232,8 +403,27 @@ export function hydrateCognitiveMemoryRecord(
     confidence: cognitive.confidence,
     sourceRefs: cognitive.sourceRefs,
     indexHints: cognitive.indexHints,
+    validFrom: cognitive.validFrom,
+    validTo: cognitive.validTo,
+    externalData: cognitive.externalData,
+    instructionAuthority: cognitive.instructionAuthority,
+    actionAuthority: cognitive.actionAuthority,
+    ...(cognitive.projectId ? { projectId: cognitive.projectId } : {}),
+    ...(cognitive.embedding ? { embedding: cognitive.embedding } : {}),
+    ...(cognitive.embeddingModel
+      ? { embeddingModel: cognitive.embeddingModel }
+      : {}),
+    ...(cognitive.embeddingInputHash
+      ? { embeddingInputHash: cognitive.embeddingInputHash }
+      : {}),
+    ...(cognitive.embeddingUpdatedAt
+      ? { embeddingUpdatedAt: cognitive.embeddingUpdatedAt }
+      : {}),
     ...(cognitive.supersedesId
       ? { supersedesId: cognitive.supersedesId }
+      : {}),
+    ...(cognitive.supersedesIds
+      ? { supersedesIds: cognitive.supersedesIds }
       : {}),
     ...(cognitive.supersededBy
       ? { supersededBy: cognitive.supersededBy }
@@ -272,6 +462,7 @@ export function taskRunToCognitiveRecord(run) {
       id: run.id,
       fact: clean(latest?.message || run.title, 4_000),
       scope: "personal",
+      projectId: run.projectId || null,
       source: `task:${clean(run.status, 40)}`,
       createdAt: run.createdAt || null,
       updatedAt: run.updatedAt || latest?.at || null,
@@ -322,4 +513,5 @@ export const COGNITIVE_MEMORY_SCHEMA = Object.freeze({
   kinds: Object.freeze([...KINDS]),
   statuses: Object.freeze([...STATUSES]),
   confidence: Object.freeze([...CONFIDENCE_VALUES]),
+  maxEmbeddingDimensions: MAX_EMBEDDING_DIMENSIONS,
 });

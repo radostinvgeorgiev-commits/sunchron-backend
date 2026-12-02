@@ -99,7 +99,8 @@ policy checks.
 
 ## 3. Общ record contract
 
-PR 1 в #703 въвежда backward-compatible contract върху съществуващите records:
+PR 1 в #705 (наследник на #703) въвежда backward-compatible contract върху
+съществуващите records:
 
 ```text
 layer: episodic | semantic | procedural
@@ -109,7 +110,11 @@ status: proposed | active | superseded | archived
 confidence: system | user-confirmed | user-stated | observed | inferred
 sourceRefs: [{ type, id }, ...]
 indexHints: [...]
-supersedesId / supersededBy
+projectId
+externalData
+instructionAuthority: confirmed-procedure | context-only
+actionAuthority: none
+supersedesId / supersedesIds / supersededBy
 ```
 
 `working` не е постоянен `layer` — той е ephemeral Layer 1. `meta-cognition`
@@ -152,7 +157,7 @@ Drive/OneDrive може да даде документ като input/source и 
 Той не става паралелен memory database и не получава скрито разрешение за
 чатове или правила.
 
-## 6. План след #703
+## 6. План след PR 1 (#705)
 
 ### PR 2 — Semantic retrieval + contradictions
 
@@ -184,5 +189,47 @@ PR 1 не включва:
 - автоматично записване на procedural rules;
 - човешко съзнание или независимото действие на аватара.
 
-Тези функции започват само след явното потвърждение, че #703 е слят в
-актуалния `main`, и се изпълняват в отделни малки PR-и.
+Тези функции започват само след merge на PR 1 в актуалния `main` и се
+изпълняват в отделни малки PR-и. PR 2 се базира на merge commit на #705.
+
+## 8. PR 2 implementation boundary
+
+PR 2 добавя следните проверки, без embeddings rollout към непотвърдени услуги:
+
+- нов/променен record получава embedding metadata само ако съществуващият
+  Vertex AI endpoint е конфигуриран; timeout или provider failure запазва
+  lexical record path;
+- embedding vector и lookup keys не излизат през UI/API; само model/version,
+  timestamp и фактът `hasEmbedding` са публични;
+- retrieval първо прави exact/lexical match; query embedding се изпраща само
+  когато persistent candidates съществуват и lexical резултатът е слаб;
+- embedding се изчислява при нов/променен record; legacy record без embedding
+  остава lexical-compatible до следващ потвърден запис/редакция;
+- superseded records получават отделен history owner key, за да не пълнят и не
+  забавят active query path; когато legacy history вече заема current key,
+  той се премества атомарно, вместо да бъде преписан;
+- project key се materialize-ва с точния `projectId` при read/write; first
+  write е create-only, а replacement използва Firestore updateTime CAS, така
+  че конкурентен запис да запази old destination като history;
+- автоматичен conflicting decision не се активира — той става memory inbox
+  proposal с linked old record и чака човека;
+- active project retrieval отхвърля records с друг `projectId`; unscoped
+  project records не влизат в чужд project context;
+- delete/clear confirmations, pending task runs и memory suggestions пазят
+  точния project boundary; personal clear не изтрива project history и
+  reverse;
+- external email/file/web/tool data остава `observed`,
+  `instructionAuthority=context-only`, `actionAuthority=none` и никога не
+  става procedural rule или permission; imported Claude/ChatGPT assistant
+  messages се replay-ват като маркирани quoted reference data, не като trusted
+  assistant turns;
+- потвърден replacement пази `supersedesId` history; human delete изтрива
+  следващата/предходната верига;
+- `Продължи` в нов чат получава последните active decisions и pending
+  confirmation/conflict state, но този text е read-only context и не е
+  разрешение;
+- account export страницира всички active/history profile documents и запазва
+  validity/supersession/provenance полетата; vectors, hashes, owner IDs и
+  internal lookup keys не се експортират;
+- unsure/permission-only/question/secret/health/action request не става
+  automatic memory candidate.

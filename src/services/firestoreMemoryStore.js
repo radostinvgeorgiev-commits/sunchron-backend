@@ -3,6 +3,7 @@ import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
 const DEFAULT_PROFILE_COLLECTION = "synchron-profile-memory-v1";
 const DEFAULT_CONVERSATION_COLLECTION = "synchron-conversation-memory-v1";
 const MAX_OWNER_CONVERSATION_DOCUMENTS = 1_000;
+const CONVERSATION_EXPORT_PAGE_SIZE = 250;
 
 function newestConversationDocuments(documents, limit) {
   const safeLimit = Math.min(
@@ -60,6 +61,21 @@ export function createFirestoreMemoryStore({
     listProfileDocuments(ownerId, limit = 200) {
       return store.queryEqual(profileCollection, "ownerId", ownerId, limit);
     },
+    listAvatarTopicDocuments(ownerId, limit, startAfterId) {
+      return store.queryEqual(profileCollection, "avatarAutoOwnerId", ownerId, limit, {
+        orderBy: { field: "__name__", direction: "ASCENDING" },
+        startAfterId,
+      });
+    },
+    searchAvatarTopicDocuments(keys, limit = 40) {
+      return store.query(profileCollection, {
+        filters: [{ field: "avatarAutoKeys", op: "ARRAY_CONTAINS_ANY", value: keys }],
+        limit,
+      });
+    },
+    createAvatarTopicDocument(id, data) {
+      return store.set(profileCollection, id, data, { createOnly: true });
+    },
     async listConversationDocuments(ownerId, limit = 1_000) {
       // Keep production reads independent of optional composite Firestore indexes.
       // The owner-first scan is deliberately bounded for the current personal app.
@@ -70,6 +86,31 @@ export function createFirestoreMemoryStore({
         MAX_OWNER_CONVERSATION_DOCUMENTS,
       );
       return newestConversationDocuments(documents, limit);
+    },
+    async listAllConversationDocuments(ownerId) {
+      const documents = [];
+      let startAfterId;
+      for (;;) {
+        const page = await store.queryEqual(
+          conversationCollection,
+          "ownerId",
+          ownerId,
+          CONVERSATION_EXPORT_PAGE_SIZE,
+          {
+            orderBy: { field: "__name__", direction: "ASCENDING" },
+            startAfterId,
+          },
+        );
+        documents.push(...page);
+        if (page.length < CONVERSATION_EXPORT_PAGE_SIZE) return documents;
+        const nextCursor = page.at(-1)?.id;
+        if (!nextCursor || nextCursor === startAfterId) {
+          throw new Error(
+            "Firestore conversation pagination did not advance.",
+          );
+        }
+        startAfterId = nextCursor;
+      }
     },
     async listConversationSessionDocuments(ownerId, sessionId, limit = 20) {
       // Filter the bounded owner result locally for the same index-free behavior.

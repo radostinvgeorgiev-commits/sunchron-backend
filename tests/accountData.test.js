@@ -3,6 +3,18 @@ import test from "node:test";
 import express from "express";
 import request from "supertest";
 import { readFile } from "node:fs/promises";
+import { createLocalDocumentStore } from "../src/services/localDocumentStore.js";
+import { createFirestoreMemoryStore } from "../src/services/firestoreMemoryStore.js";
+import {
+  listAllConversationMessages,
+  saveConversationTurn,
+  setFirestoreMemoryStoreForTests,
+} from "../src/services/memoryService.js";
+import {
+  saveWorkspaceState,
+  setFirestoreWorkspaceStoreForTests,
+} from "../src/services/workspaceStateService.js";
+import { createFirestoreWorkspaceStore } from "../src/services/firestoreWorkspaceStore.js";
 
 import {
   ACCOUNT_DELETE_PHRASE,
@@ -33,6 +45,14 @@ test("export contains the member's own data and no system records", async () => 
       { sessionId: "s1", role: "user", content: "Здравей", createdAt: "2026-11-25T10:00:00Z" },
     ],
     loadWorkspace: async () => ({ state: { projects: [] } }),
+    loadAvatarProfile: async (ownerId) => {
+      assert.equal(ownerId, "owner-1");
+      return {
+        about: "Работя като дизайнер.",
+        style: "Отговаряй кратко.",
+        updatedAt: "2026-11-25T12:00:00.000Z",
+      };
+    },
     listSuggestions: async () => [{ id: "x", fact: "f" }],
     listGrants: async ({ subject }) => {
       assert.equal(subject, "uid-1");
@@ -49,6 +69,10 @@ test("export contains the member's own data and no system records", async () => 
   // Every specialist's project memory is in the copy, with the text of its parts.
   assert.equal(data.projects[0].specialist, "doctor");
   assert.equal(data.projects[0].parts[0].text, "Днес…");
+  assert.equal(data.avatarProfile.style, "Отговаряй кратко.");
+  assert.equal(data.cognitiveProfileMemory.length, 2);
+  assert.equal(data.cognitiveProfileMemory[1].layer, "procedural");
+  assert.equal(data.cognitiveProfileMemory[1].kind, "style");
   assert.deepEqual(data.conversations[0].messages.map((item) => item.role), ["user", "assistant"]);
   assert.equal(data.account.email, "member@example.test");
   assert.doesNotMatch(JSON.stringify(data), /secret/u);
@@ -71,6 +95,24 @@ test("a copy whose projects could not be read fails, so it is never silently wit
       },
     }),
     /Firestore timeout/u,
+  );
+});
+
+test("a copy fails if the avatar profile cannot be read", async () => {
+  await assert.rejects(
+    exportAccountData(member, {
+      listMemories: async () => [],
+      listMessages: async () => [],
+      loadWorkspace: async () => null,
+      listSuggestions: async () => [],
+      listGrants: async () => [],
+      usage: async () => null,
+      listProjects: async () => [],
+      loadAvatarProfile: async () => {
+        throw new Error("Firestore avatar profile read failed");
+      },
+    }),
+    /avatar profile read failed/u,
   );
 });
 
@@ -192,6 +234,93 @@ test("account routes download a file and clear the session after deletion", asyn
     .send({ password: "p", confirm: "ИЗТРИЙ" })
     .expect(200);
   assert.match(String(deleted.headers["set-cookie"]), /synchron_user_session=;/u);
+});
+
+test("account export downloads every old and new conversation while automatic memory is disabled", async (t) => {
+  const documents = createLocalDocumentStore();
+  const memoryStore = createFirestoreMemoryStore({ documentStore: documents });
+  const workspaceStore = createFirestoreWorkspaceStore({
+    documentStore: documents,
+  });
+  setFirestoreMemoryStoreForTests(memoryStore);
+  setFirestoreWorkspaceStoreForTests(workspaceStore);
+  t.after(() => {
+    setFirestoreMemoryStoreForTests(null);
+    setFirestoreWorkspaceStoreForTests(null);
+  });
+
+  const ownerId = member.memoryOwnerId;
+  const oldMessages = Array.from({ length: 1001 }, (_, index) => ({
+    id: `old-export-${String(index).padStart(4, "0")}`,
+    data: {
+      ownerId,
+      sessionId: "old-conversation",
+      role: index % 2 ? "assistant" : "user",
+      content: `Стар разговор ${index}`,
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+    },
+  }));
+  for (let index = 0; index < oldMessages.length; index += 400) {
+    await memoryStore.commitConversationDocuments(
+      oldMessages.slice(index, index + 400),
+    );
+  }
+  await saveWorkspaceState(ownerId, {
+    preferences: { memoryMode: "disabled" },
+  });
+  await saveConversationTurn(
+    "new-conversation",
+    "Нов въпрос",
+    "Нов отговор",
+    ownerId,
+  );
+
+  const app = express();
+  app.use((req, _res, next) => {
+    req.owner = member;
+    next();
+  });
+  app.use(
+    "/api/account",
+    createAccountRouter({
+      exportData: (identity) =>
+        exportAccountData(identity, {
+          listMessages: listAllConversationMessages,
+          listMemories: async () => [],
+          listSuggestions: async () => [],
+          listGrants: async () => [],
+          usage: async () => ({ plan: "free", remaining: 30 }),
+          listProjects: async () => [],
+          loadAvatarProfile: async () => ({}),
+          now: () => new Date("2026-12-02T13:00:00.000Z"),
+        }),
+    }),
+  );
+
+  const response = await request(app).get("/api/account/export").expect(200);
+  assert.match(
+    response.headers["content-disposition"],
+    /novarium-data-2026-12-02\.json/u,
+  );
+  assert.equal(response.body.workspace.preferences.memoryMode, "disabled");
+  const oldConversation = response.body.conversations.find(
+    ({ sessionId }) => sessionId === "old-conversation",
+  );
+  const newConversation = response.body.conversations.find(
+    ({ sessionId }) => sessionId === "new-conversation",
+  );
+  assert.equal(oldConversation.messages.length, 1001);
+  assert.equal(oldConversation.messages[0].content, "Стар разговор 0");
+  assert.equal(
+    oldConversation.messages.at(-1).content,
+    "Стар разговор 1000",
+  );
+  assert.deepEqual(
+    newConversation.messages.map(({ content }) => content),
+    ["Нов въпрос", "Нов отговор"],
+  );
+  assert.equal(newConversation.messages[0].layer, "episodic");
+  assert.equal(newConversation.messages[0].kind, "event");
 });
 
 test("legal pages are published and linked from registration", async () => {

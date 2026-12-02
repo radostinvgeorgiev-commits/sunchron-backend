@@ -188,6 +188,18 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
       { hasDefault: true },
     ),
     general(
+      "AVATAR_FIRESTORE_TOPIC_MEMORY",
+      "Памет",
+      "Включва доброволната автоматична тематична памет във Firestore; по подразбиране е изключена.",
+      { hasDefault: true, state: "experimental" },
+    ),
+    secret(
+      "AVATAR_FIRESTORE_TOPIC_MEMORY_ACCOUNTS",
+      "Памет",
+      "Точен списък от memoryOwnerId стойности, допуснати до пилота на тематичната памет.",
+      { state: "experimental" },
+    ),
+    general(
       "GOOGLE_CLOUD_PROJECT",
       "Google Cloud",
       "Project ID за Cloud Run service identity и Firestore.",

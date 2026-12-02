@@ -121,6 +121,55 @@ test("Firestore builds bounded owner and session queries with explicit order", a
   assert.equal(query.limit, 20);
 });
 
+test("Firestore serializes array lookup and document-id pagination for topic memory", async () => {
+  let queryBody;
+  const fetchImpl = async (url, options = {}) => {
+    if (String(url).includes("metadata.google.internal")) {
+      return jsonResponse({ access_token: "runtime-token", expires_in: 3600 });
+    }
+    queryBody = JSON.parse(options.body);
+    return jsonResponse([]);
+  };
+  const store = createFirestoreDocumentStore({ env: ENV, fetchImpl });
+
+  await store.query("memory", {
+    filters: [
+      {
+        field: "avatarAutoKeys",
+        op: "ARRAY_CONTAINS_ANY",
+        value: ["key-a", "key-b"],
+      },
+    ],
+    orderBy: { field: "__name__", direction: "ASCENDING" },
+    startAfterId: "topic-memory-025",
+    limit: 25,
+  });
+
+  const query = queryBody.structuredQuery;
+  assert.equal(query.where.fieldFilter.op, "ARRAY_CONTAINS_ANY");
+  assert.deepEqual(
+    query.where.fieldFilter.value.arrayValue.values,
+    [{ stringValue: "key-a" }, { stringValue: "key-b" }],
+  );
+  assert.deepEqual(query.orderBy, [
+    { field: { fieldPath: "__name__" }, direction: "ASCENDING" },
+  ]);
+  assert.equal(query.startAt.before, false);
+  assert.match(
+    query.startAt.values[0].referenceValue,
+    /\/memory\/topic-memory-025$/u,
+  );
+  assert.equal(query.limit, 25);
+  await assert.rejects(
+    store.query("memory", {
+      filters: [{ field: "avatarAutoOwnerId", value: "owner-a" }],
+      orderBy: { field: "__name__", direction: "DESCENDING" },
+      startAfterId: "topic-memory-025",
+    }),
+    { code: "FIRESTORE_INVALID_QUERY" },
+  );
+});
+
 test("Firestore commit is bounded and supports atomic set plus delete", async () => {
   const calls = [];
   const fetchImpl = async (url, options = {}) => {

@@ -75,6 +75,7 @@ test("memory acceptance test uses an isolated owner and leaves real memory uncha
   assert.equal(report.isolated, true);
   assert.equal(report.realMemoryUnchanged, true);
   assert.equal(report.cleanupCompleted, true);
+  assert.equal(report.steps.filter((step) => step.status === "passed").length, 9);
   assert.ok(report.steps.some((step) => step.id === "read-new-session"));
   assert.ok(report.steps.some((step) => step.id === "verify-replacement"));
   assert.ok(

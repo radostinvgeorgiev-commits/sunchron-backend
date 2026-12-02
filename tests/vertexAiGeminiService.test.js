@@ -381,8 +381,23 @@ test("Vertex timeout and external abort stay distinct", async () => {
   await assert.rejects(pending, { code: "VERTEX_GEMINI_CLIENT_ABORT" });
 });
 
-test("NovariumAI defaults to Gemini and only explicitly selects configured Vertex", () => {
+test("NovariumAI defaults to Gemini locally and Vertex on Cloud Run", () => {
   assert.equal(getConfiguredAiProvider({}), "gemini");
+  assert.equal(
+    getConfiguredAiProvider({
+      K_SERVICE: "synchron-backend-google",
+      GOOGLE_CLOUD_PROJECT: "project-123",
+    }),
+    "vertex-gemini",
+  );
+  assert.equal(
+    getConfiguredAiProvider({
+      K_SERVICE: "synchron-backend-google",
+      GOOGLE_CLOUD_PROJECT: "project-123",
+      AI_CORE_PROVIDER: "claude",
+    }),
+    "claude",
+  );
   assert.equal(getConfiguredAiProvider({ AI_CORE_PROVIDER: "openai" }), "openai");
   assert.equal(
     getConfiguredAiProvider({

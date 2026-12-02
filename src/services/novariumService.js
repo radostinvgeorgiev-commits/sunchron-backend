@@ -572,6 +572,9 @@ export function normalizeAiProvider(value) {
 export function getConfiguredAiProvider(env = process.env) {
   const configuredProvider = env.AI_CORE_PROVIDER;
   if (configuredProvider === undefined || configuredProvider === "") {
+    if (env.K_SERVICE && env.GOOGLE_CLOUD_PROJECT) {
+      return "vertex-gemini";
+    }
     return DEFAULT_AI_PROVIDER;
   }
   return normalizeAiProvider(configuredProvider);

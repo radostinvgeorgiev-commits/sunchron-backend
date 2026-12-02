@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   appendAvatarProfileFact,
   detectAvatarLearningSuggestion,
+  detectRepeatedAvatarCorrectionSuggestion,
 } from "../src/services/avatarLearningService.js";
 import { normalizeAvatarProfile } from "../src/services/avatarProfileService.js";
 
@@ -36,6 +37,28 @@ test("detects personal facts, style, goals, habits, and limits without duplicate
   // Never suggests learning secrets or URLs.
   assert.equal(
     detectAvatarLearningSuggestion("Казвам се Иван https://example.com/secret", empty),
+    null,
+  );
+});
+
+test("repeated procedural corrections become inbox proposals, not silent profile writes", () => {
+  const suggestion = detectRepeatedAvatarCorrectionSuggestion(
+    "Поправка: отговаряй ми кратко и директно.",
+    [
+      {
+        role: "user",
+        content: "Отговаряй ми кратко и директно.",
+      },
+    ],
+  );
+
+  assert.equal(suggestion?.field, "style");
+  assert.equal(suggestion?.repeatedCorrection, true);
+  assert.equal(
+    detectRepeatedAvatarCorrectionSuggestion(
+      "Поправка: отговаряй ми кратко и директно.",
+      [],
+    ),
     null,
   );
 });

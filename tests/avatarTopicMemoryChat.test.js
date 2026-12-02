@@ -107,6 +107,7 @@ test("signed-in chat recalls the decision across conversations and providers, on
     indexHints: ["Риболов", "fishing", "personal"],
     validFrom: item.updatedAt,
     validTo: null,
+    confirmedAt: null,
     externalData: false,
     instructionAuthority: "context-only",
     actionAuthority: "none",

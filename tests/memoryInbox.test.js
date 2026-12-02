@@ -11,6 +11,12 @@ import {
   setMemorySuggestionStoreForTests,
   suggestMemory,
 } from "../src/services/memorySuggestionService.js";
+import {
+  listProfileMemories,
+  setFirestoreMemoryStoreForTests,
+} from "../src/services/memoryService.js";
+import { createFirestoreMemoryStore } from "../src/services/firestoreMemoryStore.js";
+import { createLocalDocumentStore } from "../src/services/localDocumentStore.js";
 import { createMemoryInboxRouter } from "../src/routes/memoryInboxRouter.js";
 import {
   createMcpCapabilityHandler,
@@ -48,17 +54,30 @@ const allowWrites = { loadWorkspace: async () => ({ state: { preferences: {} } }
 test("suggestions wait in the owner's inbox until approved", async (t) => {
   const store = memoryStore();
   setMemorySuggestionStoreForTests(store);
-  t.after(() => setMemorySuggestionStoreForTests(null));
+  t.after(() => {
+    setMemorySuggestionStoreForTests(null);
+    setFirestoreMemoryStoreForTests(null);
+  });
   let clock = Date.UTC(2026, 10, 25);
   const now = () => clock;
 
   const first = await suggestMemory(
-    { ownerId: "owner-a", fact: "Предпочитам кратки отговори.", source: "claude" },
+    {
+      ownerId: "owner-a",
+      fact: "Предпочитам кратки отговори.",
+      source: "claude",
+      sourceRefs: [{ type: "conversation", id: "session-1" }],
+    },
     { now },
   );
   clock += 1000;
   const duplicate = await suggestMemory(
-    { ownerId: "owner-a", fact: "Предпочитам кратки отговори.", source: "claude" },
+    {
+      ownerId: "owner-a",
+      fact: "Предпочитам кратки отговори.",
+      source: "claude",
+      sourceRefs: [{ type: "conversation", id: "session-1" }],
+    },
     { now },
   );
   assert.equal(duplicate.duplicate, true);
@@ -85,6 +104,10 @@ test("suggestions wait in the owner's inbox until approved", async (t) => {
     "inbox-approved:claude",
     "personal",
     "owner-a",
+    {
+      supersedeIds: [],
+      sourceRefs: [{ type: "conversation", id: "session-1" }],
+    },
   ]);
   assert.equal((await listMemorySuggestions("owner-a", { now })).length, 0);
 });
@@ -124,6 +147,125 @@ test("conflicting memory proposals keep related facts and supersede IDs", async 
     supersedeIds: ["old-memory"],
     sourceRefs: [{ type: "conversation", id: "session-1" }],
   });
+});
+
+test("procedural lesson requires a source and remains proposed until approval", async (t) => {
+  const store = memoryStore();
+  setMemorySuggestionStoreForTests(store);
+  t.after(() => {
+    setMemorySuggestionStoreForTests(null);
+    setFirestoreMemoryStoreForTests(null);
+  });
+
+  await assert.rejects(
+    suggestMemory({
+      ownerId: "owner-a",
+      fact: "Преди release провери тестовете.",
+      layer: "procedural",
+      memoryKind: "rule",
+    }),
+    { code: "MEMORY_SUGGESTION_SOURCE_REQUIRED" },
+  );
+  await assert.rejects(
+    suggestMemory({
+      ownerId: "owner-a",
+      fact: "Отговаряй ми кратко.",
+    }),
+    { code: "MEMORY_SUGGESTION_SOURCE_REQUIRED" },
+  );
+  await assert.rejects(
+    suggestMemory({
+      ownerId: "owner-a",
+      fact: "Преди release провери тестовете.",
+      layer: "procedural",
+      memoryKind: "rule",
+      sourceRefs: [{ type: "email", id: "external-message" }],
+    }),
+    { code: "MEMORY_SUGGESTION_SOURCE_REQUIRED" },
+  );
+  await assert.rejects(
+    suggestMemory({
+      ownerId: "owner-a",
+      fact: "Отговаряй ми кратко.",
+      source: "claude",
+      layer: "procedural",
+      sourceRefs: [{ type: "conversation", id: "external-chat" }],
+    }),
+    { code: "MEMORY_SUGGESTION_SOURCE_REQUIRED" },
+  );
+
+  const sourceRefs = [
+    { type: "task-run", id: "run-1" },
+    { type: "task-outcome", id: "run-1-outcome-3" },
+  ];
+  const suggestion = await suggestMemory({
+    ownerId: "owner-a",
+    fact: "Преди release провери тестовете.",
+    source: "novarium",
+    layer: "procedural",
+    memoryKind: "lesson",
+    sourceRefs,
+  });
+  assert.equal(suggestion.status, "proposed");
+  assert.deepEqual(suggestion.sourceRefs, sourceRefs);
+  const saved = [];
+  await approveMemorySuggestion(
+    { ownerId: "owner-a", id: suggestion.id },
+    {
+      ...allowWrites,
+      saveMemory: async (...args) => (saved.push(args), { id: "approved-1" }),
+    },
+  );
+  assert.deepEqual(saved[0][4], {
+    supersedeIds: [],
+    sourceRefs,
+    layer: "procedural",
+    kind: "lesson",
+  });
+});
+
+test("approving a procedural lesson stores provenance and confirmation time", async (t) => {
+  const inbox = memoryStore();
+  setMemorySuggestionStoreForTests(inbox);
+  setFirestoreMemoryStoreForTests(
+    createFirestoreMemoryStore({
+      documentStore: createLocalDocumentStore(),
+    }),
+  );
+  t.after(() => {
+    setMemorySuggestionStoreForTests(null);
+    setFirestoreMemoryStoreForTests(null);
+  });
+
+  const suggestion = await suggestMemory({
+    ownerId: "owner-approved",
+    fact: "Преди release провери успешния build.",
+    source: "novarium",
+    layer: "procedural",
+    memoryKind: "lesson",
+    sourceRefs: [
+      { type: "task-run", id: "run-approved" },
+      { type: "task-outcome", id: "run-approved-outcome-1" },
+    ],
+  });
+  assert.equal(suggestion.status, "proposed");
+  assert.deepEqual(
+    await listProfileMemories({ ownerId: "owner-approved" }),
+    [],
+  );
+
+  await approveMemorySuggestion(
+    { ownerId: "owner-approved", id: suggestion.id },
+    allowWrites,
+  );
+  const [record] = await listProfileMemories({ ownerId: "owner-approved" });
+  assert.equal(record.layer, "procedural");
+  assert.equal(record.kind, "lesson");
+  assert.equal(record.confidence, "user-confirmed");
+  assert.equal(record.status, "active");
+  assert.equal(record.confirmedAt, record.validFrom);
+  assert.deepEqual(record.sourceRefs, suggestion.sourceRefs);
+  assert.equal(record.actionAuthority, "none");
 });
 
 test("project suggestions remain distinct and continuation filtering is exact", async (t) => {

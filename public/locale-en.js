@@ -16,6 +16,23 @@ window.NovariumEnglish = new Map(
 предпочитание|preference
 стил|style
 урок|lesson
+Слой|Layer
+Тип|Kind
+Източник|Source
+Източник неизвестен|Source unknown
+източници: {sources}|sources: {sources}
+потвърдено/записано {date}|confirmed/saved {date}
+избрано: активно и в правилния обхват|selected: active and in the matching scope
+състояние: {status}|status: {status}
+причина за архив: {reason}|archive reason: {reason}
+Предложението е във „Входящи“ и чака твоето одобрение.|The proposal is in Inbox and awaits your approval.
+Предложението не се запази във „Входящи“. Опитай отново.|The proposal could not be saved to Inbox. Try again.
+Отвори Входящи|Open Inbox
+Скрий историята|Hide history
+Покажи историята|Show history
+Архивирай този спомен|Archive this memory
+Архивирай|Archive
+Защо архивираш този спомен? Той ще остане в историята.|Why are you archiving this memory? It will remain in history.
 потвърдено|confirmed
 казано от теб|stated by you
 наблюдавано|observed

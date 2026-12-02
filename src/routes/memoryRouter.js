@@ -1,5 +1,6 @@
 import express from "express";
 import {
+  archiveProfileMemoryById,
   listConversationMessages,
   listConversationSummaries,
   listProfileMemories,
@@ -312,6 +313,7 @@ router.get("/profile", async (req, res) => {
       scope,
       ownerId: req.owner.memoryOwnerId,
       includeAutomatic: true,
+      ...(req.query.includeHistory === "true" ? { includeHistory: true } : {}),
       ...(projectId !== undefined ? { projectId } : {}),
     });
     return res.json({
@@ -422,6 +424,49 @@ router.post("/knowledge/import", async (req, res) => {
 });
 
 router.post("/profile", createProfileMemoryWriteHandler());
+
+router.post("/profile/:id/archive", async (req, res) => {
+  const reason =
+    typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+  if (!reason) {
+    return res.status(400).json({
+      error: "Причината за архивиране е задължителна.",
+      code: "MEMORY_ARCHIVE_REASON_REQUIRED",
+    });
+  }
+  try {
+    const archived = await archiveProfileMemoryById(
+      req.params.id,
+      req.owner.memoryOwnerId,
+      {
+        reason,
+        ...(typeof req.body?.projectId === "string"
+          ? { projectId: req.body.projectId }
+          : {}),
+      },
+    );
+    if (!archived) {
+      return res.status(404).json({
+        error: "Активният спомен не е намерен.",
+        code: "MEMORY_NOT_FOUND",
+      });
+    }
+    await auditMemoryAction({
+      action: "memory.archive",
+      decision: "confirmed",
+      outcome: "archived",
+      resource: "profile-memory",
+      details: `api:archive:${archived.id}`,
+      sessionId:
+        typeof req.body?.sessionId === "string" && req.body.sessionId.trim()
+          ? req.body.sessionId.trim()
+          : "memory-archive",
+    });
+    return res.json({ status: "ok", archived: true, memoryId: archived.id });
+  } catch (error) {
+    return sendMemoryError(res, error);
+  }
+});
 
 router.delete("/profile/:id", createProfileMemoryDeleteHandler());
 

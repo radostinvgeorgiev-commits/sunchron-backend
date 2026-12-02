@@ -416,6 +416,25 @@
     card.className = "avatar-learn-card";
     const copy = document.createElement("span");
     copy.className = "avatar-learn-text";
+    if (suggestion.requiresApproval) {
+      copy.textContent =
+        suggestion.proposalStatus === "proposed"
+          ? `${text("Предложението е във „Входящи“ и чака твоето одобрение.")} „${suggestion.fact}“`
+          : text("Предложението не се запази във „Входящи“. Опитай отново.");
+      card.append(copy);
+      if (suggestion.proposalStatus === "proposed") {
+        const openInbox = document.createElement("button");
+        openInbox.type = "button";
+        openInbox.className = "avatar-learn-yes";
+        openInbox.textContent = text("Отвори Входящи");
+        openInbox.addEventListener("click", () => {
+          document.getElementById("inboxBtn")?.click();
+        });
+        card.append(openInbox);
+      }
+      turn.appendChild(card);
+      return;
+    }
     copy.textContent = `🧠 ${text("Да запомня ли в Моят аватар")} (${text(suggestion.fieldLabel || suggestion.field)}): „${suggestion.fact}“?`;
 
     const actions = document.createElement("div");

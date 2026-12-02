@@ -177,6 +177,20 @@ Drive/OneDrive може да даде документ като input/source и 
 - human approval за всяко важно правило и record;
 - resume от последния verified checkpoint/outcome.
 
+Implementation boundary for PR 3:
+
+- terminal task runs retain a structured, evidence-linked episodic outcome;
+  verified completion/failure creates a procedural lesson proposal in the
+  existing owner/project-scoped memory inbox, never an active rule;
+- sensitive task summaries do not enter the automatic lesson proposal path;
+- a resumed run carries its latest verified outcome as read-only context;
+- memory context labels confirmed, recovered, unconfirmed, and unknown claims,
+  and prints source references, confirmation time, and selection reason;
+- stale profile memories can be archived with a required reason and retained
+  history; explicit confirmed deletion remains a separate operation;
+- procedural memory remains `actionAuthority: "none"` and external text cannot
+  become a procedural suggestion.
+
 ## 7. Какво не е PR 1
 
 PR 1 не включва:

@@ -11,6 +11,10 @@ import {
   resumeTaskRun,
   setFirestoreTaskRunStoreForTests,
 } from "../src/services/taskRunService.js";
+import {
+  listMemorySuggestions,
+  setMemorySuggestionStoreForTests,
+} from "../src/services/memorySuggestionService.js";
 
 const env = {
   PERSISTENCE_BACKEND: "firestore",
@@ -37,7 +41,37 @@ function fakeStore() {
   };
 }
 
-afterEach(() => setFirestoreTaskRunStoreForTests(null));
+function fakeMemoryStore() {
+  const rows = new Map();
+  return {
+    async queryEqual(collection, field, value) {
+      return [...rows.entries()]
+        .filter(
+          ([key, data]) =>
+            key.startsWith(`${collection}/`) && data[field] === value,
+        )
+        .map(([key, data]) => ({
+          id: key.split("/").pop(),
+          data: structuredClone(data),
+        }));
+    },
+    async get(collection, id) {
+      const data = rows.get(`${collection}/${id}`);
+      return data ? { id, data: structuredClone(data) } : null;
+    },
+    async set(collection, id, data) {
+      rows.set(`${collection}/${id}`, structuredClone(data));
+    },
+    async delete(collection, id) {
+      rows.delete(`${collection}/${id}`);
+    },
+  };
+}
+
+afterEach(() => {
+  setFirestoreTaskRunStoreForTests(null);
+  setMemorySuggestionStoreForTests(null);
+});
 
 test("task runs persist checkpoints without exposing the owner", async () => {
   const store = fakeStore();
@@ -304,4 +338,165 @@ test("task runs persist and filter the owning project boundary", async () => {
     { env },
   );
   assert.deepEqual(unscoped.map(({ id }) => id), ["run-unscoped"]);
+});
+
+test("verified successful task creates an episodic outcome and approved-only lesson", async () => {
+  const store = fakeStore();
+  setFirestoreTaskRunStoreForTests(store);
+  setMemorySuggestionStoreForTests(fakeMemoryStore());
+  const created = await createTaskRun(
+    {
+      ownerId: "owner-lesson",
+      projectId: "project-a",
+      title: "Провери разгръщането",
+    },
+    { env, createId: () => "lesson-success" },
+  );
+  await recordTaskRunCheckpoint(
+    {
+      ownerId: "owner-lesson",
+      runId: created.id,
+      status: "planning",
+      message: "Планът е готов.",
+    },
+    { env },
+  );
+  await recordTaskRunCheckpoint(
+    {
+      ownerId: "owner-lesson",
+      runId: created.id,
+      status: "running",
+      message: "Изпълнявам проверката.",
+    },
+    { env },
+  );
+  await recordTaskRunCheckpoint(
+    {
+      ownerId: "owner-lesson",
+      runId: created.id,
+      status: "completed",
+      message: "Статусът върна HTTP 200.",
+      verified: true,
+      verification: [
+        { capability: "http.check", status: "completed", tool: "health" },
+      ],
+    },
+    { env },
+  );
+
+  const restored = await getTaskRun(
+    { ownerId: "owner-lesson", runId: created.id },
+    { env },
+  );
+  assert.equal(restored.latestVerifiedOutcome.resultStatus, "completed");
+  assert.equal(restored.latestVerifiedOutcome.verified, true);
+  assert.deepEqual(
+    restored.latestVerifiedOutcome.sourceRefs.map(({ type }) => type),
+    ["task-run", "task-outcome"],
+  );
+  const suggestions = await listMemorySuggestions("owner-lesson", {
+    projectId: "project-a",
+  });
+  assert.equal(suggestions.length, 1);
+  assert.equal(suggestions[0].layer, "procedural");
+  assert.equal(suggestions[0].memoryKind, "lesson");
+  assert.equal(suggestions[0].status, "proposed");
+  assert.equal(suggestions[0].projectId, "project-a");
+  assert.equal(suggestions[0].sourceRefs.length, 2);
+});
+
+test("verified failure creates a recoverable outcome and excludes sensitive lesson text", async () => {
+  const store = fakeStore();
+  setFirestoreTaskRunStoreForTests(store);
+  const inbox = fakeMemoryStore();
+  setMemorySuggestionStoreForTests(inbox);
+  const created = await createTaskRun(
+    { ownerId: "owner-failure", title: "Deploy with API key abc123" },
+    { env, createId: () => "lesson-failure" },
+  );
+  await recordTaskRunCheckpoint(
+    {
+      ownerId: "owner-failure",
+      runId: created.id,
+      status: "planning",
+      message: "Планът е готов.",
+    },
+    { env },
+  );
+  const failed = await recordTaskRunCheckpoint(
+    {
+      ownerId: "owner-failure",
+      runId: created.id,
+      status: "failed",
+      message: "Стъпката върна код TASK_EXECUTION_FAILED.",
+      verified: true,
+      verification: [
+        {
+          capability: "task.run",
+          status: "failed",
+          error: "TASK_EXECUTION_FAILED",
+        },
+      ],
+    },
+    { env },
+  );
+
+  assert.equal(failed.latestVerifiedOutcome.resultStatus, "failed");
+  assert.equal(failed.latestVerifiedOutcome.lesson.inboxStatus, "excluded-sensitive");
+  assert.equal((await listMemorySuggestions("owner-failure")).length, 0);
+  const resumed = await resumeTaskRun(
+    { ownerId: "owner-failure", runId: created.id },
+    { env },
+  );
+  assert.equal(resumed.resumeOutcome.resultStatus, "failed");
+  assert.match(resumed.checkpoints.at(-1).message, /последния проверен резултат/u);
+});
+
+test("task lessons remain isolated by owner and exact project", async () => {
+  const store = fakeStore();
+  setFirestoreTaskRunStoreForTests(store);
+  setMemorySuggestionStoreForTests(fakeMemoryStore());
+  const run = await createTaskRun(
+    {
+      ownerId: "owner-project",
+      projectId: "project-one",
+      title: "Провери проекта",
+    },
+    { env, createId: () => "lesson-project" },
+  );
+  await recordTaskRunCheckpoint(
+    {
+      ownerId: "owner-project",
+      runId: run.id,
+      status: "planning",
+      message: "Готово за проверка.",
+    },
+    { env },
+  );
+  await recordTaskRunCheckpoint(
+    {
+      ownerId: "owner-project",
+      runId: run.id,
+      status: "running",
+      message: "Проверявам.",
+    },
+    { env },
+  );
+  await recordTaskRunCheckpoint(
+    {
+      ownerId: "owner-project",
+      runId: run.id,
+      status: "completed",
+      message: "Проверка премина успешно.",
+      verified: true,
+      verification: [{ capability: "test.run", status: "completed" }],
+    },
+    { env },
+  );
+  assert.equal((await listMemorySuggestions("owner-other")).length, 0);
+  assert.equal(
+    (await listMemorySuggestions("owner-project", { projectId: "project-two" }))
+      .length,
+    0,
+  );
 });

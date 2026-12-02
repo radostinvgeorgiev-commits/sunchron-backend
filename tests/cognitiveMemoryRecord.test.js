@@ -39,6 +39,7 @@ test("legacy profile memory receives a read-time cognitive contract", () => {
     indexHints: ["location", "personal"],
     validFrom: null,
     validTo: null,
+    confirmedAt: null,
     externalData: false,
     instructionAuthority: "context-only",
     actionAuthority: "none",

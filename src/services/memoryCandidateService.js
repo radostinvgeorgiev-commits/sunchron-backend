@@ -58,11 +58,15 @@ function cleanCandidateFact(value) {
     .trim();
 }
 
+export function isSensitiveMemoryText(value) {
+  return SENSITIVE_PATTERN.test(String(value || ""));
+}
+
 function isSafeCandidate(fact) {
   return (
     fact.length >= 6 &&
     fact.length <= MAX_FACT_LENGTH &&
-    !SENSITIVE_PATTERN.test(fact) &&
+    !isSensitiveMemoryText(fact) &&
     !/[{}[\]<>]/u.test(fact)
   );
 }

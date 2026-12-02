@@ -1,8 +1,13 @@
 # NovariumAI
 
 Лична AI операционна система, достъпна на
-[cloudaicore.com](https://cloudaicore.com). NovariumAI разговаря, пази изолирана
+[novariumai.com](https://novariumai.com). `cloudaicore.com` остава стар адрес с
+redirect-и и нужните API/OAuth изключения. NovariumAI разговаря, пази изолирана
 памет и изпълнява само разрешени инструменти.
+
+Целевата Microsoft миграция е одобрена, но не е production внедрена. Текущото
+състояние и етапите са в
+[плана за миграция](docs/MICROSOFT_MIGRATION_PLAN.md).
 
 ## Архитектура
 
@@ -10,8 +15,9 @@
 - Google Cloud Run production runtime;
 - Firestore за памет, задачи, workspace, OAuth сесии, потвърждения и audit;
 - Google Identity Platform за вход и тестови профили;
-- Claude Haiku 5.5 за основния разговор по подразбиране (избран в кода);
-- OpenAI, Gemini и Grok като допълнителни AI двигатели при конфигурирани ключове;
+- AI адаптери за Google/Vertex, OpenAI, Claude и Grok; source fallback-ът на
+  `AI_CORE_PROVIDER` е Gemini, а production изборът се доказва чрез health/
+  provider status, не от документацията;
 - Claude като водещ кодов изпълнител в owner-controlled branch/PR поток (Codex
   вече не се използва);
 - GitHub OAuth за read и защитени branch/commit/PR операции;

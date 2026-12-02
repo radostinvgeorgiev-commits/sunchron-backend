@@ -7,15 +7,16 @@
 
 - Repository: `radostinvgeorgiev-commits/sunchron-backend`.
 - Release branch: отделен branch, не директен commit към `main`.
-- Canonical site: `https://cloudaicore.com`.
+- Canonical site: `https://novariumai.com`; `cloudaicore.com` е старо име с
+  path-aware redirect-и и API/OAuth/session изключения.
 - Runtime: Cloud Run.
 - Storage: Firestore за памет и operational state.
 - Auth: Identity Platform.
-- MCP endpoint: `https://cloudaicore.com/mcp`.
-- AI providers: Claude Haiku 5.5 е по подразбиране; OpenAI, Gemini и Grok са
-  допълнителни разговорни/Council двигатели; Claude е и защитеният кодов
-  изпълнител през branch/PR поток (Codex вече не се използва). Всички се
-  включват само при валидна конфигурация.
+- MCP endpoint: `https://novariumai.com/mcp`.
+- AI providers: приложението има Google/Vertex, OpenAI, Claude и Grok адаптери;
+  source fallback-ът на `AI_CORE_PROVIDER` е Gemini. Активният production
+  provider се доказва чрез health/status; Claude е текущият code-task
+  изпълнител през branch/PR поток, ако е конфигуриран.
 
 ## 2. Преди merge
 

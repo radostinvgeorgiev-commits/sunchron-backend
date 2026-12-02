@@ -2,15 +2,19 @@
 
 ## Прието
 
-- Canonical site: `https://cloudaicore.com`.
+- Canonical site в приложението: `https://novariumai.com`. `cloudaicore.com`
+  и `www.cloudaicore.com` са старите имена с path-aware redirect-и и
+  API/OAuth/session изключения; production DNS и callback origin се доказват
+  отделно преди промяна.
 - Production backend се управлява от `main` и трябва да се доказва с exact SHA
   преди deployment решение.
 - Cloud Run е текущият production runtime.
 - Firestore е текущият runtime backend за памет и operational state.
 - Identity Platform е текущият auth backend.
-- Claude Haiku 5.5 е разговорният двигател по подразбиране; OpenAI, Gemini и
-  Grok са допълнителни двигатели при валидна конфигурация. Изборът на модел в
-  чата приема само икономичните модели.
+- Production provider не е повторно доказан в тази одитна сесия. Кодът има
+  адаптери за Google/Vertex, OpenAI, Claude и Grok; source fallback-ът на
+  `AI_CORE_PROVIDER` е Gemini. Проверявай реалния provider status преди release.
+  Изборът на модел в чата приема само икономичните модели.
 - Claude участва само при конфигуриран `ANTHROPIC_API_KEY`. Claude е и
   кодовият агент (анализ и branch/PR); Codex вече не се използва и нищо не
   прави direct push към `main`.

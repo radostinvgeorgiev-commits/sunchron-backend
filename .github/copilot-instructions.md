@@ -35,6 +35,19 @@ project workflow and safety policy.
 - A task is not production-ready merely because local or PR tests pass. Report
   the exact unverified production step instead of asserting success.
 
+## Current upgrade mandate (no cloud migration)
+
+- Stay on the current Google Cloud runtime (Cloud Run, Firestore, Identity
+  Platform). Do not start or merge a migration to Microsoft/Azure unless the
+  owner explicitly opens a dedicated migration task.
+- Copilot acts as the primary coding agent for iterative technical upgrades in
+  focused branch/PR slices: cognitive agent loop, specialist coordination,
+  avatar memory, tool/skill catalog, UI polish, automated tests and cost
+  controls (target monthly API budget ~10 USD via `aiSpendService` and
+  `publicAiBudget`).
+- Never relax security boundaries, modify access controls or secrets without
+  explicit owner approval, or enable new paid services on your own.
+
 ## Agent skills
 
 - Load a skill from `.github/skills/<name>/SKILL.md` only when it matches the

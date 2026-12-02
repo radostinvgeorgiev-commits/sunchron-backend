@@ -20,8 +20,8 @@ export async function webPanel(browser, origin, viewport) {
       const sidebar = page.locator("#sidebar");
       const mobile = page.locator("#mobileMenuBtn");
       if (await mobile.isVisible() && !(await sidebar.evaluate((node) => node.classList.contains("mobile-visible")))) await mobile.click();
-      const menu = page.locator("#sidebarMore");
-      if (!(await menu.evaluate((node) => node.open))) await menu.locator(":scope > summary").click();
+      const group = page.locator("#module-browser-links");
+      if (!(await group.evaluate((node) => node.open))) await group.locator(":scope > summary").click();
       await trigger.click();
     };
 
@@ -32,12 +32,25 @@ export async function webPanel(browser, origin, viewport) {
     const address = panel.locator('input[name="address"]');
     const home = panel.locator('[data-web="home"]');
     await address.waitFor();
-    const left = await compose.boundingBox();
-    const right = await panel.boundingBox();
-    if (viewport.width > 880) assert.ok(left.x + left.width <= right.x + 1, JSON.stringify({ left, right }));
-    else assert.ok(left.y + left.height <= right.y + 1, JSON.stringify({ left, right }));
+    if (viewport.width <= 653) {
+      const panelSwitch = page.locator('.mobile-pane-switch [data-mobile-pane="panel"]');
+      const chatSwitch = page.locator('.mobile-pane-switch [data-mobile-pane="chat"]');
+      assert.equal(await panelSwitch.getAttribute("aria-pressed"), "true");
+      assert.equal(await panel.isVisible(), true);
+      await chatSwitch.click();
+      assert.equal(await compose.isVisible(), true);
+      assert.equal(await compose.inputValue(), "Незавършена чернова в чата");
+      await panelSwitch.click();
+      assert.equal(await panel.isVisible(), true);
+    } else {
+      const left = await compose.boundingBox();
+      const right = await panel.boundingBox();
+      assert.ok(left.x + left.width <= right.x + 1, JSON.stringify({ left, right }));
+    }
     assert.equal(await compose.inputValue(), "Незавършена чернова в чата");
+    if (viewport.width <= 653) await page.locator('.mobile-pane-switch [data-mobile-pane="chat"]').click();
     await compose.click();
+    if (viewport.width <= 653) await page.locator('.mobile-pane-switch [data-mobile-pane="panel"]').click();
     for (const id of ["file", "browser", "plugins", "tasks", "uploads"]) {
       assert.equal(await panel.locator(`[data-web="${id}"]`).isVisible(), true);
     }
@@ -50,9 +63,6 @@ export async function webPanel(browser, origin, viewport) {
     await page.evaluate(() => { document.body.dataset.userRole = "member"; });
     await openBrowser();
     assert.equal(await terminal.isVisible(), false);
-    await panel.locator('[data-web="plugins"]').click();
-    await page.locator("#dataDrawer").waitFor();
-    await page.locator("#closeDataDrawerBtn").click();
     await panel.locator('[data-web="browser"]').click();
     const gateway = panel.frameLocator(".nv-web-browser iframe:not([hidden])");
     assert.equal(await gateway.locator("#nvWebContent").getAttribute("sandbox"), "");
@@ -104,6 +114,11 @@ export async function webPanel(browser, origin, viewport) {
     assert.equal(await panel.isVisible(), false);
     assert.equal(await panel.locator(".nv-web-browser iframe").count(), 0);
     assert.equal(await compose.inputValue(), "Незавършена чернова в чата");
+    await openBrowser();
+    await panel.locator('[data-web="plugins"]').click();
+    await page.locator("#dataDrawer").waitFor();
+    await page.locator("#closeDataDrawerBtn").click();
+    assert.equal(await panel.isVisible(), false);
 
     await page.goto(new URL("/?avatar-preview=1", origin).href, { waitUntil: "domcontentloaded" });
     await page.locator("#modelPickerBtn").waitFor({ state: "visible" });

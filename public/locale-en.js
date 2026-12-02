@@ -1105,6 +1105,39 @@ NovariumAI никога не запомня сам. Записва само ко
 Специалисти|Specialists
 Цени|Pricing
 Започни безплатно|Start free
+Личен AI аватар за разговори, задачи и памет — под твой контрол.|A personal AI avatar for conversations, tasks and memory — under your control.
+Памет под твой контрол|Memory under your control
+Виж, поправяй и управлявай какво помни аватарът.|See, correct and manage what your avatar remembers.
+Разговори и задачи|Conversations and tasks
+Събирай идеи, планирай деня и продължавай работата си.|Collect ideas, plan your day and keep your work moving.
+Действия с одобрение|Actions with approval
+Ти решаваш какво може да прави AI и кога.|You decide what AI can do and when.
+Поверителност|Privacy
+Общи условия|Terms
+Контакт|Contact
+Прозрачност|Transparency
+Планове|Plans
+Аватар & Специалисти|Avatar & Specialists
+Задачи & Ден|Tasks & Day
+Памет & Файлове|Memory & Files
+Мрежа & Обаждания|Network & Calls
+Медия|Media
+Магазин & Каузи|Store & Causes
+Проекти & Код & Терминал|Projects & Code & Terminal
+Браузър & Връзки|Browser & Links
+Работен панел|Workspace
+Отвори модул от навигацията. Разговорът остава запазен вляво.|Open a module from navigation. Your conversation stays on the left.
+Промени ширината на работния панел|Resize the workspace panel
+Затвори панела|Close panel
+Прикачи файл или снимка|Attach file or image
+Напомняне|Reminder
+Сравни документи|Compare documents
+Чернова|Draft
+Генерирай снимка|Generate image
+Генерирай видео|Generate video
+Отвори в десния панел|Open in the right panel
+Сравни този документ с другия и посочи разликите.|Compare this document with the other one and point out the differences.
+Помогни ми да подготвя чернова.|Help me prepare a draft.
 Много AI.|Many AIs.
 Една памет.|One memory.
 Твоята.|Yours.

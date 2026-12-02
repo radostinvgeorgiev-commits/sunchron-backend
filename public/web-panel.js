@@ -1,7 +1,8 @@
 (() => {
   const trigger = document.getElementById("webPanelBtn");
   const shell = document.getElementById("appShell");
-  if (!trigger || !shell) return;
+  const workspace = document.getElementById("workspacePanel");
+  if (!trigger || !shell || !workspace) return;
 
   const tr = (value, args) => globalThis.NovariumLocale?.text?.(value, args) ?? value.replace("{name}", args?.name ?? "");
   const panel = document.createElement("aside");
@@ -47,7 +48,7 @@
     <div class="nv-web-file-view nv-web-view" hidden></div>
     <input class="nv-web-file" type="file" accept=".txt,.md,.csv,.json,.log,.html,.xml,.png,.jpg,.jpeg,.webp,.gif" hidden>
     <section class="nv-web-data" hidden></section>`;
-  document.body.append(panel);
+  workspace.append(panel);
 
   const $ = (selector) => panel.querySelector(selector);
   const byAction = (action) => $(`[data-web="${action}"]`);
@@ -191,18 +192,22 @@
     reset();
     // This is a launcher, not a shell endpoint. Access is verified by Google.
     $("[data-web-terminal]").hidden = document.body.dataset.userRole !== "owner";
+    document.getElementById("dataDrawer").hidden = true;
+    document.getElementById("drawerBackdrop").hidden = true;
+    workspace.hidden = false;
+    document.getElementById("workspaceDashboard").hidden = true;
     panel.hidden = false;
-    document.body.classList.add("nv-web-open");
     trigger.setAttribute("aria-expanded", "true");
+    globalThis.NovariumWorkspace?.sync();
     address.focus();
   }
 
   function close(restoreFocus = true) {
     panel.hidden = true;
-    document.body.classList.remove("nv-web-open");
     trigger.setAttribute("aria-expanded", "false");
     reset();
     data.replaceChildren();
+    globalThis.NovariumWorkspace?.sync();
     if (restoreFocus && !shell.hidden) trigger.focus();
   }
 

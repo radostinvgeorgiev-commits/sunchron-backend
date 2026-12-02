@@ -4,115 +4,89 @@ import test from "node:test";
 
 const read = (path) => readFileSync(new URL(`../public/${path}`, import.meta.url), "utf8");
 const html = read("index.html");
+const refresh = read("ui-refresh.js");
+const splitCss = read("pr6-split-screen.css");
 
-test("header is quiet: language in the profile menu, a new-chat button for phones", () => {
-  const header = html.slice(html.indexOf('<header class="chat-toolbar">'), html.indexOf("</header>", html.indexOf('<header class="chat-toolbar">')));
-  assert.doesNotMatch(header, /data-language-switch/u);
-  assert.match(header, /id="mobileNewChatBtn"/u);
-  assert.match(html, /class="profile-language"[\s\S]*?data-language-switch/u);
-});
-
-test("composer: microphone icon, '+' menu with file and Council", () => {
-  assert.match(html, /id="voiceBtn"[\s\S]*?fa-microphone/u);
-  const js = read("ui-refresh.js");
-  assert.match(js, /data-plus="file"/u);
-  assert.match(js, /data-plus="council"/u);
-  assert.match(js, /\$\("imageInput"\)\?\.click\(\)/u);
-});
-
-test("Council defaults to Vertex Gemini", () => {
-  const picker = html.slice(html.indexOf('id="councilProviderPicker"'), html.indexOf("</fieldset>", html.indexOf('id="councilProviderPicker"')));
-  const checked = [...picker.matchAll(/value="([\w-]+)"\s*(checked)?/gu)].filter((m) => m[2]).map((m) => m[1]);
-  assert.deepEqual(checked, ["vertex-gemini"]);
-});
-
-test("ui-refresh loads after every other stylesheet", () => {
-  const links = [...html.matchAll(/<link rel="stylesheet" href="([^"?]+)/gu)].map((m) => m[1]);
-  assert.equal(links.at(-1), "/ui-refresh.css");
-});
-
-test("the side menu has the person's own things and the + menu stays short", async () => {
-  const { readFileSync } = await import("node:fs");
-  const js = readFileSync(new URL("../public/ui-refresh.js", import.meta.url), "utf8");
-  assert.match(html, /<details id="sidebarMore" class="sidebar-group">/u);
-  assert.match(js, /const more = \$\("sidebarMore"\);/u);
-  assert.doesNotMatch(js, /mine-group|data-plus="(?:link|community|routines)"/u);
-  assert.match(js, /"Отвори профила на аватара", "avatar"/u);
-  assert.match(js, /data-plus="causes"/u);
-  assert.doesNotMatch(js, /data-plus="(?:avatar|day|week|todos|google|addons|dm)"/u);
-  assert.doesNotMatch(html, /id="communityToolbarBtn"/u);
-  assert.match(js, /"Отвори чата с хора", "dm"/u);
-  assert.match(js, /data-plus="models"/u);
-  const menu = js.slice(js.indexOf("menu.innerHTML"), js.indexOf("composer.prepend(menu)"));
-  assert.doesNotMatch(menu, /data-plus="(avatar|day|google|causes)"/u);
-});
-
-test("Още does not offer duplicate owner panels, but internal controls remain", () => {
-  const sidebar = html.match(/<details id="sidebarMore"[\s\S]*?<\/details>/u)?.[0];
-  const hooks = html.match(/<div class="tool-hooks" hidden aria-hidden="true">[\s\S]*?<\/div>/u)?.[0];
-  assert.ok(sidebar);
-  assert.ok(hooks);
-  for (const id of ["focusBtn", "workCenterBtn", "permissionsBtn"]) {
-    assert.ok(!sidebar.includes(`id="${id}"`));
-    assert.ok(hooks.includes(`id="${id}"`));
-  }
-  assert.match(sidebar, /id="toolsBtn"/u);
-  assert.match(sidebar, /id="memoryBtn"/u);
-});
-
-test("ordinary accounts do not see the Chat/Work switch", async () => {
-  const { readFileSync } = await import("node:fs");
-  const css = readFileSync(new URL("../public/ui-refresh.css", import.meta.url), "utf8");
-  assert.match(css, /body\[data-user-role="member"\] #interactionModeBar \{ display: none/u);
-});
-
-test("workspace cleanup: single new-chat next to mic, + absorbs chat actions, Google-style profile circle, calm busy pulse", () => {
-  const js = read("ui-refresh.js");
-  const css = read("ui-refresh.css");
-  const neon = read("app-neon.css");
-  const app = read("app.js");
-
-  // Landing header has one sign-in button and no duplicate small CTA.
-  const landingHeader = html.slice(html.indexOf('<header class="landing-header">'), html.indexOf("</header>", html.indexOf('<header class="landing-header">')));
-  assert.doesNotMatch(landingHeader, /landing-cta-small/u);
-
-  // New chat moves next to mic; duplicate header/3-dots buttons stay hidden.
-  assert.match(js, /voiceBtn\.before\(newChatBtn\)/u);
-  assert.match(css, /\.mobile-new-chat \{ display: none !important; \}/u);
-  assert.match(css, /#chatOptions \{ display: none !important; \}/u);
-
-  // Chat actions (find, share, export) live inside "+".
-  for (const key of ["find", "share", "export"]) {
-    assert.match(js, new RegExp(`data-plus="${key}"`, "u"));
-  }
-
-  // Equal composer circles include #newChatBtn and owner spend ring.
-  assert.match(css, /:is\(#attachBtn, #newChatBtn, #sendBtn\)/u);
-  assert.match(css, /#aiSpendRing > summary/u);
-
-  // Projects live in the left sidebar; no duplicate Plugins button there; placeholder is empty; broken voice/like/retry/white cards are hidden.
-  assert.match(html, /id="projectsMenuBtn"[\s\S]*?Проекти/u);
-  assert.doesNotMatch(html, /id="pluginsMenuBtn"/u);
-  assert.match(html, /id="chatInput"[\s\S]*?placeholder=""/u);
-  assert.match(css, /\.next-step-card:not\(:has\(\.next-step-confirm\)\),\s*\.media-proposals \{ display: none !important; \}/u);
-
-  // The old profile popup and right rail do not exist; its actions are to the left.
-  assert.doesNotMatch(html, /id="rightRail(?:Toggle|Btn)?"/u);
-  const more = html.match(/<details id="sidebarMore"[\s\S]*?<\/details>/u)?.[0];
-  const order = ["sidebarPluginsBtn", "webPanelBtn", "sidebarLogoutBtn"];
-  for (const id of [...order, "profileStatusBtn", "myDataBtn", "projectsMenuBtn"]) {
-    assert.ok(more?.includes(`id="${id}"`), id);
-  }
-  assert.ok(order.every((id, i) => !i || more.indexOf(id) > more.indexOf(order[i - 1])));
-  const header = html.match(/<header class="chat-toolbar">[\s\S]*?<\/header>/u)?.[0];
+test("the public page has one message, two entry actions, three cards and the requested footer", () => {
+  const header = html.match(/<header class="landing-header">[\s\S]*?<\/header>/u)?.[0];
+  const footer = html.match(/<footer class="landing-footer">[\s\S]*?<\/footer>/u)?.[0];
   assert.ok(header);
-  assert.doesNotMatch(header, /chatModeBtn|workModeToolbarBtn|liveVoiceMenuBtn|communityToolbarBtn|webPanelBtn/u);
-  const composer = html.match(/<div class="chat-input-area">[\s\S]*?<\/div>/u)?.[0];
-  assert.match(composer, /id="liveVoiceMenuBtn"/u);
-  assert.match(composer, /id="workModeToolbarBtn"/u);
+  assert.ok(footer);
+  assert.match(html, /<h1 id="publicTitle">[\s\S]*?NovariumAI/u);
+  assert.match(html, /data-open-auth="start">Започни безплатно/u);
+  assert.match(header, /data-open-auth="signin">Вход/u);
+  assert.match(html, /class="landing-info-cards"[\s\S]*?<article>[\s\S]*?<article>[\s\S]*?<article>/u);
+  assert.deepEqual([...footer.matchAll(/href="([^"]+)"/gu)].map((match) => match[1]), [
+    "/privacy", "/terms", "/contact", "/transparency", "/plans",
+  ]);
+  assert.match(splitCss, /\.landing-panels\s*\{?\s*display:\s*none/u);
+});
 
-  // Calm neon working breathe only while busy.
-  assert.match(app, /getElementById\("chat-container"\)\?\.classList\.toggle\("is-busy", isBusy\)/u);
-  assert.match(neon, /@keyframes nv-working-breathe/u);
-  assert.match(neon, /#chat-container\.chatPanel\.is-busy::before/u);
+test("the composer plus menu exposes only the requested creation actions", () => {
+  const menu = refresh.slice(refresh.indexOf("menu.innerHTML"), refresh.indexOf("composer.prepend(menu)"));
+  const actions = [...menu.matchAll(/data-plus="([^"]+)"/gu)].map((match) => match[1]);
+  assert.deepEqual(actions, ["file", "task", "reminder", "compare-documents", "draft", "draw", "video", "open-panel"]);
+  assert.match(refresh, /SynchronTaskJournal\?\.openTask\(\)/u);
+  assert.match(refresh, /SynchronTaskJournal\?\.openReminder\(\)/u);
+  assert.match(refresh, /data-plus="draw"[\s\S]*?novarium:draw-image/u);
+  assert.match(refresh, /data-plus="video"[\s\S]*?novarium:make-video/u);
+  assert.match(refresh, /data-plus="open-panel"[\s\S]*?NovariumWorkspace\?\.open\(\)/u);
+});
+
+test("the split workspace keeps chat, right panel and a keyboard-operable divider together", () => {
+  assert.match(html, /<section class="chatPanel" id="chat-container">[\s\S]*?<\/section>\s*<div[\s\S]*?id="workspaceDivider"[\s\S]*?<\/div>\s*<aside class="workspace-panel" id="workspacePanel"/u);
+  assert.match(html, /role="separator"[\s\S]*aria-orientation="vertical"[\s\S]*tabindex="0"/u);
+  assert.match(html, /id="dataDrawer"[\s\S]*id="dataDrawerBody"/u);
+  assert.match(read("web-panel.js"), /workspace\.append\(panel\)/u);
+  assert.match(read("split-screen.js"), /ArrowLeft[\s\S]*ArrowRight/u);
+  assert.match(read("split-screen.js"), /novariumWorkspaceWidth/u);
+  assert.match(splitCss, /grid-template-columns: var\(--nv-left\) minmax\(240px, 1fr\) 6px/u);
+});
+
+test("mobile uses Chat and Panel switches without placing the composer under the workspace", () => {
+  assert.match(html, /data-mobile-pane="chat"[\s\S]*Чат[\s\S]*data-mobile-pane="panel"[\s\S]*Панел/u);
+  assert.match(splitCss, /@media \(max-width: 653px\)/u);
+  assert.match(splitCss, /data-mobile-pane="panel"\] #chat-container\s*\{\s*display: none/u);
+  assert.match(splitCss, /data-mobile-pane="chat"\] #workspacePanel\s*\{\s*display: none/u);
+  assert.match(splitCss, /env\(safe-area-inset-bottom\)/u);
+  assert.match(html, /id="manifest\.webmanifest"|href="\/manifest\.webmanifest"/u);
+});
+
+test("navigation has eight unique module groups and user menu keeps profile, plans, privacy and logout", () => {
+  const sidebar = html.match(/<nav class="sidebar-nav" id="sidebarMore"[\s\S]*?<\/nav>/u)?.[0];
+  const profile = html.match(/<div id="profileActions"[\s\S]*?<\/div>/u)?.[0];
+  assert.ok(sidebar);
+  assert.ok(profile);
+  assert.equal((sidebar.match(/class="sidebar-group"/gu) || []).length, 8);
+  for (const label of [
+    "Аватар &amp; Специалисти", "Задачи &amp; Ден", "Памет &amp; Файлове",
+    "Мрежа &amp; Обаждания", "Медия", "Магазин &amp; Каузи",
+    "Проекти &amp; Код &amp; Терминал", "Браузър &amp; Връзки",
+  ]) assert.equal(sidebar.split(label).length - 1, 1, label);
+  for (const id of ["focusBtn", "memoryBtn", "connectionsBtn", "imagesBtn", "sidebarPluginsBtn", "projectsMenuBtn", "codeMenuBtn", "webPanelBtn"]) {
+    assert.equal((html.match(new RegExp(`id="${id}"`, "gu")) || []).length, 1, id);
+  }
+  assert.match(profile, /id="profileStatusBtn"[\s\S]*Профил/u);
+  assert.match(profile, /href="\/plans"/u);
+  assert.match(profile, /href="\/privacy"/u);
+  assert.match(profile, /id="sidebarLogoutBtn"[\s\S]*Изход/u);
+});
+
+test("composer has one plus, one microphone, model/advice and send; new chat stays in navigation", () => {
+  const composer = html.match(/<div class="chat-input-area">([\s\S]*?)<\/div>/u)?.[1];
+  assert.ok(composer);
+  for (const id of ["attachBtn", "liveVoiceMenuBtn", "councilModeBtn", "sendBtn"]) {
+    assert.match(composer, new RegExp(`id="${id}"`, "u"));
+  }
+  assert.doesNotMatch(composer, /id="newChatBtn"|id="voiceBtn"|id="talkBtn"|id="workModeToolbarBtn"/u);
+  assert.match(refresh, /Keep the new-chat action in the sidebar/u);
+  assert.match(html, /id="newChatBtn"/u);
+});
+
+test("Council defaults to Vertex Gemini and the split styles load last", () => {
+  const picker = html.slice(html.indexOf('id="councilProviderPicker"'), html.indexOf("</fieldset>", html.indexOf('id="councilProviderPicker"')));
+  const checked = [...picker.matchAll(/value="([\w-]+)"\s*(checked)?/gu)].filter((match) => match[2]).map((match) => match[1]);
+  assert.deepEqual(checked, ["vertex-gemini"]);
+  const links = [...html.matchAll(/<link rel="stylesheet" href="([^"?]+)/gu)].map((match) => match[1]);
+  assert.equal(links.at(-1), "/pr6-split-screen.css");
 });

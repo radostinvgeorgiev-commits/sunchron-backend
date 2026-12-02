@@ -3,10 +3,10 @@
 }
 
 .code-workspace {
-  --code-accent: #0c614d;
-  --code-ink: #152823;
-  --code-muted: #486259;
-  --code-border: #cadbd4;
+  --code-accent: var(--nv-violet, #7b5cff);
+  --code-ink: var(--nv-text, #eef0ff);
+  --code-muted: var(--nv-muted, #a7afd0);
+  --code-border: var(--nv-line, rgba(123, 92, 255, 0.32));
   box-sizing: border-box;
   width: min(960px, calc(100% - 24px));
   max-height: calc(100dvh - 24px);
@@ -14,8 +14,18 @@
   overflow: auto;
   border: 1px solid var(--code-border);
   border-radius: 18px;
-  background: #f8fbfa;
+  background: var(--nv-card, #11123a);
   color: var(--code-ink);
+}
+
+#workspacePanel #codeWorkspace[open] {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
 }
 
 .code-workspace::backdrop {
@@ -71,7 +81,8 @@
 .code-workspace select,
 .code-workspace textarea {
   width: 100%;
-  background: white;
+  border-color: var(--code-border);
+  background: var(--nv-night, #05060f);
   color: var(--code-ink);
 }
 
@@ -98,7 +109,7 @@
 
 .code-workspace .code-workspace-secondary {
   color: var(--code-accent);
-  background: white;
+  background: var(--nv-card, #11123a);
 }
 
 .code-workspace a {
@@ -149,7 +160,7 @@
     monospace;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 653px) {
   .code-workspace-header,
   .code-workspace-body {
     padding: 14px;

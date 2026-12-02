@@ -11,13 +11,18 @@ const [html, script, css, english] = await Promise.all([
   read("locale-en.js"),
 ]);
 
-test("the start page leads with the slogan, one promise and one button", () => {
-  assert.match(html, /class="landing-kicker">Твоят AI\. Твоят свят\./u);
-  assert.match(html, /id="publicTitle"[\s\S]{0,200}Много AI\.[\s\S]{0,120}Една памет\.[\s\S]{0,160}Твоята\./u);
+test("the start page leads with NovariumAI, a short description and two entry actions", async () => {
+  assert.match(html, /id="publicTitle"[\s\S]{0,120}NovariumAI/u);
+  assert.match(html, /Личен AI аватар за разговори, задачи и памет — под твой контрол\./u);
   assert.match(html, /data-open-auth="start">Започни безплатно/u);
-  assert.match(html, /Безплатно за начало\. Без банкова карта\./u);
-  for (const id of ["how", "specialists", "prices"]) assert.match(html, new RegExp(`id="${id}"`, "u"));
-  assert.match(html, /href="\/transparency"/u);
+  const header = html.match(/<header class="landing-header">[\s\S]*?<\/header>/u)?.[0];
+  assert.match(header, /data-open-auth="signin">Вход/u);
+  assert.match(html, /class="landing-info-cards"[\s\S]*?<article>[\s\S]*?<article>[\s\S]*?<article>/u);
+  const footer = html.match(/<footer class="landing-footer">[\s\S]*?<\/footer>/u)?.[0];
+  assert.deepEqual([...footer.matchAll(/href="([^"]+)"/gu)].map((match) => match[1]), [
+    "/privacy", "/terms", "/contact", "/transparency", "/plans",
+  ]);
+  assert.match(await read("pr6-split-screen.css"), /\.landing-panels\s*\{[\s\S]*?display:\s*none/u);
   assert.match(html, /href="\/landing\.css\?v=/u);
   assert.match(html, /src="\/landing\.js\?v=[^"]+" defer/u);
 });
@@ -60,6 +65,12 @@ test("every new start-page text has an English translation", () => {
     "Една памет.",
     "Твоята.",
     "Започни безплатно",
+    "Личен AI аватар за разговори, задачи и памет — под твой контрол.",
+    "Памет под твой контрол",
+    "Разговори и задачи",
+    "Действия с одобрение",
+    "Контакт",
+    "Прозрачност",
     "Ти казваш веднъж. Аватарът помни.",
     "Твоят свят остава твой.",
     "Започваш безплатно. Плащаш само за повече.",
@@ -139,19 +150,17 @@ test("the landing uses one restrained primary pulse and no pulsing dock", () => 
 });
 
 test("the start page fits one screen: the rest opens in side panels, and every page is dark", async () => {
-  for (const id of ["how", "features", "specialists", "free-check", "trust", "prices", "faq"]) {
-    assert.match(html, new RegExp(`class="landing-dock"[\\s\\S]*href="#${id}"`, "u"), id);
-  }
-  assert.match(css, /\.landing-panels \.landing-section\.is-open/u);
-  assert.match(css, /\.landing-world-planet/u);
-  assert.match(script, /classList\.toggle\("is-open"/u);
+  const splitCss = await read("pr6-split-screen.css");
+  assert.match(splitCss, /\.landing-panels\s*\{[\s\S]*?display:\s*none/u);
+  assert.match(splitCss, /\.landing-info-cards\s*\{[\s\S]*?repeat\(3/u);
   for (const page of ["help", "plans", "developers", "privacy", "terms", "cookies", "transparency", "status", "avatar", "shared"]) {
     assert.match(await read(`${page}.html`), /href="\/neon-pages\.css\?v=/u, page);
   }
-  // Inside: language and logout live in the left drop-down.
+  // The account menu and eight module groups live in the left navigation.
   assert.match(html, /id="sidebarRailBtn"/u);
-  assert.match(html, /id="sidebarMore"[\s\S]*?data-language-switch/u);
-  assert.match(html, /id="webPanelBtn"[\s\S]*?id="sidebarLogoutBtn"/u);
+  assert.match(html, /id="profileActions"[\s\S]*?href="\/plans"[\s\S]*?href="\/privacy"[\s\S]*?id="sidebarLogoutBtn"/u);
+  assert.match(html, /id="sidebarMore"[\s\S]*?id="webPanelBtn"/u);
+  assert.equal((html.match(/class="sidebar-group"/gu) || []).length, 8);
   assert.doesNotMatch(html, /id="rightRail"/u);
   assert.match(await read("app-neon.css"), /@keyframes nv-pulse/u);
 });

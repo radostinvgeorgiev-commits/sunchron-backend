@@ -7,7 +7,8 @@ export async function television(page, label) {
   try {
     const mobile = page.locator("#mobileMenuBtn");
     if (await mobile.isVisible() && !(await page.locator("#sidebar").evaluate((node) => node.classList.contains("mobile-visible")))) await mobile.click();
-    if (!(await page.locator("#sidebarMore").evaluate((node) => node.open))) await page.locator("#sidebarMore > summary").click();
+    const media = page.locator("#module-media");
+    if (!(await media.evaluate((node) => node.open))) await media.locator(":scope > summary").click();
     await page.locator("#televisionBtn").click();
     await panel.locator(".tv-channel").first().waitFor({ timeout: 15000 });
     const total = Number(await panel.locator(".tv-total").innerText());

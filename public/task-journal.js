@@ -377,6 +377,16 @@
     }
   }
 
+  function openTask() {
+    openJournal();
+    body.querySelector("#taskJournalInput")?.focus({ preventScroll: true });
+  }
+
+  function openReminder() {
+    openJournal();
+    body.querySelector('[data-reminder-form] input[name="title"]')?.focus({ preventScroll: true });
+  }
+
   function addTask(form) {
     const input = form.elements.task;
     const taskTitle = input.value.trim();
@@ -604,6 +614,8 @@
 
   globalThis.SynchronTaskJournal = Object.freeze({
     open: openJournal,
+    openTask,
+    openReminder,
     openCurrentNext,
     setNextStep,
     statuses: STATUS_ORDER,

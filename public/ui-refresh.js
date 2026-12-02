@@ -4,17 +4,15 @@
   const $ = (id) => document.getElementById(id);
   const text = (value) => globalThis.NovariumLocale?.text?.(value) ?? value;
 
-  // Single "Нов разговор" circle right next to the microphone in the composer.
+  // Keep the new-chat action in the sidebar; the composer is only for composing.
   const newChatBtn = $("newChatBtn");
-  const voiceBtn = $("voiceBtn");
-  if (newChatBtn && voiceBtn?.parentElement) {
+  if (newChatBtn) {
     newChatBtn.title = text("Нов разговор");
     newChatBtn.setAttribute("aria-label", text("Нов разговор"));
-    voiceBtn.before(newChatBtn);
   }
   $("mobileNewChatBtn")?.addEventListener("click", () => $("newChatBtn")?.click());
 
-  // "+" opens a small menu (file, Council) instead of the file picker.
+  // "+" keeps the everyday creation actions together.
   const attach = $("attachBtn");
   const composer = attach?.closest(".composer-wrap");
   const council = $("councilModeBtn");
@@ -27,52 +25,35 @@
     menu.innerHTML = `
       <button type="button" role="menuitem" data-plus="file">
         <i class="fa-solid fa-paperclip" aria-hidden="true"></i>
-        <span>${text("Снимка или PDF")}<small>${text("NovariumAI ще го прочете")}</small></span>
+        <span>${text("Прикачи файл или снимка")}</span>
       </button>
-      <button type="button" role="menuitem" data-plus="search">
-        <i class="fa-solid fa-globe" aria-hidden="true"></i>
-        <span>${text("Търси в интернет")}<small>${text("Актуален отговор с източници")}</small></span>
+      <button type="button" role="menuitem" data-plus="task">
+        <i class="fa-solid fa-list-check" aria-hidden="true"></i>
+        <span>${text("Нова задача")}</span>
       </button>
-      <button type="button" role="menuitem" data-plus="meeting">
-        <i class="fa-solid fa-microphone-lines" aria-hidden="true"></i>
-        <span>${text("Запис от среща")}<small>${text("Обобщение, решения и задачи")}</small></span>
+      <button type="button" role="menuitem" data-plus="reminder">
+        <i class="fa-regular fa-bell" aria-hidden="true"></i>
+        <span>${text("Напомняне")}</span>
+      </button>
+      <button type="button" role="menuitem" data-plus="compare-documents">
+        <i class="fa-solid fa-file-circle-check" aria-hidden="true"></i>
+        <span>${text("Сравни документи")}</span>
+      </button>
+      <button type="button" role="menuitem" data-plus="draft">
+        <i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>
+        <span>${text("Чернова")}</span>
       </button>
       <button type="button" role="menuitem" data-plus="draw">
-        <i class="fa-solid fa-palette" aria-hidden="true"></i>
-        <span>${text("Нарисувай картинка")}<small>${text("От описанието в полето")}</small></span>
+        <i class="fa-solid fa-image" aria-hidden="true"></i>
+        <span>${text("Генерирай снимка")}</span>
       </button>
       <button type="button" role="menuitem" data-plus="video">
         <i class="fa-solid fa-film" aria-hidden="true"></i>
-        <span>${text("Направи видео")}<small>${text("Рекламен клип до 10 секунди, със звук")}</small></span>
+        <span>${text("Генерирай видео")}</span>
       </button>
-      <button type="button" role="menuitem" data-plus="knowledge">
-        <i class="fa-solid fa-folder-open" aria-hidden="true"></i>
-        <span>${text("Моите файлове")}<small>${text("AI търси в тях при всеки въпрос")}</small></span>
-      </button>
-      <button type="button" role="menuitem" data-plus="models" aria-expanded="false">
-        <i class="fa-solid fa-scale-unbalanced" aria-hidden="true"></i>
-        <span>${text("Сравни модели")}<small>${text("Няколко AI на един въпрос")}</small></span>
-      </button>
-      <button type="button" role="menuitem" data-plus="council" class="plus-sub" hidden>
-        <i class="fa-solid fa-people-group" aria-hidden="true"></i>
-        <span>${text("Съвет от модели")}<small>${text("Питай няколко AI и сравни")}</small></span>
-      </button>
-      <button type="button" role="menuitem" data-plus="compare" class="plus-sub" hidden>
-        <i class="fa-solid fa-eye-slash" aria-hidden="true"></i>
-        <span>${text("Сляпо сравнение")}<small>${text("Два модела, ти избираш по-добрия")}</small></span>
-      </button>
-      <hr class="plus-divider" />
-      <button type="button" role="menuitem" data-plus="find">
-        <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-        <span>${text("Търси в чата")}<small>${text("Намери дума в текущия разговор")}</small></span>
-      </button>
-      <button type="button" role="menuitem" data-plus="share">
-        <i class="fa-solid fa-link" aria-hidden="true"></i>
-        <span>${text("Сподели разговора")}<small>${text("Временен линк за споделяне")}</small></span>
-      </button>
-      <button type="button" role="menuitem" data-plus="export">
-        <i class="fa-solid fa-download" aria-hidden="true"></i>
-        <span>${text("Изтегли разговора")}<small>${text("Запази като файл")}</small></span>
+      <button type="button" role="menuitem" data-plus="open-panel">
+        <i class="fa-solid fa-table-columns" aria-hidden="true"></i>
+        <span>${text("Отвори в десния панел")}</span>
       </button>`;
     composer.prepend(menu);
 
@@ -83,13 +64,8 @@
       <button type="button" aria-label="${text("Изключи Съвета")}">✕</button>`;
     composer.prepend(chip);
 
-    const showModels = (open) => {
-      for (const sub of menu.querySelectorAll(".plus-sub")) sub.hidden = !open;
-      menu.querySelector('[data-plus="models"]')?.setAttribute("aria-expanded", String(open));
-    };
     const close = () => {
       menu.hidden = true;
-      showModels(false);
       attach.setAttribute("aria-expanded", "false");
     };
     const syncChip = () => {
@@ -119,13 +95,24 @@
     // Route menus and chat shortcuts to the same actions.
     const run = (key) => {
       if (key === "file") $("imageInput")?.click();
-      if (key === "council") council?.click();
-      if (key === "search") {
-        document.dispatchEvent(new CustomEvent("novarium:web-search"));
+      if (key === "task") globalThis.SynchronTaskJournal?.openTask();
+      if (key === "reminder") globalThis.SynchronTaskJournal?.openReminder();
+      if (key === "compare-documents") {
+        const input = $("chatInput");
+        if (input) {
+          input.value = text("Сравни този документ с другия и посочи разликите.");
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.focus();
+        }
+        $("imageInput")?.click();
       }
-      if (key === "google") $("googleDriveBtn")?.click();
-      if (key === "meeting") {
-        document.dispatchEvent(new CustomEvent("novarium:meeting"));
+      if (key === "draft") {
+        const input = $("chatInput");
+        if (input) {
+          input.value = text("Помогни ми да подготвя чернова.");
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.focus();
+        }
       }
       if (key === "draw") {
         document.dispatchEvent(new CustomEvent("novarium:draw-image"));
@@ -133,51 +120,29 @@
       if (key === "video") {
         document.dispatchEvent(new CustomEvent("novarium:make-video"));
       }
-      if (key === "day") {
-        document.dispatchEvent(new CustomEvent("novarium:daily-plan"));
-      }
-      if (key === "week") {
-        document.dispatchEvent(new CustomEvent("novarium:weekly-plan"));
-      }
-      if (key === "todos") {
-        document.dispatchEvent(new CustomEvent("novarium:todos"));
-      }
-      if (key === "addons") {
-        document.dispatchEvent(new CustomEvent("novarium:addons"));
-      }
-      if (key === "causes") {
-        document.dispatchEvent(new CustomEvent("novarium:causes"));
-      }
-      if (key === "community") {
-        document.dispatchEvent(new CustomEvent("novarium:community"));
-      }
-      if (key === "dm") {
-        document.dispatchEvent(new CustomEvent("novarium:dm"));
-      }
-      if (key === "avatar") {
-        document.dispatchEvent(new CustomEvent("novarium:avatar-profile"));
-      }
-      if (key === "knowledge") {
-        document.dispatchEvent(new CustomEvent("novarium:knowledge-files"));
-      }
-      if (key === "compare") {
-        document.dispatchEvent(new CustomEvent("novarium:blind-compare"));
-      }
-      if (key === "assistant") {
-        document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
-      }
+      if (key === "day") document.dispatchEvent(new CustomEvent("novarium:daily-plan"));
+      if (key === "week") document.dispatchEvent(new CustomEvent("novarium:weekly-plan"));
+      if (key === "todos") document.dispatchEvent(new CustomEvent("novarium:todos"));
+      if (key === "google") $("googleDriveBtn")?.click();
+      if (key === "addons") document.dispatchEvent(new CustomEvent("novarium:addons"));
+      if (key === "causes") document.dispatchEvent(new CustomEvent("novarium:causes"));
+      if (key === "community") document.dispatchEvent(new CustomEvent("novarium:community"));
+      if (key === "dm") document.dispatchEvent(new CustomEvent("novarium:dm"));
+      if (key === "avatar") document.dispatchEvent(new CustomEvent("novarium:avatar-profile"));
+      if (key === "knowledge") document.dispatchEvent(new CustomEvent("novarium:knowledge-files"));
+      if (key === "compare") document.dispatchEvent(new CustomEvent("novarium:blind-compare"));
+      if (key === "assistant") document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
+      if (key === "meeting") document.dispatchEvent(new CustomEvent("novarium:meeting"));
+      if (key === "search") document.dispatchEvent(new CustomEvent("novarium:web-search"));
       if (key === "find") $("conversationFindBtn")?.click();
       if (key === "share") $("conversationShareBtn")?.click();
       if (key === "export") $("conversationExportBtn")?.click();
+      if (key === "open-panel") globalThis.NovariumWorkspace?.open();
       setTimeout(syncChip, 0);
     };
     menu.addEventListener("click", (event) => {
       const item = event.target.closest("[data-plus]");
       if (!item) return;
-      if (item.dataset.plus === "models") {
-        showModels(menu.querySelector(".plus-sub")?.hidden ?? false);
-        return;
-      }
       close();
       run(item.dataset.plus);
     });
@@ -204,20 +169,16 @@
       run(match);
     });
 
-    // Keep the causes entry in the side menu.
+    // Keep the causes entry in its navigation group.
     const more = $("sidebarMore");
-    const moreSummary = more?.querySelector("summary");
-    if (moreSummary) {
-      const profileEnd = $("myDataBtn") || moreSummary;
-      profileEnd.insertAdjacentHTML("afterend", `
+    const causesGroup = $("module-store-causes");
+    if (causesGroup) {
+      causesGroup.insertAdjacentHTML("beforeend", `
         <button type="button" data-plus="causes">
           <i class="fa-solid fa-hand-holding-heart" aria-hidden="true"></i><span>${text("Каузи")}</span>
         </button>`);
-      const connections = $("connectionsBtn");
-      if (connections) {
-        connections.classList.remove("sidebar-primary");
-        profileEnd.after(connections);
-      }
+    }
+    if (more) {
       more.addEventListener("click", (event) => {
         const item = event.target.closest("[data-plus]");
         if (!item) return;
@@ -225,7 +186,9 @@
         run(item.dataset.plus);
       });
     }
-    $("sidebarPluginsBtn")?.addEventListener("click", () => $("toolsBtn")?.click());
+    $("sidebarPluginsBtn")?.addEventListener("click", () => {
+      document.dispatchEvent(new CustomEvent("novarium:addons"));
+    });
     chip.querySelector("button").addEventListener("click", () => {
       if (council?.getAttribute("aria-pressed") === "true") council.click();
       syncChip();
@@ -404,27 +367,42 @@
 })();
 
 (() => {
-  // Keep the model and plugin/specialist pickers down in the composer next to
-  // "+" on both desktop and mobile, so the top bar stays completely quiet.
+  // Keep only model and advice controls in the composer. Specialist and work
+  // mode choices live in their navigation groups.
   const header = document.querySelector(".chat-toolbar");
   const inputArea = document.querySelector(".chat-input-area");
   if (!header || !inputArea) return;
+  const chatOptions = document.getElementById("chatOptions");
+  const conversationHeading = document.querySelector(".conversation-heading");
+  if (chatOptions && conversationHeading && !conversationHeading.contains(chatOptions)) {
+    conversationHeading.append(chatOptions);
+  }
   const slot = document.createElement("div");
   slot.className = "composer-pickers";
   inputArea.querySelector("#attachBtn")?.after(slot);
+  const placeNavigationControls = () => {
+    const assistant = document.querySelector(".assistant-title");
+    const workMode = document.getElementById("workModeToolbarBtn");
+    const avatarGroup = document.getElementById("module-avatar-specialists");
+    const projectGroup = document.getElementById("module-projects-code-terminal");
+    if (assistant && avatarGroup && !avatarGroup.contains(assistant)) avatarGroup.append(assistant);
+    if (workMode && projectGroup && !projectGroup.contains(workMode)) projectGroup.append(workMode);
+    const spendRing = document.getElementById("aiSpendRing");
+    const profileActions = document.getElementById("profileActions");
+    if (spendRing && profileActions && !profileActions.contains(spendRing)) profileActions.prepend(spendRing);
+  };
   const place = () => {
     const pickers = [
       document.querySelector(".model-title"),
-      document.querySelector(".assistant-title"),
-      document.getElementById("workModeToolbarBtn"),
       document.getElementById("councilModeBtn"),
     ].filter(Boolean);
     for (const [index, picker] of pickers.entries()) {
       if (slot.children[index] !== picker) slot.insertBefore(picker, slot.children[index] || null);
     }
+    placeNavigationControls();
   };
   place();
-  // The specialist picker is added by another script; place it when it lands.
+  // Specialist and usage controls can be created by later scripts.
   new MutationObserver(place).observe(header, { childList: true });
-  new MutationObserver(place).observe(inputArea, { childList: true, subtree: true });
+  new MutationObserver(place).observe(document.body, { childList: true, subtree: true });
 })();

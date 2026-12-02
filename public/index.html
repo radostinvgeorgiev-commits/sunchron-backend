@@ -85,6 +85,7 @@
     <link rel="stylesheet" href="/community.css?v=20261201-world-tv" />
     <link rel="stylesheet" href="/web-panel.css?v=20261130a" />
     <link rel="stylesheet" href="/ui-refresh.css?v=20261201-compact-header" />
+    <link rel="stylesheet" href="/pr6-split-screen.css?v=20261202-pr6" />
     <script src="/locale-en.js?v=20261130-web-panel-avatar-preview"></script>
     <script src="/locale.js?v=20261201-menu-cleanup"></script>
     <script src="/landing.js?v=20261128c" defer></script>
@@ -117,29 +118,15 @@
 
         <div class="landing-hero">
           <div class="landing-hero-copy">
-            <p class="landing-kicker">Твоят AI. Твоят свят.</p>
             <h1 id="publicTitle">
-              <span class="landing-title-line">Много AI.</span>
-              <span class="landing-title-line">Една памет.</span>
-              <span class="landing-title-line landing-title-glow">Твоята.</span>
+              <span class="landing-title-line landing-title-glow">NovariumAI</span>
             </h1>
             <p class="landing-lead">
-              NovariumAI е твоят личен аватар. Помни хората, проектите и решенията ти, пита най-добрите AI модели вместо теб и не прави нищо без твоето „да“.
+              Личен AI аватар за разговори, задачи и памет — под твой контрол.
             </p>
             <div class="landing-cta-row">
               <button class="landing-cta landing-cta-primary" type="button" data-open-auth="start">Започни безплатно</button>
-              <a class="landing-ghost" href="#how">Виж как помни</a>
             </div>
-            <p class="landing-note">Безплатно за начало. Без банкова карта.</p>
-            <nav class="landing-dock" aria-label="Повече за NovariumAI">
-              <a href="#how"><i class="fa-solid fa-brain" aria-hidden="true"></i>Как помни</a>
-              <a href="#features"><i class="fa-solid fa-bolt" aria-hidden="true"></i>Какво може</a>
-              <a href="#specialists"><i class="fa-solid fa-user-astronaut" aria-hidden="true"></i>Специалисти</a>
-              <a href="#free-check"><i class="fa-solid fa-feather-pointed" aria-hidden="true"></i>Провери глава</a>
-              <a href="#trust"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i>Твоите данни</a>
-              <a href="#prices"><i class="fa-solid fa-tag" aria-hidden="true"></i>Цени</a>
-              <a href="#faq"><i class="fa-solid fa-circle-question" aria-hidden="true"></i>Въпроси</a>
-            </nav>
           </div>
           <div class="landing-orb landing-world" aria-hidden="true">
             <div class="landing-world-orbit landing-world-orbit-1"><span class="landing-moon"></span></div>
@@ -148,6 +135,24 @@
             <div class="landing-world-ring"></div>
           </div>
         </div>
+
+        <section class="landing-info-cards" aria-label="За NovariumAI">
+          <article>
+            <i class="fa-solid fa-brain" aria-hidden="true"></i>
+            <h2>Памет под твой контрол</h2>
+            <p>Виж, поправяй и управлявай какво помни аватарът.</p>
+          </article>
+          <article>
+            <i class="fa-solid fa-list-check" aria-hidden="true"></i>
+            <h2>Разговори и задачи</h2>
+            <p>Събирай идеи, планирай деня и продължавай работата си.</p>
+          </article>
+          <article>
+            <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
+            <h2>Действия с одобрение</h2>
+            <p>Ти решаваш какво може да прави AI и кога.</p>
+          </article>
+        </section>
 
         <div class="landing-panels">
         <section class="landing-section landing-demo" id="how" aria-labelledby="demoTitle">
@@ -310,12 +315,12 @@
 
         <footer class="landing-footer">
           <span>NovariumAI</span>
-          <div class="landing-language landing-language-footer" data-language-switch></div>
           <nav aria-label="Правна информация">
-            <a href="/help#merchant">Фирмени данни и контакт</a>
-            <a href="/terms">Общи условия</a>
             <a href="/privacy">Поверителност</a>
-            <a href="/developers">За разработчици</a>
+            <a href="/terms">Общи условия</a>
+            <a href="/contact">Контакт</a>
+            <a href="/transparency">Прозрачност</a>
+            <a href="/plans">Планове</a>
           </nav>
         </footer>
       </div>
@@ -441,21 +446,19 @@
           >
           <i class="fa-solid fa-ellipsis"></i>
         </button>
-        <div id="profileActions" class="profile-actions" hidden></div>
         <button id="newChatBtn" class="new-chat" type="button">
           <i class="fa-regular fa-pen-to-square"></i>
           <span>Нов разговор</span>
         </button>
         <div class="tool-hooks" hidden aria-hidden="true">
-          <button id="focusBtn" type="button" data-owner-only>
-            <i class="fa-solid fa-bullseye"></i><span>Дневник на задачите</span>
-          </button>
-          <button id="workCenterBtn" type="button" data-owner-only>
-            <i class="fa-solid fa-table-cells-large"></i
-            ><span>Работен център</span>
-          </button>
           <button id="permissionsBtn" type="button" data-owner-only>
             <i class="fa-solid fa-shield-halved"></i><span>Разрешения</span>
+          </button>
+          <button id="voiceBtn" class="voice-btn" type="button" aria-label="Гласово въвеждане" title="Гласово въвеждане">
+            <i class="fa-solid fa-microphone" aria-hidden="true"></i>
+          </button>
+          <button id="talkBtn" class="voice-btn talk-btn" type="button" aria-label="Разговор с глас" aria-pressed="false" title="Разговор с глас">
+            <i class="fa-solid fa-headset" aria-hidden="true"></i>
           </button>
           <div class="interaction-mode-bar" id="interactionModeBar">
             <div class="interaction-mode-switch" role="group" aria-label="Режим">
@@ -495,7 +498,6 @@
               </button>
             </div>
           </div>
-          <button id="imagesBtn" type="button">Снимки</button>
           <button id="googleDriveBtn" type="button">Google Drive</button>
           <button id="gmailBtn" type="button">Gmail</button>
           <button id="googleCalendarBtn" type="button">Google Calendar</button>
@@ -520,67 +522,66 @@
           />
           <div id="conversationList" class="conversation-list"></div>
         </div>
-        <nav class="sidebar-nav" aria-label="Основно меню">
-          <details id="sidebarMore" class="sidebar-group">
-            <summary><i class="fa-solid fa-sliders" aria-hidden="true"></i><span>Още</span></summary>
-          <button id="sidebarPluginsBtn" type="button">
-            <i class="fa-solid fa-puzzle-piece" aria-hidden="true"></i><span>Плъгини</span>
-          </button>
-          <button id="televisionBtn" type="button">
-            <i class="fa-solid fa-tv" aria-hidden="true"></i><span>Телевизия</span>
-          </button>
-          <button id="webPanelBtn" class="nv-web-toggle" type="button" aria-controls="nvWebPanel" aria-expanded="false" title="Отвори вътрешния браузър" aria-label="Отвори вътрешния браузър">
-            <i class="fa-solid fa-globe" aria-hidden="true"></i><span>Браузър</span>
-          </button>
-          <button
-            id="sidebarLogoutBtn"
-            class="profile-action-logout"
-            type="button"
-          >
-            <i class="fa-solid fa-arrow-right-from-bracket"></i>
-            <span>Изход</span>
-          </button>
-          <div class="profile-language">
-            <span>Език</span>
-            <div data-language-switch></div>
-          </div>
-          <button id="profileStatusBtn" type="button">
-            <i class="fa-solid fa-sliders"></i>
-            <span>Състояние и настройки</span>
-          </button>
-          <button id="myDataBtn" type="button" data-member-only>
-            <i class="fa-solid fa-shield-halved"></i>
-            <span>Моите данни</span>
-          </button>
-          <button id="inboxBtn" type="button">
-            <i class="fa-solid fa-inbox" aria-hidden="true"></i
-            ><span>Входящи</span
-            ><span id="inboxCount" class="inbox-count" hidden></span>
-          </button>
-          <button id="projectsMenuBtn" type="button" data-owner-only>
-            <i class="fa-solid fa-folder-tree" aria-hidden="true"></i><span>Проекти</span>
-          </button>
-          <button id="connectionsBtn" type="button">
-            <i class="fa-solid fa-plug" aria-hidden="true"></i
-            ><span>Свържи AI</span>
-          </button>
-          <button id="toolsBtn" type="button">
-            <i class="fa-solid fa-toolbox"></i><span>Инструменти</span>
-          </button>
-          <button id="activityBtn" type="button" data-owner-only>
-            <i class="fa-solid fa-chart-column"></i><span>Активност</span>
-          </button>
-          <button id="codeMenuBtn" type="button" data-owner-only>
-            <i class="fa-solid fa-code"></i><span>Код</span>
-          </button>
-          <button id="memoryBtn" type="button">
-            <i class="fa-solid fa-brain"></i><span>Памет</span>
-          </button>
-          <a class="product-nav" href="/plans"><i class="fa-solid fa-wallet" aria-hidden="true"></i><span>Планове и потребление</span></a>
-          <a class="product-nav" href="/help"><i class="fa-solid fa-circle-question" aria-hidden="true"></i><span>Помощ и документация</span></a>
-          <a class="product-nav" href="/developers"><i class="fa-solid fa-code" aria-hidden="true"></i><span>За разработчици</span></a>
+        <nav class="sidebar-nav" id="sidebarMore" aria-label="Основно меню">
+          <details class="sidebar-group" id="module-avatar-specialists" open>
+            <summary><i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>Аватар &amp; Специалисти</span></summary>
+            <button type="button" data-nav-event="novarium:avatar-profile"><i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>Моят аватар</span></button>
+            <button type="button" data-nav-event="novarium:pick-assistant"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span>Специалисти</span></button>
+          </details>
+          <details class="sidebar-group" id="module-tasks-day">
+            <summary><i class="fa-solid fa-list-check" aria-hidden="true"></i><span>Задачи &amp; Ден</span></summary>
+            <button id="focusBtn" type="button"><i class="fa-solid fa-list-check" aria-hidden="true"></i><span>Задачи и напомняния</span></button>
+            <button type="button" data-nav-event="novarium:daily-plan"><i class="fa-solid fa-sun" aria-hidden="true"></i><span>Моят ден</span></button>
+            <button type="button" data-nav-event="novarium:weekly-plan"><i class="fa-solid fa-calendar-week" aria-hidden="true"></i><span>Моята седмица</span></button>
+            <button id="activityBtn" type="button" data-owner-only><i class="fa-solid fa-chart-column" aria-hidden="true"></i><span>Активност</span></button>
+          </details>
+          <details class="sidebar-group" id="module-memory-files">
+            <summary><i class="fa-solid fa-brain" aria-hidden="true"></i><span>Памет &amp; Файлове</span></summary>
+            <button id="memoryBtn" type="button"><i class="fa-solid fa-brain" aria-hidden="true"></i><span>Памет</span></button>
+            <button id="myDataBtn" type="button" data-member-only><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>Моите данни</span></button>
+            <button type="button" data-nav-event="novarium:knowledge-files"><i class="fa-solid fa-folder-open" aria-hidden="true"></i><span>Файлове</span></button>
+          </details>
+          <details class="sidebar-group" id="module-network-calls">
+            <summary><i class="fa-solid fa-phone" aria-hidden="true"></i><span>Мрежа &amp; Обаждания</span></summary>
+            <button id="connectionsBtn" type="button"><i class="fa-solid fa-plug" aria-hidden="true"></i><span>Свързани услуги</span></button>
+            <button id="inboxBtn" type="button"><i class="fa-solid fa-inbox" aria-hidden="true"></i><span>Входящи</span><span id="inboxCount" class="inbox-count" hidden></span></button>
+            <button type="button" data-nav-event="novarium:blind-compare"><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i><span>Сравни модели</span></button>
+            <button id="toolsBtn" type="button"><i class="fa-solid fa-toolbox" aria-hidden="true"></i><span>Инструменти</span></button>
+          </details>
+          <details class="sidebar-group" id="module-media">
+            <summary><i class="fa-solid fa-photo-film" aria-hidden="true"></i><span>Медия</span></summary>
+            <button id="imagesBtn" type="button"><i class="fa-solid fa-image" aria-hidden="true"></i><span>Снимки</span></button>
+            <button id="televisionBtn" type="button"><i class="fa-solid fa-tv" aria-hidden="true"></i><span>Телевизия</span></button>
+            <button type="button" data-nav-event="novarium:meeting"><i class="fa-solid fa-microphone-lines" aria-hidden="true"></i><span>Запис от среща</span></button>
+          </details>
+          <details class="sidebar-group" id="module-store-causes">
+            <summary><i class="fa-solid fa-store" aria-hidden="true"></i><span>Магазин &amp; Каузи</span></summary>
+            <button id="sidebarPluginsBtn" type="button"><i class="fa-solid fa-puzzle-piece" aria-hidden="true"></i><span>Магазин и добавки</span></button>
+          </details>
+          <details class="sidebar-group" id="module-projects-code-terminal">
+            <summary><i class="fa-solid fa-code" aria-hidden="true"></i><span>Проекти &amp; Код &amp; Терминал</span></summary>
+            <button id="projectsMenuBtn" type="button" data-owner-only><i class="fa-solid fa-folder-tree" aria-hidden="true"></i><span>Проекти</span></button>
+            <button id="codeMenuBtn" type="button" data-owner-only><i class="fa-solid fa-code" aria-hidden="true"></i><span>Код</span></button>
+            <button id="workCenterBtn" type="button" data-owner-only><i class="fa-solid fa-table-cells-large" aria-hidden="true"></i><span>Работен център</span></button>
+            <button id="workModeToolbarBtn" type="button" data-interaction-mode="work" data-owner-only aria-label="Работа" title="Работа" aria-pressed="false">
+              <i class="fa-solid fa-briefcase" aria-hidden="true"></i><span>Работа</span>
+            </button>
+          </details>
+          <details class="sidebar-group" id="module-browser-links">
+            <summary><i class="fa-solid fa-globe" aria-hidden="true"></i><span>Браузър &amp; Връзки</span></summary>
+            <button id="webPanelBtn" class="nv-web-toggle" type="button" aria-controls="nvWebPanel" aria-expanded="false" title="Отвори вътрешния браузър" aria-label="Отвори вътрешния браузър">
+              <i class="fa-solid fa-globe" aria-hidden="true"></i><span>Браузър</span>
+            </button>
+            <button type="button" data-nav-event="novarium:web-search"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span>Търси в интернет</span></button>
+            <a class="product-nav" href="/help"><i class="fa-solid fa-circle-question" aria-hidden="true"></i><span>Помощ и връзки</span></a>
           </details>
         </nav>
+        <div id="profileActions" class="profile-actions" hidden>
+          <button id="profileStatusBtn" type="button"><i class="fa-solid fa-user" aria-hidden="true"></i><span>Профил</span></button>
+          <a class="profile-menu-link" href="/plans"><i class="fa-solid fa-wallet" aria-hidden="true"></i><span>Планове</span></a>
+          <a class="profile-menu-link" href="/privacy"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>Поверителност</span></a>
+          <button id="sidebarLogoutBtn" class="profile-action-logout" type="button"><i class="fa-solid fa-arrow-right-from-bracket" aria-hidden="true"></i><span>Изход</span></button>
+        </div>
       </aside>
 
       <section class="chatPanel" id="chat-container">
@@ -754,18 +755,6 @@
               <i class="fa-solid fa-microphone-lines" aria-hidden="true"></i>
             </button>
               <button
-                id="workModeToolbarBtn"
-                type="button"
-                data-interaction-mode="work"
-                data-owner-only
-                aria-label="Работа"
-                title="Работа"
-                aria-pressed="false"
-              >
-                <i class="fa-solid fa-briefcase"></i>
-                <span>Работа</span>
-              </button>
-              <button
                 id="councilModeBtn"
                 class="council-mode-button"
                 type="button"
@@ -777,25 +766,6 @@
                 <i class="fa-solid fa-people-group" aria-hidden="true"></i>
                 <span>Съвет</span>
               </button>
-            <button
-              id="voiceBtn"
-              class="voice-btn"
-              type="button"
-              aria-label="Гласово въвеждане"
-              title="Гласово въвеждане"
-            >
-              <i class="fa-solid fa-microphone"></i>
-            </button>
-            <button
-              id="talkBtn"
-              class="voice-btn talk-btn"
-              type="button"
-              aria-label="Разговор с глас"
-              aria-pressed="false"
-              title="Разговор с глас"
-            >
-              <i class="fa-solid fa-headset"></i>
-            </button>
             <button id="sendBtn" type="button" aria-label="Изпрати">
               <i class="fa-solid fa-arrow-up"></i><span>Изпрати</span>
             </button>
@@ -808,6 +778,47 @@
           </div>
         </div>
       </section>
+
+      <div
+        class="workspace-divider"
+        id="workspaceDivider"
+        role="separator"
+        aria-label="Промени ширината на работния панел"
+        aria-orientation="vertical"
+        aria-valuemin="280"
+        aria-valuemax="760"
+        tabindex="0"
+      ></div>
+      <aside class="workspace-panel" id="workspacePanel" aria-label="Работен панел" hidden>
+        <section class="workspace-dashboard" id="workspaceDashboard">
+          <header>
+            <div>
+              <span>NovariumAI</span>
+              <h2>Работен панел</h2>
+            </div>
+            <button type="button" data-workspace-close aria-label="Затвори панела">
+              <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+            </button>
+          </header>
+          <p>Отвори модул от навигацията. Разговорът остава запазен вляво.</p>
+        </section>
+        <aside class="data-drawer" id="dataDrawer" aria-label="Памет и разрешения" hidden>
+          <header class="data-drawer-header">
+            <div>
+              <span class="data-drawer-kicker">Твоите данни</span>
+              <h2 id="dataDrawerTitle">Памет</h2>
+            </div>
+            <button id="closeDataDrawerBtn" type="button" aria-label="Затвори">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </header>
+          <div class="data-drawer-body" id="dataDrawerBody"></div>
+        </aside>
+      </aside>
+      <div class="mobile-pane-switch" role="group" aria-label="Изглед">
+        <button type="button" data-mobile-pane="chat" aria-pressed="true">Чат</button>
+        <button type="button" data-mobile-pane="panel" aria-pressed="false">Панел</button>
+      </div>
 
       <aside
         class="statusPanel"
@@ -867,23 +878,6 @@
 
       <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
       <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
-      <aside
-        class="data-drawer"
-        id="dataDrawer"
-        aria-label="Памет и разрешения"
-        hidden
-      >
-        <header class="data-drawer-header">
-          <div>
-            <span class="data-drawer-kicker">Твоите данни</span>
-            <h2 id="dataDrawerTitle">Памет</h2>
-          </div>
-          <button id="closeDataDrawerBtn" type="button" aria-label="Затвори">
-            <i class="fa-solid fa-xmark"></i>
-          </button>
-        </header>
-        <div class="data-drawer-body" id="dataDrawerBody"></div>
-      </aside>
 
     </main>
 
@@ -993,5 +987,6 @@
     <script src="/google-drive.js?v=20261127-one-grant"></script>
     <script src="/google-apps.js?v=20261127-one-grant"></script>
     <script src="/assets/20260806-green-chat-v1/synchron-vision.js"></script>
+    <script src="/split-screen.js?v=20261202-pr6"></script>
   </body>
 </html>

@@ -8,12 +8,12 @@ import {
   resolveWorkAgentProvider,
 } from "../src/services/workModeService.js";
 
-test("chat model picker offers only Google Cloud models", () => {
+test("chat model picker offers only explicit server-owned providers", () => {
   assert.equal(CHAT_MODEL_CHOICES[0].id, "auto");
   for (const choice of CHAT_MODEL_CHOICES.slice(1)) {
     assert.ok(resolveWorkAgentProvider(choice.id), choice.id);
     assert.ok(
-      ["vertex-gemini", "vertex-open"].includes(
+      ["vertex-gemini", "vertex-open", "foundry"].includes(
         resolveWorkAgentProvider(choice.id),
       ),
       choice.id,

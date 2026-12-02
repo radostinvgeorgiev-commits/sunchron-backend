@@ -36,15 +36,19 @@ export function createClaudeWorkRouter({ service, addons, reserve = reservePubli
       const body = req.body || {};
       const picked = addons ? await addons.forClaude(owner(req), body.addons) : { skills: [], connectors: [] };
       refund = await reserve("claude-work", "");
-      res.json(
-        await service.run(owner(req), {
-          task: body.task,
-          skills: body.skills,
-          webSearch: body.webSearch,
-          instructions: skillInstructions(picked.skills),
-          connectors: picked.connectors,
-        }),
-      );
+      const result = await service.run(owner(req), {
+        task: body.task,
+        skills: body.skills,
+        webSearch: body.webSearch,
+        instructions: skillInstructions(picked.skills),
+        connectors: picked.connectors,
+      });
+      await refund
+        .settle?.({ provider: "claude-work", model: result?.model })
+        .catch((error) => {
+          logSafeError("[AI spend] Claude work settlement failed", error);
+        });
+      res.json(result);
     } catch (error) {
       await refund().catch(() => false);
       fail(res, error, "Claude не успя със задачата. Опитай пак.");

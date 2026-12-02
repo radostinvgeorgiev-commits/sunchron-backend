@@ -22,7 +22,7 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
       "ANTHROPIC_API_KEY",
       "AI ядро",
       "Claude: разговорът по подразбиране (Claude Haiku 5.5), кодовият агент и четенето на снимки.",
-      { requiredNow: true },
+      { requiredNow: true, state: "legacy" },
     ),
     general(
       "ANTHROPIC_MODEL",
@@ -40,7 +40,7 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
       "OPENAI_API_KEY",
       "AI ядро",
       "OpenAI: допълнителен модел в чата, планиране, търсене в интернет, гласово въвеждане и рисуване.",
-      { requiredNow: true },
+      { requiredNow: true, state: "legacy" },
     ),
     general(
       "OPENAI_IMAGE_MODEL",
@@ -51,7 +51,7 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
     general(
       "AI_CORE_PROVIDER",
       "AI ядро",
-      "Google Vertex AI Gemini за production; локалната среда използва Gemini API. Backend заявките не използват OpenAI, Claude или Grok.",
+      "Legacy по подразбиране; целевата Microsoft-only стойност е foundry. Provider-ът се сменя само след staging acceptance.",
       { hasDefault: true },
     ),
     general("OPENAI_CHAT_MODEL", "AI ядро", "Модел за основния разговор.", {
@@ -174,17 +174,45 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
       "Максимално време за Grok разговор.",
       { hasDefault: true },
     ),
+    general(
+      "MICROSOFT_ONLY_RUNTIME",
+      "AI ядро",
+      "Когато е on, блокира всички AI доставчици, login и интеграции извън Microsoft/GitHub.",
+      { hasDefault: true },
+    ),
+    general(
+      "FOUNDRY_PROJECT_ENDPOINT",
+      "Microsoft Foundry",
+      "Endpoint на Microsoft Foundry project; достъпът е чрез Managed Identity.",
+    ),
+    general(
+      "FOUNDRY_MODEL_DEPLOYMENT",
+      "Microsoft Foundry",
+      "Име на разрешения deployment в Foundry.",
+    ),
+    general(
+      "FOUNDRY_MODEL_CATALOG_ID",
+      "Microsoft Foundry",
+      "Microsoft-owned catalog ID; непознат или външен model е отказан.",
+      { hasDefault: true },
+    ),
+    general(
+      "FOUNDRY_RESERVATION_USD_PER_CALL",
+      "Microsoft Foundry",
+      "Консервативна USD резервация на заявка до налична provider pricing таблица.",
+      { hasDefault: true },
+    ),
 
     general(
       "MEMORY_BACKEND",
       "Памет",
-      "Активен backend за паметта: firestore.",
+      "Активен backend за паметта: firestore, cosmos или local в development.",
       { hasDefault: true },
     ),
     general(
       "PERSISTENCE_BACKEND",
       "Памет",
-      "Backend за потвърждения и audit: firestore.",
+      "Backend за потвърждения и audit: firestore или cosmos; production не приема local.",
       { hasDefault: true },
     ),
     general(
@@ -196,6 +224,40 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
       "FIRESTORE_DATABASE_ID",
       "Памет",
       "Firestore database ID; по подразбиране е (default).",
+      { hasDefault: true },
+    ),
+    general(
+      "COSMOS_DB_ENDPOINT",
+      "Microsoft Cosmos DB",
+      "HTTPS endpoint на Azure Cosmos DB; достъпът е чрез Managed Identity.",
+    ),
+    general(
+      "COSMOS_DB_DATABASE_ID",
+      "Microsoft Cosmos DB",
+      "Cosmos database ID; по подразбиране novarium.",
+      { hasDefault: true },
+    ),
+    general(
+      "COSMOS_DB_CONTAINER_ID",
+      "Microsoft Cosmos DB",
+      "Единен документи container за staging транзакционните операции.",
+      { hasDefault: true },
+    ),
+    general(
+      "COSMOS_DB_PARTITION_KEY",
+      "Microsoft Cosmos DB",
+      "Начален логически partition key; repartitioning е production gate.",
+      { hasDefault: true },
+    ),
+    general(
+      "AZURE_STORAGE_ACCOUNT_URL",
+      "Microsoft Azure",
+      "Private Azure Blob endpoint; достъпът е чрез Managed Identity.",
+    ),
+    general(
+      "AZURE_STORAGE_CONTAINER",
+      "Microsoft Azure",
+      "Private container за файлове; по подразбиране novarium-files.",
       { hasDefault: true },
     ),
     general(
@@ -314,8 +376,18 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
     general(
       "AUTH_BACKEND",
       "Тестови профили",
-      "Активен auth adapter: identity-platform.",
+      "Активен auth adapter: legacy identity-platform или entra-external-id.",
       { hasDefault: true },
+    ),
+    general(
+      "ENTRA_EXTERNAL_AUTHORITY",
+      "Microsoft Entra External ID",
+      "OIDC authority на Entra External ID tenant.",
+    ),
+    general(
+      "ENTRA_EXTERNAL_CLIENT_ID",
+      "Microsoft Entra External ID",
+      "Application client ID за PKCE public-client sign-in; не е тайна.",
     ),
     general(
       "IDENTITY_PLATFORM_PROJECT_ID",

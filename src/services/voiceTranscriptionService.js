@@ -1,7 +1,12 @@
 import { requestAiResponse } from "./novariumService.js";
 import { isVertexAiConfigured, resolveVertexAiModel } from "./vertexAiGeminiService.js";
-import { reservePublicAiVoice } from "./publicAiBudget.js";
+import {
+  releasePublicAiSpend,
+  reservePublicAiVoice,
+  settlePublicAiSpend,
+} from "./publicAiBudget.js";
 import { ProductError } from "./productPlansService.js";
+import { logSafeError } from "../utils/safeLogging.js";
 
 // Speech to text on the server, for phones where the browser's own speech
 // recognition is missing or does not speak Bulgarian (iPhone Safari, the
@@ -50,22 +55,39 @@ function languageCode(language) {
 
 async function transcribeWithVertex({ bytes, type, language, env, fetchImpl, signal, authClient }) {
   const model = env.GEMINI_TRANSCRIBE_MODEL || resolveVertexAiModel(env);
-  await reservePublicAiVoice("vertex-gemini", model);
-  const response = await requestAiResponse({
-    provider: "vertex-gemini",
-    env,
-    model,
-    input: [{
-      role: "user",
-      content: `Запиши точно казаното в аудиото като текст (език: ${languageCode(language)}). Върни само текста, без обяснения. Ако няма реч, върни празен отговор.`,
-    }],
-    fetchImpl,
-    signal,
-    authClient,
-    mediaParts: [{ inlineData: { mimeType: type, data: bytes.toString("base64") } }],
-    maxOutputTokens: 1024,
-  });
-  return { text: String(response?.text || "").trim(), provider: "vertex-gemini", model: response?.model || model };
+  const reservation = await reservePublicAiVoice("vertex-gemini", model);
+  try {
+    const response = await requestAiResponse({
+      provider: "vertex-gemini",
+      env,
+      model,
+      input: [{
+        role: "user",
+        content: `Запиши точно казаното в аудиото като текст (език: ${languageCode(language)}). Върни само текста, без обяснения. Ако няма реч, върни празен отговор.`,
+      }],
+      fetchImpl,
+      signal,
+      authClient,
+      mediaParts: [{ inlineData: { mimeType: type, data: bytes.toString("base64") } }],
+      maxOutputTokens: 1024,
+    });
+    await settlePublicAiSpend(reservation, {
+      provider: "vertex-gemini",
+      model: response?.model || model,
+    }).catch((error) => {
+      logSafeError("[AI spend] voice usage settlement failed", error);
+    });
+    return {
+      text: String(response?.text || "").trim(),
+      provider: "vertex-gemini",
+      model: response?.model || model,
+    };
+  } catch (error) {
+    await releasePublicAiSpend(reservation).catch((releaseError) => {
+      logSafeError("[AI spend] voice reservation release failed", releaseError);
+    });
+    throw error;
+  }
 }
 
 export async function transcribeVoice(payload, { env = process.env, fetchImpl = fetch, timeoutMs = 30_000, authClient } = {}) {

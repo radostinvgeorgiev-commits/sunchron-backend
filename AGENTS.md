@@ -16,13 +16,15 @@ NovariumAI е лична AI операционна система с посто�
 ## Текуща production архитектура
 
 - repository: `radostinvgeorgiev-commits/sunchron-backend`, branch `main`;
-- canonical site: `https://cloudaicore.com`;
+- canonical site: `https://novariumai.com`; `cloudaicore.com` е старо име с
+  path-aware redirect-и и OAuth/session изключения;
 - runtime: Google Cloud Run;
 - памет, сесии, потвърждения и audit: Firestore;
 - потребители: Google Identity Platform;
 - тайни: Google Secret Manager и runtime service identity;
-- AI: Claude Haiku 5.5 по подразбиране, с OpenAI, Gemini и Grok като
-  допълнителни двигатели; изборът на модел, Съветът, сляпото сравнение,
+- AI: има адаптери за Google/Vertex, OpenAI, Claude и Grok; source fallback-ът
+  на `AI_CORE_PROVIDER` е Gemini. Production provider се проверява чрез
+  health/status, а не се предполага. Изборът на модел, Съветът, сляпото сравнение,
   асистентите, гласът и споделянето са в `public/ui-refresh.js`,
   `public/prompt-tools.js`, `public/compare.js`, `public/share.js`;
 - автоматични проверки: `synchron/production-smoke`, робот с браузър
@@ -34,6 +36,24 @@ NovariumAI е лична AI операционна система с посто�
   използва. Потребителят потвърждава точния diff, след което се
   създават отделен branch, commit и Pull Request;
 - MCP: `https://novariumai.com/mcp` с OAuth и owner-only write scopes.
+
+## Одобрена целева посока (не е production състояние)
+
+- Собственикът одобри на 2026-12-02 миграция към Azure Container Apps, Cosmos DB,
+  Entra External ID, Key Vault, Blob Storage и Microsoft Foundry.
+- След миграцията се използват само Microsoft-owned облачни/SaaS услуги и AI
+  модели; GitHub/Copilot е включен. Не добавяй външни AI доставчици или SaaS.
+  Нови външни библиотеки изискват отделна проверка на лиценз, сигурност и
+  съвместимост.
+- GitHub Copilot е основната среда за разработка и водещият технически агент.
+  Изборът на продуктов управляващ агент (Microsoft Agent Framework, Copilot
+  SDK или Foundry Agent Service) остава предмет на PoC и измервания.
+- Google Cloud и текущите AI връзки остават работещи до успешно мигриране и
+  проверяване на данните, identity flows, паметта, агентите и основните модули.
+- Не създавай платени ресурси, не променяй IAM/тайни и не прави production
+  cutover без конкретно одобрение след оценка на цената и rollback плана.
+- Етапите и проверимите критерии са в
+  [docs/MICROSOFT_MIGRATION_PLAN.md](docs/MICROSOFT_MIGRATION_PLAN.md).
 
 Не фиксирай SHA или брой тестове в този файл. Преди промяна проверявай
 актуалния `main`, работното дърво, `/health`, `/health/ready` и
@@ -55,8 +75,8 @@ NovariumAI е лична AI операционна система с посто�
    дава насоките и одобрява. Когато нещо спира агента, той казва точно какво го
    спира и какъв вариант (право или промяна в кода) ще му позволи да го направи
    сам след одобрение. Остават за собственика само: вход с неговите профили,
-   въвеждане на тайни ключове, промени с повече права и промени в Google Cloud
-   (подготвят се точно и се изпълняват след едно „да“).
+   въвеждане на тайни ключове, промени с повече права и промени в облака
+   (подготвят се точно и се изпълняват след отделно „да“).
 9. Постоянно разрешение за пускане (от собственика, 2026-11-26): когато
    тестовете и проверките на PR-а са зелени, промяната се слива и пуска без
    отделно питане. Ако не са зелени, агентът първо ги оправя. По една промяна
@@ -67,7 +87,7 @@ NovariumAI е лична AI операционна система с посто�
 
 ## Проверка и публикуване
 
-- Работи в отделен branch (например `claude/...`), никога директно в `main`.
+- Работи в отделен branch (например `migration/...`), никога директно в `main`.
 - Пускай `npm test` и `git diff --check`.
 - Използвай свързаното GitHub приложение за PR и merge.
 - След merge изчакай exact-SHA production smoke и провери реалното поведение в

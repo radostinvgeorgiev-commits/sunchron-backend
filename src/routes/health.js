@@ -41,6 +41,7 @@ import {
 } from "../services/novariumService.js";
 import { createFirestoreMemoryStore } from "../services/firestoreMemoryStore.js";
 import { getGoogleCloudRuntimeStatus } from "../services/googleCloudService.js";
+import { isMicrosoftOnlyRuntime } from "../config/microsoftOnlyPolicy.js";
 
 const router = express.Router();
 const DEFAULT_READINESS_TIMEOUT_MS = 2_000;
@@ -104,13 +105,13 @@ export async function getReadinessStatus({
 
   const memoryBackend = resolveMemoryBackend(env);
   try {
-    if (memoryBackend === "firestore") {
+    if (["firestore", "cosmos"].includes(memoryBackend)) {
       const store = loadFirestoreMemoryStore({ env });
       const response = await withTimeout(store.probe(), timeoutMs);
       memory = {
         ready: response?.status === "green",
         status: response?.status || "unknown",
-        backend: "firestore",
+        backend: response?.backend || memoryBackend,
       };
     } else {
       memory = { ready: false, status: "invalid-backend", backend: null };
@@ -119,7 +120,9 @@ export async function getReadinessStatus({
     memory = {
       ready: false,
       status: "unavailable",
-      backend: memoryBackend === "firestore" ? "firestore" : null,
+      backend: ["firestore", "cosmos"].includes(memoryBackend)
+        ? memoryBackend
+        : null,
     };
   }
 
@@ -370,6 +373,7 @@ function resolveToolHealthStatus(tool, configuration = {}) {
 export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
   registerCoreTools();
   const googleCloud = getGoogleCloudRuntimeStatus();
+  const legacyIntegrationsEnabled = !isMicrosoftOnlyRuntime();
   const configuration = {
     "synchron-agent-chat": {
       configured:
@@ -400,51 +404,63 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
       authenticated: githubAuthenticated,
     },
     "google-drive-read": {
-      configured: hasAllProcessEnvironmentVariables(
-        "GOOGLE_CLIENT_ID",
-        "GOOGLE_CLIENT_SECRET",
-        "GOOGLE_REDIRECT_URI",
-      ),
+      configured:
+        legacyIntegrationsEnabled &&
+        hasAllProcessEnvironmentVariables(
+          "GOOGLE_CLIENT_ID",
+          "GOOGLE_CLIENT_SECRET",
+          "GOOGLE_REDIRECT_URI",
+        ),
       authenticated: false,
     },
     "google-calendar-read": {
-      configured: hasAllProcessEnvironmentVariables(
-        "GOOGLE_CLIENT_ID",
-        "GOOGLE_CLIENT_SECRET",
-        "GOOGLE_REDIRECT_URI",
-      ),
+      configured:
+        legacyIntegrationsEnabled &&
+        hasAllProcessEnvironmentVariables(
+          "GOOGLE_CLIENT_ID",
+          "GOOGLE_CLIENT_SECRET",
+          "GOOGLE_REDIRECT_URI",
+        ),
       authenticated: false,
     },
     "google-calendar-write": {
-      configured: hasAllProcessEnvironmentVariables(
-        "GOOGLE_CLIENT_ID",
-        "GOOGLE_CLIENT_SECRET",
-        "GOOGLE_REDIRECT_URI",
-      ),
+      configured:
+        legacyIntegrationsEnabled &&
+        hasAllProcessEnvironmentVariables(
+          "GOOGLE_CLIENT_ID",
+          "GOOGLE_CLIENT_SECRET",
+          "GOOGLE_REDIRECT_URI",
+        ),
       authenticated: false,
     },
     "gmail-read": {
-      configured: hasAllProcessEnvironmentVariables(
-        "GOOGLE_CLIENT_ID",
-        "GOOGLE_CLIENT_SECRET",
-        "GOOGLE_REDIRECT_URI",
-      ),
+      configured:
+        legacyIntegrationsEnabled &&
+        hasAllProcessEnvironmentVariables(
+          "GOOGLE_CLIENT_ID",
+          "GOOGLE_CLIENT_SECRET",
+          "GOOGLE_REDIRECT_URI",
+        ),
       authenticated: false,
     },
     "google-contacts": {
-      configured: hasAllProcessEnvironmentVariables(
-        "GOOGLE_CLIENT_ID",
-        "GOOGLE_CLIENT_SECRET",
-        "GOOGLE_REDIRECT_URI",
-      ),
+      configured:
+        legacyIntegrationsEnabled &&
+        hasAllProcessEnvironmentVariables(
+          "GOOGLE_CLIENT_ID",
+          "GOOGLE_CLIENT_SECRET",
+          "GOOGLE_REDIRECT_URI",
+        ),
       authenticated: false,
     },
     "youtube-channel": {
-      configured: hasAllProcessEnvironmentVariables(
-        "GOOGLE_CLIENT_ID",
-        "GOOGLE_CLIENT_SECRET",
-        "GOOGLE_REDIRECT_URI",
-      ),
+      configured:
+        legacyIntegrationsEnabled &&
+        hasAllProcessEnvironmentVariables(
+          "GOOGLE_CLIENT_ID",
+          "GOOGLE_CLIENT_SECRET",
+          "GOOGLE_REDIRECT_URI",
+        ),
       authenticated: false,
     },
     "synchron-tasks": {
@@ -460,16 +476,20 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
       authenticated: true,
     },
     "openai-web-search": {
-      configured: Boolean(process.env.OPENAI_API_KEY),
+      configured:
+        legacyIntegrationsEnabled && Boolean(process.env.OPENAI_API_KEY),
     },
     "gemini-youtube": {
-      configured: Boolean(process.env.GEMINI_API_KEY),
+      configured:
+        legacyIntegrationsEnabled && Boolean(process.env.GEMINI_API_KEY),
     },
     "gemini-maps": {
-      configured: Boolean(process.env.GEMINI_API_KEY),
+      configured:
+        legacyIntegrationsEnabled && Boolean(process.env.GEMINI_API_KEY),
     },
     "openai-codex": {
-      configured: isCodexAgentConfigured(),
+      configured:
+        legacyIntegrationsEnabled && isCodexAgentConfigured(),
       runtimeEnabled:
         String(process.env.CODEX_AGENT_ENABLED || "").toLowerCase() !== "false",
       availabilityCode:
@@ -482,7 +502,7 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
           : null,
     },
     "google-cloud-read": {
-      configured: googleCloud.configured,
+      configured: legacyIntegrationsEnabled && googleCloud.configured,
       authenticated: true,
       liveVerified: googleCloud.cloudRunDetected,
       availabilityCode: googleCloud.configured
@@ -498,7 +518,7 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
     // Same runtime requirement as the read tool; it was missing here, so the
     // tools screen showed it as not configured although it works.
     "google-cloud-diagnostics": {
-      configured: googleCloud.configured,
+      configured: legacyIntegrationsEnabled && googleCloud.configured,
       authenticated: true,
       liveVerified: googleCloud.cloudRunDetected,
       availabilityCode: googleCloud.configured
@@ -512,7 +532,7 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
           : null,
     },
     "google-cloud-write": {
-      configured: googleCloud.configured,
+      configured: legacyIntegrationsEnabled && googleCloud.configured,
       authenticated: true,
       liveVerified: googleCloud.cloudRunDetected,
       availabilityCode: googleCloud.configured

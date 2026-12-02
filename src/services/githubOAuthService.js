@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
 import {
+  isDurablePersistenceBackend,
   resolveFirestoreDatabaseId,
   resolveFirestoreProjectId,
-  resolvePersistenceBackend,
 } from "../config/memoryBackend.js";
 import { logSafeError } from "../utils/safeLogging.js";
 import { createFirestoreOAuthSessionStore } from "./firestoreOAuthSessionStore.js";
@@ -271,8 +271,7 @@ export function isActiveAuthorizedGitHubSession(session, env = process.env) {
 }
 
 async function persistSession(id, session, env = process.env) {
-  const backend = resolvePersistenceBackend(env);
-  if (backend === "firestore") {
+  if (isDurablePersistenceBackend(env)) {
     await getFirestoreSessionStore(env).set(id, encryptGitHubSession(session));
     return true;
   }
@@ -285,9 +284,8 @@ async function loadSession(id, env = process.env) {
   if (cached) return cached;
 
   try {
-    const backend = resolvePersistenceBackend(env);
     let payload = null;
-    if (backend === "firestore") {
+    if (isDurablePersistenceBackend(env)) {
       payload = await getFirestoreSessionStore(env).get(id);
     } else {
       return null;
@@ -458,9 +456,8 @@ export async function getLatestAuthorizedGitHubSession(fetchImpl = fetch) {
     }
   }
 
-  const backend = resolvePersistenceBackend(process.env);
   let hits = [];
-  if (backend === "firestore") {
+  if (isDurablePersistenceBackend(process.env)) {
     hits = (await getFirestoreSessionStore().listLatest(100)).map(
       ({ id, payload }) => ({ _id: id, _source: payload }),
     );
@@ -487,8 +484,7 @@ export async function getLatestAuthorizedGitHubSession(fetchImpl = fetch) {
 
 export async function disconnectGitHubSession(id) {
   if (id) sessions.delete(id);
-  const backend = resolvePersistenceBackend(process.env);
-  if (backend === "firestore") {
+  if (isDurablePersistenceBackend(process.env)) {
     if (id) await getFirestoreSessionStore().delete(id);
   }
 }

@@ -94,12 +94,15 @@ test("the available personal-agent models are explicit and server-owned", () => 
       "auto",
       "vertex-gemini-2.5-flash",
       "vertex-gemma-4-26b",
+      "foundry-phi-4",
     ],
   );
   assert.equal(resolveWorkAgentModel("gpt-5.6-sol"), undefined);
   assert.equal(resolveWorkAgentModel("claude-opus-5-5"), undefined);
   assert.equal(resolveWorkAgentModel("vertex-gemma-4-26b"), "google/gemma-4-26b-a4b-it-maas");
   assert.equal(resolveWorkAgentModel("vertex-gemini-2.5-flash"), undefined);
+  assert.equal(resolveWorkAgentModel("foundry-phi-4"), "Phi-4");
+  assert.equal(resolveWorkAgentProvider("foundry-phi-4"), "foundry");
   assert.equal(resolveWorkAgentProvider("claude-sonnet-5-5"), "vertex-gemini");
   assert.equal(resolveWorkAgentProvider("gpt-5.6-sol"), "vertex-gemini");
   assert.equal(resolveWorkAgentProvider("gemini-2.5-flash"), "vertex-gemini");
@@ -116,14 +119,29 @@ test("the available personal-agent models are explicit and server-owned", () => 
 test("the available personal-agent roles are explicit", () => {
   assert.deepEqual(
     listWorkAgentRoles().map(({ id }) => id),
-    ["general", "researcher", "organizer", "documents", "builder", "coder"],
+    [
+      "general",
+      "researcher",
+      "organizer",
+      "documents",
+      "builder",
+      "coder",
+      "finance",
+      "designer",
+      "media",
+      "marketing",
+      "security",
+      "infrastructure",
+      "qa",
+      "cost",
+    ],
   );
 });
 
 test("the available agent engines are explicit and Codex replaces code writes with isolated analysis", () => {
   assert.deepEqual(
     listWorkAgentEngines().map(({ id }) => id),
-    ["novarium", "codex"],
+    ["novarium", "foundry", "codex"],
   );
   const requests = routeSelectedWorkAgentCapabilities(
     [

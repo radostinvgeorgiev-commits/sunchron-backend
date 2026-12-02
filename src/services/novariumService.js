@@ -1,8 +1,11 @@
 import {
   fitPublicAiInput,
   publicAiOutputLimit,
+  PUBLIC_TEXT_RESERVATION_OUTPUT_TOKENS,
+  releasePublicAiSpend,
   reservePublicAiCall,
 } from "./publicAiBudget.js";
+import { logSafeError } from "../utils/safeLogging.js";
 import {
   isVertexAiConfigured,
   requestVertexAiGeminiResponse,
@@ -10,6 +13,16 @@ import {
   resolveVertexAiTimeoutMs,
 } from "./vertexAiGeminiService.js";
 import { requestVertexOpenModel } from "./vertexOpenModelsService.js";
+import {
+  getMicrosoftFoundryService,
+  isMicrosoftFoundryConfigured,
+  resolveMicrosoftFoundryConfig,
+} from "./microsoftFoundryService.js";
+import {
+  assertMicrosoftOwnedAiProvider,
+  isMicrosoftOnlyRuntime,
+  isMicrosoftOwnedAiProvider,
+} from "../config/microsoftOnlyPolicy.js";
 
 const DEFAULT_OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
 export const DEFAULT_GEMINI_API_URL =
@@ -23,6 +36,7 @@ export const AI_PROVIDERS = new Set([
   "claude",
   "vertex-gemini",
   "vertex-open",
+  "foundry",
 ]);
 
 export const DEFAULT_OPENAI_CHAT_MODEL = "gpt-4.1-mini";
@@ -41,25 +55,64 @@ let aiUsageRecorder = null;
 export function setAiUsageRecorder(recorder) {
   aiUsageRecorder = typeof recorder === "function" ? recorder : null;
 }
-export function reportAiUsage(provider, model, inputTokens, outputTokens) {
-  return withUsage({ provider, model }, inputTokens, outputTokens).usage;
+export function reportAiUsage(
+  provider,
+  model,
+  inputTokens,
+  outputTokens,
+  reservation,
+) {
+  return withUsage(
+    { provider, model },
+    inputTokens,
+    outputTokens,
+    reservation,
+  ).usage;
 }
-function withUsage(result, inputTokens, outputTokens) {
+function withUsage(result, inputTokens, outputTokens, reservation = null) {
   const usage = {
     inputTokens: Math.max(0, Number(inputTokens) || 0),
     outputTokens: Math.max(0, Number(outputTokens) || 0),
   };
-  if (!usage.inputTokens && !usage.outputTokens) return result;
-  if (aiUsageRecorder) {
+  const hasUsage = usage.inputTokens > 0 || usage.outputTokens > 0;
+  if (reservation) {
+    Promise.resolve(
+      reservation.settle?.({
+        provider: result.provider,
+        model: result.model,
+        ...usage,
+      }),
+    ).catch((error) => {
+      logSafeError("[AI spend] usage settlement failed", error);
+    });
+  } else if (aiUsageRecorder && hasUsage) {
     try {
       Promise.resolve(
-        aiUsageRecorder({ provider: result.provider, model: result.model, ...usage }),
-      ).catch(() => {});
-    } catch {
-      // usage accounting is best effort
+        aiUsageRecorder({
+          provider: result.provider,
+          model: result.model,
+          ...usage,
+        }),
+      ).catch((error) => {
+        logSafeError("[AI spend] usage settlement failed", error);
+      });
+    } catch (error) {
+      logSafeError("[AI spend] usage settlement failed", error);
     }
   }
+  if (!hasUsage) return result;
   return { ...result, usage };
+}
+
+async function withReservedAiSpend(reservation, operation) {
+  try {
+    return await operation();
+  } catch (error) {
+    await releasePublicAiSpend(reservation).catch((releaseError) => {
+      logSafeError("[AI spend] provider reservation release failed", releaseError);
+    });
+    throw error;
+  }
 }
 
 export class NovariumError extends Error {
@@ -144,7 +197,8 @@ export function supportsOpenAIReasoning(model) {
 }
 
 // A call's own output cap (maxOutputTokens), or the member cap inside a
-// member request, whichever is smaller; null when neither applies.
+// member request, whichever is smaller. An absent cap preserves provider
+// defaults; admission reserves a separate conservative output maximum.
 function outputTokenLimit(callLimit) {
   const caps = [publicAiOutputLimit(), callLimit].filter(
     (cap) => Number.isInteger(cap) && cap > 0,
@@ -192,58 +246,67 @@ export async function requestOpenAIResponse({
   };
 
   const outputLimit = outputTokenLimit(maxOutputTokens);
-  await reservePublicAiCall(input, "openai", model);
-  const response = await fetchImpl(responsesUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      input,
-      ...(supportsOpenAIReasoning(model) && reasoningEffort
-        ? { reasoning: { effort: reasoningEffort } }
-        : {}),
-      ...(Object.keys(textOptions).length ? { text: textOptions } : {}),
-      store: false,
-      ...(outputLimit ? { max_output_tokens: outputLimit } : {}),
-    }),
-    signal,
-  });
-
-  if (!response.ok) {
-    console.error(`[OpenAI] Upstream request failed: ${response.status}`);
-    throw new NovariumError(
-      `OpenAI върна грешка ${response.status}.`,
-      "OPENAI_UPSTREAM_ERROR",
-      response.status,
-    );
-  }
-
-  const data = await response.json();
-  const text = extractOpenAIOutputText(data);
-  if (!text.trim()) {
-    throw new NovariumError(
-      "OpenAI не върна текстов отговор.",
-      "OPENAI_EMPTY_RESPONSE",
-    );
-  }
-  return withUsage(
-    {
-      text,
-      ...(data?.incomplete_details?.reason === "max_output_tokens"
-        ? { truncated: true }
-        : {}),
-      provider: "openai",
-      model:
-        typeof data?.model === "string" && data.model.trim()
-          ? data.model.trim()
-          : model,
-    },
-    data?.usage?.input_tokens,
-    data?.usage?.output_tokens,
+  const reservation = await reservePublicAiCall(
+    input,
+    "openai",
+    model,
+    undefined,
+    { maxOutputTokens: outputLimit },
   );
+  return withReservedAiSpend(reservation, async () => {
+    const response = await fetchImpl(responsesUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        input,
+        ...(supportsOpenAIReasoning(model) && reasoningEffort
+          ? { reasoning: { effort: reasoningEffort } }
+          : {}),
+        ...(Object.keys(textOptions).length ? { text: textOptions } : {}),
+        store: false,
+        ...(outputLimit ? { max_output_tokens: outputLimit } : {}),
+      }),
+      signal,
+    });
+
+    if (!response.ok) {
+      console.error(`[OpenAI] Upstream request failed: ${response.status}`);
+      throw new NovariumError(
+        `OpenAI върна грешка ${response.status}.`,
+        "OPENAI_UPSTREAM_ERROR",
+        response.status,
+      );
+    }
+
+    const data = await response.json();
+    const text = extractOpenAIOutputText(data);
+    if (!text.trim()) {
+      throw new NovariumError(
+        "OpenAI не върна текстов отговор.",
+        "OPENAI_EMPTY_RESPONSE",
+      );
+    }
+    return withUsage(
+      {
+        text,
+        ...(data?.incomplete_details?.reason === "max_output_tokens"
+          ? { truncated: true }
+          : {}),
+        provider: "openai",
+        model:
+          typeof data?.model === "string" && data.model.trim()
+            ? data.model.trim()
+            : model,
+      },
+      data?.usage?.input_tokens,
+      data?.usage?.output_tokens,
+      reservation,
+    );
+  });
 }
 
 export async function requestGeminiResponse({
@@ -276,70 +339,81 @@ export async function requestGeminiResponse({
     }));
   const baseUrl = String(apiUrl).replace(/\/+$/u, "");
   const outputLimit = outputTokenLimit(maxOutputTokens);
-  await reservePublicAiCall(input, "gemini", model);
-  const response = await fetchImpl(
-    `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
+  const reservation = await reservePublicAiCall(
+    input,
+    "gemini",
+    model,
+    undefined,
+    { maxOutputTokens: outputLimit },
+  );
+  return withReservedAiSpend(reservation, async () => {
+    const response = await fetchImpl(
+      `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          ...(systemMessages.length
+            ? {
+                systemInstruction: {
+                  parts: [{ text: systemMessages.join("\n\n") }],
+                },
+              }
+            : {}),
+          contents,
+          ...(jsonMode || outputLimit
+            ? {
+                generationConfig: {
+                  ...(jsonMode
+                    ? { responseMimeType: "application/json" }
+                    : {}),
+                  ...(outputLimit ? { maxOutputTokens: outputLimit } : {}),
+                },
+              }
+            : {}),
+        }),
+        signal,
       },
-      body: JSON.stringify({
-        ...(systemMessages.length
-          ? {
-              systemInstruction: {
-                parts: [{ text: systemMessages.join("\n\n") }],
-              },
-            }
-          : {}),
-        contents,
-        ...(jsonMode || outputLimit
-          ? {
-              generationConfig: {
-                ...(jsonMode ? { responseMimeType: "application/json" } : {}),
-                ...(outputLimit ? { maxOutputTokens: outputLimit } : {}),
-              },
-            }
-          : {}),
-      }),
-      signal,
-    },
-  );
-
-  if (!response.ok) {
-    console.error(`[Gemini] Upstream request failed: ${response.status}`);
-    throw new NovariumError(
-      `Gemini върна грешка ${response.status}.`,
-      "GEMINI_UPSTREAM_ERROR",
-      response.status,
     );
-  }
 
-  const data = await response.json();
-  const text = extractGeminiOutputText(data);
-  if (!text.trim()) {
-    throw new NovariumError(
-      "Gemini не върна текстов отговор.",
-      "GEMINI_EMPTY_RESPONSE",
+    if (!response.ok) {
+      console.error(`[Gemini] Upstream request failed: ${response.status}`);
+      throw new NovariumError(
+        `Gemini върна грешка ${response.status}.`,
+        "GEMINI_UPSTREAM_ERROR",
+        response.status,
+      );
+    }
+
+    const data = await response.json();
+    const text = extractGeminiOutputText(data);
+    if (!text.trim()) {
+      throw new NovariumError(
+        "Gemini не върна текстов отговор.",
+        "GEMINI_EMPTY_RESPONSE",
+      );
+    }
+    return withUsage(
+      {
+        text,
+        ...(data?.candidates?.[0]?.finishReason === "MAX_TOKENS"
+          ? { truncated: true }
+          : {}),
+        provider: "gemini",
+        model:
+          typeof data?.modelVersion === "string" && data.modelVersion.trim()
+            ? data.modelVersion.trim()
+            : model,
+      },
+      data?.usageMetadata?.promptTokenCount,
+      (Number(data?.usageMetadata?.candidatesTokenCount) || 0) +
+        (Number(data?.usageMetadata?.thoughtsTokenCount) || 0),
+      reservation,
     );
-  }
-  return withUsage(
-    {
-      text,
-      ...(data?.candidates?.[0]?.finishReason === "MAX_TOKENS"
-        ? { truncated: true }
-        : {}),
-      provider: "gemini",
-      model:
-        typeof data?.modelVersion === "string" && data.modelVersion.trim()
-          ? data.modelVersion.trim()
-          : model,
-    },
-    data?.usageMetadata?.promptTokenCount,
-    (Number(data?.usageMetadata?.candidatesTokenCount) || 0) +
-      (Number(data?.usageMetadata?.thoughtsTokenCount) || 0),
-  );
+  });
 }
 
 export async function requestGrokResponse({
@@ -350,6 +424,7 @@ export async function requestGrokResponse({
   fetchImpl = fetch,
   signal,
   jsonMode = false,
+  maxOutputTokens,
 }) {
   if (!apiKey) {
     throw new NovariumError(
@@ -359,55 +434,65 @@ export async function requestGrokResponse({
     );
   }
 
-  await reservePublicAiCall(input, "grok", model);
-  const response = await fetchImpl(apiUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      messages: normalizeChatMessages(input),
-      stream: false,
-      ...(publicAiOutputLimit() ? { max_tokens: publicAiOutputLimit() } : {}),
-      ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
-    }),
-    signal,
-  });
-
-  if (!response.ok) {
-    console.error(`[Grok] Upstream request failed: ${response.status}`);
-    throw new NovariumError(
-      `Grok върна грешка ${response.status}.`,
-      "GROK_UPSTREAM_ERROR",
-      response.status,
-    );
-  }
-
-  const data = await response.json();
-  const text = extractGrokOutputText(data);
-  if (!text.trim()) {
-    throw new NovariumError(
-      "Grok не върна текстов отговор.",
-      "GROK_EMPTY_RESPONSE",
-    );
-  }
-  return withUsage(
-    {
-      text,
-      ...(data?.choices?.[0]?.finish_reason === "length"
-        ? { truncated: true }
-        : {}),
-      provider: "grok",
-      model:
-        typeof data?.model === "string" && data.model.trim()
-          ? data.model.trim()
-          : model,
-    },
-    data?.usage?.prompt_tokens,
-    data?.usage?.completion_tokens,
+  const outputLimit = outputTokenLimit(maxOutputTokens);
+  const reservation = await reservePublicAiCall(
+    input,
+    "grok",
+    model,
+    undefined,
+    { maxOutputTokens: outputLimit },
   );
+  return withReservedAiSpend(reservation, async () => {
+    const response = await fetchImpl(apiUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        messages: normalizeChatMessages(input),
+        stream: false,
+        ...(outputLimit ? { max_tokens: outputLimit } : {}),
+        ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
+      }),
+      signal,
+    });
+
+    if (!response.ok) {
+      console.error(`[Grok] Upstream request failed: ${response.status}`);
+      throw new NovariumError(
+        `Grok върна грешка ${response.status}.`,
+        "GROK_UPSTREAM_ERROR",
+        response.status,
+      );
+    }
+
+    const data = await response.json();
+    const text = extractGrokOutputText(data);
+    if (!text.trim()) {
+      throw new NovariumError(
+        "Grok не върна текстов отговор.",
+        "GROK_EMPTY_RESPONSE",
+      );
+    }
+    return withUsage(
+      {
+        text,
+        ...(data?.choices?.[0]?.finish_reason === "length"
+          ? { truncated: true }
+          : {}),
+        provider: "grok",
+        model:
+          typeof data?.model === "string" && data.model.trim()
+            ? data.model.trim()
+            : model,
+      },
+      data?.usage?.prompt_tokens,
+      data?.usage?.completion_tokens,
+      reservation,
+    );
+  });
 }
 
 // Claude rejects (400) a conversation that starts with an assistant turn or
@@ -471,58 +556,70 @@ export async function requestClaudeResponse({
       400,
     );
   }
-  await reservePublicAiCall(input, "claude", model, creditsForChatModel(model));
-  const response = await fetchImpl(apiUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: publicAiOutputLimit() || maxTokens,
-      ...(system ? { system } : {}),
-      ...(CLAUDE_LOW_EFFORT_MODELS.has(model) ? { output_config: { effort: "low" } } : {}),
-      messages,
-    }),
-    signal,
-  });
-  if (!response.ok) {
-    console.error(
-      `[Claude] Upstream request failed: ${response.status}${await describeClaudeError(response)}`,
-    );
-    throw new NovariumError(
-      `Claude върна грешка ${response.status}.`,
-      "CLAUDE_UPSTREAM_ERROR",
-      response.status,
-    );
-  }
-  const data = await response.json();
-  const text = Array.isArray(data?.content)
-    ? data.content
-        .filter((item) => item?.type === "text")
-        .map((item) => item.text || "")
-        .join("\n")
-        .trim()
-    : "";
-  if (!text)
-    throw new NovariumError(
-      "Claude не върна текстов отговор.",
-      "CLAUDE_EMPTY_RESPONSE",
-    );
-  return withUsage(
-    {
-      text,
-      ...(data?.stop_reason === "max_tokens" ? { truncated: true } : {}),
-      provider: "claude",
-      model: data?.model || model,
-    },
-    (Number(data?.usage?.input_tokens) || 0) +
-      (Number(data?.usage?.cache_read_input_tokens) || 0) +
-      (Number(data?.usage?.cache_creation_input_tokens) || 0),
-    data?.usage?.output_tokens,
+  const outputLimit = outputTokenLimit(maxTokens);
+  const reservation = await reservePublicAiCall(
+    input,
+    "claude",
+    model,
+    creditsForChatModel(model),
+    { maxOutputTokens: outputLimit },
   );
+  return withReservedAiSpend(reservation, async () => {
+    const response = await fetchImpl(apiUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model,
+        max_tokens: outputLimit,
+        ...(system ? { system } : {}),
+        ...(CLAUDE_LOW_EFFORT_MODELS.has(model)
+          ? { output_config: { effort: "low" } }
+          : {}),
+        messages,
+      }),
+      signal,
+    });
+    if (!response.ok) {
+      console.error(
+        `[Claude] Upstream request failed: ${response.status}${await describeClaudeError(response)}`,
+      );
+      throw new NovariumError(
+        `Claude върна грешка ${response.status}.`,
+        "CLAUDE_UPSTREAM_ERROR",
+        response.status,
+      );
+    }
+    const data = await response.json();
+    const text = Array.isArray(data?.content)
+      ? data.content
+          .filter((item) => item?.type === "text")
+          .map((item) => item.text || "")
+          .join("\n")
+          .trim()
+      : "";
+    if (!text)
+      throw new NovariumError(
+        "Claude не върна текстов отговор.",
+        "CLAUDE_EMPTY_RESPONSE",
+      );
+    return withUsage(
+      {
+        text,
+        ...(data?.stop_reason === "max_tokens" ? { truncated: true } : {}),
+        provider: "claude",
+        model: data?.model || model,
+      },
+      (Number(data?.usage?.input_tokens) || 0) +
+        (Number(data?.usage?.cache_read_input_tokens) || 0) +
+        (Number(data?.usage?.cache_creation_input_tokens) || 0),
+      data?.usage?.output_tokens,
+      reservation,
+    );
+  });
 }
 
 // GLM 5.2 costs several times more per answer than the economical models
@@ -548,20 +645,34 @@ async function requestVertexOpenResponse({
   authClient,
   signal,
 } = {}) {
-  await reservePublicAiCall(input, "vertex-open", model, creditsForChatModel(model));
-  const result = await requestVertexOpenModel({
-    env,
-    model,
-    location: "global",
+  const outputLimit = outputTokenLimit(maxTokens);
+  const reservation = await reservePublicAiCall(
     input,
-    maxTokens: publicAiOutputLimit() || maxTokens,
-    timeoutMs: 60_000,
-    signal,
-    ...(fetchImpl ? { fetchImpl } : {}),
-    ...(authClient ? { authClient } : {}),
+    "vertex-open",
+    model,
+    creditsForChatModel(model),
+    { maxOutputTokens: outputLimit },
+  );
+  return withReservedAiSpend(reservation, async () => {
+    const result = await requestVertexOpenModel({
+      env,
+      model,
+      location: "global",
+      input,
+      maxTokens: outputLimit,
+      timeoutMs: 60_000,
+      signal,
+      ...(fetchImpl ? { fetchImpl } : {}),
+      ...(authClient ? { authClient } : {}),
+    });
+    const { usage, ...rest } = result;
+    return withUsage(
+      rest,
+      usage?.inputTokens,
+      usage?.outputTokens,
+      reservation,
+    );
   });
-  const { usage, ...rest } = result;
-  return withUsage(rest, usage?.inputTokens, usage?.outputTokens);
 }
 
 export function normalizeAiProvider(value) {
@@ -578,6 +689,12 @@ export function getConfiguredAiProvider(env = process.env) {
 }
 
 export function isAiProviderConfigured(provider, env = process.env) {
+  if (
+    isMicrosoftOnlyRuntime(env) &&
+    !isMicrosoftOwnedAiProvider(provider)
+  ) {
+    return false;
+  }
   switch (normalizeAiProvider(provider)) {
     case "openai":
       return Boolean(env.OPENAI_API_KEY);
@@ -587,6 +704,8 @@ export function isAiProviderConfigured(provider, env = process.env) {
       return Boolean(env.GROK_API_KEY);
     case "claude":
       return Boolean(env.ANTHROPIC_API_KEY);
+    case "foundry":
+      return isMicrosoftFoundryConfigured(env);
     case "vertex-gemini":
     case "vertex-open":
       return isVertexAiConfigured(env);
@@ -650,6 +769,7 @@ export function getDefaultChatModel(provider, env = process.env) {
     claude: env.ANTHROPIC_MODEL || DEFAULT_CLAUDE_CHAT_MODEL,
     "vertex-gemini": resolveVertexAiModel(env),
     "vertex-open": DEFAULT_VERTEX_OPEN_MODEL,
+    foundry: resolveMicrosoftFoundryConfig(env).catalogId,
   }[provider];
 }
 
@@ -665,6 +785,7 @@ export async function requestAiResponse({ provider, ...options } = {}) {
       503,
     );
   }
+  assertMicrosoftOwnedAiProvider(selectedProvider, options.env || process.env);
 
   if (publicAiOutputLimit()) options.input = fitPublicAiInput(options.input);
 
@@ -677,15 +798,19 @@ export async function requestAiResponse({ provider, ...options } = {}) {
       return requestGrokResponse(options);
     case "claude":
       return requestClaudeResponse(options);
+    case "foundry":
+      return getMicrosoftFoundryService().request(options);
     case "vertex-gemini": {
       const { usage, ...response } =
         await requestVertexAiGeminiResponse(options);
-      reportAiUsage(
-        response.provider,
-        response.model,
-        usage?.inputTokens,
-        usage?.outputTokens,
-      );
+      if (!usage?.aiSpendSettled) {
+        reportAiUsage(
+          response.provider,
+          response.model,
+          usage?.inputTokens,
+          usage?.outputTokens,
+        );
+      }
       return response;
     }
     case "vertex-open":

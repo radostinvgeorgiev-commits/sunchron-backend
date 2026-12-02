@@ -11,11 +11,16 @@
     "test": "node --check bootstrap.js && node --check server.js && node --check src/routes/chat.js && node --check src/services/aiCouncilService.js && node --check src/services/agentPlannerService.js && node --check src/services/councilIntentService.js && node --check src/services/codeTaskService.js && node --check src/services/googleAdcAuth.js && node --check src/services/vertexAiGeminiService.js && node --check src/services/googleCloudActionService.js && node --check src/services/taskExecutionService.js && node --check src/services/taskOrchestratorService.js && node --check src/services/googleCloudService.js && node --check src/services/projectDiagnosticsService.js && node --check src/services/githubWriteService.js && node --check src/services/githubOAuthService.js && node --check src/services/mcpAgentConversationService.js && node --check src/services/mcpReadService.js && node --check src/tools/capabilityEngine.js && node --check src/tools/toolRegistry.js && node --check public/app.js && node --check public/work-center.js && node --test tests/*.test.js"
   },
   "dependencies": {
+    "@azure/ai-projects": "^2.11.0",
+    "@azure/cosmos": "^4.10.2",
+    "@azure/identity": "^4.14.1",
+    "@azure/storage-blob": "^12.34.0",
     "diff": "^9.0.0",
     "dotenv": "^18.0.8",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.1",
     "google-auth-library": "^11.3.1",
+    "jose": "^6.2.19",
     "openai": "^7.34.0",
     "quickjs-emscripten": "0.32.0"
   },

@@ -1,7 +1,12 @@
 import { requestAiResponse } from "./novariumService.js";
 import { isVertexAiConfigured, resolveVertexAiModel } from "./vertexAiGeminiService.js";
-import { reservePublicAiMeeting } from "./publicAiBudget.js";
+import {
+  releasePublicAiSpend,
+  reservePublicAiMeeting,
+  settlePublicAiSpend,
+} from "./publicAiBudget.js";
 import { ProductError } from "./productPlansService.js";
+import { logSafeError } from "../utils/safeLogging.js";
 
 // A meeting recording becomes text, a short summary, decisions and tasks, like
 // Read AI or Otter. Vertex Gemini reads the recording and writes the summary.
@@ -223,18 +228,50 @@ export async function processMeetingRecording(payload, { env = process.env, fetc
   if (!isVertexAiConfigured(env)) {
     throw new MeetingError("Разпознаването на записи не е настроено.", 503, "MEETING_NOT_CONFIGURED");
   }
-  await reservePublicAiMeeting(upload.bytes.length, "gemini", "meeting");
-  const transcript = await transcribe(upload, { env, fetchImpl, authClient });
-  if (!transcript.text) {
-    throw new MeetingError("В записа не се чува реч.", 422, "MEETING_NO_SPEECH");
-  }
-  let notes;
+  const reservation = await reservePublicAiMeeting(
+    upload.bytes.length,
+    "gemini",
+    "meeting",
+  );
   try {
-    notes = await summarize(transcript.text, { env, fetchImpl, authClient });
+    const transcript = await transcribe(upload, { env, fetchImpl, authClient });
+    if (!transcript.text) {
+      throw new MeetingError(
+        "В записа не се чува реч.",
+        422,
+        "MEETING_NO_SPEECH",
+      );
+    }
+    let notes;
+    try {
+      notes = await summarize(transcript.text, { env, fetchImpl, authClient });
+    } catch (error) {
+      if (error instanceof ProductError) throw error;
+      console.error(`[Meeting] summary failed: ${error?.code || "error"}`);
+    }
+    notes ||= parseMeetingSummary(
+      JSON.stringify({
+        title: upload.name,
+        summary:
+          "Обобщението не се получи; текстът на записа е запазен.",
+      }),
+    );
+    await settlePublicAiSpend(reservation, {
+      provider: transcript.provider,
+      model: "meeting",
+    }).catch((error) => {
+      logSafeError("[AI spend] meeting usage settlement failed", error);
+    });
+    return {
+      ...notes,
+      transcript: transcript.text,
+      name: upload.name,
+      provider: transcript.provider,
+    };
   } catch (error) {
-    if (error instanceof ProductError) throw error;
-    console.error(`[Meeting] summary failed: ${error?.code || "error"}`);
+    await releasePublicAiSpend(reservation).catch((releaseError) => {
+      logSafeError("[AI spend] meeting reservation release failed", releaseError);
+    });
+    throw error;
   }
-  notes ||= parseMeetingSummary(JSON.stringify({ title: upload.name, summary: "Обобщението не се получи; текстът на записа е запазен." }));
-  return { ...notes, transcript: transcript.text, name: upload.name, provider: transcript.provider };
 }

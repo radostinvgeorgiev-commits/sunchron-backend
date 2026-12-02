@@ -6,6 +6,7 @@ import { PROJECT_BASE_CONTEXT } from "../src/config/projectIdentity.js";
 test("the owner's Council gets the NovariumAI project context", () => {
   const context = buildCouncilContext({ owner: true, avatarProfile: "Профил" });
   assert.match(context, new RegExp(PROJECT_BASE_CONTEXT[0].replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));
+  assert.match(context, /без външни AI доставчици или SaaS/u);
   assert.doesNotMatch(context, /Профил/u);
 });
 

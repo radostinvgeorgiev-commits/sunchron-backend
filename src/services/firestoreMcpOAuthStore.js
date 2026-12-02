@@ -69,7 +69,7 @@ export function createFirestoreMcpOAuthStore({
   }
 
   return Object.freeze({
-    backend: "firestore",
+    backend: store.backend || "firestore",
     grantCollection,
     replayCollection,
     getGrant(id) {
@@ -125,15 +125,19 @@ export function createFirestoreMcpOAuthStore({
           );
         }
         try {
-          await store.commitOperations(
-            targets.map((document) => ({
+          const operations = targets.map((document) => ({
               type: "set",
               collection: grantCollection,
               id: document.id,
               data: { ...document.data, revokedAt },
               updateTime: document.updateTime,
-            })),
-          );
+            }));
+          const batchSize = store.backend === "cosmos" ? 100 : 500;
+          for (let index = 0; index < operations.length; index += batchSize) {
+            await store.commitOperations(
+              operations.slice(index, index + batchSize),
+            );
+          }
           for (const document of targets) updatedIds.add(document.id);
         } catch (error) {
           if (!isFirestoreWriteConflict(error)) throw error;
@@ -185,14 +189,18 @@ export function createFirestoreMcpOAuthStore({
           "Firestore MCP replay cleanup липсва version metadata.",
         );
       }
-      await store.commitOperations(
-        documents.map((document) => ({
-          type: "delete",
-          collection: replayCollection,
-          id: document.id,
-          updateTime: document.updateTime,
-        })),
-      );
+      const operations = documents.map((document) => ({
+        type: "delete",
+        collection: replayCollection,
+        id: document.id,
+        updateTime: document.updateTime,
+      }));
+      const batchSize = store.backend === "cosmos" ? 100 : 500;
+      for (let index = 0; index < operations.length; index += batchSize) {
+        await store.commitOperations(
+          operations.slice(index, index + batchSize),
+        );
+      }
       return documents.length;
     },
   });

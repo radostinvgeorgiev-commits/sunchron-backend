@@ -18,14 +18,37 @@ function memoryStore() {
       if (!row) return null;
       return options.includeMetadata ? { data: row.data, updateTime: row.updateTime } : row.data;
     },
-    async set(c, id, data) {
+    async set(c, id, data, options = {}) {
+      const current = docs.get(key(c, id));
+      if (options.createOnly && current) {
+        throw Object.assign(new Error("exists"), {
+          upstreamStatus: 409,
+          upstreamErrorStatus: "ALREADY_EXISTS",
+        });
+      }
+      if (options.updateTime && current?.updateTime !== options.updateTime) {
+        throw Object.assign(new Error("conflict"), {
+          upstreamStatus: 412,
+          upstreamErrorStatus: "FAILED_PRECONDITION",
+        });
+      }
       docs.set(key(c, id), { data, updateTime: String(++version) });
     },
     async commitOperations(operations) {
       for (const op of operations) {
         const current = docs.get(key(op.collection, op.id));
-        if (op.createOnly && current) throw new Error("exists");
-        if (op.updateTime && current?.updateTime !== op.updateTime) throw new Error("conflict");
+        if (op.createOnly && current) {
+          throw Object.assign(new Error("exists"), {
+            upstreamStatus: 409,
+            upstreamErrorStatus: "ALREADY_EXISTS",
+          });
+        }
+        if (op.updateTime && current?.updateTime !== op.updateTime) {
+          throw Object.assign(new Error("conflict"), {
+            upstreamStatus: 412,
+            upstreamErrorStatus: "FAILED_PRECONDITION",
+          });
+        }
         docs.set(key(op.collection, op.id), { data: op.data, updateTime: String(++version) });
       }
     },
@@ -65,6 +88,84 @@ test("an invalid limit is refused", async () => {
   const service = createAiSpendService({ store: memoryStore() });
   await assert.rejects(service.setLimit(-1), { code: "AI_SPEND_INVALID_LIMIT" });
   await assert.rejects(service.setLimit("abc"), { code: "AI_SPEND_INVALID_LIMIT" });
+});
+
+test("atomic reservations stop concurrent calls from exceeding the monthly USD limit", async () => {
+  const store = memoryStore();
+  const now = () => Date.UTC(2026, 11, 2);
+  const first = createAiSpendService({ store, now });
+  const second = createAiSpendService({ store, now });
+  await first.setLimit(0.5);
+
+  const attempts = await Promise.allSettled(
+    Array.from({ length: 4 }, (_, index) =>
+      (index % 2 ? first : second).reserve({
+        provider: "test",
+        model: "claude-haiku-5-5",
+        fixedCostUsd: 0.3,
+      }),
+    ),
+  );
+  assert.equal(attempts.filter((item) => item.status === "fulfilled").length, 1);
+  assert.equal(
+    attempts.filter(
+      (item) =>
+        item.status === "rejected" &&
+        item.reason?.code === "AI_SPEND_LIMIT_REACHED",
+    ).length,
+    3,
+  );
+
+  const reservation = attempts.find((item) => item.status === "fulfilled").value;
+  let summary = await first.summary();
+  assert.equal(summary.totalUsd, 0);
+  assert.equal(summary.reservedUsd, 0.3);
+  assert.equal(summary.projectedUsd, 0.3);
+  assert.equal(summary.activeReservations, 1);
+
+  await reservation.settle({
+    provider: "test",
+    model: "claude-haiku-5-5",
+    inputTokens: 100_000,
+    outputTokens: 0,
+  });
+  summary = await second.summary();
+  assert.equal(summary.totalUsd, 0.01);
+  assert.equal(summary.reservedUsd, 0);
+  assert.equal(summary.activeReservations, 0);
+  assert.equal(summary.models[0].calls, 1);
+});
+
+test("releasing and expiring reservations both return admission capacity", async () => {
+  let time = Date.UTC(2026, 11, 2, 10);
+  const service = createAiSpendService({
+    store: memoryStore(),
+    now: () => time,
+  });
+  await service.setLimit(0.5);
+  const released = await service.reserve({
+    provider: "test",
+    model: "unknown",
+    fixedCostUsd: 0.4,
+  });
+  assert.equal((await service.summary()).reservedUsd, 0.4);
+  assert.equal(await released.release(), true);
+  assert.equal((await service.summary()).reservedUsd, 0);
+
+  await service.reserve({
+    provider: "test",
+    model: "unknown",
+    fixedCostUsd: 0.5,
+  });
+  time += 16 * 60_000;
+  assert.equal((await service.summary()).reservedUsd, 0);
+  await assert.doesNotReject(
+    service.reserve({
+      provider: "test",
+      model: "unknown",
+      fixedCostUsd: 0.5,
+    }),
+  );
 });
 
 test("router returns the summary and reports a bad limit as 400", async () => {

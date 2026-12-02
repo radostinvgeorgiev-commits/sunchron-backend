@@ -8,6 +8,7 @@ import {
   UserAuthError,
 } from "./userAuthService.js";
 import { publicOrigin } from "../config/publicOrigin.js";
+import { isMicrosoftOnlyRuntime } from "../config/microsoftOnlyPolicy.js";
 
 // "Вход с Google": the browser goes to Google, comes back with a one-time
 // code, the server swaps it for a Google ID token and hands that to Identity
@@ -32,6 +33,7 @@ function clientSecret(env) {
 }
 
 export function isGoogleSignInEnabled(env = process.env) {
+  if (isMicrosoftOnlyRuntime(env)) return false;
   const flag = String(env.GOOGLE_SIGN_IN || "").trim().toLowerCase();
   const enabled = flag ? flag === "on" : GOOGLE_SIGN_IN_ENABLED_IN_CODE;
   return Boolean(enabled && clientId(env) && clientSecret(env) && isPublicRegistration(env));

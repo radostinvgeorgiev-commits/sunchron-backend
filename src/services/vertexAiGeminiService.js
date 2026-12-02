@@ -6,8 +6,11 @@ import {
 import {
   fitPublicAiInput,
   publicAiOutputLimit,
+  PUBLIC_TEXT_RESERVATION_OUTPUT_TOKENS,
+  releasePublicAiSpend,
   reservePublicAiCall,
 } from "./publicAiBudget.js";
+import { logSafeError } from "../utils/safeLogging.js";
 
 const DEFAULT_VERTEX_AI_LOCATION = "us-central1";
 const DEFAULT_VERTEX_AI_MODEL = "gemini-3.5-flash-lite";
@@ -702,7 +705,20 @@ export async function requestVertexAiGeminiResponse({
 
   const endpoint = buildVertexAiGenerateContentEndpoint(config);
   const fittedInput = fitPublicAiInput(input);
-  await reservePublicAiCall(fittedInput, "vertex-gemini", config.model);
+  const outputLimits = [publicAiOutputLimit(), maxOutputTokens].filter(
+    (value) => Number.isInteger(value) && value > 0,
+  );
+  const outputLimit = outputLimits.length ? Math.min(...outputLimits) : null;
+  const reservation = await reservePublicAiCall(
+    fittedInput,
+    "vertex-gemini",
+    config.model,
+    undefined,
+    {
+      maxOutputTokens:
+        outputLimit || PUBLIC_TEXT_RESERVATION_OUTPUT_TOKENS,
+    },
+  );
   const messages = normalizeVertexAiMessages(fittedInput);
   const systemMessages = messages
     .filter((item) => item.role === "system")
@@ -735,14 +751,10 @@ export async function requestVertexAiGeminiResponse({
       responseSchema: validateVertexResponseSchema(outputSchema),
     };
   }
-  const outputLimit = [
-    publicAiOutputLimit(),
-    maxOutputTokens,
-  ].filter((value) => Number.isInteger(value) && value > 0);
-  if (outputLimit.length) {
+  if (outputLimit) {
     body.generationConfig = {
       ...body.generationConfig,
-      maxOutputTokens: Math.min(...outputLimit),
+      maxOutputTokens: outputLimit,
     };
   }
   if (Array.isArray(responseModalities) && responseModalities.length) {
@@ -866,7 +878,33 @@ export async function requestVertexAiGeminiResponse({
   })();
 
   try {
-    return await Promise.race([operation, timeoutPromise, clientAbortPromise]);
+    const result = await Promise.race([
+      operation,
+      timeoutPromise,
+      clientAbortPromise,
+    ]);
+    Promise.resolve(
+      reservation?.settle?.({
+        provider: result.provider,
+        model: result.model,
+        inputTokens: result.usage?.inputTokens,
+        outputTokens: result.usage?.outputTokens,
+      }),
+    ).catch((error) => {
+      logSafeError("[AI spend] Vertex usage settlement failed", error);
+    });
+    if (result.usage) {
+      Object.defineProperty(result.usage, "aiSpendSettled", {
+        value: true,
+        enumerable: false,
+      });
+    }
+    return result;
+  } catch (error) {
+    await releasePublicAiSpend(reservation).catch((releaseError) => {
+      logSafeError("[AI spend] Vertex reservation release failed", releaseError);
+    });
+    throw error;
   } finally {
     clearTimeout(timeoutHandle);
     signal?.removeEventListener("abort", abortFromClient);

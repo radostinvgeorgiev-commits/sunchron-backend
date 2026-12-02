@@ -1,6 +1,11 @@
 import { DEFAULT_GEMINI_API_URL, DEFAULT_GEMINI_CHAT_MODEL } from "./novariumService.js";
-import { reservePublicAiFile } from "./publicAiBudget.js";
+import {
+  releasePublicAiSpend,
+  reservePublicAiFile,
+  settlePublicAiSpend,
+} from "./publicAiBudget.js";
 import { searchWeb } from "./webSearchService.js";
+import { logSafeError } from "../utils/safeLogging.js";
 
 // Two tools that ride on the Gemini key NovariumAI already has, so nothing new
 // is switched on in Google Cloud: a YouTube video read by Gemini from its link,
@@ -109,30 +114,42 @@ export async function summarizeYoutubeVideo(
   const url = extractYoutubeUrl(message);
   if (!url) throw new GeminiToolError("Сложи линк към видео в YouTube.", 400, "YOUTUBE_URL_MISSING");
   const question = String(message).replace(url, "").trim();
-  await reservePublicAiFile("gemini", model);
-  const { text } = await callGemini(
-    {
-      contents: [
-        {
-          role: "user",
-          parts: [
-            { fileData: { fileUri: url } },
-            {
-              text: [
-                "Отговори на български език.",
-                question && !/^обобщи(?:\s+(?:ми|това))?(?:\s+видео(?:то)?)?\s*:?$/iu.test(question)
-                  ? `Въпросът за видеото: ${question}`
-                  : "Обобщи видеото: за какво е, основните точки и какво може да се приложи на практика.",
-                "Не измисляй неща, които ги няма във видеото.",
-              ].join("\n"),
-            },
-          ],
-        },
-      ],
-    },
-    { env, model, fetchImpl, signal, label: "Четенето на видеото" },
-  );
-  return { text, sources: [{ title: "Видеото в YouTube", url }] };
+  const reservation = await reservePublicAiFile("gemini", model);
+  try {
+    const { text } = await callGemini(
+      {
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { fileData: { fileUri: url } },
+              {
+                text: [
+                  "Отговори на български език.",
+                  question && !/^обобщи(?:\s+(?:ми|това))?(?:\s+видео(?:то)?)?\s*:?$/iu.test(question)
+                    ? `Въпросът за видеото: ${question}`
+                    : "Обобщи видеото: за какво е, основните точки и какво може да се приложи на практика.",
+                  "Не измисляй неща, които ги няма във видеото.",
+                ].join("\n"),
+              },
+            ],
+          },
+        ],
+      },
+      { env, model, fetchImpl, signal, label: "Четенето на видеото" },
+    );
+    await settlePublicAiSpend(reservation, { provider: "gemini", model }).catch(
+      (error) => {
+        logSafeError("[AI spend] video summary settlement failed", error);
+      },
+    );
+    return { text, sources: [{ title: "Видеото в YouTube", url }] };
+  } catch (error) {
+    await releasePublicAiSpend(reservation).catch((releaseError) => {
+      logSafeError("[AI spend] video summary release failed", releaseError);
+    });
+    throw error;
+  }
 }
 
 export function extractMapsSources(candidate) {
@@ -159,7 +176,7 @@ export async function askGoogleMaps(
 ) {
   const question = typeof message === "string" ? message.trim().slice(0, 1500) : "";
   if (!question) throw new GeminiToolError("Напиши какво място търсиш.", 400, "PLACES_QUERY_EMPTY");
-  await reservePublicAiFile("gemini", model);
+  const reservation = await reservePublicAiFile("gemini", model);
   let reply;
   try {
     reply = await callGemini(
@@ -185,11 +202,19 @@ export async function askGoogleMaps(
     { env, model, fetchImpl, signal, label: "Търсенето в картите" },
   );
   } catch (error) {
+    await releasePublicAiSpend(reservation).catch((releaseError) => {
+      logSafeError("[AI spend] Maps reservation release failed", releaseError);
+    });
     // Maps grounding can be out of quota or not offered for the key; the
     // person still gets an answer about the place from a web search.
     if (!(error instanceof GeminiToolError) || error.status === 400 || error.code === "GEMINI_NOT_CONFIGURED" || !fallbackSearch) throw error;
     return fallbackSearch(`${question}\nДай адрес, работно време и как да се стигне, ако е подходящо.`);
   }
+  await settlePublicAiSpend(reservation, { provider: "gemini", model }).catch(
+    (error) => {
+      logSafeError("[AI spend] Maps usage settlement failed", error);
+    },
+  );
   return { text: reply.text, sources: extractMapsSources(reply.candidate) };
 }
 

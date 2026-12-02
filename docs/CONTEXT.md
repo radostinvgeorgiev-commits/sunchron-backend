@@ -1,5 +1,24 @@
 # Дневник на решенията на собственика
 
+## 2026-12-02: Microsoft екосистема и Copilot като водещ разработчик
+
+- Собственикът одобри миграция към Azure Container Apps, Cosmos DB, Entra
+  External ID, Key Vault, Blob Storage и Microsoft Foundry за целия сайт и
+  backend-а; `novariumai.com` остава canonical, `cloudaicore.com` запазва
+  съвместимите redirect/API/OAuth пътища.
+- След миграцията се използват само Microsoft-owned облачни/SaaS услуги и AI
+  модели; GitHub/Copilot е включен. Не се добавят външни AI доставчици или SaaS.
+  Нови външни библиотеки изискват отделна проверка на лиценз, сигурност и
+  съвместимост.
+- GitHub Copilot е основната среда за разработка и водещият технически агент.
+  Изборът на продуктов управляващ агент (Microsoft Agent Framework, Copilot SDK
+  или Foundry Agent Service) чака сравнителен PoC.
+- Текущата Google Cloud среда остава активна до проверен cutover и rollback.
+  Платени ресурси, IAM/тайни и production cutover изискват отделно одобрение
+  след оценка на цената и риска.
+- AI API бюджетът започва с ориентир около 10 USD месечно; Copilot се отчита
+  отделно. Подробният план е в `docs/MICROSOFT_MIGRATION_PLAN.md`.
+
 ## 2026-12-01: международна телевизия в „Медия“
 
 - Целият международен каталог Free-TV/IPTV заменя стария фиксиран ТВ списък.

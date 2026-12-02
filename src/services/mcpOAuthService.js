@@ -6,9 +6,9 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import {
+  isDurablePersistenceBackend,
   resolveFirestoreDatabaseId,
   resolveFirestoreProjectId,
-  resolvePersistenceBackend,
 } from "../config/memoryBackend.js";
 import {
   createFirestoreMcpOAuthStore,
@@ -1143,8 +1143,7 @@ async function loadMcpGrant(
   { env = process.env, firestoreStore = null } = {},
 ) {
   const local = localMcpGrants.get(grantId) || null;
-  const backend = resolvePersistenceBackend(env);
-  if (backend === "firestore") {
+  if (isDurablePersistenceBackend(env)) {
     try {
       const document = await getFirestoreMcpStore(env, firestoreStore).getGrant(
         grantId,
@@ -1204,8 +1203,7 @@ async function persistMcpGrant(
     return durable;
   }
 
-  const backend = resolvePersistenceBackend(env);
-  if (backend === "firestore") {
+  if (isDurablePersistenceBackend(env)) {
     try {
       await getFirestoreMcpStore(env, firestoreStore).createGrant(
         record.grantId,
@@ -1253,8 +1251,7 @@ async function touchMcpGrant(
     lastUsedAt,
     expiresAt: new Date(expiresAt).toISOString(),
   };
-  const backend = resolvePersistenceBackend(env);
-  if (backend === "firestore") {
+  if (isDurablePersistenceBackend(env)) {
     try {
       const result = await getFirestoreMcpStore(
         env,
@@ -1362,8 +1359,7 @@ export async function listActiveMcpGrants({
     100,
   );
 
-  const backend = resolvePersistenceBackend(env);
-  if (backend === "firestore") {
+  if (isDurablePersistenceBackend(env)) {
     try {
       const documents = await getFirestoreMcpStore(
         env,
@@ -1426,8 +1422,7 @@ export async function revokeMcpGrants({
     }
   }
 
-  const backend = resolvePersistenceBackend(env);
-  if (backend === "firestore") {
+  if (isDurablePersistenceBackend(env)) {
     try {
       return await getFirestoreMcpStore(env, firestoreStore).revokeGrants({
         subject: cleanSubject,
@@ -1461,7 +1456,7 @@ export async function cleanupExpiredMcpReplayRecords({
   now = Math.floor(Date.now() / 1_000),
   force = false,
 } = {}) {
-  if (resolvePersistenceBackend(env) !== "firestore") return false;
+  if (!isDurablePersistenceBackend(env)) return false;
   if (activeReplayCleanup) return activeReplayCleanup;
   if (
     !force &&
@@ -1496,8 +1491,7 @@ export async function consumeMcpGrantOnce({
   const now = Math.floor(Date.now() / 1_000);
   if (wasTokenConsumed(store, tokenId, now)) return false;
 
-  const backend = resolvePersistenceBackend(env);
-  if (backend === "firestore") {
+  if (isDurablePersistenceBackend(env)) {
     const firestoreReplayStore = getFirestoreMcpStore(env, firestoreStore);
     const replayId = replayRecordId(grantType, tokenId);
     const claimId = randomBytes(16).toString("base64url");

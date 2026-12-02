@@ -15,7 +15,17 @@ test("TV catalog deduplicates channels and retains international and Bulgarian g
   assert.throws(() => parseLiveTvCatalog("<html>no playlist</html>"), /INVALID_TV_PLAYLIST/u);
 });
 test("TV sources reject executable URLs, credentials and local network destinations", () => {
-  for (const input of ["javascript:alert(1)", "data:text/html,test", "https://user:pass@tv.example/x.m3u8", "https://127.0.0.1/x.m3u8", "https://10.2.3.4/x.m3u8", "https://[::1]/x.m3u8", "https://metadata.google.internal/x.m3u8"]) assert.equal(tvSource(input), null);
+  for (const input of [
+    "javascript:alert(1)",
+    "data:text/html,test",
+    "https://user:pass@tv.example/x.m3u8",
+    "https://tv.example/x.m3u8?token=example-secret",
+    "https://tv.example/x.m3u8?api_key=example-secret",
+    "https://127.0.0.1/x.m3u8",
+    "https://10.2.3.4/x.m3u8",
+    "https://[::1]/x.m3u8",
+    "https://metadata.google.internal/x.m3u8",
+  ]) assert.equal(tvSource(input), null);
   assert.equal(tvSource("https://youtube.com.attacker.example/watch?v=6qUjB5R8Dx8").kind, "unavailable");
   assert.equal(tvSource("https://www.youtube.com/channel/UCU1i6qBMjY9El6q5L2OK8hA/live").kind, "youtube");
   assert.equal(tvSource("https://tv.example/main.m3u8").kind, "hls");

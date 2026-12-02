@@ -221,6 +221,42 @@ test("owner memory policy blocks preparation and confirmation when writes are di
   assert.equal(consumed, false);
 });
 
+test("project-scoped confirmation cannot be replayed for another project", async () => {
+  let storedConfirmation;
+  await prepareMemoryWrite({
+    sessionId: "session-a",
+    ownerId: "owner-a",
+    items: [{ fact: "Целта на проекта е release", scope: "project" }],
+    projectId: "project-a",
+    loadWorkspace: async () => ({
+      state: { preferences: { memoryMode: "confirm" } },
+    }),
+    createConfirmation: async (input) => {
+      storedConfirmation = { id: "confirmation-project", ...input };
+      return storedConfirmation;
+    },
+  });
+  storedConfirmation = {
+    ...storedConfirmation,
+    params: {
+      ...storedConfirmation.params,
+      projectId: "project-b",
+    },
+  };
+  await assert.rejects(
+    confirmMemoryWrite({
+      confirmationId: "confirmation-project",
+      sessionId: "session-a",
+      ownerId: "owner-a",
+      validateConfirmation: async () => storedConfirmation,
+      consumeConfirmation: async () => {
+        throw new Error("must not consume");
+      },
+    }),
+    { code: "MEMORY_CONFIRMATION_PROJECT_MISMATCH" },
+  );
+});
+
 test("blocks a different profile before consuming or writing", async () => {
   let storedConfirmation;
   await prepareMemoryWrite({
@@ -231,42 +267,6 @@ test("blocks a different profile before consuming or writing", async () => {
       storedConfirmation = { ...input, id: "confirmation-1" };
       return storedConfirmation;
     },
-  });
-
-  test("project-scoped confirmation cannot be replayed for another project", async () => {
-    let storedConfirmation;
-    await prepareMemoryWrite({
-      sessionId: "session-a",
-      ownerId: "owner-a",
-      items: [{ fact: "Целта на проекта е release", scope: "project" }],
-      projectId: "project-a",
-      loadWorkspace: async () => ({
-        state: { preferences: { memoryMode: "confirm" } },
-      }),
-      createConfirmation: async (input) => {
-        storedConfirmation = { id: "confirmation-project", ...input };
-        return storedConfirmation;
-      },
-    });
-    storedConfirmation = {
-      ...storedConfirmation,
-      params: {
-        ...storedConfirmation.params,
-        projectId: "project-b",
-      },
-    };
-    await assert.rejects(
-      confirmMemoryWrite({
-        confirmationId: "confirmation-project",
-        sessionId: "session-a",
-        ownerId: "owner-a",
-        validateConfirmation: async () => storedConfirmation,
-        consumeConfirmation: async () => {
-          throw new Error("must not consume");
-        },
-      }),
-      { code: "MEMORY_CONFIRMATION_PROJECT_MISMATCH" },
-    );
   });
   let consumed = false;
   let written = false;

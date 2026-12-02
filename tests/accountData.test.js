@@ -33,8 +33,10 @@ const member = {
 
 test("export contains the member's own data and no system records", async () => {
   const data = await exportAccountData(member, {
-    listMemories: async ({ ownerId }) => {
+    listMemories: async ({ ownerId, includeAutomatic, includeHistory }) => {
       assert.equal(ownerId, "owner-1");
+      assert.equal(includeAutomatic, true);
+      assert.equal(includeHistory, true);
       return [
         { id: "canonical-project-definition", fact: "NovariumAI е…", source: "system-canonical" },
         { id: "m1", fact: "Обичам кафе.", scope: "personal" },

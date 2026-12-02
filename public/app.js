@@ -1963,6 +1963,19 @@ function renderInbox(items) {
       <li class="inbox-item" data-inbox-id="${escapeHtml(item.id)}">
         <p class="inbox-fact">${escapeHtml(item.fact)}</p>
         <textarea class="inbox-edit" maxlength="500" hidden aria-label="${localizedMarkup("Редактирай факта")}">${escapeHtml(item.fact)}</textarea>
+            ${
+              item.kind === "conflict"
+                ? `<p class="memory-conflict"><strong>${localizedMarkup("Нужно е решение за противоречие")}</strong>${
+                    item.reason
+                      ? `<br>${escapeHtml(item.reason)}`
+                      : ""
+                  }${
+                    item.relatedFacts?.length
+                      ? `<br><small>${localizedMarkup("По-ранна памет")}: ${escapeHtml(item.relatedFacts.join(" · "))}</small>`
+                      : ""
+                  }</p>`
+                : ""
+            }
         <small>${escapeHtml(INBOX_SOURCES[item.source] || "AI")} · ${localizedMarkup(item.scope === "project" ? "Проект" : "Лично")} · ${escapeHtml(formatConnectionDate(item.createdAt))}</small>
         <div class="inbox-actions">
           <button type="button" class="inbox-approve" data-inbox-approve>${localizedMarkup("Запази")}</button>
@@ -2752,6 +2765,7 @@ async function handleDataDrawerAction(event) {
           memoryId: item.id,
           fact: nextFact.trim(),
           scope: item.scope || "personal",
+          ...(item.projectId ? { projectId: item.projectId } : {}),
         }),
       });
       const prepared = await preparedResponse.json().catch(() => null);
@@ -2811,7 +2825,10 @@ async function handleDataDrawerAction(event) {
       {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId: state.sessionId }),
+        body: JSON.stringify({
+          sessionId: state.sessionId,
+          ...(item.projectId ? { projectId: item.projectId } : {}),
+        }),
       },
     );
     const prepared = await preparedResponse.json().catch(() => null);
@@ -2839,6 +2856,7 @@ async function handleDataDrawerAction(event) {
         body: JSON.stringify({
           sessionId: state.sessionId,
           confirmationId: prepared.confirmationId,
+          ...(item.projectId ? { projectId: item.projectId } : {}),
         }),
       },
     );

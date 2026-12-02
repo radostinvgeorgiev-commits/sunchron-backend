@@ -56,6 +56,23 @@ function normalizeScope(scope, { optional = false } = {}) {
   return scope;
 }
 
+function normalizeProjectId(projectId) {
+  if (projectId === undefined || projectId === null || projectId === "") {
+    return "";
+  }
+  const clean = typeof projectId === "string"
+    ? projectId.replace(/[\u0000-\u001f\u007f]/gu, " ").trim()
+    : "";
+  if (!clean || clean.length > 160) {
+    throw new MemoryDeleteConfirmationError(
+      "Липсва валиден проект за изтриване.",
+      400,
+      "MEMORY_DELETE_PROJECT_INVALID",
+    );
+  }
+  return clean;
+}
+
 function normalizeTarget(target) {
   if (!target || typeof target !== "object" || Array.isArray(target)) {
     throw new MemoryDeleteConfirmationError(
@@ -69,7 +86,13 @@ function normalizeTarget(target) {
       target.fact,
       target.scope || "personal",
     );
-    return Object.freeze({ kind: "fact", fact: item.fact, scope: item.scope });
+    const projectId = normalizeProjectId(target.projectId);
+    return Object.freeze({
+      kind: "fact",
+      fact: item.fact,
+      scope: item.scope,
+      ...(projectId ? { projectId } : {}),
+    });
   }
   if (target.kind === "id") {
     const id = typeof target.id === "string" ? target.id.trim() : "";
@@ -80,12 +103,19 @@ function normalizeTarget(target) {
         "MEMORY_DELETE_ID_INVALID",
       );
     }
-    return Object.freeze({ kind: "id", id });
+    const projectId = normalizeProjectId(target.projectId);
+    return Object.freeze({
+      kind: "id",
+      id,
+      ...(projectId ? { projectId } : {}),
+    });
   }
   if (target.kind === "all") {
+    const projectId = normalizeProjectId(target.projectId);
     return Object.freeze({
       kind: "all",
       scope: normalizeScope(target.scope, { optional: true }),
+      ...(projectId ? { projectId } : {}),
     });
   }
   throw new MemoryDeleteConfirmationError(
@@ -239,11 +269,17 @@ export async function confirmMemoryDelete({
     execute: async () => {
       let deleted;
       if (target.kind === "fact") {
-        deleted = await deleteByFact(target.fact, target.scope, ownerId);
+        deleted = await deleteByFact(target.fact, target.scope, ownerId, {
+          ...(target.projectId ? { projectId: target.projectId } : {}),
+        });
       } else if (target.kind === "id") {
-        deleted = await deleteById(target.id, ownerId);
+        deleted = await deleteById(target.id, ownerId, {
+          ...(target.projectId ? { projectId: target.projectId } : {}),
+        });
       } else {
-        deleted = await deleteAll(target.scope || undefined, ownerId);
+        deleted = await deleteAll(target.scope || undefined, ownerId, {
+          ...(target.projectId ? { projectId: target.projectId } : {}),
+        });
       }
       return Object.freeze({ target, deleted });
     },

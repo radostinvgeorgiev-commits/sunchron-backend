@@ -1199,6 +1199,7 @@ const executors = Object.freeze({
       const memories = await listProfileMemories({
         scope: input.scope,
         ownerId: input.ownerId,
+        ...(input.projectId ? { projectId: input.projectId } : {}),
       });
       if (!memories.length) return "Постоянната памет е празна.";
       const visibleMemories = memories.slice(0, 8);
@@ -1229,6 +1230,9 @@ const executors = Object.freeze({
         "capability-engine",
         input.scope,
         input.ownerId,
+        ...(input.projectId
+          ? [{ projectId: String(input.projectId).slice(0, 160) }]
+          : []),
       );
       return saved.replaced
         ? `Обнових постоянната памет: ${saved.fact}.`
@@ -1245,6 +1249,9 @@ const executors = Object.freeze({
         input.fact,
         input.scope,
         input.ownerId,
+        ...(input.projectId
+          ? [{ projectId: String(input.projectId).slice(0, 160) }]
+          : []),
       );
       return deleted
         ? `Изтрих от постоянната памет: ${input.fact}.`

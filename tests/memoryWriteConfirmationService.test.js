@@ -76,8 +76,12 @@ test("consumes before one write bound to the same owner and exact fact", async (
       order.push("audit:intent");
       return input.execute();
     },
-    saveMemory: async (fact, source, scope, ownerId) => {
+    saveMemory: async (fact, source, scope, ownerId, options) => {
       order.push(`save:${ownerId}:${source}`);
+      assert.deepEqual(options.sourceRefs, [
+        { type: "conversation", id: "session-a" },
+        { type: "memory-confirmation", id: "confirmation-1" },
+      ]);
       return { id: "memory-1", fact, scope, replaced: false };
     },
   });
@@ -104,7 +108,8 @@ test("updates one exact memory id only after confirmation", async () => {
     sessionId: "session-a",
     ownerId: "owner-a",
     replaceId: "memory-old",
-    items: [{ fact: "Любимият ми цвят е зелен", scope: "personal" }],
+    items: [{ fact: "Целта на проекта е release", scope: "project" }],
+    projectId: "project-a",
     loadWorkspace: async () => ({
       state: { preferences: { memoryMode: "confirm" } },
     }),
@@ -132,23 +137,30 @@ test("updates one exact memory id only after confirmation", async () => {
       savedArgs = args;
       return {
         id: "memory-new",
-        fact: "Любимият ми цвят е зелен",
-        scope: "personal",
+        fact: "Целта на проекта е release",
+        scope: "project",
       };
     },
   });
 
   assert.deepEqual(savedArgs, [
     "memory-old",
-    "Любимият ми цвят е зелен",
-    "personal",
+    "Целта на проекта е release",
+    "project",
     "owner-a",
+    {
+      sourceRefs: [
+        { type: "conversation", id: "session-a" },
+        { type: "memory-confirmation", id: "confirmation-update" },
+      ],
+      projectId: "project-a",
+    },
   ]);
   assert.deepEqual(result, [
     {
       id: "memory-new",
-      fact: "Любимият ми цвят е зелен",
-      scope: "personal",
+      fact: "Целта на проекта е release",
+      scope: "project",
       replaced: true,
     },
   ]);
@@ -207,6 +219,42 @@ test("owner memory policy blocks preparation and confirmation when writes are di
     (error) => error.code === "MEMORY_WRITE_DISABLED" && error.status === 403,
   );
   assert.equal(consumed, false);
+});
+
+test("project-scoped confirmation cannot be replayed for another project", async () => {
+  let storedConfirmation;
+  await prepareMemoryWrite({
+    sessionId: "session-a",
+    ownerId: "owner-a",
+    items: [{ fact: "Целта на проекта е release", scope: "project" }],
+    projectId: "project-a",
+    loadWorkspace: async () => ({
+      state: { preferences: { memoryMode: "confirm" } },
+    }),
+    createConfirmation: async (input) => {
+      storedConfirmation = { id: "confirmation-project", ...input };
+      return storedConfirmation;
+    },
+  });
+  storedConfirmation = {
+    ...storedConfirmation,
+    params: {
+      ...storedConfirmation.params,
+      projectId: "project-b",
+    },
+  };
+  await assert.rejects(
+    confirmMemoryWrite({
+      confirmationId: "confirmation-project",
+      sessionId: "session-a",
+      ownerId: "owner-a",
+      validateConfirmation: async () => storedConfirmation,
+      consumeConfirmation: async () => {
+        throw new Error("must not consume");
+      },
+    }),
+    { code: "MEMORY_CONFIRMATION_PROJECT_MISMATCH" },
+  );
 });
 
 test("blocks a different profile before consuming or writing", async () => {

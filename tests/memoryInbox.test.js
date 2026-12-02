@@ -89,6 +89,78 @@ test("suggestions wait in the owner's inbox until approved", async (t) => {
   assert.equal((await listMemorySuggestions("owner-a", { now })).length, 0);
 });
 
+test("conflicting memory proposals keep related facts and supersede IDs", async (t) => {
+  const store = memoryStore();
+  setMemorySuggestionStoreForTests(store);
+  t.after(() => setMemorySuggestionStoreForTests(null));
+  const suggestion = await suggestMemory({
+    ownerId: "owner-a",
+    fact: "Решихме да ползваме синята примамка.",
+    source: "novarium",
+    kind: "conflict",
+    reason: "Подобно е на активна памет.",
+    relatedMemoryIds: ["old-memory"],
+    relatedFacts: ["Решихме да ползваме червената примамка."],
+    sourceRefs: [{ type: "conversation", id: "session-1" }],
+  });
+
+  assert.equal(suggestion.kind, "conflict");
+  assert.deepEqual(suggestion.relatedMemoryIds, ["old-memory"]);
+  assert.deepEqual(suggestion.relatedFacts, [
+    "Решихме да ползваме червената примамка.",
+  ]);
+  const calls = [];
+  await approveMemorySuggestion(
+    { ownerId: "owner-a", id: suggestion.id },
+    {
+      ...allowWrites,
+      saveMemory: async (...args) => {
+        calls.push(args);
+        return { id: "new-memory" };
+      },
+    },
+  );
+  assert.deepEqual(calls[0][4], {
+    supersedeIds: ["old-memory"],
+    sourceRefs: [{ type: "conversation", id: "session-1" }],
+  });
+});
+
+test("project suggestions remain distinct and continuation filtering is exact", async (t) => {
+  const store = memoryStore();
+  setMemorySuggestionStoreForTests(store);
+  t.after(() => setMemorySuggestionStoreForTests(null));
+  const now = () => Date.UTC(2026, 10, 25);
+  const fact = "Решихме еднаква цел за всеки проект.";
+  const a = await suggestMemory(
+    { ownerId: "owner-a", fact, projectId: "project-a" },
+    { now },
+  );
+  const b = await suggestMemory(
+    { ownerId: "owner-a", fact, projectId: "project-b" },
+    { now },
+  );
+  const unscoped = await suggestMemory(
+    { ownerId: "owner-a", fact: "Общо предложение." },
+    { now },
+  );
+
+  assert.notEqual(a.id, b.id);
+  assert.deepEqual(
+    (await listMemorySuggestions("owner-a", {
+      now,
+      projectId: "project-a",
+    })).map(({ id }) => id),
+    [a.id],
+  );
+  assert.deepEqual(
+    (await listMemorySuggestions("owner-a", { now, projectId: "" })).map(
+      ({ id }) => id,
+    ),
+    [unscoped.id],
+  );
+});
+
 test("dismissal, expiry, limits and the memory-off setting are enforced", async (t) => {
   const store = memoryStore();
   setMemorySuggestionStoreForTests(store);

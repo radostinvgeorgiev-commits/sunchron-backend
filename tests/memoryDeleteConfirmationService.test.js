@@ -92,6 +92,43 @@ test("consumes before deleting the exact target", async () => {
   assert.equal(result.deleted, 1);
 });
 
+test("the confirmation carries the exact project through fact deletion", async () => {
+  let stored;
+  await prepareMemoryDelete({
+    sessionId: "session-project",
+    ownerId: "owner-a",
+    target: {
+      kind: "fact",
+      fact: "Цел на проекта",
+      scope: "project",
+      projectId: "project-a",
+    },
+    createConfirmation: async (input) => {
+      stored = { ...input, id: "confirmation-project" };
+      return stored;
+    },
+  });
+  const calls = [];
+  await confirmMemoryDelete({
+    confirmationId: "confirmation-project",
+    sessionId: "session-project",
+    ownerId: "owner-a",
+    validateConfirmation: async () => stored,
+    consumeConfirmation: async () => {},
+    deleteByFact: async (...args) => (calls.push(args), 1),
+    executeWrite: executeWithoutAudit,
+  });
+
+  assert.deepEqual(calls, [
+    [
+      "Цел на проекта",
+      "project",
+      "owner-a",
+      { projectId: "project-a" },
+    ],
+  ]);
+});
+
 test("blocks owner and target mismatch before consuming", async () => {
   let stored;
   await prepareMemoryDelete({

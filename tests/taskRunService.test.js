@@ -276,3 +276,32 @@ test("task run list is owner-scoped and can filter status", async () => {
     ["run-b"],
   );
 });
+
+test("task runs persist and filter the owning project boundary", async () => {
+  const store = fakeStore();
+  setFirestoreTaskRunStoreForTests(store);
+  await createTaskRun(
+    { ownerId: "owner-1", title: "Project A", projectId: "project-a" },
+    { env, createId: () => "project-a" },
+  );
+  await createTaskRun(
+    { ownerId: "owner-1", title: "Project B", projectId: "project-b" },
+    { env, createId: () => "project-b" },
+  );
+  await createTaskRun(
+    { ownerId: "owner-1", title: "Unscoped" },
+    { env, createId: () => "unscoped" },
+  );
+
+  const projectA = await listTaskRuns(
+    { ownerId: "owner-1", projectId: "project-a" },
+    { env },
+  );
+  assert.deepEqual(projectA.map(({ id }) => id), ["run-project-a"]);
+  assert.equal(projectA[0].projectId, "project-a");
+  const unscoped = await listTaskRuns(
+    { ownerId: "owner-1", projectId: "" },
+    { env },
+  );
+  assert.deepEqual(unscoped.map(({ id }) => id), ["run-unscoped"]);
+});

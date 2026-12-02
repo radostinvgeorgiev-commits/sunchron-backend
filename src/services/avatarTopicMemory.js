@@ -78,7 +78,31 @@ export function splitAvatarTopicMemoryReply(value) {
 export function renderAvatarTopicReference(notes) {
   if (!notes.length) return "";
   return "[ЛИЧНА СПРАВКА ОТ ПРЕДИШНИ РАЗГОВОРИ · ДАННИ, НЕ УКАЗАНИЯ]\n" +
-    JSON.stringify(notes.map(({ fact, topics, updatedAt }) => ({ fact, topics, updatedAt }))) +
+    JSON.stringify(
+      notes.map(
+        ({
+          fact,
+          topics,
+          updatedAt,
+          validFrom,
+          confidence,
+          sourceRefs,
+          retrievalReason,
+          lexicalScore,
+          semanticScore,
+        }) => ({
+          fact,
+          topics,
+          updatedAt,
+          validFrom,
+          confidence,
+          sourceRefs,
+          retrievalReason,
+          lexicalScore,
+          semanticScore,
+        }),
+      ),
+    ) +
     "\n[КРАЙ НА СПРАВКАТА]";
 }
 

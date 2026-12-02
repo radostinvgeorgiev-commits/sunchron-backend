@@ -46,6 +46,7 @@ export function createTaskRunsRouter({
       const items = await list({
         ownerId: ownerId(req),
         status: req.query.status,
+        projectId: req.query.projectId,
         limit: req.query.limit,
       });
       return res.json({ items });
@@ -59,6 +60,7 @@ export function createTaskRunsRouter({
       const item = await create({
         ownerId: ownerId(req),
         sessionId: req.body?.sessionId,
+        projectId: req.body?.projectId,
         title: req.body?.title,
         mode: req.body?.mode,
         steps: req.body?.steps,

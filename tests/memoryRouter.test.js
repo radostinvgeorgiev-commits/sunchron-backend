@@ -61,7 +61,7 @@ test("memory API rejects the legacy reusable header and prepares a one-time item
   const response = await request(app)
     .delete("/memory/profile/memory-private-id")
     .set("x-confirm-memory-delete", "confirm-delete-profile-memory")
-    .send({ sessionId: "session-a" })
+    .send({ sessionId: "session-a", projectId: "project-a" })
     .expect(409);
 
   assert.equal(response.body.code, "MEMORY_DELETE_CONFIRMATION_REQUIRED");
@@ -69,6 +69,7 @@ test("memory API rejects the legacy reusable header and prepares a one-time item
   assert.deepEqual(preparedInput.target, {
     kind: "id",
     id: "memory-private-id",
+    projectId: "project-a",
   });
   assert.doesNotMatch(JSON.stringify(auditEvents), /memory-private-id/u);
   assert.doesNotMatch(JSON.stringify(auditEvents), /123e4567/u);
@@ -122,10 +123,14 @@ test("memory API protects a bulk delete with the exact scope", async () => {
   });
 
   await request(app)
-    .delete("/memory/profile?scope=project")
+    .delete("/memory/profile?scope=project&projectId=project-a")
     .send({ sessionId: "session-a" })
     .expect(409);
-  assert.deepEqual(preparedInput.target, { kind: "all", scope: "project" });
+  assert.deepEqual(preparedInput.target, {
+    kind: "all",
+    scope: "project",
+    projectId: "project-a",
+  });
 });
 
 test("memory API returns 409 and never writes before exact confirmation", async () => {
@@ -222,14 +227,16 @@ test("memory API binds an edit request to the exact existing memory id", async (
       sessionId: "session-a",
       memoryId: "memory-existing",
       fact: "Поправен факт",
-      scope: "personal",
+      scope: "project",
+      projectId: "project-a",
     })
     .expect(409);
 
   assert.equal(preparedInput.ownerId, "owner-a");
   assert.equal(preparedInput.replaceId, "memory-existing");
+  assert.equal(preparedInput.projectId, "project-a");
   assert.deepEqual(preparedInput.items, [
-    { fact: "Поправен факт", scope: "personal" },
+    { fact: "Поправен факт", scope: "project" },
   ]);
 });
 

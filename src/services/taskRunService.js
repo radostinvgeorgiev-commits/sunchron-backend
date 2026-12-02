@@ -5,6 +5,7 @@ import { createFirestoreTaskRunStore } from "./firestoreTaskRunStore.js";
 
 const MAX_TITLE_LENGTH = 240;
 const MAX_SESSION_ID_LENGTH = 160;
+const MAX_PROJECT_ID_LENGTH = 160;
 const MAX_REASON_LENGTH = 1_000;
 const MAX_CHECKPOINT_MESSAGE_LENGTH = 2_000;
 const MAX_STEPS = 50;
@@ -197,6 +198,7 @@ function taskRunFromData(id, data = {}) {
     id,
     title: data.title || "AI задача",
     sessionId: data.sessionId || null,
+    projectId: data.projectId || null,
     mode: data.mode || "chat",
     status: STATUS_SET.has(data.status) ? data.status : "queued",
     currentStep: Number.isInteger(data.currentStep) ? data.currentStep : 0,
@@ -244,7 +246,14 @@ function timestamp(now) {
 }
 
 export async function createTaskRun(
-  { ownerId, sessionId, title, mode = "chat", steps = [] } = {},
+  {
+    ownerId,
+    sessionId,
+    projectId = "",
+    title,
+    mode = "chat",
+    steps = [],
+  } = {},
   {
     env = process.env,
     now = () => new Date().toISOString(),
@@ -254,10 +263,16 @@ export async function createTaskRun(
   const id = cleanId(`run-${createId()}`, "runId");
   const at = timestamp(now);
   const normalizedSteps = normalizeSteps(steps);
+  const cleanProjectId = cleanText(
+    projectId,
+    MAX_PROJECT_ID_LENGTH,
+    "проект",
+  );
   const data = {
     id,
     ownerHash: ownerHash(ownerId),
     sessionId: cleanText(sessionId, MAX_SESSION_ID_LENGTH, "sessionId"),
+    ...(cleanProjectId ? { projectId: cleanProjectId } : {}),
     title: cleanText(title, MAX_TITLE_LENGTH, "заглавие", { required: true }),
     mode: cleanText(mode, 40, "режим") || "chat",
     status: "queued",
@@ -282,10 +297,16 @@ export async function createTaskRun(
 }
 
 export async function listTaskRuns(
-  { ownerId, status, limit = 50 } = {},
+  { ownerId, status, projectId, limit = 50 } = {},
   { env = process.env } = {},
 ) {
   const cleanStatusValue = status ? cleanStatus(status) : "";
+  const cleanProjectId = cleanText(
+    projectId,
+    MAX_PROJECT_ID_LENGTH,
+    "проект",
+  );
+  const projectFiltered = projectId !== undefined && projectId !== null;
   const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
   const documents = await requireFirestore(env).listByOwner(
     ownerHash(ownerId),
@@ -294,6 +315,11 @@ export async function listTaskRuns(
   const runs = documents
     .map(({ id, data }) => taskRunFromData(id, data))
     .filter((run) => !cleanStatusValue || run.status === cleanStatusValue)
+    .filter(
+      (run) =>
+        !projectFiltered ||
+        (run.projectId || "") === cleanProjectId,
+    )
     .sort((left, right) =>
       String(right.updatedAt || "").localeCompare(String(left.updatedAt || "")),
     )

@@ -59,6 +59,8 @@ test("a Claude conversation is saved as a new owner thread in order", async (t) 
       ["owner-a", saved.sessionId, "assistant", "claude"],
     ],
   );
+  assert.ok(documents.every(({ data }) => data.externalData === true));
+  assert.ok(documents.every(({ data }) => data.instructionAuthority === "context-only"));
   assert.ok(documents[0].data.createdAt < documents[1].data.createdAt);
 });
 

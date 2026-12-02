@@ -155,7 +155,13 @@ export function createProfileMemoryDeleteHandler({
     return runProtectedMemoryDelete({
       req,
       res,
-      target: { kind: "id", id: req.params.id },
+      target: {
+        kind: "id",
+        id: req.params.id,
+        ...(typeof req.body?.projectId === "string" && req.body.projectId.trim()
+          ? { projectId: req.body.projectId.trim() }
+          : {}),
+      },
       prepare,
       confirm,
       audit,
@@ -174,7 +180,16 @@ export function createProfileMemoryClearHandler({
     return runProtectedMemoryDelete({
       req,
       res,
-      target: { kind: "all", scope },
+      target: {
+        kind: "all",
+        scope,
+        ...(
+          typeof req.query.projectId === "string" &&
+          req.query.projectId.trim()
+            ? { projectId: req.query.projectId.trim() }
+            : {}
+        ),
+      },
       prepare,
       confirm,
       audit,
@@ -223,6 +238,8 @@ export function createProfileMemoryWriteHandler({
         items: [{ fact: body.fact, scope: body.scope ?? "personal" }],
         replaceId:
           typeof body.memoryId === "string" ? body.memoryId.trim() : "",
+        projectId:
+          typeof body.projectId === "string" ? body.projectId.trim() : "",
       });
       await audit({
         action: "memory.write",
@@ -287,10 +304,15 @@ router.get("/profile", async (req, res) => {
   try {
     const scope =
       typeof req.query.scope === "string" ? req.query.scope : undefined;
+    const projectId =
+      typeof req.query.projectId === "string"
+        ? req.query.projectId.trim()
+        : undefined;
     const items = await listProfileMemories({
       scope,
       ownerId: req.owner.memoryOwnerId,
       includeAutomatic: true,
+      ...(projectId !== undefined ? { projectId } : {}),
     });
     return res.json({
       status: "ok",

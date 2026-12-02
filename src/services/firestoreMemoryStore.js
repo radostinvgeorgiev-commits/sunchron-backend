@@ -58,13 +58,31 @@ export function createFirestoreMemoryStore({
       );
       return { status: "green", backend: "firestore" };
     },
-    listProfileDocuments(ownerId, limit = 200) {
-      return store.queryEqual(profileCollection, "ownerId", ownerId, limit);
+    listProfileDocuments(ownerId, limit = 200, startAfterId) {
+      return store.queryEqual(profileCollection, "ownerId", ownerId, limit, {
+        orderBy: { field: "__name__", direction: "ASCENDING" },
+        startAfterId,
+        includeMetadata: true,
+      });
+    },
+    listCognitiveHistoryDocuments(ownerId, limit = 200, startAfterId) {
+      return store.queryEqual(
+        profileCollection,
+        "cognitiveHistoryOwnerId",
+        ownerId,
+        limit,
+        {
+          orderBy: { field: "__name__", direction: "ASCENDING" },
+          startAfterId,
+          includeMetadata: true,
+        },
+      );
     },
     listAvatarTopicDocuments(ownerId, limit, startAfterId) {
       return store.queryEqual(profileCollection, "avatarAutoOwnerId", ownerId, limit, {
         orderBy: { field: "__name__", direction: "ASCENDING" },
         startAfterId,
+        includeMetadata: true,
       });
     },
     searchAvatarTopicDocuments(keys, limit = 40) {
@@ -125,29 +143,61 @@ export function createFirestoreMemoryStore({
         limit,
       );
     },
-    getProfileDocument(id) {
-      return store.get(profileCollection, id);
+    getProfileDocument(id, options = {}) {
+      return store.get(profileCollection, id, options);
     },
-    commitProfileDocument({ id, data, deleteIds = [] }) {
+    commitProfileDocument({
+      id,
+      data,
+      deleteIds = [],
+      versions = [],
+      updateTime,
+      createOnly = false,
+    }) {
       return store.commitOperations([
-        { type: "set", collection: profileCollection, id, data },
-        ...deleteIds
-          .filter((deleteId) => deleteId !== id)
-          .map((deleteId) => ({
+        ...versions.map((version) => ({
+          type: "set",
+          collection: profileCollection,
+          id: version.id,
+          data: version.data,
+          ...(version.updateTime
+            ? { updateTime: version.updateTime }
+            : version.createOnly
+              ? { createOnly: true }
+              : {}),
+        })),
+        {
+          type: "set",
+          collection: profileCollection,
+          id,
+          data,
+          ...(updateTime ? { updateTime } : {}),
+          ...(createOnly ? { createOnly: true } : {}),
+        },
+        ...deleteIds.map((entry) => {
+          const deleteId =
+            entry && typeof entry === "object" ? entry.id : entry;
+          if (!deleteId || deleteId === id) return null;
+          return {
             type: "delete",
             collection: profileCollection,
             id: deleteId,
-          })),
+            ...(entry?.updateTime ? { updateTime: entry.updateTime } : {}),
+          };
+        }).filter(Boolean),
       ]);
     },
-    deleteProfileDocuments(ids) {
-      return store.commitOperations(
-        ids.map((id) => ({
-          type: "delete",
-          collection: profileCollection,
-          id,
-        })),
-      );
+    async deleteProfileDocuments(ids) {
+      for (let index = 0; index < ids.length; index += 400) {
+        await store.commitOperations(
+          ids.slice(index, index + 400).map((id) => ({
+            type: "delete",
+            collection: profileCollection,
+            id,
+          })),
+        );
+      }
+      return { deleted: ids.length };
     },
     async deleteConversationDocuments(ids) {
       for (let index = 0; index < ids.length; index += 400) {

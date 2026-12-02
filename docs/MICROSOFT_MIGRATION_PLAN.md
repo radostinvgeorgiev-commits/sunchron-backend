@@ -34,6 +34,23 @@
   Реалната production provider конфигурация трябва да се установи от
   проверим health/config отчет, без да се разкриват тайни.
 
+### Инвентар на основните продуктови модули
+
+Кодът и свързаните тестове съдържат маршрути/компоненти за следните области.
+Това доказва наличие на реализация в хранилището, не production acceptance:
+
+| Област | Кодова основа | Какво остава за проверка |
+|---|---|---|
+| Чат, Council и работен център | `src/routes/chat.js`, `src/services/aiCouncilService.js`, `public/app.js`, `public/work-center.js` | Live отговор, model failover, browser behavior |
+| Памет, профил и файлове | `memory*`, `avatarProfile*`, `knowledgeFiles*`, `firestore*` services | owner isolation, CRUD, износ/изтриване и миграционна вярност |
+| Проекти, задачи и approval | `workspacesRouter`, `tasksRouter`, `taskRunsRouter`, `taskOrchestratorService` | реално pause/resume, checkpoint recovery и дълги фонови задачи |
+| Инструменти и MCP | `src/tools/*`, `mcpRouter`, `mcpOAuthRouter` | точни scopes, client compatibility, tenant isolation и външни MCP client-и |
+| Програмиране | `codeWorkspaceRouter`, `githubWriteService`, `claudeWorkService` | действителен branch/PR поток, одобрение и Microsoft-only заменител |
+| Документи, търсене и Calendar | `googleWorkspaceService`, `googleDriveService`, `webSearchService`, `calendarService` | Microsoft Graph parity, consent и крайни заявки |
+| Изображения, видео, глас | `imageGenerationService`, `videoGenerationService`, `voiceTranscriptionService`, `geminiLiveService` | Microsoft-owned model availability, цена, качество и ограничения |
+| Медия, общност, пазар и плащания | `mediaChannelsService`, `communityFeedService`, `marketplaceService`, `productPaymentService` | права за съдържание; Stripe кодът е изключен; Microsoft commerce parity |
+| Администрация, езици и мобилност | owner/admin routes, `public/locales/*`, `mobile/*` | реална auth acceptance, пълнота на преводите и store release |
+
 ### Проверки и ограничения
 
 - `npm ci` завърши и съобщи 0 уязвимости в dependency audit.

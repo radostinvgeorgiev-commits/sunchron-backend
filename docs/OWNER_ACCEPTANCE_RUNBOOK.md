@@ -5,11 +5,11 @@ acceptance от CI.
 
 ## Read-only
 
-1. Отвори `https://cloudaicore.com` и потвърди owner профила.
+1. Отвори `https://novariumai.com` и потвърди owner профила.
 2. Поискай `get_system_configuration` и
    `get_google_cloud_runtime_status`.
 3. Провери GitHub repository overview, Drive и Calendar read.
-4. Свържи ChatGPT към `https://cloudaicore.com/mcp` и провери видимите scopes.
+4. Свържи ChatGPT към `https://novariumai.com/mcp` и провери видимите scopes.
 
 ## Потвърден кодов write
 

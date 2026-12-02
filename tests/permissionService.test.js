@@ -39,6 +39,7 @@ test("records append-only audit events in the local store", async () => {
     action: "github.read",
     outcome: "succeeded",
     resource: "GET /github/commits",
+    ownerId: "owner-a",
   });
   const events = await listAuditEvents();
 
@@ -46,6 +47,35 @@ test("records append-only audit events in the local store", async () => {
   assert.equal(events[0].id, saved.id);
   assert.equal(events[0].decision, "allow");
   assert.equal(events[0].outcome, "succeeded");
+});
+
+test("owner-scoped audit read returns only events for the requested owner", async () => {
+  await recordAuditEvent({
+    action: "github.read",
+    outcome: "succeeded",
+    ownerId: "owner-a",
+    details: "first",
+  });
+  await recordAuditEvent({
+    action: "github.read",
+    outcome: "failed",
+    ownerId: "owner-b",
+    details: "second",
+  });
+  await recordAuditEvent({
+    action: "github.read",
+    outcome: "succeeded",
+    sessionId: "owner-a",
+    details: "third",
+  });
+
+  const ownerA = await listAuditEvents(10, "owner-a");
+  assert.equal(ownerA.length, 2);
+  assert.equal(ownerA.every((event) => ["first", "third"].includes(event.details)), true);
+
+  const ownerB = await listAuditEvents(10, "owner-b");
+  assert.equal(ownerB.length, 1);
+  assert.equal(ownerB[0].details, "second");
 });
 
 test("durable write records intent before one adapter call and a final outcome", async () => {

@@ -250,7 +250,8 @@ export const GOOGLE_EXTRA_SCOPES = Object.freeze({
   photos: "https://www.googleapis.com/auth/photospicker.mediaitems.readonly",
 });
 
-// The main connection: exactly the set people have connected with before.
+// Legacy broad scopes kept for compatibility with existing tokens and tests.
+// The first "Свържи Google" does not request them anymore.
 export const GOOGLE_BASE_SCOPES = Object.freeze([
   "openid",
   "email",
@@ -299,7 +300,7 @@ const GOOGLE_SCREEN_LANGUAGE = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/u;
 export function buildAuthorizationUrl(
   state,
   extras = [],
-  { owner = false, loginHint = "", language = "" } = {},
+  { loginHint = "", language = "" } = {},
 ) {
   const { clientId, redirectUri } = configuration();
   const names = (Array.isArray(extras) ? extras : []).filter(
@@ -309,7 +310,7 @@ export function buildAuthorizationUrl(
   const scopes = linked
     ? ["openid", "email", GOOGLE_EXTRA_SCOPES[linked]]
     : [
-        ...(owner ? GOOGLE_BASE_SCOPES : GOOGLE_MEMBER_SCOPES),
+        ...GOOGLE_MEMBER_SCOPES,
         ...names.flatMap((name) => GOOGLE_EXTRA_SCOPES[name].split(" ")),
       ];
   const params = new URLSearchParams({

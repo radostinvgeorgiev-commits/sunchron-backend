@@ -199,3 +199,71 @@ test("Firestore audit read falls back when the composite index is missing", asyn
     direction: "DESCENDING",
   });
 });
+
+test("Firestore audit read supports owner-scoped lookup", async () => {
+  const calls = [];
+  const documentStore = {
+    async queryEqual(collection, field, value, limit, options) {
+      calls.push({ collection, field, value, limit, options });
+      if (field === "ownerId") {
+        return [
+          {
+            id: "owner-entry",
+            data: {
+              id: "owner-entry",
+              firestorePartition: "synchron-audit",
+              ownerId: "owner-a",
+              timestamp: "2026-08-23T11:00:00.000Z",
+              outcome: "succeeded",
+            },
+          },
+        ];
+      }
+      if (field === "sessionId") {
+        return [
+          {
+            id: "owner-from-session",
+            data: {
+              id: "owner-from-session",
+              firestorePartition: "synchron-audit",
+              sessionId: "owner-a",
+              timestamp: "2026-08-23T10:30:00.000Z",
+              outcome: "succeeded",
+            },
+          },
+        ];
+      }
+      return [
+        {
+          id: "other-entry",
+          data: {
+            id: "other-entry",
+            firestorePartition: "synchron-audit",
+            ownerId: "owner-b",
+            timestamp: "2026-08-23T10:00:00.000Z",
+            outcome: "failed",
+          },
+        },
+      ];
+    },
+  };
+  const store = createFirestoreOperationalStore({
+    env: {
+      GOOGLE_CLOUD_PROJECT: "synchron-project",
+      FIRESTORE_DATABASE_ID: "(default)",
+      FIRESTORE_AUDIT_COLLECTION: "synchron-action-audit-v1",
+    },
+    documentStore,
+  });
+
+  const entries = await store.listAuditEntries(5, "owner-a");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].field, "ownerId");
+  assert.equal(calls[0].value, "owner-a");
+  assert.equal(calls[1].field, "sessionId");
+  assert.equal(calls[1].value, "owner-a");
+  assert.deepEqual(entries.map(({ id }) => id), [
+    "owner-entry",
+    "owner-from-session",
+  ]);
+});

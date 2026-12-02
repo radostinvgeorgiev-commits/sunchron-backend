@@ -7,11 +7,11 @@
 
 - Repository: `radostinvgeorgiev-commits/sunchron-backend`.
 - Release branch: отделен branch, не директен commit към `main`.
-- Canonical site: `https://cloudaicore.com`.
+- Canonical site: `https://novariumai.com`.
 - Runtime: Cloud Run.
 - Storage: Firestore за памет и operational state.
 - Auth: Identity Platform.
-- MCP endpoint: `https://cloudaicore.com/mcp`.
+- MCP endpoint: `https://novariumai.com/mcp`.
 - AI providers: Claude Haiku 5.5 е по подразбиране; OpenAI, Gemini и Grok са
   допълнителни разговорни/Council двигатели; Claude е и защитеният кодов
   изпълнител през branch/PR поток (Codex вече не се използва). Всички се
@@ -30,10 +30,10 @@
 
 ## 3. Production health преди deployment
 
-- [ ] `GET https://cloudaicore.com/health` връща `ok`.
+- [ ] `GET https://novariumai.com/health` връща `ok`.
 - [ ] `/health` връща exact SHA, който съвпада с expected release commit.
-- [ ] `GET https://cloudaicore.com/health/ready` връща `ready`.
-- [ ] `GET https://cloudaicore.com/health/storage-report` показва healthy Firestore.
+- [ ] `GET https://novariumai.com/health/ready` връща `ready`.
+- [ ] `GET https://novariumai.com/health/storage-report` показва healthy Firestore.
 - [ ] Identity Platform health е healthy.
 - [ ] MCP/OAuth endpoint е reachable.
 - [ ] AI provider report показва очакваните configured/unconfigured състояния за

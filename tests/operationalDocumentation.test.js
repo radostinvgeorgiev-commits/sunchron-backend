@@ -12,6 +12,7 @@ const direction = read("../docs/PRODUCT_DIRECTION.md");
 const architecture = read("../docs/NovariumAI-V3-ARCHITECTURE.md");
 const bridge = read("../docs/BRIDGE_AND_DIAGNOSTICS.md");
 const catalog = read("../docs/GOOGLE_CLOUD_CONFIGURATION_CATALOG.md");
+const restoreRunbook = read("../docs/FIRESTORE_BACKUP_RESTORE_RUNBOOK.md");
 
 test("current documentation describes one Google Cloud production architecture", () => {
   const current = [
@@ -24,7 +25,7 @@ test("current documentation describes one Google Cloud production architecture",
     bridge,
     catalog,
   ].join("\n");
-  assert.match(current, /https:\/\/cloudaicore\.com/u);
+  assert.match(current, /https:\/\/novariumai\.com/u);
   assert.match(current, /Cloud Run/u);
   assert.match(current, /Firestore/u);
   assert.match(current, /Identity Platform/u);
@@ -59,17 +60,22 @@ test("operations keep exact-SHA, rollback and destructive boundaries explicit", 
     "/health/ready",
     "/health/dependencies",
     "/health/backups",
+    "gcp:verify:backups:readonly",
+    "FIRESTORE_BACKUP_RESTORE_RUNBOOK",
     "synchron/production-smoke",
     "git revert",
     "[Нн]е стартирай restore/fork",
   ]) {
-    assert.match(`${runbook}\n${agentInstructions}`, new RegExp(marker, "u"));
+    assert.match(
+      `${runbook}\n${restoreRunbook}\n${agentInstructions}`,
+      new RegExp(marker, "u"),
+    );
   }
   assert.doesNotMatch(runbook, /rm\s+-rf|git\s+push\s+--force/u);
 });
 
 test("MCP documentation separates transport, tools and backup verification", () => {
-  assert.match(bridge, /https:\/\/cloudaicore\.com\/mcp/u);
+  assert.match(bridge, /https:\/\/novariumai\.com\/mcp/u);
   assert.match(bridge, /get_google_cloud_runtime_status/u);
   assert.match(bridge, /Backup и restore не са bridge операции/u);
   assert.match(bridge, /изрично разрешение/u);

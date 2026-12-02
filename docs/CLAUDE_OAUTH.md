@@ -5,7 +5,7 @@
 
 В Claude → Plugins → Add custom connector:
 
-- URL: https://cloudaicore.com/mcp
+- URL: https://novariumai.com/mcp
 - Authentication: Sign in now
 - OAuth client: Use your own OAuth client
 - Client ID: synchron-claude (в Advanced settings; без него Claude опитва

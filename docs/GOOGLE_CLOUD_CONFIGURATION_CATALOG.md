@@ -7,7 +7,8 @@
 - Firestore `(default)` database и owner isolation;
 - Identity Platform с email verification;
 - Secret Manager references, без secret стойности в manifest или Git;
-- canonical DNS и OAuth origin: `https://cloudaicore.com`.
+- canonical DNS и OAuth origin: `https://novariumai.com` (legacy
+  `https://cloudaicore.com` остава redirect за съвместимост).
 
 ## AI за сайта: Vertex AI в Google Cloud
 
@@ -38,7 +39,7 @@ fail-closed. Старите запазени избори на OpenAI, Claude, G
 - `AUTH_BACKEND=identity-platform`
 - `GOOGLE_CLOUD_PROJECT`
 - `IDENTITY_PLATFORM_PROJECT_ID`
-- `MCP_RESOURCE_URL=https://cloudaicore.com/mcp`
+- `MCP_RESOURCE_URL=https://novariumai.com/mcp`
 
 Firestore runtime adapter-ът пази памет, разговори, workspace, задачи,
 потвърждения, audit и криптирани OAuth сесии. Composite index-ите са в

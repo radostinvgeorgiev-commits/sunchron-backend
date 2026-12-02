@@ -355,6 +355,9 @@ export async function sendMcpAgentMessage(
     }
   }
 
+  const writeScopedAudit = (event) =>
+    auditTask({ ownerId: cleanOwnerId, ...event });
+
   if (taskConfirmationId) {
     // A member confirms only their own Google steps, with their own
     // connection, as in their own chat on the site.
@@ -457,7 +460,7 @@ export async function sendMcpAgentMessage(
           sessionId: cleanSessionId,
         }),
     },
-    audit: auditTask,
+    audit: writeScopedAudit,
   });
   const capabilityResults = taskExecution?.results || [];
   const capabilityReplies = buildCapabilityReplies(

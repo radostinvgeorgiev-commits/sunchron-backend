@@ -320,3 +320,46 @@ test("avatar profile: read shows empty fields, update writes only the given ones
     MCP_CAPABILITY_TOOLS.find((item) => item.name === name).securitySchemes[0].scopes;
   assert.deepEqual(scopeFor("update_avatar_profile"), [MCP_MEMORY_WRITE_SCOPE]);
 });
+
+test("list_action_history stays owner-scoped and redacts sensitive fields", async () => {
+  const calls = [];
+  const handler = createMcpCapabilityHandler({
+    audit: async () => {},
+    readAudit: async (limit, ownerId) => {
+      calls.push({ limit, ownerId });
+      return [
+        {
+          timestamp: "2026-12-01T10:00:00.000Z",
+          ownerId: "owner-a",
+          action: "mail.read",
+          outcome: "succeeded",
+          resource:
+            "https://novariumai.com/api/google/connect?email=owner-a@example.com",
+          details:
+            "access_token=ya29.super-secret-token owner=owner-a@example.com",
+        },
+        {
+          timestamp: "2026-12-01T10:01:00.000Z",
+          ownerId: "owner-b",
+          action: "mail.read",
+          outcome: "succeeded",
+          resource: "/api/google/connect?email=owner-b@example.com",
+          details: "access_token=owner-b-secret",
+        },
+      ];
+    },
+  });
+
+  const response = await handler(
+    "list_action_history",
+    { limit: 10 },
+    { ownerId: "owner-a" },
+  );
+  const items = response.result.structuredContent.items;
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].ownerId, "owner-a");
+  assert.equal(items.length, 1);
+  assert.equal(items[0].resource, "https://novariumai.com/api/google/connect");
+  assert.match(items[0].details, /\[redacted\]/u);
+  assert.doesNotMatch(JSON.stringify(items), /owner-b@example\.com|ya29\.|owner-b-secret/u);
+});

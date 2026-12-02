@@ -104,6 +104,50 @@ export async function inspectStorageBackups({ now = () => new Date() } = {}) {
   };
 }
 
+function objectOrEmpty(value) {
+  return value && typeof value === "object" ? value : {};
+}
+
+export function verifyReadOnlyBackupReport(report) {
+  const payload = objectOrEmpty(report);
+  const checks = objectOrEmpty(payload.checks);
+  const firestore = objectOrEmpty(checks.firestore);
+  const findings = [];
+  const readOnlyCheck = firestore.readOnlyCheck === true;
+  const restoreTested = firestore.restoreTested === true;
+  const provesRestore = firestore.provesRestore === true;
+
+  if (!readOnlyCheck) {
+    findings.push("Firestore backup report must confirm readOnlyCheck=true.");
+  }
+  if (restoreTested) {
+    findings.push("Firestore backup report must keep restoreTested=false.");
+  }
+  if (provesRestore) {
+    findings.push("Firestore backup report must keep provesRestore=false.");
+  }
+
+  return {
+    ok: findings.length === 0,
+    status:
+      typeof payload.status === "string" && payload.status.trim()
+        ? payload.status
+        : "unknown",
+    checkedAt:
+      typeof payload.checkedAt === "string" && payload.checkedAt.trim()
+        ? payload.checkedAt
+        : null,
+    readOnlyCheck,
+    restoreTested,
+    provesRestore,
+    errorCode:
+      typeof firestore.errorCode === "string" && firestore.errorCode.trim()
+        ? firestore.errorCode
+        : "FIRESTORE_BACKUP_STATUS_NOT_VISIBLE_TO_RUNTIME",
+    findings,
+  };
+}
+
 export function createSingleFlightCache(
   loader,
   { ttlMs, now = () => Date.now() },

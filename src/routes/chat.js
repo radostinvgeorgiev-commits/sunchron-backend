@@ -29,7 +29,10 @@ import {
   getAvatarProfileService,
   getAvatarRoleIds,
 } from "../services/avatarProfileService.js";
-import { detectAvatarLearningSuggestion } from "../services/avatarLearningService.js";
+import {
+  detectAvatarLearningSuggestion,
+  detectRepeatedAvatarCorrectionSuggestion,
+} from "../services/avatarLearningService.js";
 import {
   avatarTopicMemoryOffered,
   avatarTopicMemoryRule,
@@ -88,7 +91,10 @@ import {
   saveConversationTurn,
 } from "../services/memoryService.js";
 import { confirmPlainMemoryFacts } from "../services/memoryFactCheck.js";
-import { extractMemoryCandidates } from "../services/memoryCandidateService.js";
+import {
+  extractMemoryCandidates,
+  isSensitiveMemoryText,
+} from "../services/memoryCandidateService.js";
 import {
   filterCognitiveMemoriesForProject,
   isCognitiveContinuationPrompt,
@@ -4344,6 +4350,8 @@ router.post("/chat", async (req, res) => {
     stepIndex = 0,
     message,
     source = "orchestrator",
+    verified = false,
+    verification = [],
   }) => {
     if (!durableTaskRunId || !status || !message) return;
     taskRunWriteChain = taskRunWriteChain
@@ -4355,6 +4363,8 @@ router.post("/chat", async (req, res) => {
           stepIndex,
           message,
           source,
+          verified,
+          verification,
         }),
       )
       .catch((error) => {
@@ -4413,8 +4423,19 @@ router.post("/chat", async (req, res) => {
     const status = durableTaskRunStatus(task?.status) || "failed";
     queueTaskRunCheckpoint({
       status,
-      message: durableTaskRunMessage(status),
+      message: durableTaskRunMessage(status, task?.message),
       stepIndex: Math.max(0, Number(task?.totalSteps || 0) - 1),
+      verified:
+        status === "completed"
+          ? task?.verified === true
+          : ["failed", "partial"].includes(status) &&
+            Array.isArray(task?.steps) &&
+            task.steps.length > 0 &&
+            task.steps.every((step) =>
+              ["completed", "failed"].includes(step?.status),
+            ) &&
+            task.steps.some((step) => step.status === "failed"),
+      verification: Array.isArray(task?.steps) ? task.steps : [],
     });
     await Promise.allSettled(pendingTaskRunWrites.splice(0));
   };
@@ -4877,9 +4898,54 @@ router.post("/chat", async (req, res) => {
     // them (on the page).
     const offer = !identityReply && chatMedia ? mediaOffer(mediaReplyText(aiResponse, fullReply), chatMedia) : null;
     const media = offer?.card ? chatMediaEvent(offer.items, { member: !ownerToolsAllowed }) : null;
-    const avatarLearning = !identityReply
-      ? detectAvatarLearningSuggestion(cleanMessage, avatarProfileData)
+    const repeatedCorrection = !identityReply
+      ? detectRepeatedAvatarCorrectionSuggestion(
+          cleanMessage,
+          effectiveHistory,
+        )
       : null;
+    let avatarLearning = repeatedCorrection ||
+      (!identityReply
+        ? detectAvatarLearningSuggestion(cleanMessage, avatarProfileData)
+        : null);
+    if (avatarLearning && isSensitiveMemoryText(avatarLearning.fact)) {
+      avatarLearning = null;
+    } else if (
+      avatarLearning &&
+      ["style", "habits", "limits"].includes(avatarLearning.field)
+    ) {
+      try {
+        const proposal = await suggestMemory({
+          ownerId,
+          fact: avatarLearning.fact,
+          scope: "personal",
+          source: "novarium",
+          reason: avatarLearning.repeatedCorrection
+            ? "Повтаряща се потребителска поправка. Одобри изрично, преди да стане процедурна памет."
+            : "Потребителят изрази възможен стил, навик или ограничение. Одобри изрично, преди да стане процедурна памет.",
+          sourceRefs: [{ type: "conversation", id: cleanSessionId }],
+          layer: "procedural",
+          memoryKind: avatarLearning.field === "style" ? "style" : "rule",
+        });
+        avatarLearning = {
+          ...avatarLearning,
+          requiresApproval: true,
+          proposalStatus: "proposed",
+          suggestionId: proposal.id,
+        };
+      } catch (error) {
+        logSafeError("[Avatar learning] Inbox proposal failed", error);
+        avatarLearning = {
+          ...avatarLearning,
+          requiresApproval: true,
+          proposalStatus: "failed",
+          proposalErrorCode: safeErrorCode(
+            error,
+            "MEMORY_SUGGESTION_FAILED",
+          ),
+        };
+      }
+    }
     sendDone({
       ok: true,
       memoryCount: visibleMemories.length,

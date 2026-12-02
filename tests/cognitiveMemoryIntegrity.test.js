@@ -4,6 +4,7 @@ import test, { afterEach, beforeEach } from "node:test";
 import { createFirestoreMemoryStore } from "../src/services/firestoreMemoryStore.js";
 import { createLocalDocumentStore } from "../src/services/localDocumentStore.js";
 import {
+  archiveProfileMemoryById,
   clearProfileMemories,
   deleteProfileMemory,
   deleteProfileMemoryByFact,
@@ -89,6 +90,7 @@ test("project keys retain their suffix through hydration, replacement and deleti
     ownerId,
     scope: "project",
   });
+
   assert.deepEqual(
     new Set(active.map(({ projectId }) => projectId)),
     new Set(["project-a", "project-b"]),
@@ -120,6 +122,38 @@ test("project keys retain their suffix through hydration, replacement and deleti
       includeHistory: true,
     })).map(({ projectId }) => projectId),
     ["project-b"],
+  );
+});
+
+test("archiving preserves a history record until explicit deletion", async () => {
+  const ownerId = "archive-owner";
+  const memory = await saveProfileMemory(
+    "Предпочитам проверени източници.",
+    "confirmed-memory-api",
+    "personal",
+    ownerId,
+    { sourceRefs: [{ type: "conversation", id: "archive-session" }] },
+  );
+  const archived = await archiveProfileMemoryById(memory.id, ownerId, {
+    reason: "Вече не е актуално.",
+  });
+
+  assert.equal(archived.archived, true);
+  assert.equal(
+    (await listProfileMemories({ ownerId })).some(({ id }) => id === memory.id),
+    false,
+  );
+  const history = await listProfileMemories({
+    ownerId,
+    includeHistory: true,
+  });
+  const archivedRecord = history.find(({ id }) => id === archived.id);
+  assert.equal(archivedRecord.status, "archived");
+  assert.equal(archivedRecord.archiveReason, "Вече не е актуално.");
+  assert.equal(await deleteProfileMemory(archived.id, ownerId), true);
+  assert.equal(
+    (await listProfileMemories({ ownerId, includeHistory: true })).length,
+    0,
   );
 });
 

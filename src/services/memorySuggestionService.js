@@ -2,6 +2,11 @@ import { createHash } from "node:crypto";
 import { resolvePersistenceBackend } from "../config/memoryBackend.js";
 import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
 import {
+  buildCognitiveMemoryMetadata,
+  inferCognitiveMemoryKind,
+  normalizeCognitiveSourceRefs,
+} from "./cognitiveMemoryRecord.js";
+import {
   normalizeProfileMemoryDraft,
   saveProfileMemory,
 } from "./memoryService.js";
@@ -81,6 +86,10 @@ function publicSuggestion(document) {
     scope: data.scope,
     source: data.source,
     kind: data.kind || "suggestion",
+    layer: data.layer || null,
+    memoryKind: data.memoryKind || null,
+    status: data.status || "proposed",
+    confidence: data.confidence || "inferred",
     reason: data.reason || "",
     relatedMemoryIds: Array.isArray(data.relatedMemoryIds)
       ? data.relatedMemoryIds.slice(0, 5).map(String)
@@ -91,6 +100,7 @@ function publicSuggestion(document) {
     sourceRefs: Array.isArray(data.sourceRefs)
       ? data.sourceRefs.slice(0, 8)
       : [],
+    confirmedAt: data.confirmedAt || null,
     projectId: data.projectId ? String(data.projectId).slice(0, 160) : null,
     createdAt: data.createdAt,
   };
@@ -139,6 +149,8 @@ export async function suggestMemory(
     relatedFacts = [],
     sourceRefs = [],
     projectId = "",
+    layer = "",
+    memoryKind = "",
   },
   { env = process.env, now = Date.now } = {},
 ) {
@@ -155,6 +167,53 @@ export async function suggestMemory(
   }
   const cleanSource = SOURCES.has(source) ? source : "other";
   const cleanProjectId = String(projectId || "").trim().slice(0, 160);
+  const cleanLayer = ["episodic", "semantic", "procedural"].includes(layer)
+    ? layer
+    : "";
+  const cleanMemoryKind = [
+    "fact",
+    "relation",
+    "decision",
+    "goal",
+    "event",
+    "attempt",
+    "outcome",
+    "rule",
+    "preference",
+    "style",
+    "lesson",
+  ].includes(memoryKind)
+    ? memoryKind
+    : "";
+  const normalizedSourceRefs = normalizeCognitiveSourceRefs(sourceRefs);
+  const inferredKind = inferCognitiveMemoryKind({ fact: draft.fact });
+  const proceduralProposal =
+    cleanLayer === "procedural" ||
+    ["rule", "preference", "style", "lesson"].includes(cleanMemoryKind) ||
+    ["rule", "preference", "style", "lesson"].includes(inferredKind);
+  const proposalMetadata = buildCognitiveMemoryMetadata({
+    fact: draft.fact,
+    source: cleanSource,
+    sourceRefs: normalizedSourceRefs,
+    ...(cleanLayer ? { layer: cleanLayer } : {}),
+    ...(cleanMemoryKind ? { kind: cleanMemoryKind } : {}),
+    recordType: ["claude", "chatgpt", "gemini", "other"].includes(cleanSource)
+      ? "conversation"
+      : "profile",
+  });
+  if (
+    proceduralProposal &&
+    (!normalizedSourceRefs.length ||
+      ((cleanLayer === "procedural" ||
+        ["rule", "preference", "style", "lesson"].includes(cleanMemoryKind)) &&
+        proposalMetadata.externalData))
+  ) {
+    throw new MemorySuggestionError(
+      "Процедурното предложение изисква вътрешен проверим източник.",
+      400,
+      "MEMORY_SUGGESTION_SOURCE_REQUIRED",
+    );
+  }
   const pending = await listMemorySuggestions(owner, { env, now });
   const id = suggestionId(
     owner,
@@ -201,9 +260,19 @@ export async function suggestMemory(
           .filter(Boolean),
       ),
     ].slice(0, 5),
-    sourceRefs: Array.isArray(sourceRefs)
-      ? sourceRefs.slice(0, 8)
-      : [],
+    sourceRefs: normalizedSourceRefs,
+    ...(cleanLayer
+      ? { layer: cleanLayer }
+      : proceduralProposal && !proposalMetadata.externalData
+        ? { layer: "procedural" }
+        : {}),
+    ...(cleanMemoryKind
+      ? { memoryKind: cleanMemoryKind }
+      : proceduralProposal && !proposalMetadata.externalData
+        ? { memoryKind: inferredKind }
+        : {}),
+    status: "proposed",
+    confidence: "inferred",
     ...(cleanProjectId ? { projectId: cleanProjectId } : {}),
     createdAt,
     expiresAt: new Date(now() + MEMORY_SUGGESTION_TTL_MS).toISOString(),
@@ -250,6 +319,10 @@ export async function approveMemorySuggestion(
       : [],
     ...(suggestion.data.projectId
       ? { projectId: String(suggestion.data.projectId).slice(0, 160) }
+      : {}),
+    ...(suggestion.data.layer ? { layer: suggestion.data.layer } : {}),
+    ...(suggestion.data.memoryKind
+      ? { kind: suggestion.data.memoryKind }
       : {}),
   };
   const saved =

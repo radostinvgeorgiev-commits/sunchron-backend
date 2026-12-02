@@ -31,6 +31,7 @@ const state = {
   olderConversationsOpen: false,
   recentConversationMessages: [],
   memoryItems: [],
+  showMemoryHistory: false,
   automaticMemoryAvailable: false,
   knowledgeItems: [],
   knowledgePreview: [],
@@ -1966,7 +1967,7 @@ function renderInbox(items) {
             ${
               item.kind === "conflict"
                 ? `<p class="memory-conflict"><strong>${localizedMarkup("Нужно е решение за противоречие")}</strong>${
-                    item.reason
+                    item.reason && item.kind !== "conflict"
                       ? `<br>${escapeHtml(item.reason)}`
                       : ""
                   }${
@@ -1977,6 +1978,24 @@ function renderInbox(items) {
                 : ""
             }
         <small>${escapeHtml(INBOX_SOURCES[item.source] || "AI")} · ${localizedMarkup(item.scope === "project" ? "Проект" : "Лично")} · ${escapeHtml(formatConnectionDate(item.createdAt))}</small>
+        ${
+          item.layer || item.memoryKind
+            ? `<small>${localizedMarkup("Слой")}: ${escapeHtml(item.layer || "—")} · ${localizedMarkup("Тип")}: ${escapeHtml(item.memoryKind || item.kind || "—")}</small>`
+            : ""
+        }
+        ${
+          item.sourceRefs?.length
+            ? `<small>${localizedMarkup("Източник")}: ${item.sourceRefs
+                .slice(0, 8)
+                .map((reference) => escapeHtml(`${reference.type}:${reference.id}`))
+                .join(" · ")}</small>`
+            : `<small>${localizedMarkup("Източник неизвестен")}</small>`
+        }
+        ${
+          item.reason
+            ? `<p class="memory-conflict">${escapeHtml(item.reason)}</p>`
+            : ""
+        }
         <div class="inbox-actions">
           <button type="button" class="inbox-approve" data-inbox-approve>${localizedMarkup("Запази")}</button>
           <button type="button" class="inbox-secondary" data-inbox-edit>${localizedMarkup("Редактирай")}</button>
@@ -2170,7 +2189,10 @@ async function openMemoryDrawer() {
   renderDrawerLoading();
   try {
     const [response, workspaceResponse, knowledgeResponse, avatarResponse] = await Promise.all([
-      fetch("/memory/profile", { cache: "no-store" }),
+      fetch(
+        `/memory/profile${state.showMemoryHistory ? "?includeHistory=true" : ""}`,
+        { cache: "no-store" },
+      ),
       fetch("/api/workspaces", { cache: "no-store" }),
       fetch("/memory/knowledge", { cache: "no-store" }).catch(() => null),
       fetch("/api/avatar-link", { cache: "no-store", credentials: "same-origin" }).catch(() => null),
@@ -2213,11 +2235,31 @@ function memoryProvenance(item) {
       : source
         ? chatText("източник: {source}", { source })
         : "";
-  const when = item?.updatedAt || item?.createdAt;
+  const when = item?.confirmedAt || item?.updatedAt || item?.createdAt;
   const date = when && !Number.isNaN(Date.parse(when))
     ? new Date(when).toLocaleDateString("bg-BG")
     : "";
-  const text = [date && chatText("записано {date}", { date }), who].filter(Boolean).join(" · ");
+  const sourceRefs = Array.isArray(item?.sourceRefs)
+    ? item.sourceRefs
+        .slice(0, 3)
+        .map(({ type, id }) => `${type}:${id}`)
+        .join(", ")
+    : "";
+  const status =
+    item?.status && item.status !== "active"
+      ? chatText("състояние: {status}", { status: item.status })
+      : chatText("избрано: активно и в правилния обхват");
+  const text = [
+    date && chatText("потвърдено/записано {date}", { date }),
+    who,
+    sourceRefs
+      ? chatText("източници: {sources}", { sources: sourceRefs })
+      : chatText("източник: неизвестен"),
+    status,
+    item?.archiveReason
+      ? chatText("причина за архив: {reason}", { reason: item.archiveReason })
+      : "",
+  ].filter(Boolean).join(" · ");
   return text ? `<small class="memory-provenance">${escapeHtml(text)}</small>` : "";
 }
 
@@ -2292,7 +2334,7 @@ function renderMemoryItems() {
                             ? ""
                             : `<span class="memory-card-actions">
                                 ${
-                                  state.avatarLink && item.source !== "avatar-automatic"
+                                  state.avatarLink && item.source !== "avatar-automatic" && item.status === "active"
                                     ? `<button type="button" data-memory-share="${state.memoryItems.indexOf(item)}"
                                   aria-pressed="${isSharedWithAvatar(item.fact)}"
                                   aria-label="${escapeHtml(chatText(isSharedWithAvatar(item.fact) ? "Спри споделянето с аватара" : "Сподели с аватара"))}"
@@ -2301,10 +2343,18 @@ function renderMemoryItems() {
                                 </button>`
                                     : ""
                                 }
-                                <button type="button" data-memory-edit="${escapeHtml(item.id)}"
-                                  aria-label="Редактирай този спомен" title="Редактирай">
-                                  <i class="fa-regular fa-pen-to-square"></i>
-                                </button>
+                                ${
+                                  item.status === "active"
+                                    ? `<button type="button" data-memory-edit="${escapeHtml(item.id)}"
+                                      aria-label="Редактирай този спомен" title="Редактирай">
+                                      <i class="fa-regular fa-pen-to-square"></i>
+                                    </button>
+                                    <button type="button" data-memory-archive="${escapeHtml(item.id)}"
+                                      aria-label="Архивирай този спомен" title="Архивирай">
+                                      <i class="fa-solid fa-box-archive"></i>
+                                    </button>`
+                                    : ""
+                                }
                                 <button type="button" data-memory-delete="${escapeHtml(item.id)}"
                                   aria-label="Изтрий този спомен" title="Изтрий">
                                   <i class="fa-regular fa-trash-can"></i>
@@ -2331,6 +2381,9 @@ function renderMemoryItems() {
         <button type="button" data-memory-policy="confirm" aria-pressed="${memoryMode === "confirm"}">${localizedMarkup("Само когато кажа")}</button>
         <button type="button" data-memory-policy="disabled" aria-pressed="${memoryMode === "disabled"}">${localizedMarkup("Не записвай")}</button>
       </div>
+      <button type="button" data-memory-history-toggle>
+        ${localizedMarkup(state.showMemoryHistory ? "Скрий историята" : "Покажи историята")}
+      </button>
     </section>` +
     renderKnowledgeImportCard() +
     section("За теб", personal) +
@@ -2544,6 +2597,11 @@ function showPermissionInfo(action) {
 async function handleDataDrawerAction(event) {
   if (await handleConnectionAction(event)) return;
   if (await handleInboxAction(event)) return;
+  if (event.target.closest("[data-memory-history-toggle]")) {
+    state.showMemoryHistory = !state.showMemoryHistory;
+    await openMemoryDrawer();
+    return;
+  }
   if (event.target.closest("[data-knowledge-preview]")) {
     await previewKnowledgeArchive();
     return;
@@ -2805,6 +2863,49 @@ async function handleDataDrawerAction(event) {
       await refreshAvatarLink();
       renderMemoryItems();
       logAction("Редактиран е потвърден спомен");
+    } catch (error) {
+      renderDrawerError(error.message);
+    }
+    return;
+  }
+
+  const archiveButton = event.target.closest("button[data-memory-archive]");
+  if (archiveButton) {
+    const item = state.memoryItems.find(
+      (candidate) => candidate.id === archiveButton.dataset.memoryArchive,
+    );
+    if (!item || item.readOnly || item.status !== "active") return;
+    const reason = window.prompt(
+      "Защо архивираш този спомен? Той ще остане в историята.",
+    );
+    if (!reason?.trim()) return;
+    archiveButton.disabled = true;
+    try {
+      const response = await fetch(
+        `/memory/profile/${encodeURIComponent(item.id)}/archive`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            reason: reason.trim(),
+            sessionId: state.sessionId,
+            ...(item.projectId ? { projectId: item.projectId } : {}),
+          }),
+        },
+      );
+      const data = await response.json().catch(() => null);
+      if (!response.ok || data?.archived !== true) {
+        throw new Error(data?.error || "Споменът не можа да бъде архивиран.");
+      }
+      if (state.showMemoryHistory) {
+        await openMemoryDrawer();
+      } else {
+        state.memoryItems = state.memoryItems.filter(
+          (candidate) => candidate.id !== item.id,
+        );
+        renderMemoryItems();
+      }
+      logAction("Споменът е архивиран с история");
     } catch (error) {
       renderDrawerError(error.message);
     }
@@ -4990,6 +5091,9 @@ async function sendMessage({
           if (interaction?.mode !== "work" && parsed.data?.mode !== "avatar-drive") offerTodos(responseBubble, fullText);
           showMemoryCandidates(responseBubble, parsed.data?.memoryCandidates);
           if (parsed.data?.avatarLearning?.fact) {
+            if (parsed.data.avatarLearning.requiresApproval) {
+              void refreshInboxCount();
+            }
             document.dispatchEvent(
               new CustomEvent("novarium:avatar-learning", {
                 detail: { bubble: responseBubble, suggestion: parsed.data.avatarLearning },

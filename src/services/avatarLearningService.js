@@ -70,6 +70,34 @@ export function detectAvatarLearningSuggestion(message, currentProfile = {}) {
   return null;
 }
 
+export function detectRepeatedAvatarCorrectionSuggestion(
+  message,
+  history = [],
+  currentProfile = {},
+) {
+  const text = typeof message === "string" ? message.trim() : "";
+  const correction = text.match(
+    /^(?:поправка|не\s+така|неправилно|казах\s+ти|correction)\s*[:,-]\s*([\s\S]+)$/iu,
+  );
+  if (!correction?.[1]) return null;
+  const candidate = detectAvatarLearningSuggestion(
+    correction[1],
+    currentProfile,
+  );
+  if (!candidate || !["style", "habits", "limits"].includes(candidate.field)) {
+    return null;
+  }
+  const normalizedFact = candidate.fact.toLocaleLowerCase("bg-BG");
+  const repeated = (Array.isArray(history) ? history : []).some(
+    (item) =>
+      item?.role === "user" &&
+      String(item.content || "")
+        .toLocaleLowerCase("bg-BG")
+        .includes(normalizedFact),
+  );
+  return repeated ? { ...candidate, repeatedCorrection: true } : null;
+}
+
 export function appendAvatarProfileFact(currentProfile = {}, { field, fact } = {}) {
   const meta = FIELD_MAP.get(typeof field === "string" ? field.trim() : "");
   if (!meta) {

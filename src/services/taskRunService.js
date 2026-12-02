@@ -2,6 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 
 import { resolvePersistenceBackend } from "../config/memoryBackend.js";
 import { createFirestoreTaskRunStore } from "./firestoreTaskRunStore.js";
+import { isSensitiveMemoryText } from "./memoryCandidateService.js";
+import { suggestMemory } from "./memorySuggestionService.js";
+import { hasVerifiedOutcomeEvidence } from "./cognitiveMetaCognitionService.js";
 
 const MAX_TITLE_LENGTH = 240;
 const MAX_SESSION_ID_LENGTH = 160;
@@ -194,6 +197,20 @@ function safeWaitingConfirmation(value) {
 }
 
 function taskRunFromData(id, data = {}) {
+  const outcomes = Array.isArray(data.outcomes)
+    ? data.outcomes.map((outcome) =>
+        Object.freeze({
+          ...outcome,
+          sourceRefs: Object.freeze(
+            Array.isArray(outcome.sourceRefs)
+              ? outcome.sourceRefs.map((reference) =>
+                  Object.freeze({ ...reference }),
+                )
+              : [],
+          ),
+        }),
+      )
+    : [];
   return Object.freeze({
     id,
     title: data.title || "AI задача",
@@ -218,6 +235,10 @@ function taskRunFromData(id, data = {}) {
         Object.freeze({ ...item }),
       ),
     ),
+    outcomes: Object.freeze(outcomes),
+    latestVerifiedOutcome:
+      outcomes.filter((outcome) => outcome.verified === true).at(-1) || null,
+    resumeOutcome: data.resumeOutcome || null,
     createdAt: data.createdAt || null,
     updatedAt: data.updatedAt || null,
   });
@@ -344,6 +365,9 @@ export async function recordTaskRunCheckpoint(
     message,
     source = "orchestrator",
     waitingConfirmation = null,
+    verified = false,
+    verification = [],
+    resumeOutcome = null,
   } = {},
   { env = process.env, now = () => new Date().toISOString() } = {},
 ) {
@@ -404,8 +428,115 @@ export async function recordTaskRunCheckpoint(
       ...(Array.isArray(current.checkpoints) ? current.checkpoints : []),
       checkpoint,
     ].slice(-MAX_CHECKPOINTS),
+    ...(resumeOutcome ? { resumeOutcome } : { resumeOutcome: null }),
     updatedAt: at,
   };
+  const outcomeVerified = hasVerifiedOutcomeEvidence({
+    status: cleanNextStatus,
+    verified,
+    message: checkpoint.message,
+    source: checkpoint.source,
+    evidence: verification,
+  });
+  if (outcomeVerified) {
+    const verificationSteps = verification.slice(0, MAX_STEPS).map((step) => ({
+      capability: cleanText(step?.capability, 120, "способност"),
+      status: cleanText(step?.status, 40, "статус на стъпка"),
+      ...(step?.tool
+        ? { tool: cleanText(step.tool, 120, "инструмент") }
+        : {}),
+      ...(step?.error
+        ? { error: cleanText(step.error, 80, "код на грешка") }
+        : {}),
+    }));
+    const outcomeId = `${id}-outcome-${updated.checkpoints.length}`;
+    const sourceRefs = [
+      { type: "task-run", id },
+      { type: "task-outcome", id: outcomeId },
+    ];
+    const lessonFact = cleanText(
+      `Урок от задача „${current.title}“: резултатът е ${cleanNextStatus}. Проверено по checkpoint: ${checkpoint.message}`,
+      500,
+      "урок",
+      { required: true },
+    );
+    const lesson = {
+      fact: lessonFact,
+      layer: "procedural",
+      kind: "lesson",
+      status: "proposed",
+      confidence: "inferred",
+      externalData: false,
+      actionAuthority: "none",
+      sourceRefs,
+      inboxStatus: isSensitiveMemoryText(
+        `${current.title} ${checkpoint.message}`,
+      )
+        ? "excluded-sensitive"
+        : "pending",
+    };
+    const outcome = {
+      id: outcomeId,
+      status: "active",
+      resultStatus: cleanNextStatus,
+      layer: "episodic",
+      kind: "outcome",
+      confidence: "observed",
+      verified: true,
+      verifiedAt: at,
+      externalData: false,
+      actionAuthority: "none",
+      sourceRefs,
+      evidence: {
+        checkpointIndex: updated.checkpoints.length - 1,
+        source: checkpoint.source,
+        message: checkpoint.message,
+        steps: verificationSteps,
+        at,
+      },
+      lesson,
+    };
+    updated.outcomes = [
+      ...(Array.isArray(current.outcomes) ? current.outcomes : []),
+      outcome,
+    ].slice(-20);
+    await saveTaskRun(id, updated, env);
+    if (lesson.inboxStatus === "pending") {
+      try {
+        const proposal = await suggestMemory(
+          {
+            ownerId,
+            fact: lessonFact,
+            scope: current.projectId ? "project" : "personal",
+            source: "novarium",
+            reason:
+              "Проверен резултат от задача. Прегледай урока и одобри изрично, преди да стане процедурна памет.",
+            sourceRefs,
+            projectId: current.projectId || "",
+            layer: "procedural",
+            memoryKind: "lesson",
+          },
+          { env },
+        );
+        outcome.lesson.inboxStatus = "proposed";
+        outcome.lesson.suggestionId = proposal.id;
+        updated.outcomes[updated.outcomes.length - 1] = outcome;
+        await saveTaskRun(id, updated, env);
+      } catch (error) {
+        outcome.lesson.inboxStatus = "failed";
+        outcome.lesson.proposalErrorCode =
+          typeof error?.code === "string"
+            ? error.code.slice(0, 80)
+            : "MEMORY_SUGGESTION_FAILED";
+        updated.outcomes[updated.outcomes.length - 1] = outcome;
+        await saveTaskRun(id, updated, env);
+        throw error;
+      }
+    } else {
+      await saveTaskRun(id, updated, env);
+    }
+    return taskRunFromData(id, updated);
+  }
   await saveTaskRun(id, updated, env);
   return taskRunFromData(id, updated);
 }
@@ -431,14 +562,19 @@ export async function pauseTaskRun(
 export async function resumeTaskRun({ ownerId, runId } = {}, options = {}) {
   const current = await getTaskRun({ ownerId, runId }, options);
   const nextStatus = current.status === "failed" ? "planning" : "running";
+  const resumeOutcome = current.latestVerifiedOutcome;
+  const resumeMessage = resumeOutcome
+    ? `Задачата продължава от последния проверен резултат (${resumeOutcome.status}): ${resumeOutcome.evidence.message}`
+    : "Задачата продължава от последния запазен checkpoint; проверен резултат няма.";
   return recordTaskRunCheckpoint(
     {
       ownerId,
       runId,
       status: nextStatus,
       stepIndex: current.currentStep,
-      message: "Задачата продължава от последния запазен checkpoint.",
+      message: resumeMessage,
       source: "user",
+      resumeOutcome,
     },
     options,
   );

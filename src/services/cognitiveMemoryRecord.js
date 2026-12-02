@@ -263,7 +263,7 @@ export function isExternalCognitiveSource({
   }
   if (
     recordType === "conversation" &&
-    ["claude", "chatgpt", "other"].includes(sourceName)
+    ["claude", "chatgpt", "gemini", "openai", "other"].includes(sourceName)
   ) {
     return true;
   }
@@ -309,6 +309,8 @@ export function buildCognitiveMemoryMetadata(input = {}) {
       MAX_TIMESTAMP_LENGTH,
     ) || null;
   const validTo = clean(input.validTo, MAX_TIMESTAMP_LENGTH) || null;
+  const confirmedAt =
+    clean(input.confirmedAt, MAX_TIMESTAMP_LENGTH) || null;
   const projectId = clean(input.projectId, MAX_PROJECT_ID_LENGTH) || null;
   const instructionAuthority =
     !externalData &&
@@ -326,6 +328,7 @@ export function buildCognitiveMemoryMetadata(input = {}) {
     indexHints,
     validFrom,
     validTo,
+    confirmedAt,
     externalData,
     instructionAuthority,
     actionAuthority: "none",
@@ -405,6 +408,7 @@ export function hydrateCognitiveMemoryRecord(
     indexHints: cognitive.indexHints,
     validFrom: cognitive.validFrom,
     validTo: cognitive.validTo,
+    confirmedAt: cognitive.confirmedAt,
     externalData: cognitive.externalData,
     instructionAuthority: cognitive.instructionAuthority,
     actionAuthority: cognitive.actionAuthority,
@@ -503,6 +507,7 @@ export function avatarProfileToCognitiveRecords(profile = {}) {
         sourceRefs: [{ type: "avatar-profile", id: field }],
         indexHints: [field],
         updatedAt: profile?.updatedAt || null,
+        confirmedAt: profile?.updatedAt || null,
       }),
     ];
   });

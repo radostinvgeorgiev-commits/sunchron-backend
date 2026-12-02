@@ -114,9 +114,12 @@ router.post("/login", async (req, res) => {
 // by the first sign-in with Google (or another outside account). Profiles that
 // already have a password keep working through /login and /password-reset.
 router.post("/register", (_req, res) => {
+  const microsoft = getUserAuthProvider() === "entra-external-id";
   return res.status(410).json({
     error:
-      "Нов профил с имейл и парола вече не се прави. Натисни „Продължи с Google“ — профилът се създава сам при първия вход.",
+      microsoft
+        ? "Нов профил с парола не се прави. Натисни „Продължи с Microsoft“ — Microsoft Entra External ID създава и защитава профила."
+        : "Нов профил с имейл и парола вече не се прави. Натисни „Продължи с Google“ — профилът се създава сам при първия вход.",
     code: "AUTH_PASSWORD_SIGNUP_REMOVED",
   });
 });

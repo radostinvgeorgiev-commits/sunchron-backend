@@ -524,14 +524,18 @@ export function createBookMemoryService({
       index.set(chapter.number, { number: chapter.number, title: chapter.title, words: words(chapter.text), updatedAt: now() });
     }
     if (index.size > BOOK_LIMITS.chapters) throw new BookMemoryError("Книгата има най-много глави.", 409, "BOOK_CHAPTERS_FULL");
-    await db().commitOperations(
-      chapters.map((chapter) => ({
+    const operations = chapters.map((chapter) => ({
         type: "set",
         collection: BOOK_CHAPTER_COLLECTION,
         id: chapterId(ownerId, bookId, chapter.number),
         data: { ...chapter, updatedAt: now() },
-      })),
-    );
+      }));
+    const batchSize = db().backend === "cosmos" ? 100 : 500;
+    for (let index = 0; index < operations.length; index += batchSize) {
+      await db().commitOperations(
+        operations.slice(index, index + batchSize),
+      );
+    }
     return withBook(ownerId, bookId, (current) => ({
       ...current,
       chapters: [...index.values()].sort((a, b) => a.number - b.number),
@@ -571,7 +575,12 @@ export function createBookMemoryService({
       collection: BOOK_CHAPTER_COLLECTION,
       id: chapterId(ownerId, book.id, item.number),
     }));
-    if (operations.length) await db().commitOperations(operations);
+    const batchSize = db().backend === "cosmos" ? 100 : 500;
+    for (let index = 0; index < operations.length; index += batchSize) {
+      await db().commitOperations(
+        operations.slice(index, index + batchSize),
+      );
+    }
   }
 
   // A draft is only shown: it is checked against the memory first, and

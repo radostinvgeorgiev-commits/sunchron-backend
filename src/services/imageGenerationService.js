@@ -1,7 +1,12 @@
-import { reservePublicAiImage } from "./publicAiBudget.js";
+import {
+  releasePublicAiSpend,
+  reservePublicAiImage,
+  settlePublicAiSpend,
+} from "./publicAiBudget.js";
 import { requestAiResponse } from "./novariumService.js";
 import { isVertexAiConfigured, resolveVertexAiModel } from "./vertexAiGeminiService.js";
 import { logSafeError } from "../utils/safeLogging.js";
+import { ProductError } from "./productPlansService.js";
 
 export const DEFAULT_GEMINI_IMAGE_MODEL = "gemini-3.1-flash-image";
 
@@ -26,7 +31,7 @@ export function createImageGenerationService({ env = process.env, fetchImpl = fe
       throw new ImageGenerationError("Рисуването не е настроено.", 503, "IMAGE_NOT_CONFIGURED");
     }
     const model = env.GEMINI_IMAGE_MODEL || DEFAULT_GEMINI_IMAGE_MODEL;
-    await reserve("vertex-gemini", model);
+    const reservation = await reserve("vertex-gemini", model);
     try {
       const response = await requestAiResponse({
         provider: "vertex-gemini",
@@ -40,10 +45,20 @@ export function createImageGenerationService({ env = process.env, fetchImpl = fe
       if (!response?.imageBase64) {
         throw new ImageGenerationError("Картинката не стана. Опитай пак.");
       }
+      await settlePublicAiSpend(reservation, {
+        provider: response.provider || "vertex-gemini",
+        model: response.model || model,
+      }).catch((error) => {
+        logSafeError("[AI spend] image usage settlement failed", error);
+      });
       const mimeType = response.imageMimeType || "image/png";
       return { image: `data:${mimeType};base64,${response.imageBase64}`, prompt, model: response.model || model };
     } catch (error) {
-      if (error instanceof ImageGenerationError) throw error;
+      await releasePublicAiSpend(reservation).catch((releaseError) => {
+        logSafeError("[AI spend] image reservation release failed", releaseError);
+      });
+      if (error instanceof ImageGenerationError || error instanceof ProductError)
+        throw error;
       logSafeError("[Image generation]", error);
       throw new ImageGenerationError("Картинката не стана. Опитай пак.");
     }

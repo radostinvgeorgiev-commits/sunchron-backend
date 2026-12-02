@@ -260,6 +260,14 @@ export function createVideoGenerationService({
       const sound = addSound
         ? await addSound(made.video, prompt, options).catch(() => null)
         : null;
+      await giveBack
+        .settle?.({
+          provider: env.GEMINI_API_KEY ? "gemini" : "vertex",
+          model: made.model,
+        })
+        .catch((error) => {
+          logSafeError("[AI spend] video usage settlement failed", error);
+        });
       return {
         video: sound?.video || made.video,
         mimeType: "video/mp4",

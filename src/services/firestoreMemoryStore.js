@@ -47,7 +47,7 @@ export function createFirestoreMemoryStore({
   );
 
   return Object.freeze({
-    backend: "firestore",
+    backend: store.backend || "firestore",
     async probe() {
       await store.queryEqual(
         profileCollection,
@@ -55,7 +55,7 @@ export function createFirestoreMemoryStore({
         "__synchron_health_monitor_no_user__",
         1,
       );
-      return { status: "green", backend: "firestore" };
+      return { status: "green", backend: store.backend || "firestore" };
     },
     listProfileDocuments(ownerId, limit = 200) {
       return store.queryEqual(profileCollection, "ownerId", ownerId, limit);
@@ -109,9 +109,10 @@ export function createFirestoreMemoryStore({
       );
     },
     async deleteConversationDocuments(ids) {
-      for (let index = 0; index < ids.length; index += 400) {
+      const batchSize = store.backend === "cosmos" ? 100 : 400;
+      for (let index = 0; index < ids.length; index += batchSize) {
         await store.commitOperations(
-          ids.slice(index, index + 400).map((id) => ({
+          ids.slice(index, index + batchSize).map((id) => ({
             type: "delete",
             collection: conversationCollection,
             id,
@@ -119,15 +120,20 @@ export function createFirestoreMemoryStore({
         );
       }
     },
-    commitConversationDocuments(documents) {
-      return store.commitOperations(
-        documents.map(({ id, data }) => ({
-          type: "set",
-          collection: conversationCollection,
-          id,
-          data,
-        })),
-      );
+    async commitConversationDocuments(documents) {
+      const operations = documents.map(({ id, data }) => ({
+        type: "set",
+        collection: conversationCollection,
+        id,
+        data,
+      }));
+      const batchSize = store.backend === "cosmos" ? 100 : 400;
+      for (let index = 0; index < operations.length; index += batchSize) {
+        await store.commitOperations(
+          operations.slice(index, index + batchSize),
+        );
+      }
+      return { writeResults: operations.map(() => ({})) };
     },
   });
 }

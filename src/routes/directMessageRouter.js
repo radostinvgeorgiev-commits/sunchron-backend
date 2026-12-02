@@ -3,6 +3,14 @@ import express from "express";
 import { getDirectMessageService, userHandleFor } from "../services/directMessageService.js";
 import { createFirestoreDocumentStore } from "../services/firestoreDocumentStore.js";
 import { getPushNotificationService } from "../services/pushNotificationService.js";
+import {
+  publicAiBudgetContext,
+  releasePublicAiSpend,
+  reservePublicAiCall,
+  settlePublicAiSpend,
+} from "../services/publicAiBudget.js";
+import { ProductError } from "../services/productPlansService.js";
+import { logSafeError } from "../utils/safeLogging.js";
 
 import { DEFAULT_GEMINI_CHAT_MODEL } from "../services/novariumService.js";
 
@@ -97,7 +105,8 @@ export function createDirectMessageRouter({
 
   const translateCache = new Map();
 
-  router.post("/translate", async (req, res) => {
+  router.post("/translate", publicAiBudgetContext, async (req, res) => {
+    let reservation;
     try {
       const text = String(req.body?.text || "").trim().slice(0, 1000);
       const requestedLang = String(req.body?.targetLang || "bg").trim().toLowerCase();
@@ -110,30 +119,58 @@ export function createDirectMessageRouter({
       const apiKey = String(env.GEMINI_API_KEY || "").trim();
       if (!apiKey) return res.json({ translated: text, sameLanguage: true, unavailable: true });
       const model = env.GEMINI_MODEL || DEFAULT_GEMINI_CHAT_MODEL;
-      const response = await fetchImpl(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-          signal: AbortSignal.timeout(10_000),
-          body: JSON.stringify({
-            contents: [
-              {
-                role: "user",
-                parts: [
-                  {
-                    text: `Translate the following chat message into language code "${targetLang}". If it is already in "${targetLang}", return it unchanged. Reply ONLY with the translated text, nothing else:\n\n${text}`,
-                  },
-                ],
-              },
-            ],
-            generationConfig: { temperature: 0.1, maxOutputTokens: 400 },
-          }),
-        },
+      reservation = await reservePublicAiCall(
+        [{ role: "user", content: text }],
+        "gemini",
+        model,
+        undefined,
+        { maxOutputTokens: 400 },
       );
+      let response;
+      try {
+        response = await fetchImpl(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+            signal: AbortSignal.timeout(10_000),
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: "user",
+                  parts: [
+                    {
+                      text: `Translate the following chat message into language code "${targetLang}". If it is already in "${targetLang}", return it unchanged. Reply ONLY with the translated text, nothing else:\n\n${text}`,
+                    },
+                  ],
+                },
+              ],
+              generationConfig: { temperature: 0.1, maxOutputTokens: 400 },
+            }),
+          },
+        );
+      } catch (error) {
+        await releasePublicAiSpend(reservation).catch((releaseError) => {
+          logSafeError("[AI spend] translation reservation release failed", releaseError);
+        });
+        throw error;
+      }
       const payload = await response.json().catch(() => ({}));
       const translated = payload?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      if (!response.ok || !translated) return res.json({ translated: text, sameLanguage: true, unavailable: true });
+      if (!response.ok || !translated) {
+        await releasePublicAiSpend(reservation).catch((releaseError) => {
+          logSafeError("[AI spend] translation reservation release failed", releaseError);
+        });
+        return res.json({ translated: text, sameLanguage: true, unavailable: true });
+      }
+      await settlePublicAiSpend(reservation, {
+        provider: "gemini",
+        model,
+        inputTokens: payload?.usageMetadata?.promptTokenCount,
+        outputTokens: payload?.usageMetadata?.candidatesTokenCount,
+      }).catch((error) => {
+        logSafeError("[AI spend] translation usage settlement failed", error);
+      });
       const result = {
         translated,
         sameLanguage: translated.toLowerCase() === text.toLowerCase(),
@@ -141,7 +178,15 @@ export function createDirectMessageRouter({
       if (translateCache.size > 500) translateCache.clear();
       translateCache.set(cacheKey, result);
       return res.json(result);
-    } catch {
+    } catch (error) {
+      await releasePublicAiSpend(reservation).catch((releaseError) => {
+        logSafeError("[AI spend] translation reservation release failed", releaseError);
+      });
+      if (error instanceof ProductError) {
+        return res
+          .status(error.status)
+          .json({ error: error.message, code: error.code });
+      }
       return res.json({ translated: String(req.body?.text || "").slice(0, 1000), sameLanguage: true, unavailable: true });
     }
   });

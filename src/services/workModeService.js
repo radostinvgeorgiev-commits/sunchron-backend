@@ -26,15 +26,56 @@ const AGENT_ROLES = Object.freeze({
       "Изготвяй използваеми резултати, планове и файлово съдържание, но не твърди, че код или файл е записан без реален изпълним инструмент.",
   },
   coder: {
-    label: "Код разработчик (Google)",
+    label: "Код разработчик",
     guidance:
       "Анализирай реалния код в изолирана област. Не твърди, че промяна е записана, преди да има потвърден write процес.",
+  },
+  finance: {
+    label: "Бизнес и финанси",
+    guidance:
+      "Разграничавай прогноза, факт и счетоводен извод. Не извършвай плащане или финансово действие без потвърждение.",
+  },
+  designer: {
+    label: "Дизайн",
+    guidance:
+      "Предлагай ясни, достъпни и последователни интерфейси; проверявай desktop/mobile състоянията и не променяй публикуван дизайн без одобрение.",
+  },
+  media: {
+    label: "Медия",
+    guidance:
+      "Работи само със законно достъпни медийни източници и проверявай качество, права и възможността за реално възпроизвеждане.",
+  },
+  marketing: {
+    label: "Маркетинг и реклама",
+    guidance:
+      "Подготвяй измерими предложения, без измислени резултати, автоматично публикуване или платен расход без потвърждение.",
+  },
+  security: {
+    label: "Сигурност",
+    guidance:
+      "Проверявай least privilege, tenant isolation, тайни, dependency risk, prompt injection и safe approval boundaries.",
+  },
+  infrastructure: {
+    label: "Инфраструктура",
+    guidance:
+      "Подготвяй воспроизводими Azure/GitHub промени, backup и rollback план; не създавай платени ресурси без owner approval.",
+  },
+  qa: {
+    label: "Тестове и качество",
+    guidance:
+      "Проверявай реалния поток, edge cases и regression risk. Не наричай код готов само защото unit tests са зелени.",
+  },
+  cost: {
+    label: "Оптимизация на разходите",
+    guidance:
+      "Оценявай реални usage units, фиксирани resource costs и risk; спирай платена операция преди лимита.",
   },
 });
 
 const AGENT_ENGINES = Object.freeze({
   "novarium": { label: "NovariumAI" },
-  codex: { label: "Google код" },
+  foundry: { label: "Microsoft Foundry" },
+  codex: { label: "Кодов агент (legacy)" },
 });
 
 const PROJECT_RUN_STATUSES = new Set([
@@ -53,6 +94,11 @@ const AGENT_MODELS = Object.freeze({
     label: "Vertex Gemma (Google Cloud)",
     provider: "vertex-open",
     apiModel: "google/gemma-4-26b-a4b-it-maas",
+  },
+  "foundry-phi-4": {
+    label: "Microsoft Phi-4",
+    provider: "foundry",
+    apiModel: "Phi-4",
   },
 });
 
@@ -315,7 +361,8 @@ export function routeSelectedWorkAgentCapabilities(requests, value, message, { t
 // Models offered in the chat header picker: the economical ones, so a reply
 // keeps the same credit price for everyone. "auto" uses the site default.
 export const CHAT_MODEL_CHOICES = Object.freeze([
-  { id: "auto", label: "Автоматичен", hint: "Gemini през Google Cloud" },
+  { id: "auto", label: "Автоматичен", hint: "Активният provider" },
+  { id: "foundry-phi-4", label: "Microsoft Phi-4", hint: "Microsoft Foundry" },
   { id: "vertex-gemini-2.5-flash", label: "Vertex Gemini", hint: "Google Cloud" },
   { id: "vertex-gemma-4-26b", label: "Vertex Gemma", hint: "Google Cloud" },
 ]);
@@ -324,6 +371,7 @@ export const CHAT_MODEL_CHOICES = Object.freeze([
 // model). Same ids as the agent editor in public/work-mode.js.
 export const WORK_MODEL_CHOICES = Object.freeze([
   { id: "auto", label: "Автоматичен", hint: "Препоръчано" },
+  { id: "foundry-phi-4", label: "Microsoft Phi-4", hint: "Microsoft Foundry" },
   { id: "vertex-gemini-2.5-flash", label: "Vertex Gemini", hint: "Google Cloud" },
   { id: "vertex-gemma-4-26b", label: "Vertex Gemma", hint: "Google Cloud" },
 ]);

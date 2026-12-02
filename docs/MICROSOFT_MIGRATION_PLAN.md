@@ -27,9 +27,16 @@
   те не стават автоматично инструменти за потребителската платформа.
 - GitHub Actions включва тестове, CodeQL, production smoke, UI robot и mobile
   build. Не е намерен Azure deployment workflow или Azure infra-as-code.
-- `aiSpendService` отчита приблизителни разходи по token-и и показва лимит, но
-  този USD лимит не е admission gate. Потребителските AI кредити са отделен
-  механизъм; кодът изключва собственика от този кредитен контекст.
+- `aiSpendService` вече има CAS-based USD reservation/admission gate. Чат,
+  файлове, изображения, видео, глас, live, meetings, web search и tool calls
+  резервират разхода преди network I/O; резервирането включва owner context.
+  Потребителските AI кредити остават отделен продуктово-счетоводен лимит.
+- Добавени са adapters за Cosmos DB, Microsoft Foundry, Entra External ID,
+  Microsoft Graph и Azure Blob Storage. Те са изключени по default за текущия
+  Google production runtime и се активират чрез отделна staging конфигурация.
+- `MICROSOFT_ONLY_RUNTIME=on` блокира fail-closed външни AI provider-и и
+  Google/Facebook sign-in/integration paths. Aikido или друг външен security
+  SaaS не получава код, тайни или deployment права.
 - Документацията за базовия AI модел не съвпада напълно с fallback-а в кода.
   Реалната production provider конфигурация трябва да се установи от
   проверим health/config отчет, без да се разкриват тайни.
@@ -75,9 +82,9 @@
 | Идентичност | Microsoft Entra External ID | Планира се account linking/повторно удостоверяване; не се приема, че пароли могат да се пренесат |
 | Тайни | Azure Key Vault | Managed Identity; без ключове в GitHub, образи или логове |
 | Файлове | Azure Blob Storage | Износ, checksum, права и lifecycle проверка преди пренасочване |
-| AI | Microsoft Foundry, само модели, притежавани от Microsoft | Изключени са външни model vendors дори когато са достъпни през Foundry |
+| AI | Microsoft Foundry, само модели, притежавани от Microsoft | `@azure/ai-projects` adapter и explicit Phi catalog allowlist; неизвестен catalog ID се отказва |
 | Автоматизация | GitHub Actions + OIDC | Краткоживееща федерация; без постоянни cloud credentials в repository secrets |
-| Агентно изпълнение | Решава се с PoC | Agent Framework, Copilot SDK и Foundry Agent Service се тестват по еднакви сценарии |
+| Агентно изпълнение | Текущият deterministic orchestrator + Foundry model backend | Copilot SDK остава developer runtime; Agent Framework JS е beta; виж `MICROSOFT_AGENT_RUNTIME_DECISION.md` |
 
 Това е целева карта, не доказателство за налични Azure ресурси. GCP остава
 активен, докато данните, identity flows, основните функции, сигурността,
@@ -119,12 +126,16 @@ TLS, static assets, API, MCP, OAuth callbacks, SEO и PWA/service-worker
   Сравняват се latency, telemetry, human approval, deployment model и пълната
   цена на hosted agent + model + supporting resources.
 
-Няма избран победител без PoC. Сценариите трябва да покрият: задача с два
+Създаден е предварителен избор за staging: local deterministic orchestrator
+плюс Microsoft Foundry Projects SDK. Причините са Node.js интеграция,
+Managed Identity и възможност за exact model allowlist. Copilot SDK остава само
+за разработка, защото BYOK flow изисква API ключ и model entitlement може да
+включва външни доставчици; Agent Framework JS е `0.0.1-beta`. Host/managed
+Foundry agents остават отделен PoC. Сценариите трябва да покрият: задача с два
 capability call-а; отказ на инструмент и възстановяване; confirmation gate;
-MCP read tool; продължаване след checkpoint; два отделни потребителя и проверка
-на изолацията; лимит на разходите. Записват се версията, лицензът,
-зависимостите, резултатите, latency и измереният разход. Използват се само
-Microsoft-owned модели и услуги; външни AI доставчици и SaaS са изключени.
+MCP read tool; продължаване след checkpoint; два отделни потребителя и
+проверка на изолацията; лимит на разходите. Използват се само Microsoft-owned
+модели и услуги; външни AI доставчици и SaaS са изключени.
 
 ## 4. Етапи и изходни критерии
 
@@ -139,9 +150,9 @@ Microsoft-owned модели и услуги; външни AI доставчиц
 4. **Изолирана миграционна среда:** Azure subscription/resource group,
    Managed Identity, Key Vault references, OIDC deployment и budget alerts.
    Създаването на ресурси чака конкретно ценово одобрение.
-5. **Адаптери:** въвеждане на интерфейси за document store, identity,
-   blob/object storage, secret retrieval и model runtime; старият GCP adapter
-   остава достъпен до успешна миграция.
+5. **Адаптери:** създадени са document/Cosmos, Entra, Blob, Graph и Foundry
+   adapters; старият GCP adapter остава достъпен до успешна миграция. Следват
+   реален provider PoC, import tooling и parity acceptance за всеки модул.
 6. **Данни и идентичности:** read-only inventory; защитен export; owner mapping;
    dry-run; импорт в тестова среда; count/checksum/relationship validation;
    account linking и повторен вход; backup/restore drill.
@@ -169,9 +180,11 @@ Microsoft-owned модели и услуги; външни AI доставчиц
 - Нови платени ресурси не се активират преди показване на еднократната и
   месечната цена, лимитите/алармите и rollback/cleanup плана и отделно
   одобрение.
-- Докато USD spend guard не е реално enforced преди платената заявка, $10 е
-  цел, а не твърд гарантиран лимит. Нови платени AI модели/операции не се
-  одобряват за production rollout преди enforced spend gate.
+- USD gate вече е enforced преди network I/O чрез атомарни резервации. Лимитът
+  по подразбиране е $10, но при Microsoft Foundry остава консервативна оценка,
+  докато реалната model цена не е фиксирана от deployment/SKU и проверена с
+  Azure billing. `FOUNDRY_RESERVATION_USD_PER_CALL` е default 0.10 и се отчита
+  отделно от Azure infrastructure.
 
 ## 6. Партньорска програма на Microsoft
 
@@ -188,13 +201,18 @@ Microsoft-owned модели и услуги; външни AI доставчиц
   сроковете и използваемостта на Azure sponsorship за избрания регион.
 - Засега това е само оценъчна възможност; акаунт не е създаван и нищо не е
   активирано.
+- Съществуващ партньорски интерес/анкети не доказва активен Microsoft Partner
+  Center tenant, ISV Success eligibility, Azure sponsorship или billable
+  credit. Тези права се проверяват само през вход на собственика.
 
 ## 7. Първи безопасни задачи
 
 - Измерване на текущите зависимости от Firestore/Auth/Cloud Run по адаптер и
   маршрут.
-- Проектиране и тест на общ spend admission/reservation gate с fail-closed
-  поведение за неизвестен модел/цена.
-- Подготовка на framework evaluation harness без реални платени заявки.
-- След това — отделен PoC branch/PR за конкретен framework и Azure adapter,
-  без да променя production defaults.
+- Реален Entra External ID tenant/app registration и owner sign-in smoke test.
+- Cosmos role assignment, data adapter probe и export/import dry-run.
+- Microsoft Graph delegated scopes и parity тест за OneDrive, Outlook и Calendar.
+- Foundry deployment probe без production traffic; exact model price и billing
+  alert.
+- Azure staging deploy workflow с owner-approved environment; не се включва
+  production DNS или Google shutdown.

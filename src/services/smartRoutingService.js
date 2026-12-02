@@ -216,6 +216,9 @@ export function selectSmartModel({
   isProviderConfigured = () => false,
 } = {}) {
   if (explicitModel) return explicitModel;
+  if (defaultProvider === "foundry") {
+    return isProviderConfigured("foundry") ? "foundry-phi-4" : undefined;
+  }
   if (!VERTEX_ROUTED_PROVIDERS.has(defaultProvider)) return undefined;
   const complexity = classifyTaskComplexity({ message, mode, assistant, hasImage });
   if (complexity === "complex") {

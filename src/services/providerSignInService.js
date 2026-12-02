@@ -6,6 +6,11 @@ import {
   UserAuthError,
 } from "./userAuthService.js";
 import { publicOrigin } from "../config/publicOrigin.js";
+import {
+  isEntraExternalIdConfigured,
+  resolveAuthBackend,
+} from "../config/authBackend.js";
+import { isMicrosoftOnlyRuntime } from "../config/microsoftOnlyPolicy.js";
 
 // "Вход с Facebook" and "Вход с Microsoft" through Identity Platform's own
 // redirect flow: accounts:createAuthUri gives the provider address, the
@@ -28,7 +33,12 @@ export const SIGN_IN_PROVIDERS = Object.freeze({
     label: "Microsoft",
     flag: "MICROSOFT_SIGN_IN",
     enabledInCode: false,
-    scopes: ["openid", "email", "profile"],
+    scopes: [
+      "openid",
+      "email",
+      "profile",
+      "https://graph.microsoft.com/User.Read",
+    ],
   }),
 });
 
@@ -46,6 +56,10 @@ function errorCode(name, suffix) {
 
 export function isProviderSignInEnabled(name, env = process.env) {
   const entry = provider(name);
+  if (name === "microsoft" && resolveAuthBackend(env) === "entra-external-id") {
+    return Boolean(isEntraExternalIdConfigured(env) && isPublicRegistration(env));
+  }
+  if (isMicrosoftOnlyRuntime(env)) return false;
   const flag = String(env[entry.flag] || "").trim().toLowerCase();
   const enabled = flag ? flag === "on" : entry.enabledInCode;
   return Boolean(enabled && isPublicRegistration(env));

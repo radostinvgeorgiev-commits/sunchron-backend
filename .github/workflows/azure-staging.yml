@@ -1,0 +1,148 @@
+name: Azure staging deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      resource_group:
+        description: Azure resource group
+        required: true
+      container_app_name:
+        description: Azure Container App name
+        required: true
+      registry_name:
+        description: Existing Azure Container Registry name
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: azure-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build, push and deploy staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: azure-staging
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Use Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22.22.2
+          cache: npm
+
+      - name: Install and test
+        run: |
+          npm ci --engine-strict
+          npm test
+          npm audit --omit=dev --audit-level=moderate
+
+      - name: Sign in to Azure with OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build and push immutable image
+        shell: bash
+        env:
+          REGISTRY: ${{ inputs.registry_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test -n "${REGISTRY}"
+          az acr login --name "${REGISTRY}"
+          image="${REGISTRY}.azurecr.io/novarium:${COMMIT_SHA}"
+          docker build \
+            --build-arg "APP_COMMIT_SHA=${COMMIT_SHA}" \
+            --tag "${image}" \
+            .
+          docker push "${image}"
+          echo "IMAGE=${image}" >> "${GITHUB_ENV}"
+
+      - name: Deploy image to the isolated staging revision
+        shell: bash
+        env:
+          RESOURCE_GROUP: ${{ inputs.resource_group }}
+          CONTAINER_APP: ${{ inputs.container_app_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          revision="$(az containerapp update \
+            --name "${CONTAINER_APP}" \
+            --resource-group "${RESOURCE_GROUP}" \
+            --image "${IMAGE}" \
+            --revision-suffix "git-${COMMIT_SHA:0:10}-${GITHUB_RUN_ATTEMPT}" \
+            --query properties.latestRevisionName \
+            --output tsv)"
+          echo "REVISION=${revision}" >> "${GITHUB_ENV}"
+
+      - name: Verify the deployed staging commit
+        shell: bash
+        env:
+          RESOURCE_GROUP: ${{ inputs.resource_group }}
+          CONTAINER_APP: ${{ inputs.container_app_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          fqdn="$(az containerapp show \
+            --name "${CONTAINER_APP}" \
+            --resource-group "${RESOURCE_GROUP}" \
+            --query properties.configuration.ingress.fqdn \
+            --output tsv)"
+          test -n "${fqdn}"
+          for attempt in $(seq 1 30); do
+            response="$(curl --fail --silent --show-error --max-time 30 \
+              "https://${fqdn}/health?azure-staging=${GITHUB_RUN_ID}-${attempt}" || true)"
+            commit="$(printf '%s' "${response}" | node -e '
+              let body = "";
+              process.stdin.on("data", chunk => body += chunk);
+              process.stdin.on("end", () => {
+                try { process.stdout.write(String(JSON.parse(body).commit || "")); }
+                catch {}
+              });
+            ')"
+            if [ "${commit}" = "${COMMIT_SHA}" ]; then
+              echo "Staging revision ${REVISION} is serving ${commit}."
+              exit 0
+            fi
+            echo "Attempt ${attempt}/30: waiting for ${COMMIT_SHA}."
+            sleep 10
+          done
+          echo "Staging did not serve the exact deployed commit." >&2
+          exit 1
+
+      - name: Verify Microsoft-only readiness
+        shell: bash
+        env:
+          RESOURCE_GROUP: ${{ inputs.resource_group }}
+          CONTAINER_APP: ${{ inputs.container_app_name }}
+        run: |
+          set -euo pipefail
+          fqdn="$(az containerapp show \
+            --name "${CONTAINER_APP}" \
+            --resource-group "${RESOURCE_GROUP}" \
+            --query properties.configuration.ingress.fqdn \
+            --output tsv)"
+          curl --fail --silent --show-error --max-time 30 "https://${fqdn}/health/ready" \
+            | node -e '
+              let body = "";
+              process.stdin.on("data", chunk => body += chunk);
+              process.stdin.on("end", () => {
+                const value = JSON.parse(body);
+                console.log(JSON.stringify({
+                  status: value.status,
+                  provider: value.aiProvider,
+                  persistence: value.persistence
+                }));
+                if (value.status !== "ready") process.exit(1);
+              });
+            '

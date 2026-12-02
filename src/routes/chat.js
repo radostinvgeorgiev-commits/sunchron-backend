@@ -53,7 +53,9 @@ import {
 import { describeAnswerSources } from "../services/answerSourcesService.js";
 import {
   markFreeChatTurn,
+  releasePublicAiSpend,
   reservePublicAiFile,
+  settlePublicAiSpend,
 } from "../services/publicAiBudget.js";
 import {
   buildFileContext,
@@ -2507,8 +2509,9 @@ export function createWebSearchChatHandler({
     if (!sessionId || sessionId.length > 160 || !SAFE_CHAT_SESSION_ID_PATTERN.test(sessionId)) {
       return res.status(400).json({ error: "Невалиден разговор.", code: "CHAT_SESSION_INVALID" });
     }
+    let reservation;
     try {
-      await reserve("openai", "web-search");
+      reservation = await reserve("openai", "web-search");
       const searchAssistant = assistant
         ? resolveAssistantPreset(assistant) ||
           (await getUserLibraryService().resolveAssistant(req.owner.memoryOwnerId, assistant).catch(() => null))
@@ -2516,11 +2519,20 @@ export function createWebSearchChatHandler({
       const result = searchAssistant?.instruction
         ? await search(message, { roleInstruction: searchAssistant.instruction })
         : await search(message);
+      await settlePublicAiSpend(reservation, {
+        provider: "openai",
+        model: result.model || "web-search",
+      }).catch((error) => {
+        logSafeError("[AI spend] web search settlement failed", error);
+      });
       const sources = (result.sources || []).slice(0, 8).map(({ title, url }) => ({ title, url }));
       const saved = [result.text, ...(sources.length ? ["Източници:", ...sources.map(({ title, url }) => `• [${title}](${url})`)] : [])].join("\n");
       await saveTurn(sessionId, message, saved, req.owner.memoryOwnerId);
       return res.json({ text: result.text, sources });
     } catch (error) {
+      await releasePublicAiSpend(reservation).catch((releaseError) => {
+        logSafeError("[AI spend] web search reservation release failed", releaseError);
+      });
       if (error instanceof WebSearchError || (error?.status && error?.code)) {
         return res.status(error.status).json({ error: error.message, code: error.code });
       }

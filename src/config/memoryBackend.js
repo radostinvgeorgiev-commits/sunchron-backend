@@ -1,7 +1,6 @@
-// "firestore" is the only real store. "local" keeps data in the running
-// process only; it is the default for development and tests without a
-// Google Cloud project and is never chosen in production.
-const MEMORY_BACKENDS = new Set(["firestore", "local"]);
+// "firestore" and "cosmos" are durable stores. "local" is only an
+// in-process development/test fallback and is never accepted in production.
+const MEMORY_BACKENDS = new Set(["firestore", "cosmos", "local"]);
 
 function resolveBackend(value, fallback = "firestore") {
   const requested = String(value || fallback)
@@ -46,6 +45,19 @@ export function resolveFirestoreDatabaseId(env = process.env) {
   return String(env.FIRESTORE_DATABASE_ID || "(default)").trim();
 }
 
+export function resolveCosmosEndpoint(env = process.env) {
+  return String(env.COSMOS_DB_ENDPOINT || "").trim();
+}
+
+export function resolveCosmosDatabaseId(env = process.env) {
+  return String(env.COSMOS_DB_DATABASE_ID || env.COSMOS_DATABASE_ID || "novarium")
+    .trim();
+}
+
+export function resolveCosmosContainerId(env = process.env) {
+  return String(env.COSMOS_DB_CONTAINER_ID || "documents").trim();
+}
+
 export function isFirestoreMemoryConfigured(env = process.env) {
   return (
     /^[a-z][a-z0-9-]{4,61}[a-z0-9]$/u.test(resolveFirestoreProjectId(env)) &&
@@ -55,17 +67,40 @@ export function isFirestoreMemoryConfigured(env = process.env) {
   );
 }
 
+export function isCosmosPersistenceConfigured(env = process.env) {
+  try {
+    const endpoint = new URL(resolveCosmosEndpoint(env));
+    const safeId = /^[A-Za-z0-9_.-]{1,255}$/u;
+    return (
+      endpoint.protocol === "https:" &&
+      Boolean(endpoint.hostname) &&
+      safeId.test(resolveCosmosDatabaseId(env)) &&
+      safeId.test(resolveCosmosContainerId(env))
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isDurablePersistenceBackend(env = process.env) {
+  return ["firestore", "cosmos"].includes(resolvePersistenceBackend(env));
+}
+
 // The local in-process store is never reported as configured storage.
 export function isMemoryBackendConfigured(env = process.env) {
-  return (
-    resolveMemoryBackend(env) === "firestore" &&
-    isFirestoreMemoryConfigured(env)
-  );
+  const backend = resolveMemoryBackend(env);
+  return backend === "firestore"
+    ? isFirestoreMemoryConfigured(env)
+    : backend === "cosmos"
+      ? isCosmosPersistenceConfigured(env)
+      : false;
 }
 
 export function isPersistenceBackendConfigured(env = process.env) {
-  return (
-    resolvePersistenceBackend(env) === "firestore" &&
-    isFirestoreMemoryConfigured(env)
-  );
+  const backend = resolvePersistenceBackend(env);
+  return backend === "firestore"
+    ? isFirestoreMemoryConfigured(env)
+    : backend === "cosmos"
+      ? isCosmosPersistenceConfigured(env)
+      : false;
 }

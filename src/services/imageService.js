@@ -133,7 +133,7 @@ export async function analyzeImage({
     signal,
   }) {
     const base64 = validated.dataUrl.slice(`data:${validated.mimeType};base64,`.length);
-    await reservePublicAiFile("gemini", model);
+    const reservation = await reservePublicAiFile("gemini", model);
     const response = await fetchImpl(
       `${String(apiUrl).replace(/\/+$/u, "")}/models/${encodeURIComponent(model)}:generateContent`,
       {
@@ -197,6 +197,7 @@ export async function analyzeImage({
       data?.usageMetadata?.promptTokenCount || 0,
       (Number(data?.usageMetadata?.candidatesTokenCount) || 0) +
         (Number(data?.usageMetadata?.thoughtsTokenCount) || 0),
+      reservation,
     );
     return text;
   }
@@ -208,7 +209,7 @@ export async function analyzeImage({
     );
   }
 
-  await reservePublicAiFile("openai", model);
+  const reservation = await reservePublicAiFile("openai", model);
   const response = await fetchImpl(inferenceUrl, {
     method: "POST",
     headers: {
@@ -269,13 +270,20 @@ export async function analyzeImage({
     );
   }
 
+  reportAiUsage(
+    "openai",
+    result?.model || model,
+    result?.usage?.prompt_tokens,
+    result?.usage?.completion_tokens,
+    reservation,
+  );
   return text;
 }
 
 async function analyzeWithClaude({ validated, prompt, context, fetchImpl, apiKey, model, signal }) {
   const base64 = validated.dataUrl.slice(`data:${validated.mimeType};base64,`.length);
   const isPdf = validated.mimeType === "application/pdf";
-  await reservePublicAiFile("claude", model);
+  const reservation = await reservePublicAiFile("claude", model);
   const response = await fetchImpl(ANTHROPIC_MESSAGES_URL, {
     method: "POST",
     headers: {
@@ -328,6 +336,12 @@ async function analyzeWithClaude({ validated, prompt, context, fetchImpl, apiKey
       "EMPTY_VISION_RESPONSE",
     );
   }
-  reportAiUsage("claude", data?.model || model, data?.usage?.input_tokens, data?.usage?.output_tokens);
+  reportAiUsage(
+    "claude",
+    data?.model || model,
+    data?.usage?.input_tokens,
+    data?.usage?.output_tokens,
+    reservation,
+  );
   return text;
 }

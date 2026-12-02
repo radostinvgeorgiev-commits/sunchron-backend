@@ -1,11 +1,16 @@
 import crypto from "node:crypto";
 import {
+  isDurablePersistenceBackend,
   resolveFirestoreDatabaseId,
   resolveFirestoreProjectId,
-  resolvePersistenceBackend,
 } from "../config/memoryBackend.js";
 import { logSafeError } from "../utils/safeLogging.js";
-import { reservePublicAiFile } from "./publicAiBudget.js";
+import { assertMicrosoftOnlyIntegration } from "../config/microsoftOnlyPolicy.js";
+import {
+  releasePublicAiSpend,
+  reservePublicAiFile,
+  settlePublicAiSpend,
+} from "./publicAiBudget.js";
 import { createFirestoreOAuthSessionStore } from "./firestoreOAuthSessionStore.js";
 import { googleConnectUrl as siteGoogleConnectUrl } from "../config/publicOrigin.js";
 import {
@@ -147,8 +152,7 @@ export function decryptGoogleSession(payload) {
 }
 
 async function persistSession(id, session, env = process.env) {
-  const backend = resolvePersistenceBackend(env);
-  if (backend === "firestore") {
+  if (isDurablePersistenceBackend(env)) {
     await getFirestoreSessionStore(env).set(id, encryptGoogleSession(session));
     return true;
   }
@@ -161,9 +165,8 @@ async function loadSession(id, env = process.env) {
   if (cached) return cached;
 
   try {
-    const backend = resolvePersistenceBackend(env);
     let payload = null;
-    if (backend === "firestore") {
+    if (isDurablePersistenceBackend(env)) {
       payload = await getFirestoreSessionStore(env).get(id);
     } else {
       return null;
@@ -301,6 +304,7 @@ export function buildAuthorizationUrl(
   extras = [],
   { owner = false, loginHint = "", language = "" } = {},
 ) {
+  assertMicrosoftOnlyIntegration("google");
   const { clientId, redirectUri } = configuration();
   const names = (Array.isArray(extras) ? extras : []).filter(
     (name) => typeof name === "string" && Object.hasOwn(GOOGLE_EXTRA_SCOPES, name),
@@ -441,7 +445,7 @@ export async function googleAccountAddress(id) {
 // instance, so the stored copy decides. The cached session is updated in
 // place, so a token refresh that persists it never drops a link made elsewhere.
 async function withStoredLinks(id, session) {
-  if (!session || resolvePersistenceBackend(process.env) !== "firestore") return session;
+  if (!session || !isDurablePersistenceBackend(process.env)) return session;
   try {
     const payload = await getFirestoreSessionStore().get(id);
     if (!payload) return session;
@@ -463,7 +467,7 @@ async function loadSessionWithLink(id) {
 async function deleteStoredSession(id) {
   if (!id) return;
   sessions.delete(id);
-  if (resolvePersistenceBackend(process.env) === "firestore") {
+  if (isDurablePersistenceBackend(process.env)) {
     await getFirestoreSessionStore().delete(id);
   }
 }
@@ -501,7 +505,7 @@ async function knownSessions(limit = 100) {
 // The newest stored sessions, and whether that is all of them: the store
 // answers with at most `limit`, so a full answer may have left some out.
 async function storedSessions(limit) {
-  if (resolvePersistenceBackend(process.env) !== "firestore") {
+  if (!isDurablePersistenceBackend(process.env)) {
     return { list: [...sessions.entries()], complete: true };
   }
   const stored = await getFirestoreSessionStore().listLatest(limit);
@@ -695,6 +699,7 @@ export async function publishSessionFor(mainId) {
 }
 
 export async function exchangeCode(code, fetchImpl = fetch) {
+  assertMicrosoftOnlyIntegration("google");
   const { clientId, clientSecret, redirectUri } = configuration();
   const response = await fetchImpl(GOOGLE_TOKEN_URL, {
     method: "POST",
@@ -1036,6 +1041,7 @@ export async function googleFetch(
   fetchImpl = fetch,
   serviceName = "Google",
 ) {
+  assertMicrosoftOnlyIntegration("google");
   const token = await refreshSession(id, fetchImpl);
   const response = await fetchImpl(url, {
     ...options,
@@ -1109,8 +1115,7 @@ async function findLatestMainSession(belongs) {
     new Set(list.flatMap((session) => LINK_FIELDS.map((field) => session?.[field])).filter(Boolean));
   const usable = (id, session, saves) =>
     belongs(session) && !isLinkedSession(session) && !saves.has(id);
-  const backend = resolvePersistenceBackend(process.env);
-  if (backend !== "firestore") {
+  if (!isDurablePersistenceBackend(process.env)) {
     const cached = [...sessions.entries()].reverse();
     const cachedSaves = linkedSaves(cached.map(([, session]) => session));
     const found = cached.find(([id, session]) => usable(id, session, cachedSaves));
@@ -1673,7 +1678,7 @@ export async function analyzeDriveFile({
           },
         ];
     parts.push({ text: instruction });
-    await reservePublicAiFile("gemini", geminiModel);
+    const reservation = await reservePublicAiFile("gemini", geminiModel);
     try {
       const baseUrl = String(
         process.env.GEMINI_API_URL || DEFAULT_GEMINI_API_URL,
@@ -1703,13 +1708,26 @@ export async function analyzeDriveFile({
           .map((part) => part.text)
           .join("")
           .trim();
-        if (text) return text;
+        if (text) {
+          await settlePublicAiSpend(reservation, {
+            provider: "gemini",
+            model: geminiModel,
+            inputTokens: data?.usageMetadata?.promptTokenCount,
+            outputTokens: data?.usageMetadata?.candidatesTokenCount,
+          }).catch((error) => {
+            logSafeError("[AI spend] Drive analysis settlement failed", error);
+          });
+          return text;
+        }
         geminiFailure = new Error("Gemini returned an empty file analysis");
       }
     } catch (error) {
       logSafeError("[Google Drive file] Gemini analysis failed", error);
       geminiFailure = error;
     }
+    await releasePublicAiSpend(reservation).catch((releaseError) => {
+      logSafeError("[AI spend] Drive reservation release failed", releaseError);
+    });
   }
 
   if (!openAiApiKey) {
@@ -1746,7 +1764,7 @@ export async function analyzeDriveFile({
   }
   const documentModel = process.env.OPENAI_DOCUMENT_MODEL || "gpt-4o-mini";
   // Charged like any file for members; nothing for the owner.
-  await reservePublicAiFile("openai", documentModel);
+  const reservation = await reservePublicAiFile("openai", documentModel);
   const response = await fetchImpl("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: {
@@ -1794,6 +1812,14 @@ export async function analyzeDriveFile({
       502,
       "EMPTY_FILE_ANALYSIS",
     );
+  await settlePublicAiSpend(reservation, {
+    provider: "openai",
+    model: data?.model || documentModel,
+    inputTokens: data?.usage?.input_tokens,
+    outputTokens: data?.usage?.output_tokens,
+  }).catch((error) => {
+    logSafeError("[AI spend] Drive document settlement failed", error);
+  });
   return text;
 }
 

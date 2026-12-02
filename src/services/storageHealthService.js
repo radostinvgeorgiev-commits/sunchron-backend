@@ -4,6 +4,7 @@ import {
   isUserAuthConfigured,
   isUserRegistrationEnabled,
 } from "./userAuthService.js";
+import { resolvePersistenceBackend } from "../config/memoryBackend.js";
 
 const DEFAULT_DEPENDENCY_TIMEOUT_MS = 5_000;
 
@@ -44,6 +45,8 @@ export async function inspectStorageDependencies({
   timeoutMs = env.STORAGE_HEALTH_TIMEOUT_MS,
   now = () => new Date(),
 } = {}) {
+  const persistenceBackend =
+    resolvePersistenceBackend(env) === "cosmos" ? "cosmos" : "firestore";
   const boundedTimeoutMs = parsePositiveInteger(
     timeoutMs,
     DEFAULT_DEPENDENCY_TIMEOUT_MS,
@@ -53,53 +56,84 @@ export async function inspectStorageDependencies({
     const response = await withTimeout(
       loadFirestoreStore({ env }).probe(),
       boundedTimeoutMs,
-      "FIRESTORE_TIMEOUT",
+      `${persistenceBackend.toUpperCase()}_TIMEOUT`,
     );
     const healthy = response?.status === "green";
     firestore = {
       status: healthy ? "healthy" : "unavailable",
       databaseStatus: response?.status || "unknown",
       readOnlyCheck: true,
-      errorCode: healthy ? null : "FIRESTORE_UNAVAILABLE",
+      errorCode: healthy
+        ? null
+        : `${persistenceBackend.toUpperCase()}_UNAVAILABLE`,
     };
   } catch (error) {
     firestore = {
       status: "unavailable",
       databaseStatus: "unavailable",
       readOnlyCheck: true,
-      errorCode: safeErrorCode(error, "FIRESTORE_UNAVAILABLE"),
+      errorCode: safeErrorCode(
+        error,
+        `${persistenceBackend.toUpperCase()}_UNAVAILABLE`,
+      ),
     };
   }
 
   const auth = getAuthStatus(env);
-  const identityPlatform = {
+  const identity = {
     status: auth.configured ? "healthy" : "unavailable",
     provider: auth.provider,
     registrationEnabled: auth.registrationEnabled === true,
-    errorCode: auth.configured ? null : "IDENTITY_PLATFORM_NOT_CONFIGURED",
+    errorCode: auth.configured
+      ? null
+      : auth.provider === "entra-external-id"
+        ? "ENTRA_EXTERNAL_ID_NOT_CONFIGURED"
+        : "IDENTITY_PLATFORM_NOT_CONFIGURED",
   };
   const healthy =
-    firestore.status === "healthy" && identityPlatform.status === "healthy";
+    firestore.status === "healthy" && identity.status === "healthy";
   return {
     status: healthy ? "healthy" : "unavailable",
     checkedAt: now().toISOString(),
-    checks: { firestore, identityPlatform },
+    checks:
+      persistenceBackend === "cosmos"
+        ? {
+            cosmos: firestore,
+            entraExternalId: identity,
+          }
+        : {
+            firestore,
+            identityPlatform: identity,
+          },
   };
 }
 
-export async function inspectStorageBackups({ now = () => new Date() } = {}) {
+export async function inspectStorageBackups({
+  env = process.env,
+  now = () => new Date(),
+} = {}) {
+  const cosmos = resolvePersistenceBackend(env) === "cosmos";
   return {
     status: "unverified",
     checkedAt: now().toISOString(),
     checks: {
-      firestore: {
-        status: "unverified",
-        errorCode: "FIRESTORE_BACKUP_STATUS_NOT_VISIBLE_TO_RUNTIME",
-        readOnlyCheck: true,
-        restoreTested: false,
-        reason:
-          "Firestore backup schedules and restore points must be verified in Google Cloud Console.",
-      },
+      [cosmos ? "cosmos" : "firestore"]: cosmos
+        ? {
+            status: "unverified",
+            errorCode: "COSMOS_BACKUP_RESTORE_NOT_VERIFIED",
+            readOnlyCheck: true,
+            restoreTested: false,
+            reason:
+              "Cosmos backup policy and a restore drill must be verified in Azure before acceptance.",
+          }
+        : {
+            status: "unverified",
+            errorCode: "FIRESTORE_BACKUP_STATUS_NOT_VISIBLE_TO_RUNTIME",
+            readOnlyCheck: true,
+            restoreTested: false,
+            reason:
+              "Firestore backup schedules and restore points must be verified in Google Cloud Console.",
+          },
     },
   };
 }

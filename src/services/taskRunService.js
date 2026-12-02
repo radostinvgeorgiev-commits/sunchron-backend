@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 
-import { resolvePersistenceBackend } from "../config/memoryBackend.js";
+import {
+  isDurablePersistenceBackend,
+} from "../config/memoryBackend.js";
 import { createFirestoreTaskRunStore } from "./firestoreTaskRunStore.js";
 
 const MAX_TITLE_LENGTH = 240;
@@ -129,6 +131,9 @@ function getStore(env = process.env) {
     env.GCP_PROJECT_ID,
     env.FIRESTORE_DATABASE_ID,
     env.FIRESTORE_TASK_RUN_COLLECTION,
+    env.COSMOS_DB_ENDPOINT,
+    env.COSMOS_DB_DATABASE_ID,
+    env.COSMOS_DB_CONTAINER_ID,
   ].join("\0");
   if (!firestoreStore || firestoreConfiguration !== configuration) {
     firestoreStore = createFirestoreTaskRunStore({ env });
@@ -137,12 +142,12 @@ function getStore(env = process.env) {
   return firestoreStore;
 }
 
-function requireFirestore(env) {
+function requireDurableStore(env) {
   // A store set by a test stands in for Firestore whatever the environment.
   if (firestoreStoreOverride) return firestoreStoreOverride;
-  if (resolvePersistenceBackend(env) !== "firestore") {
+  if (!isDurablePersistenceBackend(env)) {
     throw new TaskRunError(
-      "Устойчивите изпълнения временно изискват Firestore.",
+      "Устойчивите изпълнения изискват Firestore или Cosmos DB.",
       503,
       "TASK_RUN_STORAGE_UNAVAILABLE",
     );
@@ -223,7 +228,7 @@ function taskRunFromData(id, data = {}) {
 
 async function loadOwnedTaskRun(ownerId, runId, env) {
   const id = cleanId(runId, "runId");
-  const document = await requireFirestore(env).get(id);
+  const document = await requireDurableStore(env).get(id);
   if (!document || document.data?.ownerHash !== ownerHash(ownerId)) {
     throw new TaskRunError(
       "Изпълнението не е намерено.",
@@ -235,7 +240,7 @@ async function loadOwnedTaskRun(ownerId, runId, env) {
 }
 
 function saveTaskRun(id, data, env) {
-  return requireFirestore(env).set(id, data);
+  return requireDurableStore(env).set(id, data);
 }
 
 function timestamp(now) {
@@ -287,7 +292,7 @@ export async function listTaskRuns(
 ) {
   const cleanStatusValue = status ? cleanStatus(status) : "";
   const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
-  const documents = await requireFirestore(env).listByOwner(
+  const documents = await requireDurableStore(env).listByOwner(
     ownerHash(ownerId),
     1_000,
   );

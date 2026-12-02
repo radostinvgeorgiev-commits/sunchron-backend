@@ -7,7 +7,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import {
-  isIdentityPlatformConfigured,
+  isAuthBackendConfigured,
   resolveAuthBackend,
 } from "../config/authBackend.js";
 import {
@@ -19,6 +19,7 @@ import {
   TesterAccessError,
 } from "./testerAccessService.js";
 import { createIdentityPlatformAuthClient } from "./identityPlatformAuthClient.js";
+import { createEntraExternalIdClient } from "./entraExternalIdService.js";
 import { safeErrorMetadata } from "../utils/safeLogging.js";
 
 export const USER_SESSION_COOKIE = "synchron_user_session";
@@ -48,7 +49,7 @@ export function getTesterInviteCode(env = process.env) {
 function authConfig(env = process.env) {
   return {
     backend: resolveAuthBackend(env),
-    projectConnection: isIdentityPlatformConfigured(env),
+    projectConnection: isAuthBackendConfigured(env),
     encryptionSecret: sessionSecret(env),
   };
 }
@@ -128,8 +129,10 @@ function requireAuthConfig(env = process.env) {
 }
 
 export function createAuthClient(env = process.env) {
-  requireAuthConfig(env);
-  return createIdentityPlatformAuthClient({ env });
+  const config = requireAuthConfig(env);
+  return config.backend === "entra-external-id"
+    ? createEntraExternalIdClient({ env })
+    : createIdentityPlatformAuthClient({ env });
 }
 
 function deriveSessionKey(env = process.env) {
@@ -157,6 +160,9 @@ export function sessionPayload(session) {
   return {
     access_token: session.access_token,
     refresh_token: session.refresh_token,
+    ...(typeof session.id_token === "string" && session.id_token
+      ? { id_token: session.id_token }
+      : {}),
     expires_at: Number(session.expires_at) || 0,
     token_type: session.token_type || "bearer",
   };
@@ -581,7 +587,9 @@ export async function resolveUserSession(
     storedSession.expires_at * 1000 <= Date.now() + 60_000;
 
   if (!expiresSoon) {
-    const result = await authClient.auth.getUser(storedSession.access_token);
+    const result = await authClient.auth.getUser(
+      storedSession.id_token || storedSession.access_token,
+    );
     if (!result.error && result.data?.user) user = result.data.user;
   }
 

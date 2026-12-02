@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { resolvePersistenceBackend } from "../config/memoryBackend.js";
+import { isDurablePersistenceBackend } from "../config/memoryBackend.js";
 import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
 import {
   normalizeProfileMemoryDraft,
@@ -35,7 +35,7 @@ export function setMemorySuggestionStoreForTests(store) {
 
 function store(env) {
   if (storeOverride) return storeOverride;
-  if (resolvePersistenceBackend(env) !== "firestore") {
+  if (!isDurablePersistenceBackend(env)) {
     throw new MemorySuggestionError(
       "Входящите предложения временно не са достъпни.",
       503,

@@ -4,6 +4,7 @@ import {
   resolvePersistenceBackend,
 } from "../config/memoryBackend.js";
 import { getLocalDocumentStore } from "./localDocumentStore.js";
+import { createCosmosDocumentStore } from "./cosmosDocumentStore.js";
 
 const FIRESTORE_API_ORIGIN = "https://firestore.googleapis.com";
 const METADATA_TOKEN_URL =
@@ -133,9 +134,13 @@ export function createFirestoreDocumentStore({
   fetchImpl = globalThis.fetch,
   now = () => Date.now(),
 } = {}) {
-  // Development and tests without a Google Cloud project keep the same code
-  // path over an in-process store; production always resolves to Firestore.
-  if (resolvePersistenceBackend(env) === "local")
+  // Keep the legacy factory name as a compatibility facade so existing data
+  // services can migrate by configuration, not by changing their callers.
+  const backend = resolvePersistenceBackend(env);
+  if (backend === "cosmos") {
+    return createCosmosDocumentStore({ env, fetchImpl, now });
+  }
+  if (backend === "local")
     return getLocalDocumentStore();
   if (typeof fetchImpl !== "function") {
     throw configurationError("Липсва HTTP клиент за Firestore.");

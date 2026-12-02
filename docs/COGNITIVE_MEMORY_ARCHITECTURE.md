@@ -247,3 +247,24 @@ PR 2 добавя следните проверки, без embeddings rollout �
   internal lookup keys не се експортират;
 - unsure/permission-only/question/secret/health/action request не става
   automatic memory candidate.
+
+## 9. PR 4 implementation boundary
+
+- Durable task runs remain in the existing Firestore task-run store. Checkpoints
+  retain `stepKey`, completed step keys, missing inputs, due time, next action,
+  and source-backed verification evidence. A compare-and-set write prevents
+  concurrent checkpoint updates from overwriting one another.
+- `completed` is fail-closed: unresolved inputs or no verified source with a
+  confirmed fact leaves the run in `waiting_input`; resuming from another chat
+  retains the last checkpoint and skips completed step keys.
+- Prospective reminders are stored per owner in Firestore with a hashed
+  idempotency key and `scheduled`/`delivered` status. Repeated creation returns
+  the same reminder; delivery status can change only once and only after its
+  due time. No external message is sent by creating or viewing a reminder.
+- The task journal shows persistent task states and reminders alongside the
+  existing local personal task list. Memory sections are derived from
+  `avatarMemoryTopics.js`; archive and forget continue through the existing
+  human-controlled memory routes.
+- Task-run and reminder endpoints remain behind the existing owner-session
+  middleware. Existing exports, startup memory verification, and
+  read-only/draft-only capability boundaries remain unchanged.

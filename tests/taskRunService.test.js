@@ -11,6 +11,7 @@ import {
   resumeTaskRun,
   setFirestoreTaskRunStoreForTests,
 } from "../src/services/taskRunService.js";
+import { createKnowledgeFilesService } from "../src/services/knowledgeFilesService.js";
 import {
   listMemorySuggestions,
   setMemorySuggestionStoreForTests,
@@ -144,12 +145,229 @@ test("task runs support pause, resume and completion from the last checkpoint", 
       status: "completed",
       stepIndex: 1,
       message: "Всички стъпки са проверени.",
+      verificationEvidence: [
+        { source: "проверка.txt", facts: ["Отчетът е проверен."], verified: true },
+      ],
     },
     options,
   );
   assert.equal(completed.status, "completed");
   assert.ok(completed.steps.every((step) => step.status === "completed"));
   assert.equal(completed.pausedReason, null);
+});
+
+test("Галакси: липсващ документ чака, а нов чат продължава от checkpoint без повторение", async () => {
+  const taskStore = fakeStore();
+  setFirestoreTaskRunStoreForTests(taskStore);
+  const fileRows = new Map();
+  const fileStore = {
+    async get(collection, id) {
+      const data = fileRows.get(`${collection}/${id}`);
+      return data ? { id, data: structuredClone(data) } : null;
+    },
+    async commitOperations(operations) {
+      for (const operation of operations) {
+        const key = `${operation.collection}/${operation.id}`;
+        if (operation.type === "delete") fileRows.delete(key);
+        else fileRows.set(key, structuredClone(operation.data));
+      }
+    },
+  };
+  const files = createKnowledgeFilesService({
+    store: fileStore,
+    searchByEmbedding: async () => [],
+    now: () => Date.parse("2026-08-21T10:00:00.000Z"),
+  });
+  const first = await files.add("galaxy-owner", {
+    name: "galaxy-2026-06.txt",
+    text: "Галакси юнски отчет: приходи 1000 лева, разходи 400 лева.",
+  });
+  const second = await files.add("galaxy-owner", {
+    name: "galaxy-2026-07.txt",
+    text: "Галакси юлски отчет: приходи 1200 лева, разходи 450 лева.",
+  });
+  const reports = await files.search("galaxy-owner", "Галакси отчети приходи разходи");
+  assert.equal(first.name, "galaxy-2026-06.txt");
+  assert.equal(second.name, "galaxy-2026-07.txt");
+  assert.equal(reports.length, 2);
+  const monthlyRevenue = new Map(
+    reports.map(({ file, text }) => [
+      file,
+      Number(/приходи\s+(\d+)/iu.exec(text)?.[1]),
+    ]),
+  );
+  assert.equal(
+    monthlyRevenue.get("galaxy-2026-07.txt") -
+      monthlyRevenue.get("galaxy-2026-06.txt"),
+    200,
+  );
+
+  const options = { env, now: () => "2026-08-21T10:00:00.000Z" };
+  const created = await createTaskRun(
+    {
+      ownerId: "galaxy-owner",
+      sessionId: "galaxy-chat-1",
+      title: "Сравни месечните отчети на Галакси",
+      steps: ["Сравни двата отчета", "Провери документа и обясни разликата"],
+    },
+    options,
+  );
+  const running = await recordTaskRunCheckpoint(
+    {
+      ownerId: "galaxy-owner",
+      runId: created.id,
+      status: "running",
+      stepIndex: 0,
+      stepKey: "step-1",
+      stepCompleted: true,
+      message: "Сравних приходите и разходите от двата отчета.",
+    },
+    options,
+  );
+  assert.equal(running.currentStep, 1);
+  const waiting = await recordTaskRunCheckpoint(
+    {
+      ownerId: "galaxy-owner",
+      runId: created.id,
+      status: "waiting_input",
+      stepIndex: 1,
+      missingInputs: ["Липсва обяснителният документ за разликата."],
+      nextAction: "Добави обяснителния документ.",
+      message: "Отчетите се различават; чакам обяснителен документ.",
+    },
+    options,
+  );
+  assert.equal(waiting.status, "waiting_input");
+  assert.match(waiting.missingInputs[0], /обяснителн/u);
+
+  setFirestoreTaskRunStoreForTests(null);
+  setFirestoreTaskRunStoreForTests(taskStore);
+  const recovered = await getTaskRun(
+    { ownerId: "galaxy-owner", runId: created.id },
+    options,
+  );
+  assert.equal(recovered.currentStep, 1);
+  assert.equal(
+    (await resumeTaskRun(
+      { ownerId: "galaxy-owner", runId: created.id },
+      options,
+    )).status,
+    "waiting_input",
+  );
+  await files.add("galaxy-owner", {
+    name: "galaxy-explanation.txt",
+    text: "Галакси обяснение: юлските приходи включват допълнителна поръчка за 200 лева.",
+  });
+  const explanation = await files.search(
+    "galaxy-owner",
+    "Галакси юлски приходи допълнителна поръчка",
+  );
+  assert.ok(explanation.some(({ file }) => file === "galaxy-explanation.txt"));
+  const resumed = await resumeTaskRun(
+    {
+      ownerId: "galaxy-owner",
+      runId: created.id,
+      sessionId: "galaxy-chat-2",
+      missingInputs: [],
+      verificationEvidence: [
+        {
+          source: "galaxy-explanation.txt",
+          facts: ["Допълнителната поръчка обяснява разликата от 200 лева."],
+          verified: true,
+        },
+      ],
+    },
+    options,
+  );
+  assert.equal(resumed.status, "running");
+  assert.equal(resumed.currentStep, 1);
+  assert.equal(resumed.sessionId, "galaxy-chat-2");
+  const finished = await recordTaskRunCheckpoint(
+    {
+      ownerId: "galaxy-owner",
+      runId: created.id,
+      status: "completed",
+      stepIndex: 1,
+      message: "Разликата е обяснена с допълнителната поръчка.",
+    },
+    options,
+  );
+  assert.equal(finished.status, "completed");
+  assert.equal(finished.verificationEvidence[0].source, "galaxy-explanation.txt");
+  assert.equal(finished.checkpoints.filter(({ stepKey }) => stepKey === "step-1").length, 1);
+
+  const checkpointCount = finished.checkpoints.length;
+  const duplicate = await recordTaskRunCheckpoint(
+    {
+      ownerId: "galaxy-owner",
+      runId: created.id,
+      status: "running",
+      stepIndex: 0,
+      stepKey: "step-1",
+      message: "Тази вече завършена стъпка не трябва да се повтаря.",
+    },
+    options,
+  );
+  assert.equal(duplicate.checkpoints.length, checkpointCount);
+  assert.equal(duplicate.currentStep, 1);
+});
+
+test("completion fails closed for missing inputs or source-backed verification", async () => {
+  const store = fakeStore();
+  setFirestoreTaskRunStoreForTests(store);
+  const options = { env, now: () => "2026-08-21T10:00:00.000Z" };
+  const created = await createTaskRun(
+    { ownerId: "owner-fail-closed", title: "Провери документ" },
+    options,
+  );
+  await recordTaskRunCheckpoint(
+    {
+      ownerId: "owner-fail-closed",
+      runId: created.id,
+      status: "running",
+      message: "Започнах проверката.",
+    },
+    options,
+  );
+  const noEvidence = await recordTaskRunCheckpoint(
+    {
+      ownerId: "owner-fail-closed",
+      runId: created.id,
+      status: "completed",
+      message: "Изглежда готово.",
+    },
+    options,
+  );
+  assert.equal(noEvidence.status, "waiting_input");
+  assert.match(noEvidence.missingInputs[0], /източник/u);
+  const missingDocument = await recordTaskRunCheckpoint(
+    {
+      ownerId: "owner-fail-closed",
+      runId: created.id,
+      status: "completed",
+      message: "Нямам документа.",
+      missingInputs: ["Липсва документът за сверка."],
+      verificationEvidence: [
+        { source: "отчет.pdf", facts: ["Сумата е 10."], verified: true },
+      ],
+    },
+    options,
+  );
+  assert.equal(missingDocument.status, "waiting_input");
+  assert.match(missingDocument.missingInputs[0], /документът/u);
+  await assert.rejects(
+    recordTaskRunCheckpoint(
+      {
+        ownerId: "owner-fail-closed",
+        runId: created.id,
+        status: "completed",
+        message: "Липсващият вход е подаден в невалиден формат.",
+        missingInputs: "Липсва документът.",
+      },
+      options,
+    ),
+    (error) => error.code === "TASK_RUN_MISSING_INPUT_INVALID",
+  );
 });
 
 test("partial task runs remain resumable after a mixed execution", async () => {
@@ -263,20 +481,16 @@ test("task runs enforce owner isolation and valid transitions", async () => {
     () => getTaskRun({ ownerId: "owner-2", runId: created.id }, { env }),
     (error) => error.code === "TASK_RUN_NOT_FOUND" && error.status === 404,
   );
-  await assert.rejects(
-    () =>
-      recordTaskRunCheckpoint(
-        {
-          ownerId: "owner-1",
-          runId: created.id,
-          status: "completed",
-          message: "Не може да приключи преди планиране.",
-        },
-        { env },
-      ),
-    (error) =>
-      error.code === "TASK_RUN_INVALID_TRANSITION" && error.status === 409,
+  const incomplete = await recordTaskRunCheckpoint(
+    {
+      ownerId: "owner-1",
+      runId: created.id,
+      status: "completed",
+      message: "Не може да приключи преди планиране.",
+    },
+    { env },
   );
+  assert.equal(incomplete.status, "waiting_input");
 });
 
 test("task run list is owner-scoped and can filter status", async () => {
@@ -379,6 +593,9 @@ test("verified successful task creates an episodic outcome and approved-only les
       verified: true,
       verification: [
         { capability: "http.check", status: "completed", tool: "health" },
+      ],
+      verificationEvidence: [
+        { source: "health-check", facts: ["HTTP 200"], verified: true },
       ],
     },
     { env },
@@ -490,6 +707,9 @@ test("task lessons remain isolated by owner and exact project", async () => {
       message: "Проверка премина успешно.",
       verified: true,
       verification: [{ capability: "test.run", status: "completed" }],
+      verificationEvidence: [
+        { source: "test-report", facts: ["Тестовете преминаха."], verified: true },
+      ],
     },
     { env },
   );

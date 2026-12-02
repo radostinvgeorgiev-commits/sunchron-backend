@@ -95,7 +95,7 @@ test("старият roadmap се обновява без загуба на ли
   );
   assert.equal(
     dom.window.localStorage.getItem("synchronTaskJournalRoadmapVersion"),
-    "3",
+    "4",
   );
 });
 
@@ -121,7 +121,7 @@ test("нова инсталация записва актуалния roadmap", 
     tasks.find((task) => task.id === "tester-registration").status,
     "now",
   );
-  assert.equal(dom.window.SynchronTaskJournal.roadmapVersion, 3);
+  assert.equal(dom.window.SynchronTaskJournal.roadmapVersion, 4);
 });
 
 test("последната стъпка от NovariumAI се пази като една текуща задача", () => {
@@ -150,6 +150,51 @@ test("последната стъпка от NovariumAI се пази като �
       .classList.contains("task-card-highlighted"),
     true,
   );
+});
+
+test("дневникът показва устойчивите задачи и напомняния по трите състояния", async () => {
+  const dom = createHarness();
+  dom.window.fetch = async (url) => ({
+    ok: true,
+    json: async () =>
+      url === "/api/task-runs"
+        ? {
+            items: [
+              {
+                id: "run-waiting",
+                title: "Сравни отчетите",
+                status: "waiting_input",
+                missingInputs: ["Липсва документът."],
+              },
+              {
+                id: "run-done",
+                title: "Провери разликата",
+                status: "completed",
+                verificationEvidence: [{ source: "отчет.pdf" }],
+              },
+            ],
+          }
+        : {
+            items: [
+              {
+                id: "reminder-one",
+                title: "Провери утрешния отчет",
+                dueAt: "2026-08-22T06:00:00.000Z",
+                status: "scheduled",
+              },
+            ],
+          },
+  });
+
+  dom.window.SynchronTaskJournal.open();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const text = dom.window.document.body.textContent;
+  assert.match(text, /Готово/u);
+  assert.match(text, /Чакам/u);
+  assert.match(text, /Следва/u);
+  assert.match(text, /Сравни отчетите/u);
+  assert.match(text, /Провери утрешния отчет/u);
+  assert.match(script, /\/api\/reminders/u);
 });
 
 test("мобилният изглед остава в една колона", async () => {

@@ -2208,6 +2208,41 @@ function memoryProvenance(item) {
   return text ? `<small class="memory-provenance">${escapeHtml(text)}</small>` : "";
 }
 
+function cognitiveMemoryLabel(item) {
+  const layer = {
+    episodic: "Епизодична памет",
+    semantic: "Семантична памет",
+    procedural: "Процедурна памет",
+  }[item?.layer];
+  const kind = {
+    fact: "факт",
+    relation: "връзка",
+    decision: "решение",
+    goal: "цел",
+    event: "събитие",
+    attempt: "опит",
+    outcome: "резултат",
+    rule: "правило",
+    preference: "предпочитание",
+    style: "стил",
+    lesson: "урок",
+  }[item?.kind];
+  const confidence = {
+    "user-confirmed": "потвърдено",
+    "user-stated": "казано от теб",
+    observed: "наблюдавано",
+    inferred: "изведено",
+    system: "системна основа",
+  }[item?.confidence];
+  const text = [layer, kind, confidence]
+    .filter(Boolean)
+    .map((value) => chatText(value))
+    .join(" · ");
+  return text
+    ? `<small class="memory-provenance">${escapeHtml(text)}</small>`
+    : "";
+}
+
 function renderMemoryItems() {
   const personal = state.memoryItems.filter(
     (item) => (item.scope || "personal") === "personal",
@@ -2230,6 +2265,7 @@ function renderMemoryItems() {
                           ${item.readOnly ? '<span class="memory-badge">Текуща основа</span>' : ""}
                           <p>${escapeHtml(item.fact)}</p>
                           ${memoryProvenance(item)}
+                          ${cognitiveMemoryLabel(item)}
                           ${item.source === "avatar-automatic" && item.topicLabels?.length
                             ? `<small class="memory-provenance">${escapeHtml(item.topicLabels.join(" · "))}</small>` : ""}
                           ${

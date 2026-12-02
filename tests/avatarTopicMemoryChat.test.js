@@ -57,6 +57,21 @@ test("signed-in chat recalls the decision across conversations and providers, on
   const item = (await panel()).items.find(({ source }) => source === "avatar-automatic");
   assert.deepEqual(item.topics, ["fishing"]);
   assert.deepEqual(item.topicLabels, ["Риболов"]);
+  assert.equal(item.layer, "semantic");
+  assert.equal(item.kind, "decision");
+  assert.equal(item.status, "active");
+  assert.equal(item.confidence, "user-stated");
+  assert.deepEqual(item.sourceRefs, [
+    { type: "conversation", id: "avatar-topic-decision" },
+  ]);
+  assert.deepEqual(item.cognitive, {
+    layer: "semantic",
+    kind: "decision",
+    status: "active",
+    confidence: "user-stated",
+    sourceRefs: [{ type: "conversation", id: "avatar-topic-decision" }],
+    indexHints: ["fishing", "personal"],
+  });
 
   process.env.AI_CORE_PROVIDER = "gemini";
   process.env.GEMINI_API_KEY = "test-gemini-key";

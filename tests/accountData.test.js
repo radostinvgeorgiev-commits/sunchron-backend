@@ -33,6 +33,14 @@ test("export contains the member's own data and no system records", async () => 
       { sessionId: "s1", role: "user", content: "Здравей", createdAt: "2026-11-25T10:00:00Z" },
     ],
     loadWorkspace: async () => ({ state: { projects: [] } }),
+    loadAvatarProfile: async (ownerId) => {
+      assert.equal(ownerId, "owner-1");
+      return {
+        about: "Работя като дизайнер.",
+        style: "Отговаряй кратко.",
+        updatedAt: "2026-11-25T12:00:00.000Z",
+      };
+    },
     listSuggestions: async () => [{ id: "x", fact: "f" }],
     listGrants: async ({ subject }) => {
       assert.equal(subject, "uid-1");
@@ -49,6 +57,10 @@ test("export contains the member's own data and no system records", async () => 
   // Every specialist's project memory is in the copy, with the text of its parts.
   assert.equal(data.projects[0].specialist, "doctor");
   assert.equal(data.projects[0].parts[0].text, "Днес…");
+  assert.equal(data.avatarProfile.style, "Отговаряй кратко.");
+  assert.equal(data.cognitiveProfileMemory.length, 2);
+  assert.equal(data.cognitiveProfileMemory[1].layer, "procedural");
+  assert.equal(data.cognitiveProfileMemory[1].kind, "style");
   assert.deepEqual(data.conversations[0].messages.map((item) => item.role), ["user", "assistant"]);
   assert.equal(data.account.email, "member@example.test");
   assert.doesNotMatch(JSON.stringify(data), /secret/u);
@@ -71,6 +83,24 @@ test("a copy whose projects could not be read fails, so it is never silently wit
       },
     }),
     /Firestore timeout/u,
+  );
+});
+
+test("a copy fails if the avatar profile cannot be read", async () => {
+  await assert.rejects(
+    exportAccountData(member, {
+      listMemories: async () => [],
+      listMessages: async () => [],
+      loadWorkspace: async () => null,
+      listSuggestions: async () => [],
+      listGrants: async () => [],
+      usage: async () => null,
+      listProjects: async () => [],
+      loadAvatarProfile: async () => {
+        throw new Error("Firestore avatar profile read failed");
+      },
+    }),
+    /avatar profile read failed/u,
   );
 });
 

@@ -2,6 +2,25 @@ window.NovariumLanguages = ["ar", "bg", "de", "el", "en", "es", "fr", "hi", "it"
 window.NovariumEnglish = new Map(
   `
 Език на интерфейса|Interface language
+Епизодична памет|Episodic memory
+Семантична памет|Semantic memory
+Процедурна памет|Procedural memory
+факт|fact
+връзка|relation
+решение|decision
+цел|goal
+събитие|event
+опит|attempt
+резултат|outcome
+правило|rule
+предпочитание|preference
+стил|style
+урок|lesson
+потвърдено|confirmed
+казано от теб|stated by you
+наблюдавано|observed
+изведено|inferred
+системна основа|system foundation
 Канали от Free-TV и IPTV-org. Достъпността зависи от източника и региона.|Channels from Free-TV and IPTV-org. Availability depends on the source and region.
 Този канал изисква потвърден достъп от доставчика. Не е включен като свободно излъчване.|This channel requires verified access from its provider. It is not included as a free broadcast.
 Достъп от доставчика|Provider access required

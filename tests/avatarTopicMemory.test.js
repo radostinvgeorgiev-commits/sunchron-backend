@@ -33,6 +33,39 @@ test("automatic memory is off by default and requires an exact account match", (
   assert.equal(avatarTopicMemoryOffered("own", env), false);
 });
 
+test("legacy profile documents gain cognitive metadata without being rewritten", async (t) => {
+  const store = createLocalDocumentStore();
+  const memory = createFirestoreMemoryStore({ documentStore: store });
+  setFirestoreMemoryStoreForTests(memory);
+  t.after(() => setFirestoreMemoryStoreForTests(null));
+  await store.set("synchron-profile-memory-v1", "legacy-memory", {
+    ownerId: "legacy-owner",
+    fact: "Предпочитам кратки отговори",
+    normalizedFact: "предпочитам кратки отговори",
+    memoryKey: "personal:preference:short-answers",
+    category: "preference",
+    scope: "personal",
+    source: "explicit-chat-command",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  const [item] = await listProfileMemories({
+    ownerId: "legacy-owner",
+    scope: "personal",
+  });
+  assert.equal(item.layer, "procedural");
+  assert.equal(item.kind, "preference");
+  assert.equal(item.status, "active");
+  assert.equal(item.confidence, "user-confirmed");
+  const raw = await store.get(
+    "synchron-profile-memory-v1",
+    "legacy-memory",
+  );
+  assert.equal(raw.data.layer, undefined);
+  assert.equal(raw.data.sourceRefs, undefined);
+});
+
 test("only a whole decision from the current user can be saved; secrets and health are blocked", () => {
   assert.deepEqual(topicMemoryDraft(decision, decision), {
     fact: decision.slice(0, -1), topics: ["fishing"],
@@ -73,14 +106,52 @@ test("same collection: topic recall, deduplication, separate accounts, edit and 
   setFirestoreMemoryStoreForTests(createFirestoreMemoryStore({ documentStore: store }));
   t.after(() => setFirestoreMemoryStoreForTests(null));
   const ownerId = "alice";
-  const draft = { ownerId, message: decision, note: decision };
-  await saveProfileMemory("Казвам се Алиса", "confirmed", "personal", ownerId);
+  const draft = {
+    ownerId,
+    sessionId: "decision-session",
+    message: decision,
+    note: decision,
+  };
+  const manual = await saveProfileMemory(
+    "Казвам се Алиса",
+    "confirmed",
+    "personal",
+    ownerId,
+  );
+  assert.equal(manual.layer, "semantic");
+  assert.equal(manual.kind, "fact");
+  assert.equal(manual.confidence, "user-confirmed");
+  const manualRow = await store.get(
+    "synchron-profile-memory-v1",
+    manual.id,
+  );
+  assert.equal(manualRow.data.layer, "semantic");
+  assert.equal(manualRow.data.kind, "fact");
+  assert.equal(manualRow.data.status, "active");
+  assert.deepEqual(manualRow.data.indexHints, [
+    "identity",
+    "personal",
+  ]);
   assert.equal(await saveAutomaticAvatarMemory(draft), true);
   assert.equal(await saveAutomaticAvatarMemory(draft), false);
   const astrology = "Решихме да започнем с астрология и натална карта.";
-  assert.equal(await saveAutomaticAvatarMemory({ ownerId, message: astrology, note: astrology }), true);
+  assert.equal(
+    await saveAutomaticAvatarMemory({
+      ownerId,
+      sessionId: "astrology-session",
+      message: astrology,
+      note: astrology,
+    }),
+    true,
+  );
   const own = await findAutomaticAvatarMemories(ownerId, "Коя беше примамката?");
   assert.deepEqual(own.map(({ fact }) => fact), [decision.slice(0, -1)]);
+  assert.equal(own[0].layer, "semantic");
+  assert.equal(own[0].kind, "decision");
+  assert.equal(own[0].status, "active");
+  assert.equal(own[0].confidence, "user-stated");
+  assert.equal(own[0].avatarAutoOwnerId, undefined);
+  assert.equal(own[0].avatarAutoKeys, undefined);
   assert.deepEqual(await findAutomaticAvatarMemories("bob", "Коя беше примамката?"), []);
   assert.deepEqual(await findAutomaticAvatarMemories(ownerId, "Какво решихме за фотография?"), []);
   assert.equal((await listProfileMemories({ ownerId })).length, 1);
@@ -92,6 +163,12 @@ test("same collection: topic recall, deduplication, separate accounts, edit and 
   const [before] = await findAutomaticAvatarMemories(ownerId, "Какво за астрологията?");
   const corrected = await updateProfileMemoryById(before.id, "Предпочитам да уча астрология по книга", "personal", ownerId);
   assert.equal(corrected.source, "confirmed-memory-update");
+  assert.equal(corrected.layer, "procedural");
+  assert.equal(corrected.kind, "preference");
+  assert.equal(corrected.confidence, "user-confirmed");
+  assert.deepEqual(corrected.sourceRefs, [
+    { type: "conversation", id: "astrology-session" },
+  ]);
   assert.deepEqual(await findAutomaticAvatarMemories(ownerId, "Какво за астрологията?"), []);
   assert.equal(await saveAutomaticAvatarMemory(draft), true);
   assert.equal(await clearProfileMemories("personal", ownerId), 3);

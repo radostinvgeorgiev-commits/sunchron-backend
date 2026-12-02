@@ -24,6 +24,7 @@ import { getAddonService } from "./addonService.js";
 import { getClaudeWorkService } from "./claudeWorkService.js";
 import { getAvatarProfileService } from "./avatarProfileService.js";
 import { getToolSwitchService } from "./toolSwitchService.js";
+import { avatarProfileToCognitiveRecords } from "./cognitiveMemoryRecord.js";
 
 // Self-service GDPR rights for member accounts: a full copy of the data AI
 // CORE holds about the account (Art. 15/20) and erasure (Art. 17). Payment
@@ -69,6 +70,8 @@ export async function exportAccountData(
     loadWorkspace = loadWorkspaceState,
     listSuggestions = listMemorySuggestions,
     listGrants = listActiveMcpGrants,
+    loadAvatarProfile = (ownerId) =>
+      getAvatarProfileService().read(ownerId),
     usage = (account) => getProductPlansService().usage(account),
     listProjects = (ownerId) => getBookMemoryService().exportAll(ownerId),
     now = () => new Date(),
@@ -76,7 +79,16 @@ export async function exportAccountData(
 ) {
   assertMember(identity);
   const ownerId = identity.memoryOwnerId;
-  const [memories, messages, workspace, suggestions, grants, plan, projects] =
+  const [
+    memories,
+    messages,
+    workspace,
+    suggestions,
+    grants,
+    plan,
+    projects,
+    avatarProfile,
+  ] =
     await Promise.all([
       listMemories({ ownerId, includeAutomatic: true }),
       listMessages(ownerId),
@@ -88,6 +100,7 @@ export async function exportAccountData(
       // diary…), with the full text of each part. A failed read fails the
       // copy, as for memories and messages, so it is never silently empty.
       listProjects(ownerId),
+      loadAvatarProfile(ownerId),
     ]);
   const conversations = new Map();
   for (const message of messages) {
@@ -99,6 +112,12 @@ export async function exportAccountData(
       content: message.content,
       createdAt: message.createdAt,
       ...(message.source ? { source: message.source } : {}),
+      layer: message.layer,
+      kind: message.kind,
+      status: message.status,
+      confidence: message.confidence,
+      sourceRefs: message.sourceRefs,
+      indexHints: message.indexHints,
     });
   }
   return {
@@ -118,8 +137,16 @@ export async function exportAccountData(
         createdAt: item.createdAt || null,
         updatedAt: item.updatedAt || null,
         ...(Array.isArray(item.topics) ? { source: item.source, topics: item.topics } : {}),
+        layer: item.layer,
+        kind: item.kind,
+        status: item.status,
+        confidence: item.confidence,
+        sourceRefs: item.sourceRefs,
+        indexHints: item.indexHints,
       })),
     memorySuggestions: suggestions,
+    avatarProfile,
+    cognitiveProfileMemory: avatarProfileToCognitiveRecords(avatarProfile),
     conversations: [...conversations.entries()].map(([sessionId, items]) => ({
       sessionId,
       messages: items.sort((a, b) =>

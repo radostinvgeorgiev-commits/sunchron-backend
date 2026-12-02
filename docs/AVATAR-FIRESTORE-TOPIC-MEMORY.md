@@ -1,9 +1,15 @@
-# Тематична памет на личния аватар във Firestore
+# Когнитивна памет на личния аватар във Firestore · основа
 
 Решение от 30.11.2026: пазим работещата памет във Firestore. Не местим данни,
 не свързваме папките в Drive и не добавяме второ хранилище. Реализацията е
 готова за отделен PR review, но пилотът остава изключен по подразбиране и не
 пипа production данни без точен account allowlist.
+
+Темите са само `indexHints` за бързо candidate selection. Това не е „папка =
+спомен“ модел. Общият record отделя три слоя: `episodic`, `semantic` и
+`procedural`, и пази `kind`, `status`, `confidence`, `sourceRefs` и `indexHints`.
+Старите документи не се мигрират: липсващите полета получават deterministic
+defaults при четене, а новите записи ги пазят при следващ нормален write.
 
 ## Как работи
 
@@ -29,6 +35,9 @@
   чувствителни данни са предпазни, не гаранция; за пилота използвайте
   измислени примери. Много кратко „да“ не се записва като решение, защото
   само по себе си не казва какво е решено.
+- Conversation и task-run records използват един и същ episodic contract за
+  `event`, `attempt` и `outcome`. Profile memory и approved knowledge са
+  semantic base; стилът, предпочитанията и ограниченията са procedural.
 
 ## Проверка, само в отделна тестова среда
 
@@ -62,4 +71,6 @@
   памет.
 - `firestoreDocumentStore.test.js` проверява REST формата за
   `ARRAY_CONTAINS_ANY` и document-name cursor.
+- `cognitiveMemoryRecord.test.js` проверява read-time compatibility, трите
+  слоя, source references, bounded hints и avatar-profile procedural records.
 - Пилотът не създава Firestore колекция, не мигрира данни и не променя IAM.

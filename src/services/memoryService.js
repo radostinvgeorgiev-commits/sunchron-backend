@@ -15,6 +15,11 @@ import {
 } from "./avatarTopicMemory.js";
 
 import { avatarMemoryTopicLabel } from "./avatarMemoryTopics.js";
+import {
+  buildCognitiveMemoryMetadata,
+  conversationMessageToCognitiveRecord,
+  hydrateCognitiveMemoryRecord,
+} from "./cognitiveMemoryRecord.js";
 
 const OWNER_ID = process.env.MEMORY_OWNER_ID || "primary-user";
 const MAX_MEMORIES = 200;
@@ -873,7 +878,11 @@ function hydrateMemory(hit) {
     hit._source.fact,
     hit._source.scope || "personal",
   );
-  return {
+  const storedCategory =
+    typeof hit._source.category === "string"
+      ? hit._source.category.trim().slice(0, 80)
+      : "";
+  return hydrateCognitiveMemoryRecord({
     id: hit._id,
     ...hit._source,
     storedMemoryKey: hit._source.memoryKey || null,
@@ -881,9 +890,9 @@ function hydrateMemory(hit) {
     // compatible with the new topic keys without deleting or rebuilding the
     // production index.
     memoryKey: inferred.memoryKey,
-    category: inferred.category,
+    category: storedCategory || inferred.category,
     scope: hit._source.scope || inferred.scope,
-  };
+  });
 }
 
 function expandLegacyMemory(memory) {
@@ -972,8 +981,24 @@ function ownedAutomaticMemory(document, ownerId) {
 }
 
 function autoMemoryView({ id, data }) {
-  const { fact, topics, source, scope, createdAt, updatedAt } = data;
-  return { id, fact, topics, topicLabels: (topics || []).map(avatarMemoryTopicLabel), source, scope, createdAt, updatedAt };
+  return hydrateCognitiveMemoryRecord({
+    id,
+    fact: data.fact,
+    topics: data.topics,
+    source: data.source,
+    scope: data.scope,
+    createdAt: data.createdAt,
+    updatedAt: data.updatedAt,
+    layer: data.layer,
+    kind: data.kind,
+    status: data.status,
+    confidence: data.confidence,
+    sourceRefs: data.sourceRefs,
+    indexHints: data.indexHints,
+    supersedesId: data.supersedesId,
+    supersededBy: data.supersededBy,
+    topicLabels: (data.topics || []).map(avatarMemoryTopicLabel),
+  });
 }
 
 async function listAutomaticMemories(ownerId) {
@@ -997,7 +1022,13 @@ export async function findAutomaticAvatarMemories(ownerId, message) {
   return rankAvatarTopicMemories(own, message);
 }
 
-export async function saveAutomaticAvatarMemory({ ownerId, message, note, existingMemories = [] }) {
+export async function saveAutomaticAvatarMemory({
+  ownerId,
+  message,
+  note,
+  sessionId = "",
+  existingMemories = [],
+}) {
   if (typeof ownerId !== "string" || !ownerId.trim()) return false;
   const draft = topicMemoryDraft(message, note);
   if (!draft) return false;
@@ -1009,6 +1040,19 @@ export async function saveAutomaticAvatarMemory({ ownerId, message, note, existi
   const store = getFirestoreStoreOrThrow();
   const id = profileMemoryDocumentId(ownerId, `auto:${normalizedFact}`);
   const now = new Date().toISOString();
+  const sourceRefs = sessionId
+    ? [{ type: "conversation", id: String(sessionId).slice(0, 200) }]
+    : [];
+  const cognitive = buildCognitiveMemoryMetadata({
+    fact,
+    category: topics[0] || "personal-fact",
+    topics,
+    scope: "personal",
+    source: AVATAR_AUTO_MEMORY_SOURCE,
+    confidence: "user-stated",
+    status: "active",
+    sourceRefs,
+  });
   try {
     await store.createAvatarTopicDocument(id, {
       avatarAutoOwnerId: ownerId,
@@ -1020,6 +1064,7 @@ export async function saveAutomaticAvatarMemory({ ownerId, message, note, existi
       source: AVATAR_AUTO_MEMORY_SOURCE,
       createdAt: now,
       updatedAt: now,
+      ...cognitive,
     });
   } catch (error) {
     if (error?.upstreamErrorStatus === "ALREADY_EXISTS" || error?.upstreamStatus === 409) return false;
@@ -1120,6 +1165,13 @@ export async function saveProfileMemory(
   const duplicateIds = sameTopic
     .filter((memory) => memory.id !== id)
     .map((memory) => memory.id);
+  const cognitive = buildCognitiveMemoryMetadata({
+    fact: cleanFact,
+    category: metadata.category,
+    scope,
+    source,
+    sourceRefs: existing?.sourceRefs || [],
+  });
 
   const document = {
     ownerId,
@@ -1129,6 +1181,7 @@ export async function saveProfileMemory(
     createdAt: existing?.createdAt || now,
     updatedAt: now,
     source,
+    ...cognitive,
   };
 
   await getFirestoreStoreOrThrow().commitProfileDocument({
@@ -1153,6 +1206,8 @@ export async function saveProfileMemory(
     updatedAt: now,
     source,
     cleanupCompleted: true,
+    ...cognitive,
+    cognitive,
     replaced: Boolean(
       existing &&
       (existing.normalizedFact || normalizeFact(existing.fact)) !==
@@ -1196,6 +1251,13 @@ export async function updateProfileMemoryById(
   const metadata = deriveMemoryMetadata(cleanFact, scope);
   const nextId = profileMemoryDocumentId(ownerId, metadata.memoryKey);
   const now = new Date().toISOString();
+  const cognitive = buildCognitiveMemoryMetadata({
+    fact: cleanFact,
+    category: metadata.category,
+    scope,
+    source: "confirmed-memory-update",
+    sourceRefs: existing.sourceRefs,
+  });
   const body = {
     ownerId,
     fact: cleanFact,
@@ -1204,6 +1266,7 @@ export async function updateProfileMemoryById(
     createdAt: existing.createdAt || now,
     updatedAt: now,
     source: "confirmed-memory-update",
+    ...cognitive,
   };
   await getFirestoreStoreOrThrow().commitProfileDocument({
     id: nextId,
@@ -1228,6 +1291,8 @@ export async function updateProfileMemoryById(
     ...metadata,
     updatedAt: now,
     source: body.source,
+    ...cognitive,
+    cognitive,
     replaced: true,
   };
 }
@@ -1312,13 +1377,23 @@ export async function listConversationMessages(
       ),
     )
     .slice(-safeLimit)
-    .map((document) => ({ id: document.id, ...document.data }));
+    .map((document) =>
+      conversationMessageToCognitiveRecord({
+        id: document.id,
+        ...document.data,
+      }),
+    );
 }
 
 export async function listAllConversationMessages(ownerId = OWNER_ID) {
   const documents =
     await getFirestoreStoreOrThrow().listConversationDocuments(ownerId);
-  return documents.map((document) => ({ id: document.id, ...document.data }));
+  return documents.map((document) =>
+    conversationMessageToCognitiveRecord({
+      id: document.id,
+      ...document.data,
+    }),
+  );
 }
 
 export async function deleteAllConversations(ownerId = OWNER_ID) {
@@ -1390,6 +1465,11 @@ export async function saveConversationTurn(
         role: "user",
         content: userText,
         createdAt: new Date(timestamp).toISOString(),
+        ...buildCognitiveMemoryMetadata({
+          recordType: "conversation",
+          source: "conversation",
+          sourceRefs: [{ type: "conversation", id: sessionId }],
+        }),
       },
     },
     {
@@ -1401,6 +1481,11 @@ export async function saveConversationTurn(
         content: replyText,
         ...(replySource ? { source: replySource } : {}),
         createdAt: new Date(timestamp + 1).toISOString(),
+        ...buildCognitiveMemoryMetadata({
+          recordType: "conversation",
+          source: replySource || "conversation",
+          sourceRefs: [{ type: "conversation", id: sessionId }],
+        }),
       },
     },
   ];
@@ -1483,6 +1568,11 @@ export async function saveImportedConversation(
       content: message.content,
       source,
       createdAt: new Date(timestamp + index).toISOString(),
+      ...buildCognitiveMemoryMetadata({
+        recordType: "conversation",
+        source,
+        sourceRefs: [{ type: "conversation", id: targetSessionId }],
+      }),
     },
   }));
   await getFirestoreStoreOrThrow().commitConversationDocuments(documents);
@@ -1521,9 +1611,38 @@ export function buildMemoryContext(
           },
           ...storedProject,
         ];
+  const layerLabels = {
+    semantic: "СЕМАНТИЧНА ПАМЕТ",
+    procedural: "ПРОЦЕДУРНА ПАМЕТ",
+    episodic: "ЕПИЗОДИЧНА ПАМЕТ",
+  };
+  const kindLabels = {
+    fact: "факт",
+    relation: "връзка",
+    decision: "решение",
+    goal: "цел",
+    event: "събитие",
+    attempt: "опит",
+    outcome: "резултат",
+    rule: "правило",
+    preference: "предпочитание",
+    style: "стил",
+    lesson: "урок",
+  };
   const format = (items, emptyText) =>
     items.length
-      ? items.map((item, index) => `${index + 1}. ${item.fact}`).join("\n")
+      ? items
+          .map((item, index) => {
+            const normalized = hydrateCognitiveMemoryRecord(item);
+            const label = [
+              layerLabels[normalized.layer],
+              kindLabels[normalized.kind],
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            return `${index + 1}. ${label ? `[${label}] ` : ""}${item.fact}`;
+          })
+          .join("\n")
       : emptyText;
 
   return [
@@ -1535,6 +1654,7 @@ export function buildMemoryContext(
     `Тези факти описват проекта, а не личността на ${personName}.`,
     format(project, "Няма допълнително записани проектни факти."),
     "Използвай само фактите, които са БУКВАЛНО свързани с текущия въпрос.",
+    "Семантичната памет описва факт/връзка/решение/цел. Процедурната памет описва как човекът иска да работи аватарът. Епизодичните събития идват от текущия разговор и проверените task outcomes, не от предположение.",
     "При противоречие използвай най-новия показан факт (с по-нисък номер — той е по-нов).",
     "Не смесвай различни записи: 'тестова дума', 'тестов код', 'тестово число' и подобни са РАЗЛИЧНИ факти — не ги заменяй един с друг.",
     "Ако точен запис за зададения въпрос липсва в паметта, отговори честно: 'Не знам' — не измисляй и не предполагай стойност от друг несвързан запис.",

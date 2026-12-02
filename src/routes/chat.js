@@ -4622,7 +4622,11 @@ router.post("/chat", async (req, res) => {
         const currentWorkspace = await loadWorkspaceState(ownerId);
         if (!abortController.signal.aborted && currentWorkspace?.state?.preferences?.memoryMode === "automatic") {
           autoMemoryCount = Number(await saveAutomaticAvatarMemory({
-            ownerId, message: cleanMessage, note: topicReplyParts.note, existingMemories: memories,
+            ownerId,
+            sessionId: cleanSessionId,
+            message: cleanMessage,
+            note: topicReplyParts.note,
+            existingMemories: memories,
           }));
         }
       } catch (error) {

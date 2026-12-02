@@ -1,7 +1,8 @@
 # MCP и диагностика
 
-Публичният MCP ресурс е `https://cloudaicore.com/mcp`. Той е Streamable HTTP
+Публичният MCP ресурс е `https://novariumai.com/mcp`. Той е Streamable HTTP
 маршрут на същото Cloud Run приложение и използва OAuth 2.1 scopes.
+`https://cloudaicore.com/mcp` остава legacy redirect/compatibility адрес.
 
 ## Безопасни проверки
 

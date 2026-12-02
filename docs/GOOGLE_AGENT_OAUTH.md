@@ -41,14 +41,14 @@ write scopes след преглед на конкретните действи�
 {
   "mcpServers": {
     "novarium": {
-      "httpUrl": "https://cloudaicore.com/mcp",
+      "httpUrl": "https://novariumai.com/mcp",
       "trust": false,
       "oauth": {
         "enabled": true,
         "clientId": "synchron-gemini-cli",
-        "authorizationUrl": "https://cloudaicore.com/oauth/authorize",
-        "tokenUrl": "https://cloudaicore.com/oauth/token",
-        "issuer": "https://cloudaicore.com",
+        "authorizationUrl": "https://novariumai.com/oauth/authorize",
+        "tokenUrl": "https://novariumai.com/oauth/token",
+        "issuer": "https://novariumai.com",
         "authorizationResponseIssParameterSupported": false,
         "redirectUri": "http://127.0.0.1:7777/oauth/callback",
         "scopes": ["synchron:read", "offline_access"]

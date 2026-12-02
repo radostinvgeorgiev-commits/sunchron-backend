@@ -877,7 +877,7 @@ test("an empty Drive file is reported as empty without asking a model", async ()
   }
 });
 
-test("a member's first Google connection asks only for scopes Google's free check covers", async () => {
+test("the first Google connection stays narrow for both member and owner", async () => {
   const { buildAuthorizationUrl, GOOGLE_EXTRA_SCOPES } = await import("../src/services/googleDriveService.js");
   const saved = { ...process.env };
   process.env.GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || "client";
@@ -890,7 +890,8 @@ test("a member's first Google connection asks only for scopes Google's free chec
     assert.match(member, /calendar\.events/u);
     assert.doesNotMatch(member, /drive\.file|youtube/u);
     const owner = new URL(buildAuthorizationUrl("s", [], { owner: true })).searchParams.get("scope");
-    assert.match(owner, /gmail\.readonly/u);
+    assert.equal(owner, member);
+    assert.doesNotMatch(owner, /gmail\.readonly|drive\.readonly/u);
     const gmail = new URL(buildAuthorizationUrl("s", ["gmail"], { owner: false })).searchParams.get("scope");
     assert.equal(gmail, `${member} ${GOOGLE_EXTRA_SCOPES.gmail}`);
   } finally {

@@ -630,7 +630,7 @@ const executors = Object.freeze({
       capability === "system.errors.read"
     ) {
       const errorsOnly = capability === "system.errors.read";
-      const events = (await listAuditEvents(errorsOnly ? 100 : 30))
+      const events = (await listAuditEvents(errorsOnly ? 100 : 30, input.ownerId))
         .filter((event) =>
           errorsOnly
             ? ["failed", "blocked", "uncertain"].includes(event.outcome)

@@ -3,12 +3,13 @@
 ## Production proof
 
 ```bash
-curl --fail --silent --show-error https://cloudaicore.com/health
-curl --fail --silent --show-error https://cloudaicore.com/health/ready
-curl --fail --silent --show-error https://cloudaicore.com/health/dependencies
-curl --silent --show-error https://cloudaicore.com/health/backups
-curl --fail --silent --show-error https://cloudaicore.com/health/storage-report
-curl --fail --silent --show-error https://cloudaicore.com/api/auth/session
+curl --fail --silent --show-error https://novariumai.com/health
+curl --fail --silent --show-error https://novariumai.com/health/ready
+curl --fail --silent --show-error https://novariumai.com/health/dependencies
+curl --silent --show-error https://novariumai.com/health/backups
+curl --fail --silent --show-error https://novariumai.com/health/storage-report
+curl --fail --silent --show-error https://novariumai.com/api/auth/session
+npm run gcp:verify:backups:readonly
 ```
 
 Сравни `health.commit` с exact SHA на `main` и изчакай пет последователни
@@ -81,10 +82,12 @@ confirmation.
 разрешение.
 
 Owner acceptance е описан в `OWNER_ACCEPTANCE_RUNBOOK.md`.
+Изолираният restore тест (разходи, стъпки, cleanup) е в
+`FIRESTORE_BACKUP_RESTORE_RUNBOOK.md`.
 
 ## Проследяване на първата кампания в ChatGPT Ads
 
-Рекламите водят към `https://cloudaicore.com/plans` с
+Рекламите водят към `https://novariumai.com/plans` с
 `utm_source=chatgpt&utm_medium=paid&utm_campaign=novarium-launch` и
 `utm_content=variant-1`, `variant-2` или `variant-3`.
 

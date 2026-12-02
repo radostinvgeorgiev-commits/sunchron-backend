@@ -5,6 +5,7 @@ import {
   createSingleFlightCache,
   inspectStorageBackups,
   inspectStorageDependencies,
+  verifyReadOnlyBackupReport,
 } from "../src/services/storageHealthService.js";
 
 test("storage health verifies Firestore and Identity Platform", async () => {
@@ -44,6 +45,40 @@ test("backup status is honest and points only to Firestore", async () => {
   assert.equal(report.status, "unverified");
   assert.deepEqual(Object.keys(report.checks), ["firestore"]);
   assert.equal(report.checks.firestore.restoreTested, false);
+});
+
+test("backup report verifier accepts read-only backup boundaries", () => {
+  const verdict = verifyReadOnlyBackupReport({
+    status: "unverified",
+    checkedAt: "2026-08-21T12:00:00.000Z",
+    checks: {
+      firestore: {
+        readOnlyCheck: true,
+        restoreTested: false,
+        provesRestore: false,
+        errorCode: "FIRESTORE_BACKUP_STATUS_NOT_VISIBLE_TO_RUNTIME",
+      },
+    },
+  });
+  assert.equal(verdict.ok, true);
+  assert.equal(verdict.findings.length, 0);
+});
+
+test("backup report verifier blocks restore claims in read-only mode", () => {
+  const verdict = verifyReadOnlyBackupReport({
+    status: "verified",
+    checks: {
+      firestore: {
+        readOnlyCheck: true,
+        restoreTested: true,
+        provesRestore: true,
+      },
+    },
+  });
+  assert.equal(verdict.ok, false);
+  assert.equal(verdict.restoreTested, true);
+  assert.equal(verdict.provesRestore, true);
+  assert.equal(verdict.findings.length >= 2, true);
 });
 
 test("single-flight cache coalesces concurrent checks", async () => {

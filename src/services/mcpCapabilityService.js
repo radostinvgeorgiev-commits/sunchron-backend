@@ -812,6 +812,14 @@ export const MCP_CAPABILITY_TOOLS = Object.freeze([
 const TOOL_NAMES = new Set(MCP_CAPABILITY_TOOLS.map(({ name }) => name));
 
 const MAX_STRUCTURED_TEXT_LENGTH = 50_000;
+const MAX_AUDIT_FIELD_LENGTH = 240;
+const REDACTED_MARKER = "[redacted]";
+const EMAIL_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/gu;
+const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/-]+\b/giu;
+const SECRET_ASSIGNMENT_PATTERN =
+  /\b(access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|apikey|password|secret)\s*[:=]\s*[^\s,;]+/giu;
+const GOOGLE_TOKEN_PATTERN = /\bya29\.[A-Za-z0-9._-]+\b/gu;
+const GITHUB_TOKEN_PATTERN = /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/gu;
 
 // Clients that only read `content` (Claude among them) otherwise see just the
 // one-line summary. Per the MCP spec, structured results are also returned as
@@ -831,6 +839,36 @@ function textResult(data, summary) {
   return { structuredContent: data, content };
 }
 
+function sanitizeAuditText(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const clean = value
+    .trim()
+    .replace(EMAIL_PATTERN, REDACTED_MARKER)
+    .replace(BEARER_PATTERN, `Bearer ${REDACTED_MARKER}`)
+    .replace(SECRET_ASSIGNMENT_PATTERN, (_match, key) => `${key}=${REDACTED_MARKER}`)
+    .replace(GOOGLE_TOKEN_PATTERN, REDACTED_MARKER)
+    .replace(GITHUB_TOKEN_PATTERN, REDACTED_MARKER);
+  if (!clean) return null;
+  return clean.length > MAX_AUDIT_FIELD_LENGTH
+    ? `${clean.slice(0, MAX_AUDIT_FIELD_LENGTH - 1)}…`
+    : clean;
+}
+
+function sanitizeAuditResource(value) {
+  const clean = sanitizeAuditText(value);
+  if (!clean) return null;
+  try {
+    const url = new URL(clean);
+    url.username = "";
+    url.password = "";
+    url.search = "";
+    url.hash = "";
+    return `${url.origin}${url.pathname}`;
+  } catch {
+    return clean;
+  }
+}
+
 function cleanAuditEvent(event) {
   return {
     timestamp: event.timestamp || null,
@@ -839,8 +877,8 @@ function cleanAuditEvent(event) {
     decision: event.decision || null,
     phase: event.phase || null,
     outcome: event.outcome || null,
-    resource: event.resource || null,
-    details: event.details || null,
+    resource: sanitizeAuditResource(event.resource),
+    details: sanitizeAuditText(event.details),
   };
 }
 
@@ -1154,9 +1192,16 @@ export function createMcpCapabilityHandler({
       name === "list_action_history" ||
       name === "list_recent_errors"
     ) {
+      const ownerScopedEvents = await readAudit(
+        name === "list_recent_errors" ? 100 : args.limit || 50,
+        ownerId,
+      );
       const items = (
-        await readAudit(name === "list_recent_errors" ? 100 : args.limit || 50)
+        ownerScopedEvents
       )
+        .filter(
+          (event) => event?.ownerId === ownerId || event?.sessionId === ownerId,
+        )
         .map(cleanAuditEvent)
         .filter((item) =>
           name === "list_recent_errors"
@@ -1517,11 +1562,13 @@ export function createMcpCapabilityHandler({
       );
     }
     await audit({
+      ownerId,
       actor: "chatgpt-mcp",
       action: permissionAction(name),
       decision: name.startsWith("prepare_") ? "confirm" : "allow",
       outcome: "succeeded",
       resource: name,
+      sessionId,
       details: name.startsWith("confirm_")
         ? "confirmed-capability-mcp"
         : name.startsWith("prepare_")

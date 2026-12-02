@@ -1308,7 +1308,7 @@ test("the consent token names its callback for the retry page only while it is g
     redirectUri: "https://claude.ai/api/mcp/auth_callback",
     state: "state-peek",
     codeChallenge: "c".repeat(43),
-    resource: "https://cloudaicore.com/mcp",
+    resource: "https://novariumai.com/mcp",
     scopes: [MCP_READ_SCOPE],
   };
   const identity = { id: "owner-id", role: "owner", memoryOwnerId: "primary-user" };

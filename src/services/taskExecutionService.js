@@ -132,6 +132,7 @@ export async function executeTaskPlan({
         outcome: result.requiresConfirmation ? "requested" : "succeeded",
         resource: result.tool.id,
         sessionId: capabilityInputContext.sessionId,
+        ownerId: capabilityInputContext.ownerId,
       });
     } catch (error) {
       results.push({ status: "rejected", request, error });
@@ -142,6 +143,7 @@ export async function executeTaskPlan({
         resource: request.capability,
         details: safeErrorCode(error, "TASK_EXECUTION_FAILED"),
         sessionId: capabilityInputContext.sessionId,
+        ownerId: capabilityInputContext.ownerId,
       });
     }
   }
@@ -184,6 +186,7 @@ export async function executeTaskPlan({
           resource: "task-confirmation",
           details: safeErrorCode(error, "TASK_CONFIRMATION_FAILED"),
           sessionId: capabilityInputContext.sessionId,
+          ownerId: capabilityInputContext.ownerId,
         });
       }
     }

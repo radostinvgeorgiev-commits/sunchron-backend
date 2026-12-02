@@ -2,7 +2,11 @@
 
 ## Прието
 
-- Canonical site: `https://cloudaicore.com`.
+- Canonical site: `https://novariumai.com`.
+- Legacy адресът `https://cloudaicore.com` остава само като redirect към
+  canonical домейна за обратна съвместимост.
+- Google OAuth scope justification за verification е в
+  `GOOGLE_VERIFICATION_SUBMISSION_PACKAGE.md`.
 - Production backend се управлява от `main` и трябва да се доказва с exact SHA
   преди deployment решение.
 - Cloud Run е текущият production runtime.
@@ -47,8 +51,8 @@
 1. Production exact-SHA проверка от `/health` не е приложена към този документ.
 2. `/health/ready` и `/health/storage-report` трябва да се проверят преди release.
 3. Firestore backup/restore остава `unverified`, докато няма отделен restore тест.
-4. Production audit read за A4 остава незавършен, докато `list_action_history`
-   или еквивалентен read-only adapter не върне проверим резултат.
+4. A4 има owner-scoped read-only audit adapter (`list_action_history`), но
+   преди release трябва реална owner проверка с проверим запис.
 5. A5 остава незавършен, докато няма реален staging fault-injection/recovery
    тест, а не само локален тест.
 6. Browser acceptance след PR промени трябва да се изпълни преди merge/deploy.

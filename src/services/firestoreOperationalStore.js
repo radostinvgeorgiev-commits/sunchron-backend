@@ -27,6 +27,15 @@ function cleanCollection(value, label) {
   return clean;
 }
 
+function cleanOwnerId(value) {
+  return typeof value === "string" && value.trim() ? value.trim() : "";
+}
+
+function belongsToOwner(entry, ownerId) {
+  if (!ownerId) return true;
+  return entry?.ownerId === ownerId || entry?.sessionId === ownerId;
+}
+
 export function createFirestoreOperationalStore({
   env = process.env,
   fetchImpl = globalThis.fetch,
@@ -64,19 +73,32 @@ export function createFirestoreOperationalStore({
         firestorePartition: AUDIT_PARTITION,
       });
     },
-    async listAuditEntries(limit = 50) {
+    async listAuditEntries(limit = 50, ownerId = null) {
       const safeLimit = Math.min(Math.max(Number(limit) || 1, 1), 100);
+      const owner = cleanOwnerId(ownerId);
       let entries;
       try {
-        entries = await store.queryEqual(
-          auditCollection,
-          "firestorePartition",
-          AUDIT_PARTITION,
-          safeLimit,
-          {
-            orderBy: { field: "timestamp", direction: "DESCENDING" },
-          },
-        );
+        if (owner) {
+          const [ownerEntries, sessionEntries] = await Promise.all([
+            store.queryEqual(auditCollection, "ownerId", owner, safeLimit, {
+              orderBy: { field: "timestamp", direction: "DESCENDING" },
+            }),
+            store.queryEqual(auditCollection, "sessionId", owner, safeLimit, {
+              orderBy: { field: "timestamp", direction: "DESCENDING" },
+            }),
+          ]);
+          entries = [...ownerEntries, ...sessionEntries];
+        } else {
+          entries = await store.queryEqual(
+            auditCollection,
+            "firestorePartition",
+            AUDIT_PARTITION,
+            safeLimit,
+            {
+              orderBy: { field: "timestamp", direction: "DESCENDING" },
+            },
+          );
+        }
       } catch (error) {
         if (!isMissingAuditIndexError(error)) throw error;
 
@@ -92,14 +114,24 @@ export function createFirestoreOperationalStore({
             orderBy: { field: "timestamp", direction: "DESCENDING" },
             limit: MAX_AUDIT_SCAN_DOCUMENTS,
           })
-        ).filter(({ data }) => data?.firestorePartition === AUDIT_PARTITION);
+        ).filter(
+          ({ data }) =>
+            data?.firestorePartition === AUDIT_PARTITION &&
+            belongsToOwner(data, owner),
+        );
       }
 
       return entries
+        .filter(({ data }) => data?.firestorePartition === AUDIT_PARTITION)
+        .filter(
+          (entry, index, list) =>
+            list.findIndex((other) => other?.id === entry?.id) === index,
+        )
         .map(({ data }) => {
           const { firestorePartition: _partition, ...entry } = data;
           return entry;
         })
+        .filter((entry) => belongsToOwner(entry, owner))
         .sort((left, right) =>
           String(right.timestamp || "").localeCompare(
             String(left.timestamp || ""),

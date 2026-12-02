@@ -175,6 +175,15 @@ function cleanText(value, fallback = null) {
   return typeof value === "string" && value.trim() ? value.trim() : fallback;
 }
 
+function belongsToOwner(event, ownerId) {
+  const cleanOwnerId = cleanText(ownerId);
+  if (!cleanOwnerId) return true;
+  return (
+    cleanText(event?.ownerId) === cleanOwnerId ||
+    cleanText(event?.sessionId) === cleanOwnerId
+  );
+}
+
 export function evaluatePermission(action) {
   const cleanAction = cleanText(action);
   const policy = cleanAction ? POLICY[cleanAction] : null;
@@ -209,6 +218,7 @@ function buildAuditEntry(event) {
     actor: cleanText(event.actor, "novarium"),
     action: permission.action,
     capability: cleanText(event.capability),
+    ownerId: cleanText(event.ownerId),
     decision: cleanText(event.decision, permission.decision),
     phase: cleanText(event.phase),
     outcome: cleanText(event.outcome, "attempted"),
@@ -295,6 +305,7 @@ export async function executeAuditedWriteAction({
   action,
   capability,
   actor,
+  ownerId,
   sessionId,
   confirmationId,
   resource,
@@ -312,6 +323,7 @@ export async function executeAuditedWriteAction({
   const baseEvent = {
     auditId,
     actor,
+    ownerId,
     action,
     capability,
     decision: "confirmed",
@@ -376,12 +388,18 @@ export async function executeAuditedWriteAction({
   return result;
 }
 
-export async function listAuditEvents(limit = 50) {
+export async function listAuditEvents(limit = 50, ownerId = null) {
   const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
+  const cleanOwnerId = cleanText(ownerId);
   if (!resolvePersistenceBackend(process.env)) {
-    return fallbackEvents.slice(0, safeLimit);
+    return fallbackEvents
+      .filter((entry) => belongsToOwner(entry, cleanOwnerId))
+      .slice(0, safeLimit);
   }
-  return getFirestoreOperationalStoreOrThrow().listAuditEntries(safeLimit);
+  return getFirestoreOperationalStoreOrThrow().listAuditEntries(
+    safeLimit,
+    cleanOwnerId,
+  );
 }
 
 export function resetAuditFallbackForTests() {

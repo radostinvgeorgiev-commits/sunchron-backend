@@ -4191,8 +4191,10 @@ router.post("/chat", async (req, res) => {
       });
       sendEvent("error", {
         status: error?.status || 500,
+        // An audit error says whether the task was started, or that it may
+        // already be done (AUDIT_OUTCOME_UNCERTAIN): never „not done“ then.
         message:
-          error instanceof CodeTaskError || error instanceof GitHubOAuthError
+          error instanceof CodeTaskError || error instanceof GitHubOAuthError || isAuditSafetyError(error)
             ? error.message
             : "NovariumAI кодовата задача не можа да бъде изпълнена.",
       });
@@ -4249,7 +4251,8 @@ router.post("/chat", async (req, res) => {
             : error?.status || 500,
         message:
           error instanceof GitHubActionError ||
-          error instanceof GitHubOAuthError
+          error instanceof GitHubOAuthError ||
+          isAuditSafetyError(error)
             ? error.message
             : "Потвърдената GitHub промяна не можа да бъде изпълнена.",
         code: error?.code || "GITHUB_CHANGE_FAILED",

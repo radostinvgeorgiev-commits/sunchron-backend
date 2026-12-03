@@ -4,6 +4,7 @@ import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
 import {
   GMAIL_RETENTION_MS,
   carryConnectorGmailEnd,
+  gmailReadBackEndsThisTurn,
   gmailShownEndsThisTurn,
   guardGmailUse,
   markGmailCarryUnknown,
@@ -154,12 +155,12 @@ export function createGmailExposureService({
   // earliest such end; when that cannot be read, the call saves nothing
   // (gmailRetentionService.js). During it: before its first request to Gmail
   // (a read, a draft, sending, the bin), the end of that use is kept; when it
-  // cannot be, no request of the call reaches Gmail (googleFetch). After it,
-  // also when it failed: the end of everything it showed from the mail is
-  // kept, saved replies made from the mail included. When that cannot be
-  // kept after a call that answered, the answer is withheld, so the app never
-  // gets mail this record does not know of; an action in the mail may already
-  // have been done (the error says so).
+  // cannot be, no request of the call reaches Gmail (googleFetch). After it:
+  // the end of everything it showed from the mail is kept, saved replies made
+  // from the mail included; after a failed call, those saved replies. When
+  // that cannot be kept after a call that answered, the answer is withheld,
+  // so the app never gets mail this record does not know of; an action in
+  // the mail may already have been done (the error says so).
   // Must run inside a Gmail scope.
   async function guardCall(ownerId, call) {
     if (!hasOwner(ownerId)) return call();
@@ -176,9 +177,11 @@ export function createGmailExposureService({
     try {
       result = await call();
     } catch (error) {
-      // One step of a task sent a letter and the next failed: what the call
-      // showed is still kept, and the call's own error goes to the app.
-      const failedEnds = gmailShownEndsThisTurn(now());
+      // One step of a task sent a letter and the next failed: the end of that
+      // use was kept before the request (keepUseEnd); the saved replies made
+      // from the mail that the call read back are kept here, and the call's
+      // own error goes to the app.
+      const failedEnds = gmailReadBackEndsThisTurn();
       if (failedEnds.length) {
         try {
           await record(ownerId, failedEnds);
@@ -209,7 +212,7 @@ export function createGmailExposureService({
     } catch (error) {
       logSafeError("[Gmail retention] connector use of Gmail not recorded; request not made", error);
       throw new GmailExposureError(
-        "NovariumAI не можа да запише, че ползва пощата ти, затова не я отвори и не направи нищо в нея. Опитай пак след малко.",
+        "NovariumAI не можа да запише, че ползва пощата ти, затова не я отвори и не направи нищо в нея. Опитай пак след малко; ако си потвърдил действие, подготви го отново.",
       );
     }
   }

@@ -181,6 +181,12 @@ export function gmailShownEndsThisTurn(nowMs = Date.now()) {
   return [...ends].sort((left, right) => left - right);
 }
 
+// Only the ends of the saved replies made from Gmail that this request read
+// back, earliest first.
+export function gmailReadBackEndsThisTurn() {
+  return [...(turn.getStore()?.readBackEnds || [])].sort((left, right) => left - right);
+}
+
 // The fields for a record this request saves, or null when it holds nothing
 // from Gmail: a reply made from a fresh read is kept 30 days, one made with
 // an earlier reply from Gmail ends with it, and the earliest end wins.

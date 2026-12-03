@@ -2439,6 +2439,21 @@ function mediaStartedOf(data) {
   return started.length ? { mediaStarted: started } : {};
 }
 
+// A chat reads its messages back by their time. Two turns saved in the same
+// millisecond would come back in no fixed order, so a turn saved right after
+// another one on this server starts at least 2 ms after it (the message, its
+// reply 1 ms later, then the next turn). A clock that went back is followed.
+let lastTurnTimestamp = Number.NEGATIVE_INFINITY;
+
+function nextTurnTimestamp() {
+  let timestamp = Date.now();
+  if (timestamp >= lastTurnTimestamp && timestamp <= lastTurnTimestamp + 1) {
+    timestamp = lastTurnTimestamp + 2;
+  }
+  lastTurnTimestamp = timestamp;
+  return timestamp;
+}
+
 export async function saveConversationTurn(
   sessionId,
   userText,
@@ -2454,7 +2469,7 @@ export async function saveConversationTurn(
     error.code = "CONVERSATION_HISTORY_UNREAD";
     throw error;
   }
-  const timestamp = Date.now();
+  const timestamp = nextTurnTimestamp();
   const gmail = gmailFieldsForThisTurn(timestamp);
   const documents = [
     {

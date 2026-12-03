@@ -168,8 +168,8 @@ app.use((req, res, next) => {
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader(
     "Permissions-Policy",
-    // Voice input in the chat needs the microphone on this site only.
-    "camera=(), microphone=(self), geolocation=(), payment=(), usb=()",
+    // Voice and video chat need mic/camera on this site only.
+    "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()",
   );
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   res.setHeader("Cross-Origin-Resource-Policy", "same-origin");

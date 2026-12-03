@@ -1,6 +1,7 @@
 import {
-  gmailDataReadThisTurn,
-  gmailRetentionFields,
+  carryGmailData,
+  gmailFieldsForThisTurn,
+  isGmailRecord,
 } from "./gmailRetentionService.js";
 import { createHash, randomUUID } from "node:crypto";
 import { resolveMemoryBackend } from "../config/memoryBackend.js";
@@ -2263,33 +2264,46 @@ export async function clearProfileMemories(
   return total;
 }
 
+// A reply made from Gmail keeps its mark and its end (gmailRetentionService):
+// whoever reads it back knows it, and by default the request reading it
+// carries the end on to whatever it saves (`carryGmail: false` only for a
+// reader that leaves such replies out).
 export async function listConversationMessages(
   sessionId,
   limit = MAX_CONVERSATION_MESSAGES,
   ownerId = OWNER_ID,
+  { carryGmail = true } = {},
 ) {
   const safeLimit = Math.min(Math.max(limit, 1), MAX_CONVERSATION_MESSAGES);
-  const documents =
+  const documents = (
     await getFirestoreStoreOrThrow().listConversationSessionDocuments(
       ownerId,
       sessionId,
       safeLimit,
-    );
-  return documents
+    )
+  )
     .sort((a, b) =>
       String(a.data?.createdAt || "").localeCompare(
         String(b.data?.createdAt || ""),
       ),
     )
-    .slice(-safeLimit)
-    .map((document) =>
-      publicCognitiveMemoryRecord(
-        conversationMessageToCognitiveRecord({
-          id: document.id,
-          ...document.data,
-        }),
-      ),
+    .slice(-safeLimit);
+  if (carryGmail) carryGmailData(documents.map((document) => document.data));
+  return documents.map((document) => {
+    const record = publicCognitiveMemoryRecord(
+      conversationMessageToCognitiveRecord({
+        id: document.id,
+        ...document.data,
+      }),
     );
+    if (!record || !isGmailRecord(document.data)) return record;
+    const expiresAt = document.data.gmailExpiresAt;
+    return {
+      ...record,
+      gmailDerived: true,
+      gmailExpiresAt: expiresAt instanceof Date ? expiresAt.toISOString() : expiresAt ?? null,
+    };
+  });
 }
 
 export async function listAllConversationMessages(ownerId = OWNER_ID) {
@@ -2432,8 +2446,10 @@ export async function saveConversationTurn(
         role: "assistant",
         content: replyText,
         ...(replySource ? { source: replySource } : {}),
-        // The reply was made from the person's Gmail: kept 30 days at most.
-        ...(gmailDataReadThisTurn() ? gmailRetentionFields(timestamp) : {}),
+        // The reply was made from the person's Gmail, or with an earlier
+        // reply made from it: kept 30 days at most, and never longer than
+        // what it was made with.
+        ...(gmailFieldsForThisTurn(timestamp) || {}),
         createdAt: new Date(timestamp + 1).toISOString(),
         ...buildCognitiveMemoryMetadata({
           recordType: "conversation",

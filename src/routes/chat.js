@@ -94,7 +94,7 @@ import {
 } from "../services/memoryService.js";
 import {
   createGmailSweeper,
-  gmailDataReadThisTurn,
+  gmailDataInThisTurn,
   gmailTurnScope,
 } from "../services/gmailRetentionService.js";
 import { confirmPlainMemoryFacts } from "../services/memoryFactCheck.js";
@@ -4977,9 +4977,10 @@ router.post("/chat", async (req, res) => {
       ownerId,
       avatarIsPrimary ? { replySource: AVATAR_FINAL } : undefined,
     );
-    // A reply made from Gmail never becomes a lasting note (Google's 30-day
-    // rule): the saved turn itself expires, a note would not.
-    const gmailTurn = gmailDataReadThisTurn();
+    // A reply made from Gmail, or with an earlier reply made from it, never
+    // becomes a lasting note (Google's 30-day rule): the saved turn itself
+    // expires, a note would not.
+    const gmailTurn = gmailDataInThisTurn();
     if (!identityReply && !gmailTurn && driveMemory && memoryReplyParts?.note && !aiResponse.truncated) {
       try {
         driveMemoryStatus = (await driveMemory.save(memoryReplyParts.note, cleanSessionId))

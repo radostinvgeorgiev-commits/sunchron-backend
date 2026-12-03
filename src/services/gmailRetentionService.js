@@ -10,6 +10,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 // - a conversation turn saved from a marked scope gets `gmailDerived: true`
 //   and `gmailExpiresAt` (a Firestore timestamp, 30 days ahead), so a
 //   Firestore TTL policy on that field can remove it too;
+// - a request that reads back a saved reply made from Gmail (the history of
+//   its conversation, or a conversation a tool reads) carries that reply's
+//   end: what it saves was made with the mail too, so it gets the mark and
+//   the earliest end among those replies, never a fresh 30 days;
 // - expired turns are never shown or sent to a model again, and they are
 //   deleted when met and by a sweep at most once an hour;
 // - on disconnect every Gmail-derived turn of the person is deleted before
@@ -48,6 +52,13 @@ export function gmailDataReadThisTurn() {
   return turn.getStore()?.gmailRead === true;
 }
 
+// True when this request read Gmail, or read back a saved reply made from
+// it: then nothing it makes may become a lasting note.
+export function gmailDataInThisTurn() {
+  const scope = turn.getStore();
+  return scope?.gmailRead === true || Number.isFinite(scope?.carriedExpiresAt);
+}
+
 function timeOf(value) {
   if (value instanceof Date) return value.getTime();
   const parsed = Date.parse(String(value ?? ""));
@@ -74,6 +85,35 @@ export function isExpiredGmailRecord(data, nowMs = Date.now()) {
 
 export function isGmailRecord(data) {
   return data?.gmailDerived === true;
+}
+
+// Called with saved records this request read back. Those made from Gmail
+// and not yet expired pass their end on to what the request saves. Returns
+// whether any did. Outside a request scope nothing is carried.
+export function carryGmailData(records, nowMs = Date.now()) {
+  const scope = turn.getStore();
+  if (!scope || !Array.isArray(records)) return false;
+  let earliest = Number.POSITIVE_INFINITY;
+  for (const record of records) {
+    if (!isGmailRecord(record) || isExpiredGmailRecord(record, nowMs)) continue;
+    earliest = Math.min(earliest, timeOf(record.gmailExpiresAt));
+  }
+  if (!Number.isFinite(earliest)) return false;
+  scope.carriedExpiresAt = Math.min(scope.carriedExpiresAt ?? Number.POSITIVE_INFINITY, earliest);
+  return true;
+}
+
+// The fields for a record this request saves, or null when it holds nothing
+// from Gmail: a reply made from a fresh read is kept 30 days, one made with
+// an earlier reply from Gmail ends with it, and the earliest end wins.
+export function gmailFieldsForThisTurn(nowMs = Date.now()) {
+  const scope = turn.getStore();
+  if (!scope) return null;
+  const ends = [];
+  if (scope.gmailRead === true) ends.push(nowMs + GMAIL_RETENTION_MS);
+  if (Number.isFinite(scope.carriedExpiresAt)) ends.push(scope.carriedExpiresAt);
+  if (!ends.length) return null;
+  return { gmailDerived: true, gmailExpiresAt: new Date(Math.min(...ends)) };
 }
 
 // Once an hour per server instance at most, without making the caller wait.

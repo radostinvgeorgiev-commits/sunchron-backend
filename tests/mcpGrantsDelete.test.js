@@ -23,6 +23,7 @@ import {
 import { createFirestoreMcpOAuthStore } from "../src/services/firestoreMcpOAuthStore.js";
 import { createLocalDocumentStore } from "../src/services/localDocumentStore.js";
 import { requireMcpAuthorization } from "../src/routes/mcpRouter.js";
+import { createApiRateLimiter } from "../src/middleware/rateLimits.js";
 
 const ENV = Object.freeze({
   MCP_ACCESS_TOKEN: "mcp-grants-delete-test-secret-with-more-than-32-chars",
@@ -335,6 +336,8 @@ test("access and refresh tokens are refused once their grant document is gone", 
   app.use(express.json());
   app.post(
     "/mcp",
+    // Limited like the real /mcp route (server.js).
+    createApiRateLimiter({ limit: 1000 }),
     (req, res, next) => requireMcpAuthorization(req, res, next, { env }),
     (req, res) => res.json({ owner: req.mcpOwnerId }),
   );

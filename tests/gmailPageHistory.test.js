@@ -105,7 +105,7 @@ function stubClaude(t, reply = "Сумата е 12 000 лв.") {
     if (String(url) === "https://api.openai.com/v1/responses") {
       return Response.json({ output_text: JSON.stringify({ action: "none" }) });
     }
-    if (String(url).includes("generativelanguage.googleapis.com")) {
+    if (new URL(String(url)).hostname === "generativelanguage.googleapis.com") {
       const prompt = body.contents?.[0]?.parts?.map((part) => part.text || "").join("\n") || "";
       const text = prompt.includes("You read one message a person wrote")
         ? JSON.stringify({ action: "none" })
@@ -370,7 +370,7 @@ test("a picture started from the person's words keeps its page lines while the r
     if (String(url) === "https://api.openai.com/v1/responses") {
       return Response.json({ output_text: JSON.stringify({ action: "none" }) });
     }
-    if (String(url).includes("generativelanguage.googleapis.com")) {
+    if (new URL(String(url)).hostname === "generativelanguage.googleapis.com") {
       const prompt = body.contents?.[0]?.parts?.map((part) => part.text || "").join("\n") || "";
       if (prompt.includes("You read one message a person wrote") && body.generationConfig?.responseMimeType) {
         reader.push(prompt);

@@ -121,13 +121,14 @@ const elements = {
   logoutBtn: document.getElementById("logoutBtn"),
 };
 
+// A chat number comes from the browser's secure random source only:
+// randomUUID where the page is served over HTTPS, otherwise 16 random bytes.
 function createSessionId() {
   if (globalThis.crypto?.randomUUID) {
     return "sess-" + globalThis.crypto.randomUUID();
   }
-  return (
-    "sess-" + Math.random().toString(36).slice(2) + Date.now().toString(36)
-  );
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  return "sess-" + Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function getOrCreateSessionId() {

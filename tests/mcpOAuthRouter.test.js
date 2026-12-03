@@ -641,7 +641,10 @@ test("authorization consent names the NovariumAI conversation permission", async
     }),
   );
   const consent = await request(app).get("/oauth/authorize").expect(200);
-  assert.match(consent.text, /Разговор с NovariumAI в собствения профил/u);
+  assert.match(
+    consent.text,
+    /Разговор с NovariumAI в собствения профил, включително данни от свързания Google акаунт/u,
+  );
   if (previous === undefined) delete process.env.MCP_ACCESS_TOKEN;
   else process.env.MCP_ACCESS_TOKEN = previous;
 });

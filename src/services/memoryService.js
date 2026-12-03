@@ -2304,6 +2304,22 @@ export async function listAllConversationMessages(ownerId = OWNER_ID) {
   );
 }
 
+// The id of every conversation the person has. Deleting the account stops
+// the read-only links to them first (shareService.js).
+export async function listConversationSessionIds(ownerId = OWNER_ID) {
+  const store = getFirestoreStoreOrThrow();
+  const documents =
+    typeof store.listAllConversationDocuments === "function"
+      ? await store.listAllConversationDocuments(ownerId)
+      : await store.listConversationDocuments(ownerId);
+  const ids = new Set();
+  for (const document of documents) {
+    const sessionId = document.data?.sessionId;
+    if (typeof sessionId === "string" && sessionId) ids.add(sessionId);
+  }
+  return [...ids];
+}
+
 export async function deleteAllConversations(ownerId = OWNER_ID) {
   const store = getFirestoreStoreOrThrow();
   let deleted = 0;

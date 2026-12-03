@@ -62,6 +62,37 @@ test("a link holds a copy of only user and assistant text", async () => {
   assert.doesNotMatch(JSON.stringify([...store.docs.values()]), /ownerId|alice|скрито/u);
 });
 
+test("deleting the account stops every link of that person and no one else's", async (t) => {
+  conversations["alice:s2"] = [{ role: "user", content: "Втори разговор" }];
+  conversations["bob:s1"] = [{ role: "user", content: "Разговор на Боб" }];
+  t.after(() => {
+    delete conversations["alice:s2"];
+    delete conversations["bob:s1"];
+  });
+  const store = memoryStore();
+  const shares = service(store);
+  const first = await shares.create({ ownerId: "alice", sessionId: "s1" });
+  const second = await shares.create({ ownerId: "alice", sessionId: "s2" });
+  const bobs = await shares.create({ ownerId: "bob", sessionId: "s1" });
+
+  const result = await shares.removeAll({
+    ownerId: "alice",
+    sessionIds: ["s1", "s2", "s3", "s1", "", null, "x".repeat(201)],
+  });
+
+  assert.deepEqual(result, { removed: 2 });
+  assert.equal(await shares.read(first.token), null);
+  assert.equal(await shares.read(second.token), null);
+  assert.deepEqual(await shares.status({ ownerId: "alice", sessionId: "s1" }), { shared: false });
+  assert.ok(await shares.read(bobs.token));
+  assert.deepEqual(await shares.status({ ownerId: "bob", sessionId: "s1" }), {
+    shared: true,
+    token: bobs.token,
+  });
+  assert.equal(store.docs.size, 2);
+  assert.deepEqual(await shares.removeAll({ ownerId: "alice", sessionIds: [] }), { removed: 0 });
+});
+
 test("a new link replaces the old one and stopping removes the copy", async () => {
   const store = memoryStore();
   const shares = service(store);

@@ -113,6 +113,40 @@ export function createShareService({
     return { shared: false };
   }
 
+  // Deleting the account stops every link to the person's conversations,
+  // and the copies go with them. The links are looked up a few at a time
+  // and removed in large batches.
+  async function removeAll({ ownerId, sessionIds }) {
+    const ids = [
+      ...new Set(
+        (Array.isArray(sessionIds) ? sessionIds : [])
+          .map((value) => (typeof value === "string" ? value.trim() : ""))
+          .filter((value) => value && value.length <= 200),
+      ),
+    ];
+    const operations = [];
+    let removed = 0;
+    const flush = async () => {
+      if (!operations.length) return;
+      await db().commitOperations(operations.splice(0));
+    };
+    for (let start = 0; start < ids.length; start += 20) {
+      const keys = ids.slice(start, start + 20).map((id) => sessionKey(ownerId, id));
+      const rows = await Promise.all(keys.map((key) => db().get(SHARE_COLLECTION, key)));
+      rows.forEach((row, index) => {
+        if (!row) return;
+        removed += 1;
+        operations.push({ type: "delete", collection: SHARE_COLLECTION, id: keys[index] });
+        if (isShareToken(row.data?.token)) {
+          operations.push({ type: "delete", collection: SHARE_COLLECTION, id: row.data.token });
+        }
+      });
+      if (operations.length >= 400) await flush();
+    }
+    await flush();
+    return { removed };
+  }
+
   async function read(token) {
     if (!isShareToken(token)) return null;
     const row = await db().get(SHARE_COLLECTION, token);
@@ -124,5 +158,5 @@ export function createShareService({
     };
   }
 
-  return { status, create, remove, read };
+  return { status, create, remove, removeAll, read };
 }

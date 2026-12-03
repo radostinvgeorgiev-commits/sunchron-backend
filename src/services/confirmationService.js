@@ -8,6 +8,14 @@ import {
 import { createFirestoreOperationalStore } from "./firestoreOperationalStore.js";
 
 const CONFIRMATION_TTL_MS = 10 * 60 * 1000; // 10 minutes
+// A stored pending action is removed when it is used. One never used is
+// removed an hour after it was made (well after it expired): by a cleanup at
+// server start and every 10 minutes after, and when a new one is saved (at
+// most once every 10 minutes). One cleanup removes up to 20 batches of 50.
+const STALE_CONFIRMATION_AGE_MS = 60 * 60 * 1000;
+export const STALE_CLEANUP_INTERVAL_MS = 10 * 60 * 1000;
+const STALE_CLEANUP_BATCH_SIZE = 50;
+const STALE_CLEANUP_MAX_BATCHES = 20;
 
 // Only explicitly listed, narrow write flows may create confirmations.
 // Legacy direct GitHub writes and arbitrary infrastructure writes stay blocked.
@@ -58,6 +66,7 @@ const SENSITIVE_PARAM_KEYS = new Set([
 ]);
 
 const pendingConfirmations = new Map();
+let lastStaleCleanup = 0;
 let firestoreOperationalStore = null;
 let firestoreOperationalConfiguration = null;
 let firestoreOperationalStoreOverride = null;
@@ -109,12 +118,50 @@ function getFirestoreOperationalStoreOrThrow() {
   return firestoreOperationalStore;
 }
 
+async function removeStaleConfirmationsQuietly(store, { force = false } = {}) {
+  const now = Date.now();
+  if (typeof store.removeStaleConfirmations !== "function") return 0;
+  if (!force && now - lastStaleCleanup < STALE_CLEANUP_INTERVAL_MS) return 0;
+  lastStaleCleanup = now;
+  const before = new Date(now - STALE_CONFIRMATION_AGE_MS).toISOString();
+  let removed = 0;
+  try {
+    for (let batch = 0; batch < STALE_CLEANUP_MAX_BATCHES; batch += 1) {
+      const count = await store.removeStaleConfirmations(
+        before,
+        STALE_CLEANUP_BATCH_SIZE,
+      );
+      removed += count;
+      if (count < STALE_CLEANUP_BATCH_SIZE) break;
+    }
+  } catch (error) {
+    // Whatever is left goes at the next cleanup.
+    logSafeError("[Confirmation] Stale cleanup failure", error);
+  }
+  return removed;
+}
+
+/**
+ * Removes stored pending actions that nobody used (made over an hour ago).
+ * The server runs it at start and every 10 minutes. Never throws.
+ */
+export async function removeStaleConfirmations() {
+  if (!resolvePersistenceBackend(process.env)) return 0;
+  let store;
+  try {
+    store = getFirestoreOperationalStoreOrThrow();
+  } catch (error) {
+    logSafeError("[Confirmation] Stale cleanup failure", error);
+    return 0;
+  }
+  return removeStaleConfirmationsQuietly(store, { force: true });
+}
+
 async function persistConfirmation(confirmation) {
   persistenceBackendOrThrow();
-  await getFirestoreOperationalStoreOrThrow().saveConfirmation(
-    confirmation.id,
-    encryptGitHubSession(confirmation),
-  );
+  const store = getFirestoreOperationalStoreOrThrow();
+  await store.saveConfirmation(confirmation.id, encryptGitHubSession(confirmation));
+  await removeStaleConfirmationsQuietly(store);
   return true;
 }
 
@@ -426,5 +473,6 @@ export function denyConfirmation(confirmationId, sessionId) {
 /** Test helper — clears all pending confirmations. */
 export function resetConfirmationsForTests() {
   pendingConfirmations.clear();
+  lastStaleCleanup = 0;
   setFirestoreConfirmationStoreForTests(null);
 }

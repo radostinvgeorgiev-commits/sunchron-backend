@@ -147,6 +147,7 @@ test("falls back to OpenAI when Gemini cannot analyze a supported Drive file", a
   });
   assert.equal(analysis, "Виждам снимка.");
   assert.equal(calledUrls.length, 2);
+  assert.equal(openAiRequestBody.store, false);
   assert.equal(openAiRequestBody.input[0].content[0].type, "input_image");
   assert.match(
     openAiRequestBody.input[0].content[0].image_url,

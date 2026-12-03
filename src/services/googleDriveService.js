@@ -1756,6 +1756,9 @@ export async function analyzeDriveFile({
     },
     body: JSON.stringify({
       model: documentModel,
+      // The person's Drive file and the answer are not kept at OpenAI
+      // (Поверителност: no copies of Google files).
+      store: false,
       input: [
         {
           role: "user",

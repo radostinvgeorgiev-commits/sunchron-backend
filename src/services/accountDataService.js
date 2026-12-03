@@ -3,6 +3,7 @@ import {
   clearProfileMemories,
   deleteAllConversations,
   listAllConversationMessages,
+  listConversationSessionIds,
   listProfileMemories,
 } from "./memoryService.js";
 import {
@@ -24,6 +25,8 @@ import { getAddonService } from "./addonService.js";
 import { getClaudeWorkService } from "./claudeWorkService.js";
 import { getAvatarProfileService } from "./avatarProfileService.js";
 import { getToolSwitchService } from "./toolSwitchService.js";
+import { disconnectGoogleAccount } from "./googleDriveService.js";
+import { createShareService } from "./shareService.js";
 import {
   avatarProfileToCognitiveRecords,
   publicCognitiveMemoryRecord,
@@ -34,6 +37,10 @@ import {
 // receipts are not deleted: accounting law requires keeping them.
 
 export const ACCOUNT_DELETE_PHRASE = "ИЗТРИЙ";
+
+// Only removes links here, so it needs no message reader.
+let accountShareService;
+const shareServiceForAccounts = () => (accountShareService ||= createShareService());
 
 export class AccountDataError extends Error {
   constructor(message, status = 400, code = "ACCOUNT_DATA_INVALID") {
@@ -259,6 +266,19 @@ export async function deleteAccount(
     forgetDriveFolder = forgetAvatarDriveFolder,
     // „Разкачи“ and „Свържи“ in „Инструменти“ (toolSwitchService.js).
     forgetToolSwitches = (ownerId) => getToolSwitchService().forget(ownerId),
+    // The person's Google connection goes with the account, as with
+    // „Прекъсни връзката“: every stored Google key is deleted, and access is
+    // revoked at Google when no other profile here uses the same Google
+    // account (googleDriveService.js).
+    disconnectGoogle = (owner) => disconnectGoogleAccount(null, owner),
+    // Read-only links to the person's conversations stop, and their copies
+    // go with them (shareService.js). The conversations name the links, so
+    // this runs before they are deleted.
+    removeShares = async (ownerId) =>
+      shareServiceForAccounts().removeAll({
+        ownerId,
+        sessionIds: await listConversationSessionIds(ownerId),
+      }),
   } = {},
 ) {
   assertMember(identity);
@@ -291,11 +311,13 @@ export async function deleteAccount(
 
   const ownerId = identity.memoryOwnerId;
   await revokeGrants({ subject: identity.id });
+  await disconnectGoogle(identity);
   const suggestions = await listSuggestions(ownerId).catch(() => []);
   for (const item of suggestions) {
     await dismissSuggestion({ ownerId, id: item.id });
   }
   const memories = await clearMemories(undefined, ownerId);
+  await removeShares(ownerId);
   const conversations = await deleteConversations(ownerId);
   await deleteWorkspace(ownerId);
   // The public "Питай моя аватар" link must stop with the account.

@@ -7,6 +7,7 @@ import { createLocalDocumentStore } from "../src/services/localDocumentStore.js"
 import { createFirestoreMemoryStore } from "../src/services/firestoreMemoryStore.js";
 import {
   listAllConversationMessages,
+  listConversationSessionIds,
   saveConversationTurn,
   setFirestoreMemoryStoreForTests,
 } from "../src/services/memoryService.js";
@@ -144,6 +145,8 @@ function deletionDeps(calls, { signIn } = {}) {
     clearClaudeWork: async (ownerId) => calls.push(["claude-work", ownerId]),
     forgetAvatarProfile: async (ownerId) => calls.push(["avatar-profile", ownerId]),
     forgetToolSwitches: async (ownerId) => calls.push(["tool-switches", ownerId]),
+    disconnectGoogle: async (owner) => calls.push(["google", owner.memoryOwnerId, owner.role]),
+    removeShares: async (ownerId) => calls.push(["shares", ownerId]),
     audit: async (event) => calls.push(["audit", event.action]),
   };
 }
@@ -177,8 +180,10 @@ test("deletion requires the phrase and a fresh password check, then removes ever
   assert.deepEqual(calls, [
     ["signIn", { email: "member@example.test", password: "right" }],
     ["revoke", { subject: "uid-1" }],
+    ["google", "owner-1", "member"],
     ["dismiss", { ownerId: "owner-1", id: "s1" }],
     ["memories", undefined, "owner-1"],
+    ["shares", "owner-1"],
     ["conversations", "owner-1"],
     ["workspace", "owner-1"],
     ["avatar-link", "owner-1"],
@@ -342,6 +347,21 @@ test("legal pages are published and linked from registration", async () => {
   assert.match(terms, /чл\. 57, т\. 13/u);
   assert.match(server, /app\.get\("\/privacy"/u);
   assert.match(server, /app\.get\("\/terms"/u);
+});
+
+test("deletion finds every conversation of the person, to stop its shared links", async (t) => {
+  const documents = createLocalDocumentStore();
+  const memoryStore = createFirestoreMemoryStore({ documentStore: documents });
+  setFirestoreMemoryStoreForTests(memoryStore);
+  t.after(() => setFirestoreMemoryStoreForTests(null));
+  const ownerId = member.memoryOwnerId;
+  await saveConversationTurn("first", "Въпрос", "Отговор", ownerId);
+  await saveConversationTurn("first", "Още", "Още отговор", ownerId);
+  await saveConversationTurn("second", "Друг въпрос", "Друг отговор", ownerId);
+  await saveConversationTurn("someone-else", "Чужд", "Чужд отговор", "owner-2");
+
+  assert.deepEqual((await listConversationSessionIds(ownerId)).sort(), ["first", "second"]);
+  assert.deepEqual(await listConversationSessionIds("owner-3"), []);
 });
 
 function fakeIdToken(authTimeSeconds) {

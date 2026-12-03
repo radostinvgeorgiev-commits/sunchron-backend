@@ -51,6 +51,12 @@ import { returnToConnectStart } from "./src/middleware/returnToConnectStart.js";
 import { isGoogleSignInCallback } from "./src/services/googleSignInService.js";
 import { getActivityService } from "./src/services/activityService.js";
 import { logSafeError } from "./src/utils/safeLogging.js";
+import { requestErrorHandler } from "./src/middleware/requestErrorHandler.js";
+import {
+  removeStaleConfirmations,
+  requiresPersistentConfirmations,
+  STALE_CLEANUP_INTERVAL_MS,
+} from "./src/services/confirmationService.js";
 import testerAuthAdminRouter from "./src/routes/testerAuthAdminRouter.js";
 import systemRouter from "./src/routes/systemRouter.js";
 import workspacesRouter from "./src/routes/workspacesRouter.js";
@@ -714,6 +720,10 @@ app.get("/register", (_req, res) => {
   res.sendFile("public/index.html", { root: process.cwd() });
 });
 
+// Errors no route answered: the log gets only their kind, never the
+// request body (Поверителност: no access keys or passwords in logs).
+app.use(requestErrorHandler);
+
 if (process.env.NODE_ENV !== "test") {
   setAiUsageRecorder((usage) => getAiSpendService().record(usage));
   startServer();
@@ -723,6 +733,15 @@ function startServer() {
   const PORT = process.env.PORT || 8080;
   app.listen(PORT, () => {
     console.log(`✅ Server running on port ${PORT}`);
+    // Pending actions nobody used are deleted (Поверителност: valid for 10
+    // minutes, then deleted automatically): now and every 10 minutes.
+    if (requiresPersistentConfirmations()) {
+      void removeStaleConfirmations();
+      setInterval(
+        () => void removeStaleConfirmations(),
+        STALE_CLEANUP_INTERVAL_MS,
+      ).unref();
+    }
     void startMemoryStartupVerification({
       ownerId: process.env.MEMORY_OWNER_ID || "primary-user",
       verifyDeleteGuard: async ({ fact, scope, ownerId }) => {

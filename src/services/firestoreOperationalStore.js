@@ -67,6 +67,17 @@ export function createFirestoreOperationalStore({
       await store.delete(confirmationCollection, id, { mustExist: true });
       return true;
     },
+    // Stored pending actions made before `before` (an ISO time) can no longer
+    // be used; up to `limit` of them are removed. Only the plain time the
+    // record was saved is read, never its encrypted content.
+    async removeStaleConfirmations(before, limit = 50) {
+      const stale = await store.query(confirmationCollection, {
+        filters: [{ field: "updatedAt", op: "LESS_THAN", value: before }],
+        limit,
+      });
+      await Promise.all(stale.map(({ id }) => store.delete(confirmationCollection, id)));
+      return stale.length;
+    },
     saveAuditEntry(id, data) {
       return store.set(auditCollection, id, {
         ...data,

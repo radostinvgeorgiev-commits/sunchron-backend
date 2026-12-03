@@ -34,7 +34,8 @@ const MCP_OAUTH_CONTENT_SECURITY_POLICY = [
 const SCOPE_LABELS = Object.freeze({
   "synchron:chatgpt.ask": "AI отговори и собствен баланс в плъгина NovariumAI",
   "synchron:read": "Четене на разрешените данни и системни статуси",
-  "synchron:agent.chat": "Разговор с NovariumAI в собствения профил",
+  "synchron:agent.chat":
+    "Разговор с NovariumAI в собствения профил, включително данни от свързания Google акаунт",
   "synchron:memory.write": "Потвърждавани промени в постоянната памет",
   "synchron:tasks.write": "Чернови, бележки и потвърждавани статуси на задачи",
   "synchron:github.write": "Потвърждавани промени в GitHub",

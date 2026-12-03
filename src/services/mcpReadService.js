@@ -56,6 +56,10 @@ const CONVERSATION_ANNOTATIONS = Object.freeze({
   idempotentHint: false,
 });
 const SAFE_MCP_ERROR_NAMES = new Set([
+  // The audit around a write (permissionService.js): its fixed messages say
+  // whether the action was started, and when its result could not be written
+  // down, that it may already be done.
+  "AuditSafetyError",
   "GitHubActionError",
   "GitHubServiceError",
   // The record of mail shown to the person's apps could not be kept
@@ -81,8 +85,9 @@ const SAFE_CONFIRMATION_ERROR_CODES = new Set([
   "TOOL_SWITCHED_OFF",
 ]);
 // A confirmed task whose steps did not all run says so, with each step's
-// own reason when that reason is one of the safe ones above.
-const TASK_WRITE_ERROR_CODES = new Set(["TASK_WRITE_FAILED", "TASK_WRITE_PARTIAL"]);
+// own reason when that reason is one of the safe ones above. A step that may
+// be done (AUDIT_OUTCOME_UNCERTAIN) is already named in the task's own text.
+const TASK_WRITE_ERROR_CODES = new Set(["TASK_WRITE_FAILED", "TASK_WRITE_PARTIAL", "TASK_WRITE_UNCERTAIN"]);
 
 export const MCP_TOOLS = Object.freeze([
   {
@@ -265,7 +270,12 @@ export function safeMcpError(error) {
     const reasons = [
       ...new Set(
         (Array.isArray(error.results) ? error.results : [])
-          .filter((item) => item?.error && isSafeError(item.error))
+          .filter(
+            (item) =>
+              item?.error &&
+              item.error.code !== "AUDIT_OUTCOME_UNCERTAIN" &&
+              isSafeError(item.error),
+          )
           .map((item) => String(item.error.message || "").trim())
           .filter(Boolean),
       ),

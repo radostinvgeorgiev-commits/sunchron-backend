@@ -87,8 +87,9 @@
   // most 400 characters): it leaves them out when it matches the page's turns
   // with the saved ones, and they do not count as turns. A line is also marked
   // `typed` when the person typed the description in the box: the server keeps
-  // those as the person's own words, and a line with an answer's description
-  // only while that answer is saved (pageTurnsKnownToServer).
+  // those as the person's own words, and a line with a description it gave
+  // only while the answer that gave it is kept and among the newest saved
+  // messages it reads (pageTurnsKnownToServer).
   const brief = (value) => {
     const characters = Array.from(value.replace(/\s+/gu, " ").trim());
     return characters.length > 200 ? `${characters.slice(0, 199).join("").trimEnd()}…` : characters.join("");

@@ -29,7 +29,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 //   reply made from it through the connector, or does something in the mail,
 //   keeps it in its own conversation: for 30 days after such a call, what any
 //   of the person's apps saves here through the connector is marked too, the
-//   messages they send included (gmailExposureService.js).
+//   messages they send included (gmailExposureService.js). The end of a use
+//   of the mail is kept before the request reaches Gmail (beforeGmailUse),
+//   so a call that fails after it sent a letter still has it.
 
 export const GMAIL_RETENTION_DAYS = 30;
 export const GMAIL_RETENTION_MS = GMAIL_RETENTION_DAYS * 24 * 60 * 60 * 1000;
@@ -63,6 +65,19 @@ export function markGmailDataRead() {
 
 export function gmailDataReadThisTurn() {
   return turn.getStore()?.gmailRead === true;
+}
+
+// A connector call keeps the end of its use of the mail before the use
+// (gmailExposureService.js guardCall sets `keepEnd`): googleFetch waits for it
+// before each request to Gmail, and when it fails the request is not made.
+export function guardGmailUse(keepEnd) {
+  const scope = turn.getStore();
+  if (scope) scope.keepGmailUseEnd = keepEnd;
+}
+
+export async function beforeGmailUse() {
+  const keepEnd = turn.getStore()?.keepGmailUseEnd;
+  if (typeof keepEnd === "function") await keepEnd();
 }
 
 // The conversation's saved turns could not be read, and the request goes on

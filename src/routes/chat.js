@@ -133,6 +133,7 @@ import {
   mediaYesKinds,
   mediaYesReply,
   offeredPageDescriptions,
+  pageLineBrief,
   pageLineDescription,
   previousExchange,
   shortYesTurns,
@@ -935,31 +936,34 @@ function newestCleaned(messages, { maxMessages, maxLength }) {
 //   this request (expired Gmail replies already left out) hold the same text;
 //   reading them back is also what carries a Gmail reply's end on to this
 //   request.
-// - A picture or clip line of the page (isPageMediaLine) made from an
-//   answer's description (its card, or a short yes to it) is kept only when
-//   one of the newest saved answers still offers that description: the
-//   description is the model's text from that answer.
+// - A picture or clip line of the page (`page: true`, isPageMediaLine) made
+//   from a description the server gave (an answer's card, a short yes to
+//   it, or a picture the server started from the person's words) is kept
+//   only when one of those saved answers still offers that description, or
+//   is the reply that started it (offeredPageDescriptions): the description
+//   is the model's text. Only the saved messages read for this request count
+//   (the newest 20, about 10 answers): a line from a card on an older answer
+//   is left out. A line marked as the page's that does not have a page
+//   line's shape is left out too.
 // - The person's own words stay: their messages, and the page's lines for a
 //   description they typed in the box (the page marks those `typed`).
 // With no saved turn read (a memory command reads none, or the read failed,
 // see markGmailCarryUnknown) only the person's own words stay.
-const VOUCHING_ANSWERS = 100;
 export function pageTurnsKnownToServer(recent, saved) {
   if (!Array.isArray(recent)) return [];
-  const savedAnswers = (Array.isArray(saved) ? saved : [])
-    .filter(
-      (message) =>
-        message?.role === "assistant" && typeof message.content === "string",
-    )
-    .map((message) => message.content);
-  const answers = new Set(savedAnswers.map((content) => content.trim()));
+  const savedAnswers = (Array.isArray(saved) ? saved : []).filter(
+    (message) =>
+      message?.role === "assistant" && typeof message.content === "string",
+  );
+  const answers = new Set(savedAnswers.map((message) => message.content.trim()));
   let offered = null;
   return recent.filter((message) => {
-    if (isPageMediaLine(message)) {
-      if (message.typed === true) return true;
-      offered ||= offeredPageDescriptions(savedAnswers.slice(-VOUCHING_ANSWERS));
+    if (message?.page === true && message.typed !== true) {
+      if (!isPageMediaLine(message)) return false;
+      offered ||= offeredPageDescriptions(savedAnswers);
       return offered.has(pageLineDescription(message));
     }
+    if (isPageMediaLine(message)) return true;
     return (
       message?.role !== "assistant" ||
       (typeof message.content === "string" &&
@@ -1844,7 +1848,19 @@ export function formatSentEmailReply(output, mail = {}, english = false) {
 
 // Why it did not go, in the words of the Google step when it has them
 // („Gmail няма дадено разрешение …“), never a made-up reason.
+// A write whose result could not be written down after it ran
+// (permissionService.js AUDIT_OUTCOME_UNCERTAIN, taskConfirmationService.js
+// TASK_WRITE_UNCERTAIN) may have been done: it is never reported as not done.
+function writeMayBeDone(error) {
+  return error?.code === "TASK_WRITE_UNCERTAIN" || error?.code === "AUDIT_OUTCOME_UNCERTAIN";
+}
+
 export function sentEmailFailureReply(error, english = false) {
+  if (writeMayBeDone(error)) {
+    return english
+      ? "The email may have been sent, but its result could not be recorded. Check your Sent mail before you send it again."
+      : "Имейлът може да е изпратен, но резултатът не можа да се запише. Провери „Изпратени“, преди да го пратиш пак.";
+  }
   const step = Array.isArray(error?.results)
     ? error.results.find((item) => item?.error)?.error
     : error;
@@ -1945,7 +1961,8 @@ export function formatOwnWriteReply(capability, output, request = {}, english = 
 }
 
 // Why an own command did not run, in the words of the Google step when it
-// has them, never a made-up reason.
+// has them, never a made-up reason; or that it may have run, when its result
+// could not be written down.
 export function ownWriteFailureReply(capability, error, english = false) {
   if (capability === "mail.send") return sentEmailFailureReply(error, english);
   const step = Array.isArray(error?.results) ? error.results.find((item) => item?.error)?.error : error;
@@ -1956,6 +1973,16 @@ export function ownWriteFailureReply(capability, error, english = false) {
       ? step.message.trim()
       : "";
   const event = capability === "calendar.write";
+  if (writeMayBeDone(error)) {
+    if (english) {
+      return event
+        ? "The event may already be in your calendar, but the result could not be recorded. Check before you try again."
+        : "The contact may already be added, but the result could not be recorded. Check before you try again.";
+    }
+    return event
+      ? "Събитието може вече да е в календара ти, но резултатът не можа да се запише. Провери, преди да опиташ пак."
+      : "Контактът може вече да е добавен, но резултатът не можа да се запише. Провери, преди да опиташ пак.";
+  }
   const what = english
     ? event ? "The event was not saved" : "The contact was not saved"
     : event ? "Събитието не е записано" : "Контактът не е записан";
@@ -4503,11 +4530,14 @@ router.post("/chat", async (req, res) => {
     );
     const video = plainMedia[0].kind === "video";
     const fullReply = started.text;
+    // The descriptions go with this reply, so the page's lines for what it
+    // started count while the reply is kept (pageTurnsKnownToServer).
     const conversationPersisted = await saveConversationTurnBestEffort(
       cleanSessionId,
       cleanMessage,
       fullReply,
       ownerId,
+      { mediaStarted: (started.media?.items || []).map((item) => pageLineBrief(item.prompt)) },
     );
     sendEvent("token", { token: fullReply });
     sendDone({

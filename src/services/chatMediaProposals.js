@@ -998,15 +998,16 @@ function countsMatch(yes, offer) {
 // other page languages, their own words). The page marks each with `page:
 // true` (review r2: a typed message or an answer that starts with "🎬 " is
 // the person's or the model's, not the page's), and each is one line of at
-// most 400 characters. The server never saves them, so a saved turn is never
-// one.
+// most 400 characters, counted as the page counts its brief (an emoji is
+// one). The server never saves them, so a saved turn is never one.
 export function isPageMediaLine(message) {
   if (message?.page !== true || (message.role !== "user" && message.role !== "assistant")) return false;
   const text = typeof message.content === "string" ? message.content.trim() : "";
   return (
-    text.length <= 400 &&
     (text.startsWith("🎨 ") || text.startsWith("🎬 ")) &&
-    !text.includes("\n")
+    !text.includes("\n") &&
+    text.length <= 800 &&
+    Array.from(text).length <= 400
   );
 }
 
@@ -1033,11 +1034,20 @@ export function pageLineBrief(value) {
 }
 
 // The descriptions these answers offer, as the page's lines carry them: what
-// the page can have made from those answers (their card, or a short yes).
+// the page can have made from those answers (their card, or a short yes), and
+// what a saved reply started itself from the person's words („нарисувай ми
+// котка“: its `mediaStarted`, memoryService.js). An answer is its text or a
+// saved message.
 export function offeredPageDescriptions(answers) {
   const offered = new Set();
   for (const answer of Array.isArray(answers) ? answers : []) {
-    for (const item of extractMediaProposals(answer)) offered.add(pageLineBrief(item.prompt));
+    const text = typeof answer === "string" ? answer : answer?.content;
+    if (typeof text === "string") {
+      for (const item of extractMediaProposals(text)) offered.add(pageLineBrief(item.prompt));
+    }
+    for (const started of Array.isArray(answer?.mediaStarted) ? answer.mediaStarted : []) {
+      if (typeof started === "string") offered.add(pageLineBrief(started));
+    }
   }
   return offered;
 }

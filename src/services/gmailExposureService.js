@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 
 import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
 import {
+  GMAIL_RETENTION_MS,
   carryConnectorGmailEnd,
   gmailShownEndsThisTurn,
+  guardGmailUse,
   markGmailCarryUnknown,
 } from "./gmailRetentionService.js";
 import { logSafeError } from "../utils/safeLogging.js";
@@ -13,7 +15,9 @@ import { logSafeError } from "../utils/safeLogging.js";
 // (a draft, sending, the bin) keeps that text in its own conversation and may
 // send it back with a later call: a conversation it saves here, or a message
 // to the assistant. So the end of every such call is kept here (only the
-// date, never the text) until it passes. The record is the person's, not one
+// date, never the text) until it passes: the end of a use of the mail before
+// the request reaches Gmail, so it is there even when the call fails after
+// it. The record is the person's, not one
 // app's (which app made a call is not known for sure): while one end has not
 // passed, what any connector call of the person saves gets the Gmail mark
 // and the earliest of those ends (gmailRetentionService.js), so it goes with
@@ -148,11 +152,14 @@ export function createGmailExposureService({
   // Runs one connector call. Before it: when the person's mail may still be
   // with one of their apps, what the call saves is marked to end with the
   // earliest such end; when that cannot be read, the call saves nothing
-  // (gmailRetentionService.js). After it: when the call used Gmail (a read, a
-  // draft, sending, the bin) or showed saved replies made from the mail, the
-  // end of each is kept. When that cannot be kept, the call fails, so the app
-  // never gets mail this record does not know of; an action in the mail may
-  // already have been done (the error says so).
+  // (gmailRetentionService.js). During it: before its first request to Gmail
+  // (a read, a draft, sending, the bin), the end of that use is kept; when it
+  // cannot be, no request of the call reaches Gmail (googleFetch). After it,
+  // also when it failed: the end of everything it showed from the mail is
+  // kept, saved replies made from the mail included. When that cannot be
+  // kept after a call that answered, the answer is withheld, so the app never
+  // gets mail this record does not know of; an action in the mail may already
+  // have been done (the error says so).
   // Must run inside a Gmail scope.
   async function guardCall(ownerId, call) {
     if (!hasOwner(ownerId)) return call();
@@ -163,7 +170,24 @@ export function createGmailExposureService({
       logSafeError("[Gmail retention] connector read record unreadable; nothing saved this call", error);
       markGmailCarryUnknown();
     }
-    const result = await call();
+    let useKept = null;
+    guardGmailUse(() => (useKept ||= keepUseEnd(ownerId)));
+    let result;
+    try {
+      result = await call();
+    } catch (error) {
+      // One step of a task sent a letter and the next failed: what the call
+      // showed is still kept, and the call's own error goes to the app.
+      const failedEnds = gmailShownEndsThisTurn(now());
+      if (failedEnds.length) {
+        try {
+          await record(ownerId, failedEnds);
+        } catch (recordError) {
+          logSafeError("[Gmail retention] failed connector call not recorded", recordError);
+        }
+      }
+      throw error;
+    }
     const shownEnds = gmailShownEndsThisTurn(now());
     if (shownEnds.length) {
       try {
@@ -176,6 +200,18 @@ export function createGmailExposureService({
       }
     }
     return result;
+  }
+
+  // The end of a use of the mail, kept before the request reaches Gmail.
+  async function keepUseEnd(ownerId) {
+    try {
+      await record(ownerId, now() + GMAIL_RETENTION_MS);
+    } catch (error) {
+      logSafeError("[Gmail retention] connector use of Gmail not recorded; request not made", error);
+      throw new GmailExposureError(
+        "NovariumAI не можа да запише, че ползва пощата ти, затова не я отвори и не направи нищо в нея. Опитай пак след малко.",
+      );
+    }
   }
 
   // The site's cleanup (periodicCleanupService.js): a record whose last end

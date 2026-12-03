@@ -224,6 +224,43 @@ test("a picture or clip line stays only when a saved answer still offers its des
     { role: "assistant", content: "🎨 Нарисувах картинка: Залез над морето", page: true, typed: true },
   ];
   assert.deepEqual(pageTurnsKnownToServer(typed, []), typed);
+  // A picture the server started itself from the person's words is vouched
+  // for by the saved reply that started it (its mediaStarted).
+  const started = [
+    { role: "user", content: "🎨 Рижа котка на прозорец, акварел", page: true },
+    { role: "assistant", content: "🎨 Нарисувах картинка: Рижа котка на прозорец, акварел", page: true },
+  ];
+  const startedBy = [
+    { role: "user", content: "нарисувай ми котка" },
+    { role: "assistant", content: "Правя картинката. Отнема до половин минута.", mediaStarted: ["Рижа котка на прозорец, акварел"] },
+  ];
+  assert.deepEqual(pageTurnsKnownToServer(started, startedBy), started);
+  assert.deepEqual(pageTurnsKnownToServer(started, startedBy.slice(0, 1)), []);
+  // Counted as the page counts its brief: a description of 250 emoji is cut
+  // to 200 characters and its lines are still page lines, so they need the
+  // answer that offered them; a line marked as the page's that is not shaped
+  // like one is left out, unless the person typed it.
+  const emoji = Array.from({ length: 250 }, () => "😀").join("");
+  const emojiBrief = `${Array.from(emoji).slice(0, 199).join("")}…`;
+  const emojiLines = [
+    { role: "user", content: `🎨 ${emojiBrief}`, page: true },
+    { role: "assistant", content: `🎨 Нарисувах картинка: ${emojiBrief}`, page: true },
+  ];
+  assert.deepEqual(pageTurnsKnownToServer(emojiLines, []), []);
+  assert.deepEqual(
+    pageTurnsKnownToServer(emojiLines, [{ role: "assistant", content: `**Картинка 1:** ${emoji}` }]),
+    emojiLines,
+  );
+  const odd = [
+    { role: "user", content: "🎨 два\nреда", page: true },
+    { role: "user", content: `🎨 ${"а".repeat(500)}`, page: true },
+    { role: "user", content: "без знак", page: true },
+  ];
+  assert.deepEqual(pageTurnsKnownToServer(odd, saved), []);
+  assert.deepEqual(
+    pageTurnsKnownToServer(odd.map((line) => ({ ...line, typed: true })), []),
+    odd.map((line) => ({ ...line, typed: true })),
+  );
 });
 
 test("a Gmail reply deleted when Google was disconnected, still on the page, is not sent to the model again", async (t) => {
@@ -313,6 +350,84 @@ test("picture lines made from a Gmail reply go with it: deleted on disconnect or
     { role: "assistant", content: "🎨 Нарисувах картинка: Залез над морето", page: true, typed: true },
   ], "и още една");
   assert.ok(JSON.stringify(claude[3].messages).includes("Залез над морето"));
+});
+
+// „Нарисувай ми котка“: the server starts the picture from the person's
+// words; its description is kept with that reply, so the page's lines for it
+// are the chat's context while the reply is kept, and go with it.
+test("a picture started from the person's words keeps its page lines while the reply that started it is kept", async (t) => {
+  const { documents } = withMemoryStore(t);
+  const PICTURE = "Рижа котка на прозорец, акварел, топла светлина";
+  const blank = {
+    action: "none", recipient: "", recipientName: "", subject: "", body: "", title: "", date: "", time: "",
+    query: "", contactName: "", contactEmail: "", contactPhone: "", taskText: "", taskDate: "", picture: "",
+    durationMinutes: 0,
+  };
+  const claude = [];
+  const reader = [];
+  t.mock.method(globalThis, "fetch", async (url, options = {}) => {
+    const body = JSON.parse(options.body || "{}");
+    if (String(url) === "https://api.openai.com/v1/responses") {
+      return Response.json({ output_text: JSON.stringify({ action: "none" }) });
+    }
+    if (String(url).includes("generativelanguage.googleapis.com")) {
+      const prompt = body.contents?.[0]?.parts?.map((part) => part.text || "").join("\n") || "";
+      if (prompt.includes("You read one message a person wrote") && body.generationConfig?.responseMimeType) {
+        reader.push(prompt);
+        const answer = prompt.includes("нарисувай ми котка") && reader.length === 1
+          ? { ...blank, action: "image.make", picture: PICTURE }
+          : blank;
+        return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] });
+      }
+      return Response.json({ candidates: [{ content: { parts: [{ text: '{"calls":[]}' }] } }] });
+    }
+    assert.equal(String(url), "https://api.anthropic.com/v1/messages");
+    claude.push(body);
+    return Response.json({
+      model: body.model,
+      content: [{ type: "text", text: "Радвам се, че ти харесва." }],
+      stop_reason: "end_turn",
+      usage: { input_tokens: 10, output_tokens: 10 },
+    });
+  });
+  const plans = getProductPlansService();
+  t.mock.method(plans, "useFreeChat", async () => false);
+  t.mock.method(plans, "usage", async () => ({ remaining: 10_000 }));
+
+  const first = await request(chatApp())
+    .post("/chat/chat")
+    .send({ sessionId: "page-started", message: "нарисувай ми котка", recentHistory: [] })
+    .expect(200);
+  const done = doneEvent(first.text);
+  assert.equal(done.mode, "plain-words-media");
+  assert.equal(done.media.items[0].prompt, PICTURE);
+  const [startedReply] = replies(documents, "page-started");
+  assert.deepEqual(startedReply.mediaStarted, [PICTURE]);
+  const [, listed] = await listConversationMessages("page-started", undefined, owner.memoryOwnerId);
+  assert.deepEqual(listed.mediaStarted, [PICTURE]);
+
+  const lines = [
+    { role: "user", content: "нарисувай ми котка" },
+    { role: "assistant", content: startedReply.content },
+    { role: "user", content: `🎨 ${PICTURE}`, page: true },
+    { role: "assistant", content: `🎨 Нарисувах картинка: ${PICTURE}`, page: true },
+  ];
+  await followUp("page-started", lines, "благодаря, хубава е");
+  assert.ok(JSON.stringify(claude.at(-1).messages).includes(PICTURE), "the model knows what was drawn");
+  // The words reader reads only a message with words of an action.
+  const readBefore = reader.length;
+  await followUp("page-started", lines, "нарисувай я пак, но по-ярка");
+  assert.equal(reader.length, readBefore + 1);
+  assert.ok(reader.at(-1).includes(PICTURE), "the words reader knows it too");
+
+  // Once the reply that started it is gone, its lines go too.
+  for (const [id, row] of documents.rows) {
+    if (row.data.sessionId === "page-started") documents.rows.delete(id);
+  }
+  await followUp("page-started", lines, "благодаря, хубава е");
+  assert.equal(JSON.stringify(claude.at(-1).messages).includes(PICTURE), false);
+  await followUp("page-started", lines, "нарисувай я пак, но по-ярка");
+  assert.equal(reader.at(-1).includes(PICTURE), false);
 });
 
 test("a saved Gmail reply on the page is sent, and the reply after it ends with it, never later", async (t) => {

@@ -2298,10 +2298,13 @@ export async function listConversationMessages(
         ...document.data,
       }),
     );
-    if (!record || !isGmailRecord(document.data)) return record;
+    if (!record) return record;
+    const started = mediaStartedOf(document.data);
+    if (!isGmailRecord(document.data)) return Object.keys(started).length ? { ...record, ...started } : record;
     const expiresAt = document.data.gmailExpiresAt;
     return {
       ...record,
+      ...started,
       gmailDerived: true,
       gmailExpiresAt: expiresAt instanceof Date ? expiresAt.toISOString() : expiresAt ?? null,
     };
@@ -2314,14 +2317,17 @@ export async function listAllConversationMessages(ownerId = OWNER_ID) {
     typeof store.listAllConversationDocuments === "function"
       ? await store.listAllConversationDocuments(ownerId)
       : await store.listConversationDocuments(ownerId);
-  return documents.map((document) =>
-    publicCognitiveMemoryRecord(
+  // The copy of the data holds the started descriptions too.
+  return documents.map((document) => {
+    const record = publicCognitiveMemoryRecord(
       conversationMessageToCognitiveRecord({
         id: document.id,
         ...document.data,
       }),
-    ),
-  );
+    );
+    const started = mediaStartedOf(document.data);
+    return record && Object.keys(started).length ? { ...record, ...started } : record;
+  });
 }
 
 // Which of these chat numbers another account has also saved messages under
@@ -2416,12 +2422,29 @@ export async function listConversationSummaries(
     .slice(0, Math.min(Math.max(limit, 1), MAX_CONVERSATIONS));
 }
 
+// The descriptions of the pictures and clips a reply started itself from the
+// person's words („нарисувай ми котка“), as the page's lines carry them (at
+// most 10 of at most 200 characters): kept with that reply, so the page's
+// lines for them count while the reply is kept (chat.js
+// pageTurnsKnownToServer) and go with it.
+function cleanMediaStarted(value) {
+  return (Array.isArray(value) ? value : [])
+    .filter((item) => typeof item === "string" && item.trim())
+    .slice(0, 10)
+    .map((item) => Array.from(item.trim()).slice(0, 200).join(""));
+}
+
+function mediaStartedOf(data) {
+  const started = cleanMediaStarted(data?.mediaStarted);
+  return started.length ? { mediaStarted: started } : {};
+}
+
 export async function saveConversationTurn(
   sessionId,
   userText,
   replyText,
   ownerId = OWNER_ID,
-  { replySource } = {},
+  { replySource, mediaStarted } = {},
 ) {
   // Made with turns whose Gmail end could not be checked: not kept at all.
   if (gmailCarryUnknownThisTurn()) {
@@ -2460,6 +2483,7 @@ export async function saveConversationTurn(
         role: "assistant",
         content: replyText,
         ...(replySource ? { source: replySource } : {}),
+        ...mediaStartedOf({ mediaStarted }),
         // The reply was made from the person's Gmail, or with an earlier
         // reply made from it: kept 30 days at most, and never longer than
         // what it was made with.

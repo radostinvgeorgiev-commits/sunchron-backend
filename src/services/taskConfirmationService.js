@@ -11,6 +11,38 @@ function confirmationError(message, code, status = 400) {
   return error;
 }
 
+// What a task whose steps did not all succeed says. A step whose result
+// could not be written down after it ran (permissionService.js
+// AUDIT_OUTCOME_UNCERTAIN) may have been done: it is counted neither as done
+// nor as not done, and the person is told to check it before trying again.
+function taskWriteError(total, failed) {
+  const uncertain = failed.filter((item) => item.code === "AUDIT_OUTCOME_UNCERTAIN").length;
+  const done = total - failed.length;
+  const notDone = failed.length - uncertain;
+  if (!uncertain) {
+    return notDone === total
+      ? confirmationError("Нито една подготвена промяна не беше изпълнена.", "TASK_WRITE_FAILED", 502)
+      : confirmationError(
+          `Изпълнението завърши частично: ${done} от ${total} операции са успешни.`,
+          "TASK_WRITE_PARTIAL",
+          207,
+        );
+  }
+  const parts =
+    uncertain === total
+      ? [
+          total === 1
+            ? "Подготвената промяна може да е изпълнена, но резултатът ѝ не можа да се запише. Провери я, преди да я повториш."
+            : "Подготвените промени може да са изпълнени, но резултатът им не можа да се запише. Провери ги, преди да ги повториш.",
+        ]
+      : [
+          done ? `Изпълнението завърши частично: ${done} от ${total} операции са успешни.` : "",
+          `${uncertain} от ${total} операции може да са изпълнени, но резултатът им не можа да се запише. Провери ги, преди да ги повториш.`,
+          notDone ? `${notDone} от ${total} операции не са изпълнени.` : "",
+        ];
+  return confirmationError(parts.filter(Boolean).join(" "), "TASK_WRITE_UNCERTAIN", 207);
+}
+
 /**
  * Executes the exact prepared operations grouped by one task confirmation.
  * The group is consumed before the first write, so a retry cannot duplicate
@@ -133,15 +165,7 @@ export async function confirmTaskWrite({
 
   const failed = results.filter((item) => item.error);
   if (failed.length) {
-    const error = confirmationError(
-      failed.length === results.length
-        ? "Нито една подготвена промяна не беше изпълнена."
-        : `Изпълнението завърши частично: ${results.length - failed.length} от ${results.length} операции са успешни.`,
-      failed.length === results.length
-        ? "TASK_WRITE_FAILED"
-        : "TASK_WRITE_PARTIAL",
-      failed.length === results.length ? 502 : 207,
-    );
+    const error = taskWriteError(results.length, failed);
     error.results = results;
     throw error;
   }

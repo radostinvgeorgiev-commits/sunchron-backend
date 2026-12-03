@@ -1,4 +1,4 @@
-import { markGmailDataRead } from "./gmailRetentionService.js";
+import { beforeGmailUse, markGmailDataRead } from "./gmailRetentionService.js";
 import crypto from "node:crypto";
 import {
   resolveFirestoreDatabaseId,
@@ -1065,6 +1065,10 @@ export async function googleFetch(
   serviceName = "Google",
 ) {
   const token = await refreshSession(id, fetchImpl);
+  const gmailRequest = String(url).startsWith(GMAIL_API_URL);
+  // On a connector call the end of this use of the mail is kept first; when
+  // it cannot be, the request is not made (gmailExposureService.js).
+  if (gmailRequest) await beforeGmailUse();
   const response = await fetchImpl(url, {
     ...options,
     headers: { ...(options.headers || {}), Authorization: `Bearer ${token}` },
@@ -1073,7 +1077,7 @@ export async function googleFetch(
     // Any call to Gmail (a read, or a draft, sending, the bin) makes this
     // turn's saved reply Gmail data (kept 30 days at most, deleted on
     // disconnect).
-    if (String(url).startsWith(GMAIL_API_URL)) markGmailDataRead();
+    if (gmailRequest) markGmailDataRead();
     return response;
   }
 

@@ -127,11 +127,50 @@
     if (isMobile()) setMobilePane("chat");
   }
 
+  function getContext() {
+    if (!workspaceOpen()) {
+      return { open: false, module: "none", title: "" };
+    }
+    const cleanTitle = (value) =>
+      String(value || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    if (!dataDrawer.hidden) {
+      const title = cleanTitle(document.getElementById("dataDrawerTitle")?.textContent);
+      return { open: true, module: "drawer", title: title || "Панел" };
+    }
+    const browser = document.getElementById("nvWebPanel");
+    if (browser && !browser.hidden) {
+      const heading = cleanTitle(
+        browser.querySelector("h2, h3, .nv-web-title")?.textContent || "Браузър",
+      );
+      return { open: true, module: "browser", title: heading };
+    }
+    if (codeWorkspace?.open) {
+      const heading = cleanTitle(
+        codeWorkspace.querySelector("h2, h3, header")?.textContent || "Код",
+      );
+      return { open: true, module: "code", title: heading };
+    }
+    const activeDialog = workspace.querySelector(DIALOG_SELECTOR);
+    if (activeDialog) {
+      const heading = cleanTitle(
+        activeDialog.querySelector("h2, h3, .share-title, .community-title")?.textContent ||
+          activeDialog.getAttribute("aria-label") ||
+          "Модул",
+      );
+      return { open: true, module: "dialog", title: heading };
+    }
+    if (!dashboard.hidden) {
+      return { open: true, module: "dashboard", title: "Работен панел" };
+    }
+    return { open: true, module: "panel", title: "Работен панел" };
+  }
+
   globalThis.NovariumWorkspace = Object.freeze({
     open: openDashboard,
     close: closeWorkspace,
     sync,
     setMobilePane,
+    getContext,
   });
 
   for (const button of document.querySelectorAll(".mobile-pane-switch [data-mobile-pane]")) {

@@ -509,6 +509,37 @@ export function todayContext(language, now = new Date()) {
     : `[ДНЕС] Днес е ${day}, ${time} ч. (София). Ползвай тази дата винаги, когато човекът пита за ден или дата, и смятай „утре“ и дните от седмицата от нея.`;
 }
 
+export function sanitizeWorkspacePanelContext(raw) {
+  if (!raw || typeof raw !== "object" || raw.open !== true) return null;
+  const allowedModules = new Set([
+    "drawer",
+    "browser",
+    "dialog",
+    "code",
+    "dashboard",
+    "panel",
+  ]);
+  const module =
+    typeof raw.module === "string" && allowedModules.has(raw.module.trim())
+      ? raw.module.trim()
+      : "panel";
+  const title =
+    typeof raw.title === "string"
+      ? raw.title.replace(/[\r\n\t\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80)
+      : "";
+  if (!title) return null;
+  return { open: true, module, title };
+}
+
+export function buildWorkspacePanelContextLine(panelContext, language = "bg") {
+  const clean = sanitizeWorkspacePanelContext(panelContext);
+  if (!clean) return "";
+  if (useEnglishReplyFallback(language)) {
+    return `Currently open right-hand workspace panel: "${clean.title}" (${clean.module}). Use this only as UI context if the user refers to what is open on screen; never invent unseen contents.`;
+  }
+  return `Отворен десен панел в момента: „${clean.title}“ (${clean.module}). Използвай това само като контекст, ако потребителят пита за отвореното на екрана; не измисляй невидяно съдържание.`;
+}
+
 export function buildAvatarMessages(
   memories,
   history,
@@ -534,6 +565,7 @@ export function buildAvatarMessages(
     interaction.mode === "work"
       ? buildWorkModeContext(interaction.workContext)
       : "",
+    buildWorkspacePanelContextLine(interaction.workspaceContext, interaction.language),
     interaction.avatarProfile || "",
     interaction.assistant?.instruction || "",
     interaction.skillsContext || "",
@@ -2870,6 +2902,7 @@ router.post("/chat", async (req, res) => {
     assistant,
     mediaCard,
     primaryAvatar,
+    workspaceContext,
   } = req.body || {};
   // Only this account's own Google connection is used: this browser's, or
   // the account's newest one, which this browser then keeps (the person
@@ -3622,6 +3655,7 @@ router.post("/chat", async (req, res) => {
     {
       mode: interactionMode,
       workContext: cleanWorkContext,
+      workspaceContext: sanitizeWorkspacePanelContext(workspaceContext),
       language,
       assistant: chatAssistant,
       skillsContext,

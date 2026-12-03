@@ -154,13 +154,16 @@ body {
 }
 #appShell > #sidebar > #sidebarMore {
   order: 2;
-  flex: 0 0 auto;
-  min-height: auto;
-  overflow: visible;
+  flex: 1 1 200px;
+  min-height: 180px;
+  max-height: 44vh;
+  overflow-y: auto;
 }
 #appShell > #sidebar > .sidebar-section {
   order: 3;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 #appShell > #sidebar > #toggleStatusBtn {
   order: 98;

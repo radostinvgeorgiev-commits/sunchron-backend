@@ -10,6 +10,7 @@ import { retryPendingClaudeWorkDeletes } from "./claudeWorkService.js";
 import { removeExpiredPeopleHolds } from "./directMessageService.js";
 import { removeStaleCallRooms } from "../routes/directMessageRouter.js";
 import { deleteExpiredGmailData } from "./memoryService.js";
+import { getGmailExposureService } from "./gmailExposureService.js";
 import { logSafeError } from "../utils/safeLogging.js";
 
 // The site's cleanup, run by the server at start and every 10 minutes
@@ -21,7 +22,8 @@ import { logSafeError } from "../utils/safeLogging.js";
 // year, daily activity marks after the next day, call rooms nobody hung up
 // 24 hours after their last signal and ended rooms nobody read after 2
 // minutes, chat replies made from Gmail after 30 days (the chat also sweeps
-// those hourly). Failed video file deletions and „Работа с Claude“ files
+// those hourly), and the dates of mail shown to a connected assistant once
+// they have passed (gmailExposureService.js). Failed video file deletions and „Работа с Claude“ files
 // Anthropic did not confirm deleting are retried, and the short holds that
 // keep a deleted person off the people list are dropped after 10 minutes.
 //
@@ -40,6 +42,7 @@ export const PERIODIC_CLEANUP_STEPS = Object.freeze([
   ["peopleHolds", () => removeExpiredPeopleHolds()],
   ["callRooms", () => removeStaleCallRooms()],
   ["gmailReplies", async () => (await deleteExpiredGmailData())?.deleted],
+  ["gmailConnectorReads", () => getGmailExposureService().removeEnded()],
 ]);
 
 let running = null;

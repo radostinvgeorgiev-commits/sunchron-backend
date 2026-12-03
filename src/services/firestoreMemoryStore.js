@@ -5,6 +5,12 @@ const DEFAULT_PROFILE_COLLECTION = "synchron-profile-memory-v1";
 const DEFAULT_CONVERSATION_COLLECTION = "synchron-conversation-memory-v1";
 const MAX_OWNER_CONVERSATION_DOCUMENTS = 1_000;
 const CONVERSATION_EXPORT_PAGE_SIZE = 250;
+// One chat is read page by page up to this many pages (5 000 messages).
+const MAX_SESSION_CONVERSATION_PAGES = 20;
+// The sweep deletes expired Gmail replies in rounds of 200, up to 25 rounds
+// (5 000) per run; the next run goes on with the rest.
+const GMAIL_SWEEP_ROUND_SIZE = 200;
+const MAX_GMAIL_SWEEP_ROUNDS = 25;
 
 function newestConversationDocuments(documents, limit) {
   const safeLimit = Math.min(
@@ -195,18 +201,42 @@ export function createFirestoreMemoryStore({
         startAfterId = nextCursor;
       }
     },
+    // The newest messages of one chat. Reads the chat's own messages page by
+    // page (the person's first 1 000 messages may leave a busy person's
+    // current chat out), keeps only the person's own and leaves expired
+    // Gmail replies out. Needs no composite index.
     async listConversationSessionDocuments(ownerId, sessionId, limit = 20) {
-      // Filter the bounded owner result locally for the same index-free behavior.
-      const documents = await withoutExpiredGmail(
-        await store.queryEqual(
+      const documents = [];
+      let startAfterId;
+      for (let pages = 0; ; pages += 1) {
+        if (pages >= MAX_SESSION_CONVERSATION_PAGES) {
+          console.warn("[Memory] a very long chat was read only in part.");
+          break;
+        }
+        const page = await store.queryEqual(
           conversationCollection,
-          "ownerId",
-          ownerId,
-          MAX_OWNER_CONVERSATION_DOCUMENTS,
-        ),
-      );
+          "sessionId",
+          sessionId,
+          CONVERSATION_EXPORT_PAGE_SIZE,
+          {
+            orderBy: { field: "__name__", direction: "ASCENDING" },
+            startAfterId,
+          },
+        );
+        documents.push(
+          ...page.filter((document) => document.data?.ownerId === ownerId),
+        );
+        if (page.length < CONVERSATION_EXPORT_PAGE_SIZE) break;
+        const nextCursor = page.at(-1)?.id;
+        if (!nextCursor || nextCursor === startAfterId) {
+          throw new Error(
+            "Firestore conversation pagination did not advance.",
+          );
+        }
+        startAfterId = nextCursor;
+      }
       return newestConversationDocuments(
-        documents.filter((document) => document.data?.sessionId === sessionId),
+        await withoutExpiredGmail(documents),
         limit,
       );
     },
@@ -296,16 +326,26 @@ export function createFirestoreMemoryStore({
       await deleteConversationIds(ids);
       return { deleted: ids.length };
     },
-    // Gmail data of anyone whose 30 days are over (the hourly sweep).
-    async deleteExpiredGmailConversationDocuments(nowMs = now(), limit = 200) {
-      const expired = await store.query(conversationCollection, {
-        filters: [
-          { field: "gmailExpiresAt", op: "LESS_THAN_OR_EQUAL", value: new Date(nowMs) },
-        ],
-        limit,
-      });
-      await deleteConversationIds(expired.map(({ id }) => id));
-      return { deleted: expired.length };
+    // Gmail data of anyone whose 30 days are over (the hourly sweep): round
+    // after round until none is left, at most MAX_GMAIL_SWEEP_ROUNDS a run.
+    async deleteExpiredGmailConversationDocuments(
+      nowMs = now(),
+      limit = GMAIL_SWEEP_ROUND_SIZE,
+      maxRounds = MAX_GMAIL_SWEEP_ROUNDS,
+    ) {
+      let deleted = 0;
+      for (let round = 0; round < maxRounds; round += 1) {
+        const expired = await store.query(conversationCollection, {
+          filters: [
+            { field: "gmailExpiresAt", op: "LESS_THAN_OR_EQUAL", value: new Date(nowMs) },
+          ],
+          limit,
+        });
+        await deleteConversationIds(expired.map(({ id }) => id));
+        deleted += expired.length;
+        if (expired.length < limit) return { deleted, complete: true };
+      }
+      return { deleted, complete: false };
     },
     commitConversationDocuments(documents) {
       return store.commitOperations(

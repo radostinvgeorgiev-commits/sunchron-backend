@@ -32,6 +32,8 @@ import {
   MCP_CAPABILITY_TOOLS,
 } from "./mcpCapabilityService.js";
 import { getToolSwitchService, toolOfGoogleAction, toolOfMcpName } from "./toolSwitchService.js";
+import { getGmailExposureService } from "./gmailExposureService.js";
+import { withGmailTurnScope } from "./gmailRetentionService.js";
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
 
@@ -311,6 +313,9 @@ export function createMcpRequestHandler({
   // A tool's switch in „Инструменти“ for this person: "on", "off" (turned
   // off with „Разкачи“) or "unavailable" (the switches cannot be read now).
   toolState = (ownerId, toolId) => getToolSwitchService().stateOf(ownerId, toolId),
+  // What an app read here of the person's mail stays in its own conversation
+  // (gmailExposureService.js).
+  gmailExposure = () => getGmailExposureService(),
 } = {}) {
   const callCapabilityTool = createMcpCapabilityHandler({ audit });
 
@@ -515,11 +520,17 @@ export function createMcpRequestHandler({
         };
       }
       if (message.method === "tools/call") {
-        const result = await callTool(
-          message.params?.name,
-          message.params?.arguments,
-          ownerId,
-          identity,
+        // One Gmail scope per call: what it saves while the app may still
+        // hold the person's mail is marked, and mail it shows is recorded.
+        const result = await withGmailTurnScope(() =>
+          gmailExposure().guardCall(ownerId, () =>
+            callTool(
+              message.params?.name,
+              message.params?.arguments,
+              ownerId,
+              identity,
+            ),
+          ),
         );
         return { jsonrpc: "2.0", id: message.id, result };
       }

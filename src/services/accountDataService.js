@@ -42,6 +42,7 @@ import { getAddonService } from "./addonService.js";
 import { getClaudeWorkService } from "./claudeWorkService.js";
 import { getAvatarProfileService } from "./avatarProfileService.js";
 import { getToolSwitchService } from "./toolSwitchService.js";
+import { getGmailExposureService } from "./gmailExposureService.js";
 import { disconnectGoogleAccount } from "./googleDriveService.js";
 import { createShareService } from "./shareService.js";
 import { getProspectiveReminderService } from "./prospectiveReminderService.js";
@@ -165,6 +166,9 @@ export async function exportAccountData(
     readAvatarLink = (ownerId) => getAvatarLinkService().exportAll(ownerId),
     listClaudeWorkFiles = (ownerId) => getClaudeWorkService().exportAll(ownerId),
     readToolSwitches = (ownerId) => getToolSwitchService().exportAll(ownerId),
+    // When mail shown to a connected app stops marking what it saves
+    // (gmailExposureService.js): dates only.
+    readGmailExposure = (ownerId) => getGmailExposureService().exportAll(ownerId),
     readDriveFolder = (ownerId) => exportAvatarDriveFolder(ownerId),
     // Videos and channel: handles come from the email and the ids.
     listMedia = (owner) =>
@@ -258,6 +262,7 @@ export async function exportAccountData(
       listActiveDays(identity.id),
       listDirectMessages(identity),
     ]);
+  const gmailConnectorReads = await readGmailExposure(ownerId);
   // The action log: entries under the person's ids and saved chats, except
   // chats another account shares.
   const chatSessionIds = [
@@ -329,6 +334,7 @@ export async function exportAccountData(
     avatarLink: avatarLink || null,
     claudeWorkFiles: list(claudeWorkFiles),
     toolSwitches: toolSwitches || { off: [], updatedAt: null },
+    gmailConnectorReads: gmailConnectorReads || { ends: [] },
     driveFolder: driveFolder || null,
     media: media || null,
     earlyAccess: earlyAccess || null,
@@ -444,6 +450,7 @@ export async function deleteAccount(
     forgetDriveFolder = forgetAvatarDriveFolder,
     // „Разкачи“ and „Свържи“ in „Инструменти“ (toolSwitchService.js).
     forgetToolSwitches = (ownerId) => getToolSwitchService().forget(ownerId),
+    forgetGmailExposure = (ownerId) => getGmailExposureService().forget(ownerId),
     // The person's Google connection goes with the account, as with
     // „Прекъсни връзката“: every stored Google key is deleted, and access is
     // revoked at Google when no other profile here uses the same Google
@@ -547,6 +554,7 @@ export async function deleteAccount(
   await forgetAvatarProfile(ownerId);
   await forgetDriveFolder(ownerId);
   await forgetToolSwitches(ownerId);
+  await forgetGmailExposure(ownerId);
   await clearReminders(ownerId);
   await clearTaskList(ownerId);
   await clearTaskRunList(ownerId);
@@ -566,7 +574,22 @@ export async function deleteAccount(
   // chat turn can add a usage record or a log entry until the sign-in goes.
   await clearPlanData(identity);
   await deleteActionLog(actionLogIds);
-  await forgetSignInAccess(identity);
+  // Whenever the sign-in profile stays, the person must be able to sign in
+  // and try again.
+  const restoreAccess = async () => {
+    try {
+      await restoreSignInAccess(identity);
+    } catch (error) {
+      logSafeError("[Account] Sign-in access restore failure", error);
+    }
+  };
+  try {
+    await forgetSignInAccess(identity);
+  } catch (error) {
+    // Some of the access records may be gone already.
+    await restoreAccess();
+    throw error;
+  }
 
   let removed;
   try {
@@ -574,12 +597,10 @@ export async function deleteAccount(
   } catch (error) {
     removed = { error };
   }
-  if (removed?.error) {
-    try {
-      await restoreSignInAccess(identity);
-    } catch (error) {
-      logSafeError("[Account] Sign-in access restore failure", error);
-    }
+  // A profile that is already gone (two tries at once, or an earlier one
+  // whose answer was lost) counts as removed: nothing to sign in to again.
+  if (removed?.error && removed.error.upstreamCode !== "USER_NOT_FOUND") {
+    await restoreAccess();
     throw new AccountDataError(
       "Данните са изтрити, но профилът за вход не беше премахнат. Опитай отново.",
       503,

@@ -30,7 +30,16 @@ function invalidQuery(message) {
   return error;
 }
 
-function compare(left, right) {
+// A stored timestamp reads back as its ISO text (as from Firestore), so a
+// Date in a filter is compared as that text, the way Firestore compares two
+// timestamps.
+function comparable(value) {
+  return value instanceof Date ? value.toISOString() : value;
+}
+
+function compare(rawLeft, rawRight) {
+  const left = comparable(rawLeft);
+  const right = comparable(rawRight);
   if (left === right) return 0;
   if (left === undefined || left === null) return -1;
   if (right === undefined || right === null) return 1;

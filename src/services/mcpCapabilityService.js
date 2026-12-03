@@ -1058,11 +1058,16 @@ export function createMcpCapabilityHandler({
         },
         ownerId,
       );
+      // Saved while this app may still hold the person's mail: say until
+      // when it is kept (gmailExposureService.js).
+      const keptUntil = saved.keptUntil
+        ? ` Пази се до ${saved.keptUntil.slice(0, 10)}, защото през последните 30 дни приложението е получило от NovariumAI писма от Gmail на човека или отговори, направени от тях.`
+        : "";
       result = textResult(
         saved,
-        saved.appended
+        (saved.appended
           ? `Добавени са ${saved.saved} съобщения към нишка ${saved.sessionId}.`
-          : `Разговорът е запазен в NovariumAI като нишка ${saved.sessionId} (${saved.saved} съобщения).`,
+          : `Разговорът е запазен в NovariumAI като нишка ${saved.sessionId} (${saved.saved} съобщения).`) + keptUntil,
       );
     } else if (name === "propose_memory_change") {
       const item = normalizeProfileMemoryDraft(

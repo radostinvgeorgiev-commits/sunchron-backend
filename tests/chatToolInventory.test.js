@@ -45,7 +45,19 @@ const {
   googleConnectionFor,
   resetGoogleSessionsForTests,
 } = await import("../src/services/googleDriveService.js");
-const { extractPersistentMemoryCommands } = await import("../src/services/memoryService.js");
+const { extractPersistentMemoryCommands, saveConversationTurn } = await import("../src/services/memoryService.js");
+
+// The server sends back to the model only the page's answers that the chat's
+// saved turns hold (pageTurnsKnownToServer): the turns a test's page shows
+// are saved first, as the server saved them when it answered.
+async function seedSaved(identity, sessionId, turns) {
+  for (let index = 0; index + 1 < turns.length; index += 1) {
+    if (turns[index].role === "user" && turns[index + 1].role === "assistant") {
+      await saveConversationTurn(sessionId, turns[index].content, turns[index + 1].content, identity.memoryOwnerId);
+    }
+  }
+  return turns;
+}
 const { createPublicAiBudgetContext } = await import("../src/services/publicAiBudget.js");
 const { getProductPlansService } = await import("../src/services/productPlansService.js");
 const { setFirestoreTaskRunStoreForTests } = await import("../src/services/taskRunService.js");
@@ -1215,10 +1227,10 @@ test("a yes to the step runs that step's tool alone, not the request before it",
         .send({
           sessionId,
           message: yes,
-          recentHistory: [
+          recentHistory: await seedSaved(owner, sessionId, [
             { role: "user", content: request_ },
             { role: "assistant", content: `Готово.\n\nСледва: ${step}` },
-          ],
+          ]),
         })
         .expect(200);
       assert.equal(detectedLine(claude, sessionId), `[Chat] Detected 1 capability subtasks for ${sessionId}: ${expected}`, `${request_} / ${yes}`);
@@ -1235,10 +1247,10 @@ test("a member's yes to a search step after a maps request pays for the search o
     .send({
       sessionId,
       message: "да",
-      recentHistory: [
+      recentHistory: await seedSaved(member, sessionId, [
         { role: "user", content: "Намери кафене наблизо" },
         { role: "assistant", content: "Ето три кафенета.\n\nСледва: напиши „да“ и пускам „Потърси в интернет новини за Пловдив“." },
-      ],
+      ]),
     })
     .expect(200);
   assert.equal(detectedLine(claude, sessionId), `[Chat] Detected 1 capability subtasks for ${sessionId}: #1:web.search`);
@@ -1269,10 +1281,10 @@ test("a yes to a step with tool words that the detector cannot read goes to the 
       .send({
         sessionId,
         message: "да",
-        recentHistory: [
+        recentHistory: await seedSaved(owner, sessionId, [
           { role: "user", content: "Какво следва?" },
           { role: "assistant", content: `Готово.\n\nСледва: ${step}` },
-        ],
+        ]),
       })
       .expect(200);
     const now = planned();
@@ -1311,10 +1323,10 @@ test("a yes to the agent's exact email „до мен“ sends it to the person'
     .send({
       sessionId,
       message: "да",
-      recentHistory: [
+      recentHistory: await seedSaved(member, sessionId, [
         { role: "user", content: "ISKAM DA PATI MEIL DO MEN" },
         { role: "assistant", content: "Мога да го пратя от твоя Gmail.\n\nСледва: Изпрати имейл до мен | Проба от NovariumAI | Здравей! Това е проба." },
-      ],
+      ]),
     })
     .expect(200);
   assert.equal(detectedLine(claude, sessionId), `[Chat] Detected 1 capability subtasks for ${sessionId}: #1:mail.send`);
@@ -1504,10 +1516,10 @@ test("an email to an address he did not type is never sent: the reader's address
     .send({
       sessionId: "plain-mail-agent-address",
       message: "да",
-      recentHistory: [
+      recentHistory: await seedSaved(owner, "plain-mail-agent-address", [
         { role: "user", content: "прати на иван че закъснявам" },
         { role: "assistant", content: "Намерих го.\n\nСледва: Изпрати имейл до ivan@example.com | Закъснявам | Ще закъснея 10 минути." },
-      ],
+      ]),
     })
     .expect(200);
   assert.match(prepared.text, /Потвърждавам NovariumAI задача: [0-9a-f-]{36}/u);

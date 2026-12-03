@@ -1,5 +1,7 @@
 import {
   carryGmailData,
+  connectorHeldGmailThisTurn,
+  gmailCarryUnknownThisTurn,
   gmailFieldsForThisTurn,
   isGmailRecord,
 } from "./gmailRetentionService.js";
@@ -2421,7 +2423,16 @@ export async function saveConversationTurn(
   ownerId = OWNER_ID,
   { replySource } = {},
 ) {
+  // Made with turns whose Gmail end could not be checked: not kept at all.
+  if (gmailCarryUnknownThisTurn()) {
+    const error = new Error(
+      "The conversation could not be read, so this turn is not saved.",
+    );
+    error.code = "CONVERSATION_HISTORY_UNREAD";
+    throw error;
+  }
   const timestamp = Date.now();
+  const gmail = gmailFieldsForThisTurn(timestamp);
   const documents = [
     {
       id: randomUUID(),
@@ -2430,6 +2441,9 @@ export async function saveConversationTurn(
         sessionId,
         role: "user",
         content: userText,
+        // Sent by another app that may still hold the person's mail
+        // (gmailExposureService.js): it ends with that mail too.
+        ...(connectorHeldGmailThisTurn() && gmail ? gmail : {}),
         createdAt: new Date(timestamp).toISOString(),
         ...buildCognitiveMemoryMetadata({
           recordType: "conversation",
@@ -2449,7 +2463,7 @@ export async function saveConversationTurn(
         // The reply was made from the person's Gmail, or with an earlier
         // reply made from it: kept 30 days at most, and never longer than
         // what it was made with.
-        ...(gmailFieldsForThisTurn(timestamp) || {}),
+        ...(gmail || {}),
         createdAt: new Date(timestamp + 1).toISOString(),
         ...buildCognitiveMemoryMetadata({
           recordType: "conversation",
@@ -2550,8 +2564,20 @@ export async function saveImportedConversation(
     }
     return { role, content };
   });
+  // Saved by an app whose earlier read could not be checked: not kept.
+  if (gmailCarryUnknownThisTurn()) {
+    const error = new Error(
+      "The record of mail shown to this app could not be read, so the conversation is not saved.",
+    );
+    error.code = "CONVERSATION_HISTORY_UNREAD";
+    error.status = 503;
+    throw error;
+  }
   const targetSessionId = sessionId || `${source}-${randomUUID()}`;
   const timestamp = now();
+  // The app may still hold the person's mail from an earlier call
+  // (gmailExposureService.js): every message it saves ends with that mail.
+  const gmail = gmailFieldsForThisTurn(timestamp);
   const documents = cleaned.map((message, index) => ({
     id: randomUUID(),
     data: {
@@ -2560,6 +2586,7 @@ export async function saveImportedConversation(
       role: message.role,
       content: message.content,
       source,
+      ...(gmail || {}),
       createdAt: new Date(timestamp + index).toISOString(),
       ...buildCognitiveMemoryMetadata({
         recordType: "conversation",
@@ -2575,6 +2602,7 @@ export async function saveImportedConversation(
     source,
     saved: documents.length,
     appended: Boolean(sessionId),
+    ...(gmail ? { keptUntil: gmail.gmailExpiresAt.toISOString() } : {}),
   };
 }
 

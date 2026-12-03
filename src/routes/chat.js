@@ -96,6 +96,7 @@ import {
   createGmailSweeper,
   gmailDataInThisTurn,
   gmailTurnScope,
+  markGmailCarryUnknown,
 } from "../services/gmailRetentionService.js";
 import { confirmPlainMemoryFacts } from "../services/memoryFactCheck.js";
 import {
@@ -921,6 +922,37 @@ function newestCleaned(messages, { maxMessages, maxLength }) {
   return newest
     .reverse()
     .filter((message) => typeof message?.content !== "string" || message.content);
+}
+
+// The page's turns the server can vouch for. The page sends the turns it
+// shows, and an answer among them may have been made from mail that is gone:
+// deleted when the person disconnected Google, over its 30 days, or never
+// saved. Sent on, it would make the next answer from the mail with no Gmail
+// mark, so that answer would outlive the 30 days and could become a lasting
+// note. An answer of the page is kept only when the chat's saved turns read
+// for this request (expired Gmail replies already left out) hold the same
+// text; reading them back is also what carries a Gmail reply's end on to
+// this request. The person's own words and the page's picture and clip
+// lines stay. With no saved turn read (a memory command reads none), no
+// answer of the page is kept; a request whose read failed uses the page's
+// turns as sent and saves nothing (markGmailCarryUnknown).
+export function pageTurnsKnownToServer(recent, saved) {
+  if (!Array.isArray(recent)) return [];
+  const answers = new Set(
+    (Array.isArray(saved) ? saved : [])
+      .filter(
+        (message) =>
+          message?.role === "assistant" && typeof message.content === "string",
+      )
+      .map((message) => message.content.trim()),
+  );
+  return recent.filter(
+    (message) =>
+      message?.role !== "assistant" ||
+      isPageMediaLine(message) ||
+      (typeof message.content === "string" &&
+        answers.has(message.content.trim())),
+  );
 }
 
 // The history the model sees. "Следва:"/"Next:" lines are stripped from whole
@@ -2851,21 +2883,26 @@ async function answerShortYesToMedia(
   { sessionId, message, ownerId, recentHistory, rewrite, mediaCard, available, member, language },
 ) {
   let saved = [];
-  // The saved turns only when the page's own hold no answer to read.
-  if (!rewrite && !previousExchange(recentHistory).answer) {
-    try {
-      saved = await listConversationMessages(sessionId, undefined, ownerId);
-    } catch (error) {
-      logSafeError("[Chat] Short yes history", error);
-    }
+  let savedRead = false;
+  // The saved turns are read every time: an answer of the page counts only
+  // when they hold it (pageTurnsKnownToServer), and reading them carries a
+  // Gmail reply's end on to this yes and its reply. When they cannot be
+  // read, the page's turns are used as sent and the turn is not saved.
+  try {
+    saved = await listConversationMessages(sessionId, undefined, ownerId);
+    savedRead = true;
+  } catch (error) {
+    logSafeError("[Chat] Short yes history", error);
   }
-  const reply = mediaYesAnswer(message, shortYesTurns(saved, recentHistory, { rewrite }), {
+  const pageTurns = savedRead ? pageTurnsKnownToServer(recentHistory, saved) : recentHistory;
+  const reply = mediaYesAnswer(message, shortYesTurns(saved, pageTurns, { rewrite }), {
     mediaCard,
     available,
     member,
     english: useEnglishReplyFallback(language),
   });
   if (!reply) return false;
+  if (!savedRead) markGmailCarryUnknown();
   const conversationPersisted = await saveConversationTurnBestEffort(
     sessionId,
     message,
@@ -3379,7 +3416,16 @@ router.post("/chat", async (req, res) => {
       explicitMemoryIntent,
       sessionId: cleanSessionId,
       ownerId,
-      ...(storedAvatarHistory ? { listMessages: () => storedAvatarHistory } : {}),
+      ...(storedAvatarHistory
+        ? { listMessages: () => storedAvatarHistory }
+        : councilRequested
+          ? {
+              // „Съвет“ is never given this chat's turns, so its answer is
+              // not made with a Gmail reply above and carries no end.
+              listMessages: (id, limit, owner) =>
+                listConversationMessages(id, limit, owner, { carryGmail: false }),
+            }
+          : {}),
       // Approved archive knowledge is an additive context layer. A missing
       // knowledge collection must never make the verified conversation or
       // profile memory path look unavailable to the user.
@@ -3441,6 +3487,10 @@ router.post("/chat", async (req, res) => {
     history = [];
     knowledge = [];
     memoryAvailable = false;
+    // The chat's saved turns are not known: the page's are used as sent, and
+    // nothing this turn makes is saved or becomes a note (a Gmail reply's
+    // end could not be carried). „Съвет“ never gets the chat's turns.
+    if (!councilRequested) markGmailCarryUnknown();
   }
 
   let projectConversationContext = null;
@@ -3455,9 +3505,14 @@ router.post("/chat", async (req, res) => {
       logSafeError("[Project context] Workspace load failed", error);
     }
   }
+  // Only the page's answers the saved turns hold (pageTurnsKnownToServer);
+  // all of the page's turns when they could not be read (marked above).
+  const knownRecentHistory = memoryAvailable
+    ? pageTurnsKnownToServer(recentHistory, history)
+    : recentHistory;
   // Next lines are stripped once, from whole messages: stripping the cut text
   // again would take the code before a lone closing fence for text.
-  const effectiveHistory = effectiveConversationHistory(history, recentHistory, {
+  const effectiveHistory = effectiveConversationHistory(history, knownRecentHistory, {
     rewrite: rewrite === true,
   });
   const activeProjectId =
@@ -3542,7 +3597,7 @@ router.post("/chat", async (req, res) => {
   // lines stripped.
   const yesTurns =
     !avatarTurn.resolved && (isShortYes(cleanMessage) || yesWithAddition(cleanMessage) || mediaYesKinds(cleanMessage) !== null)
-      ? shortYesTurns(history, recentHistory, { rewrite: rewrite === true })
+      ? shortYesTurns(history, knownRecentHistory, { rewrite: rewrite === true })
       : [];
   const projectReference = buildProjectConversationReference(projectConversationContext);
   const proposedStep = buildProposedStepNote(cleanMessage, yesTurns, {

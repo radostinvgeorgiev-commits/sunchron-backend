@@ -335,8 +335,8 @@ export class MediaChannelsService {
     return true;
   }
 
-  // Read, change and write the list. Videos that leave it (taken off, or a
-  // poster's own oldest entry making room for a new one) have their uploaded
+  // Read, change and write the list. Videos that leave it (taken off, or the
+  // entry roomFor picks to make room for a new one) have their uploaded
   // files queued in the same write and deleted right after it.
   async _change(mutate) {
     for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
@@ -609,8 +609,9 @@ export class MediaChannelsService {
   }
 
   // The channel's own person or the site owner takes a video off the list;
-  // an uploaded file goes from Cloud Storage with it. Nobody else's action
-  // removes a video: a new post pushes out only its own channel's entries.
+  // an uploaded file goes from Cloud Storage with it. Besides these two, only
+  // a new post removes a video: on a full channel its own oldest entry, on a
+  // full list the oldest entry of the biggest channels (roomFor).
   async remove(owner, videoId) {
     const me = normalizeAuthor(owner).id;
     const isOwner = owner?.role === "owner";

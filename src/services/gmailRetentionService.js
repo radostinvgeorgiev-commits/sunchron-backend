@@ -14,10 +14,20 @@ import { AsyncLocalStorage } from "node:async_hooks";
 //   its conversation, or a conversation a tool reads) carries that reply's
 //   end: what it saves was made with the mail too, so it gets the mark and
 //   the earliest end among those replies, never a fresh 30 days;
+// - an answer the page sends back counts only when the conversation's saved
+//   turns hold it (chat.js pageTurnsKnownToServer): one deleted on
+//   disconnect, expired or never saved is not sent to a model again;
+// - when a request could not read the saved turns, whether it carries a
+//   Gmail reply's end is unknown: what it makes is neither saved nor made a
+//   lasting note (markGmailCarryUnknown);
 // - expired turns are never shown or sent to a model again, and they are
 //   deleted when met and by a sweep at most once an hour;
 // - on disconnect every Gmail-derived turn of the person is deleted before
-//   the Google link is cut.
+//   the Google link is cut;
+// - another app (Claude, ChatGPT) that gets the mail, or a saved reply made
+//   from it, through the connector keeps it in its own conversation: for 30
+//   days after such a call, what that app saves here is marked too, the
+//   message it sent included (gmailExposureService.js).
 
 export const GMAIL_RETENTION_DAYS = 30;
 export const GMAIL_RETENTION_MS = GMAIL_RETENTION_DAYS * 24 * 60 * 60 * 1000;
@@ -52,11 +62,29 @@ export function gmailDataReadThisTurn() {
   return turn.getStore()?.gmailRead === true;
 }
 
-// True when this request read Gmail, or read back a saved reply made from
-// it: then nothing it makes may become a lasting note.
+// The conversation's saved turns could not be read, and the request goes on
+// with the turns the page sent: whether one of them is a reply made from
+// Gmail is unknown, so nothing it makes is saved (saveConversationTurn
+// refuses) or becomes a lasting note.
+export function markGmailCarryUnknown() {
+  const scope = turn.getStore();
+  if (scope) scope.carryUnknown = true;
+}
+
+export function gmailCarryUnknownThisTurn() {
+  return turn.getStore()?.carryUnknown === true;
+}
+
+// True when this request read Gmail, read back a saved reply made from it,
+// or could not tell (markGmailCarryUnknown): then nothing it makes may
+// become a lasting note.
 export function gmailDataInThisTurn() {
   const scope = turn.getStore();
-  return scope?.gmailRead === true || Number.isFinite(scope?.carriedExpiresAt);
+  return (
+    scope?.gmailRead === true ||
+    Number.isFinite(scope?.carriedExpiresAt) ||
+    scope?.carryUnknown === true
+  );
 }
 
 function timeOf(value) {
@@ -100,7 +128,36 @@ export function carryGmailData(records, nowMs = Date.now()) {
   }
   if (!Number.isFinite(earliest)) return false;
   scope.carriedExpiresAt = Math.min(scope.carriedExpiresAt ?? Number.POSITIVE_INFINITY, earliest);
+  scope.readBackExpiresAt = Math.min(scope.readBackExpiresAt ?? Number.POSITIVE_INFINITY, earliest);
   return true;
+}
+
+// A connector call from an app that may still hold the person's mail from
+// an earlier call (gmailExposureService.js): what this call saves ends with
+// that earlier read, and the message the app sent is marked as well as the
+// reply, since the app wrote it.
+export function carryConnectorGmailEnd(endMs) {
+  const scope = turn.getStore();
+  if (!scope || !Number.isFinite(endMs)) return;
+  scope.carriedExpiresAt = Math.min(scope.carriedExpiresAt ?? Number.POSITIVE_INFINITY, endMs);
+  scope.connectorHeldGmail = true;
+}
+
+export function connectorHeldGmailThisTurn() {
+  return turn.getStore()?.connectorHeldGmail === true;
+}
+
+// When what this request showed (a fresh Gmail read, or saved replies made
+// from Gmail that it read back) stops being kept: the earliest such end, or
+// null when it showed nothing from Gmail. An end carried in by
+// carryConnectorGmailEnd does not count: that app had it already.
+export function gmailShownEndThisTurn(nowMs = Date.now()) {
+  const scope = turn.getStore();
+  if (!scope) return null;
+  const ends = [];
+  if (scope.gmailRead === true) ends.push(nowMs + GMAIL_RETENTION_MS);
+  if (Number.isFinite(scope.readBackExpiresAt)) ends.push(scope.readBackExpiresAt);
+  return ends.length ? Math.min(...ends) : null;
 }
 
 // The fields for a record this request saves, or null when it holds nothing

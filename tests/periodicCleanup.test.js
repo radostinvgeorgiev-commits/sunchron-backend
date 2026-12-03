@@ -90,6 +90,7 @@ test("the site's cleanup holds every keeping-time step", () => {
       "peopleHolds",
       "callRooms",
       "gmailReplies",
+      "gmailConnectorReads",
     ],
   );
   for (const [, step] of PERIODIC_CLEANUP_STEPS) {

@@ -60,7 +60,7 @@ const { getProductPlansService } = await import("../src/services/productPlansSer
 const { cleanImagePrompt, getImageGenerationService } = await import("../src/services/imageGenerationService.js");
 const { cleanVideoPrompt, getVideoGenerationService } = await import("../src/services/videoGenerationService.js");
 const { executeTaskPlan } = await import("../src/services/taskExecutionService.js");
-const { listConversationMessages } = await import("../src/services/memoryService.js");
+const { listConversationMessages, saveConversationTurn } = await import("../src/services/memoryService.js");
 
 const both = { images: true, video: true };
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
@@ -1065,6 +1065,20 @@ test("the page's card comes back as the keys it has made; anything else is ignor
 // ── The answer a short yes replies to ─────────────────────────────────────
 
 // The page marks its own lines (SynchronChat.remember in public/app.js).
+// The server sends back to the model only the page's answers that the chat's
+// saved turns hold (pageTurnsKnownToServer): the turns a test's page shows
+// are saved first, as the server saved them when it answered.
+async function seedSaved(identity, sessionId, turns) {
+  const text = turns.filter((turn) => !isPageMediaLine(turn));
+  for (let index = 0; index + 1 < text.length; index += 1) {
+    if (text[index].role === "user" && text[index + 1].role === "assistant") {
+      await saveConversationTurn(sessionId, text[index].content, text[index + 1].content, identity.memoryOwnerId);
+      await new Promise((resolve) => setTimeout(resolve, 3));
+    }
+  }
+  return turns;
+}
+
 const pageLines = (item) => [
   { role: "user", content: `${item.kind === "video" ? "🎬" : "🎨"} ${item.prompt}`, page: true },
   {
@@ -1737,6 +1751,7 @@ test("a short yes to the offer is answered without the model, the tools or the c
 test("after a press only the rest starts; when all are made nothing does", async (t) => {
   const claude = stubClaude(t);
   const app = chatApp(member);
+  await seedSaved(member, "media-yes-press", turnsWith(mediaAnswer));
   const send = (made, message = "да") =>
     request(app)
       .post("/chat/chat")
@@ -1763,6 +1778,7 @@ test("after a reload, or from a client without the card, a short yes shows the c
   // L10 #4 and L12 #4: everything was made before the reload.
   const claude = stubClaude(t, [mediaAnswer, mediaAnswer]);
   const app = chatApp(member);
+  await seedSaved(member, "media-yes-reload", turnsWith(mediaAnswer));
   const restored = await request(app)
     .post("/chat/chat")
     .send({ sessionId: "media-yes-reload", message: "да", recentHistory: turnsWith(mediaAnswer) })
@@ -1808,6 +1824,7 @@ test("the owner's yes in Work mode is answered the same way, free; other languag
     agent: { name: "NovariumAI", role: "general", model: "auto", engine: "novarium" },
   };
   const app = chatApp(owner);
+  await seedSaved(owner, "media-yes-owner-work", turnsWith(mediaAnswer));
   const yes = await request(app)
     .post("/chat/chat")
     .send({ sessionId: "media-yes-owner-work", message: "Yes please", mode: "work", workContext, recentHistory: turnsWith(mediaAnswer), mediaCard: { made: [] } })
@@ -1823,6 +1840,8 @@ test("the owner's yes in Work mode is answered the same way, free; other languag
     ["it", "Sì", "Immagine 1: Una tazza di caffè su un tavolo di legno\n\nNext: Di' sì e faccio le immagini."],
     ["ro", "Da", "Imagine 1: O ceașcă de cafea pe o masă de lemn\n\nNext: Spune da și fac imaginile."],
   ]) {
+    await seedSaved(owner, `media-yes-${language}`, turnsWith(answer));
+    await seedSaved(owner, `media-yes-${language}-reload`, turnsWith(answer));
     const response = await request(app)
       .post("/chat/chat")
       .send({ sessionId: `media-yes-${language}`, message: yesWord, language, recentHistory: turnsWith(answer), mediaCard: { made: [] } })
@@ -1895,6 +1914,7 @@ test("a yes that is not a short yes to the offer goes to the model, which is tol
     claude.lines.slice(before).join("\n"),
   );
   // A yes with an addition to a real offer goes to the model too.
+  await seedSaved(member, sessionId, turnsWith(mediaAnswer));
   const brighter = await request(app)
     .post("/chat/chat")
     .send({ sessionId, message: "да, но по-ярки", recentHistory: turnsWith(mediaAnswer), mediaCard: { made: [] } })
@@ -1940,6 +1960,7 @@ test("the owner's bare yes to a step that needs no tool reads no mail or calenda
     ],
   ];
   for (const [sessionId, message, recentHistory, step] of cases) {
+    await seedSaved(owner, sessionId, recentHistory);
     const before = { lines: claude.lines.length, calls: claude.calls.length };
     await request(app).post("/chat/chat").send({ sessionId, message, recentHistory }).expect(200);
     const lines = claude.lines.slice(before.lines);
@@ -1981,6 +2002,7 @@ test("a second yes after the server's own reply starts the rest from the card ab
     ["media-second-yes", makingReply, "да"],
     ["media-second-yes-reload", pressReply, "ДА"],
   ]) {
+    await seedSaved(owner, sessionId, [...turnsWith(mediaAnswer), { role: "user", content: "да" }, { role: "assistant", content: reply }]);
     const response = await request(app)
       .post("/chat/chat")
       .send({
@@ -2023,6 +2045,11 @@ test("a member's yes starts only the kinds the step offers, and a yes naming the
   // Review r1 (server M2): „да“ to „правя картинките“ also started a 100-unit video.
   const claude = stubClaude(t);
   const app = chatApp(member);
+  const englishAnswer =
+    "Image 1: A cup of coffee on a wooden table\n\nVideo: Steam over a cup, then the words “Good morning”\n\nNext: say yes and I will make the picture and the video.";
+  await seedSaved(member, "media-kinds", turnsWith(forLaterAnswer));
+  await seedSaved(member, "media-kinds-named", turnsWith(mediaAnswer));
+  await seedSaved(member, "media-kinds-en", turnsWith(englishAnswer));
   const yes = await request(app)
     .post("/chat/chat")
     .send({ sessionId: "media-kinds", message: "да", recentHistory: turnsWith(forLaterAnswer), mediaCard: { made: [] } })
@@ -2045,7 +2072,7 @@ test("a member's yes starts only the kinds the step offers, and a yes naming the
       sessionId: "media-kinds-en",
       message: "make them",
       language: "en",
-      recentHistory: turnsWith("Image 1: A cup of coffee on a wooden table\n\nVideo: Steam over a cup, then the words “Good morning”\n\nNext: say yes and I will make the picture and the video."),
+      recentHistory: turnsWith(englishAnswer),
       mediaCard: { made: [] },
     })
     .expect(200);

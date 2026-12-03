@@ -439,6 +439,44 @@ test("a sign-in profile that cannot be removed gives the person's sign-in access
   assert.equal(calls.some(([name]) => name === "restore-access"), false);
 });
 
+test("a sign-in profile already gone counts as removed, and gets no access back", async () => {
+  // Two tries at once: the other one removed the profile first.
+  const calls = [];
+  const deps = deletionDeps(calls);
+  const client = deps.authClient();
+  const gone = Object.assign(new Error("Identity Platform request failed."), { upstreamCode: "USER_NOT_FOUND" });
+  client.auth.deleteAccount = async () => ({ data: null, error: gone });
+  deps.authClient = () => client;
+  deps.restoreSignInAccess = async () => calls.push(["restore-access"]);
+  const result = await deleteAccount(member, { password: "right", confirm: ACCOUNT_DELETE_PHRASE }, deps);
+  assert.equal(result.deleted, true);
+  assert.equal(calls.some(([name]) => name === "restore-access"), false);
+  assert.ok(calls.some(([name]) => name === "audit"));
+});
+
+test("access records that could be removed only in part are given back before the error", async () => {
+  const calls = [];
+  const deps = deletionDeps(calls);
+  let profileRemoved = false;
+  const client = deps.authClient();
+  client.auth.deleteAccount = async () => {
+    profileRemoved = true;
+    return { data: { deleted: true }, error: null };
+  };
+  deps.authClient = () => client;
+  deps.forgetSignInAccess = async () => {
+    calls.push(["sign-in-access"]);
+    throw Object.assign(new Error("store down"), { code: "TESTER_ACCESS_PERSISTENCE_FAILED", status: 503 });
+  };
+  deps.restoreSignInAccess = async (owner) => calls.push(["restore-access", owner.id]);
+  await assert.rejects(
+    deleteAccount(member, { password: "right", confirm: ACCOUNT_DELETE_PHRASE }, deps),
+    { code: "TESTER_ACCESS_PERSISTENCE_FAILED" },
+  );
+  assert.deepEqual(calls.slice(-2), [["sign-in-access"], ["restore-access", "uid-1"]]);
+  assert.equal(profileRemoved, false, "the sign-in profile stays for the next try");
+});
+
 test("a chat another account also saved messages under keeps its log entries", async () => {
   // Deletion: the shared chat's entries are neither deleted early nor at the end.
   const calls = [];

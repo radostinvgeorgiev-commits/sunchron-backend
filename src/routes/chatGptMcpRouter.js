@@ -23,6 +23,8 @@ import {
   listConversationMessages,
   saveConversationTurn,
 } from "../services/memoryService.js";
+import { withGmailTurnScope } from "../services/gmailRetentionService.js";
+import { getGmailExposureService } from "../services/gmailExposureService.js";
 import { logSafeError } from "../utils/safeLogging.js";
 
 const widgetUri = "ui://novarium/workspace-v1.html";
@@ -135,6 +137,9 @@ export function createChatGptMcpRouter({
   budget = publicAiBudgetContext,
   listMessages = listConversationMessages,
   saveTurn = saveConversationTurn,
+  // ChatGPT keeps what it is shown in its own conversation
+  // (gmailExposureService.js).
+  gmailExposure = () => getGmailExposureService(),
 } = {}) {
   const router = express.Router();
   const widgetHtml = readFileSync(
@@ -278,28 +283,37 @@ export function createChatGptMcpRouter({
             );
           const sessionId = args.sessionId ?? `chatgpt-${randomUUID()}`;
           const ownerId = req.owner.memoryOwnerId;
-          const history = args.sessionId
-            ? await listMessages(sessionId, 8, ownerId)
-            : [];
-          const input = history
-            .filter(
-              (item) =>
-                ["user", "assistant"].includes(item.role) &&
-                typeof item.content === "string",
-            )
-            .map((item) => ({
-              role: item.role,
-              content: item.content.slice(0, 2000),
-            }));
-          input.push({ role: "user", content: question });
-          const answer = await ask({ provider: "openai", input });
-          let conversationPersisted = true;
-          try {
-            await saveTurn(sessionId, question, answer, ownerId);
-          } catch (error) {
-            conversationPersisted = false;
-            logSafeError("[NovariumAI plugin] Save conversation", error);
-          }
+          // One Gmail scope for the read, the answer and the save: an answer
+          // made with a saved reply from Gmail above ends with that reply,
+          // and while ChatGPT may still hold the person's mail, the question
+          // and the answer end with it.
+          const { answer, conversationPersisted } = await withGmailTurnScope(
+            () => gmailExposure().guardCall(ownerId, async () => {
+              const history = args.sessionId
+                ? await listMessages(sessionId, 8, ownerId)
+                : [];
+              const input = history
+                .filter(
+                  (item) =>
+                    ["user", "assistant"].includes(item.role) &&
+                    typeof item.content === "string",
+                )
+                .map((item) => ({
+                  role: item.role,
+                  content: item.content.slice(0, 2000),
+                }));
+              input.push({ role: "user", content: question });
+              const answer = await ask({ provider: "openai", input });
+              let conversationPersisted = true;
+              try {
+                await saveTurn(sessionId, question, answer, ownerId);
+              } catch (error) {
+                conversationPersisted = false;
+                logSafeError("[NovariumAI plugin] Save conversation", error);
+              }
+              return { answer, conversationPersisted };
+            }),
+          );
           return reply({
             ...result(answer),
             structuredContent: { answer, sessionId, conversationPersisted },

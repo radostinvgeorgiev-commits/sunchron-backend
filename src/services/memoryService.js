@@ -1045,7 +1045,7 @@ function activeCognitiveMemory(record) {
 function historyMemoryDocumentId(ownerId, predecessorId, marker) {
   return profileMemoryDocumentId(
     ownerId,
-    `history:${predecessorId}:${String(marker || "").slice(0, 80)}`,
+    `history:${predecessorId}:${String(marker || "").slice(0, 240)}`,
   );
 }
 
@@ -1661,7 +1661,7 @@ async function saveProfileMemoryAttempt(
       ? historyMemoryDocumentId(
           ownerId,
           previous.id,
-          previous.updatedAt || previous.fact,
+          `${previous.updatedAt || ""}|${previous.fact || ""}|${previous.supersedesId || ""}`,
         )
       : previous.id;
     versions.push({
@@ -1888,7 +1888,7 @@ async function updateProfileMemoryByIdAttempt(
       ? historyMemoryDocumentId(
           ownerId,
           record.id,
-          record.updatedAt || record.fact,
+          `${record.updatedAt || ""}|${record.fact || ""}|${record.supersedesId || ""}`,
         )
       : record.id;
     return {

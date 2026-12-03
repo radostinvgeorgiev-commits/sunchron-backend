@@ -50,19 +50,41 @@
     return !workspace.hidden;
   }
 
+  const DIALOG_SELECTOR = ".share-dialog:not([hidden]), .community-dialog:not([hidden])";
+  const BODY_DIALOG_SELECTOR = "body > .share-dialog, body > .community-dialog";
+
+  function closeMountedDialog(dialog) {
+    if (!dialog || dialog.hidden) return;
+    const closeButton = dialog.querySelector(".share-close");
+    if (closeButton) {
+      closeButton.click();
+      if (!dialog.hidden) dialog.hidden = true;
+      return;
+    }
+    dialog.hidden = true;
+  }
+
+  function hideMountedDialogs(except = null) {
+    for (const dialog of workspace.querySelectorAll(DIALOG_SELECTOR)) {
+      if (dialog !== except) closeMountedDialog(dialog);
+    }
+  }
+
   function sync(activateMobile = false) {
     const browser = document.getElementById("nvWebPanel");
     if (!dataDrawer.hidden && browser && !browser.hidden) {
       browser.querySelector('[data-web="close"]')?.click();
     }
-    const activeDialog = workspace.querySelector(".share-dialog:not([hidden])");
+    let activeDialog = workspace.querySelector(DIALOG_SELECTOR);
     if (codeWorkspace?.open && (!dataDrawer.hidden || (browser && !browser.hidden) || activeDialog)) {
       codeWorkspace.close();
     }
-    if (activeDialog && browser && !browser.hidden) {
-      browser.querySelector('[data-web="close"]')?.click();
+    if (activeDialog && (codeWorkspace?.open || !dataDrawer.hidden || (browser && !browser.hidden))) {
+      hideMountedDialogs();
+      activeDialog = workspace.querySelector(DIALOG_SELECTOR);
     }
-    if (activeDialog && !dataDrawer.hidden) dataDrawer.hidden = true;
+    if (activeDialog) hideMountedDialogs(activeDialog);
+    activeDialog = workspace.querySelector(DIALOG_SELECTOR);
     const hasModule = !dataDrawer.hidden || Boolean(browser && !browser.hidden) || Boolean(activeDialog) || Boolean(codeWorkspace?.open);
     if (hasModule) dashboardRequested = false;
     const isOpen = dashboardRequested || hasModule;
@@ -86,6 +108,7 @@
 
   function openDashboard() {
     dashboardRequested = true;
+    hideMountedDialogs();
     if (codeWorkspace?.open) codeWorkspace.close();
     document.getElementById("nvWebPanel")?.querySelector('[data-web="close"]')?.click();
     dataDrawer.hidden = true;
@@ -95,6 +118,7 @@
 
   function closeWorkspace() {
     dashboardRequested = false;
+    hideMountedDialogs();
     if (codeWorkspace?.open) codeWorkspace.close();
     document.getElementById("nvWebPanel")?.querySelector('[data-web="close"]')?.click();
     dataDrawer.hidden = true;
@@ -171,7 +195,7 @@
         attributeFilter: ["open"],
       });
     }
-    for (const dialog of document.querySelectorAll("body > .share-dialog")) {
+    for (const dialog of document.querySelectorAll(BODY_DIALOG_SELECTOR)) {
       if (dialog.dataset.workspaceMounted) continue;
       dialog.dataset.workspaceMounted = "true";
       dialog.setAttribute("aria-modal", "false");

@@ -144,6 +144,7 @@ body {
   height: 100dvh;
   min-width: 0;
   overflow-x: hidden;
+  overflow-y: auto;
 }
 #appShell > #sidebar > .sidebar-brand {
   order: 0;
@@ -153,9 +154,9 @@ body {
 }
 #appShell > #sidebar > #sidebarMore {
   order: 2;
-  flex: 1 1 0;
-  min-height: 0;
-  overflow-y: auto;
+  flex: 0 0 auto;
+  min-height: auto;
+  overflow: visible;
 }
 #appShell > #sidebar > .sidebar-section {
   order: 3;

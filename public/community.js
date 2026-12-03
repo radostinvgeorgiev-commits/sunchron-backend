@@ -1983,6 +1983,8 @@
   document.addEventListener("novarium:community", () => void openCommunity("feed"));
   document.addEventListener("novarium:dm", () => void openCommunity("chat"));
   document.addEventListener("novarium:media", () => void openCommunity("media"));
+  document.addEventListener("novarium:market", () => void openCommunity("market"));
+  document.addEventListener("novarium:services", () => void openCommunity("services"));
   document.getElementById("televisionBtn")?.addEventListener("click", () => {
     if (document.getElementById("sidebar")?.classList.contains("mobile-visible")) document.getElementById("mobileMenuBtn")?.click();
     void openCommunity("media");

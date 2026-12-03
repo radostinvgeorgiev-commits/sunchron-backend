@@ -280,10 +280,11 @@ test("the cleanup timer is bounded, moves a failing file to the back and never t
 });
 
 const YOUTUBE_LINK = "https://youtu.be/dQw4w9WgXcQ";
-const LIST_FULL = "„Медия“ е пълна (200 видеа). Опитай пак, когато се освободи място.";
 const handleOf = (person) => userHandleFor(person.email);
 const titlesOf = (videos, handle) =>
   videos.filter((video) => video.channelId === handle).map((video) => video.title);
+// The whole list, oldest first; a stored entry's title is its id.
+const allTitles = (videos) => videos.map((video) => video.title);
 
 // A stored list entry titled by its id; with `file` it is an upload of it.
 function storedEntry(id, channelId, file = "") {
@@ -331,50 +332,79 @@ test("a flood of posts pushes out only the poster's own oldest entries, never an
   assert.equal(stored.pendingFileDeletes, undefined);
 });
 
-test("a full list refuses a person with no entry in it and never pushes out another channel", async () => {
+test("a full list makes room from the channels with the most entries, oldest first, so nobody is locked out", async () => {
   const { store, storage, media } = service();
-  // 1 + 180 + 1 + 18 = 200; the oldest entry of all is someone else's upload.
+  // 1 + 180 + 1 + 18 = 200. The oldest entry of all is member9's lone upload;
+  // the oldest entry of the biggest channels is member0's upload.
+  const channels = nineFullChannels();
+  channels[0] = storedEntry("m0-0", userHandleFor("member0@example.com"), objectName(60));
   await store.set(COLLECTION, DOC_ID, {
     videos: [
-      storedEntry("m9-0", userHandleFor("member9@example.com"), objectName(60)),
-      ...nineFullChannels(),
-      storedEntry("carol-0", handleOf(carol), objectName(61)),
+      storedEntry("m9-0", userHandleFor("member9@example.com"), objectName(61)),
+      ...channels,
+      storedEntry("carol-0", handleOf(carol), objectName(62)),
       ...entriesOf("dora-", userHandleFor("dora@example.com"), 18),
     ],
     subscriptions: {},
   });
-  const before = await storedDoc(store);
-  const full = (error) => error.status === 409 && error.code === "MEDIA_LIST_FULL" && error.message === LIST_FULL;
-  await assert.rejects(media.publish(alice, { title: "Ново", videoUrl: YOUTUBE_LINK }), full);
-  await assert.rejects(media.publishUploaded(alice, { title: "Ново", mediaUrl: urlOf(objectName(62)) }), full);
-  await assert.rejects(media.startLive(alice, { title: "На живо", liveRoomId: "live_alice02" }), full);
-  await assert.rejects(media.assertRoomFor(alice), full);
-  // The page's upload is refused before any file goes up.
-  const refused = await request(appFor(media, storage))
+  const before = allTitles((await storedDoc(store)).data.videos);
+  const kept = (...gone) => before.filter((title) => !gone.includes(title));
+
+  // A newcomer: member0's oldest entry leaves with its file; member9's older
+  // lone entry stays.
+  await media.publish(alice, { title: "Ново", videoUrl: YOUTUBE_LINK });
+  let stored = (await storedDoc(store)).data;
+  assert.deepEqual(allTitles(stored.videos), [...kept("m0-0"), "Ново"]);
+  assert.deepEqual(storage.deleted, [objectName(60)]);
+
+  // The page's upload goes in as well; member0 has 19 now, so member1 gives way.
+  const uploaded = await request(appFor(media, storage))
     .post("/api/media/upload")
     .set("Content-Type", "video/mp4")
     .send(Buffer.from("fake video bytes"));
-  assert.equal(refused.status, 409);
-  assert.equal(refused.body.error, LIST_FULL);
-  assert.deepEqual(storage.uploads, []);
-  assert.equal((await storedDoc(store)).updateTime, before.updateTime);
-  assert.deepEqual(storage.attempts, []);
+  assert.equal(uploaded.status, 201);
+  stored = (await storedDoc(store)).data;
+  assert.deepEqual(allTitles(stored.videos), [...kept("m0-0", "m1-0"), "Ново", "Ново видео"]);
 
-  // Carol's one entry makes room for her new one, file included.
-  await media.publish(carol, { title: "carol-new", videoUrl: YOUTUBE_LINK });
-  let stored = (await storedDoc(store)).data;
-  assert.equal(stored.videos.length, 200);
-  assert.deepEqual(titlesOf(stored.videos, handleOf(carol)), ["carol-new"]);
-  assert.deepEqual(storage.deleted, [objectName(61)]);
-  const notCarol = (videos) => videos.filter((video) => video.channelId !== handleOf(carol));
-  assert.deepEqual(notCarol(stored.videos), notCarol(before.data.videos));
-
-  // Her YouTube entry gives way to the next post; it has no file.
+  // Carol's one entry is far from the biggest: she keeps it and member2 gives way.
   await media.startLive(carol, { title: "На живо", liveRoomId: "live_carol01" });
   stored = (await storedDoc(store)).data;
-  assert.deepEqual(titlesOf(stored.videos, handleOf(carol)), ["На живо"]);
-  assert.deepEqual(storage.attempts, [objectName(61)]);
-  assert.deepEqual(notCarol(stored.videos), notCarol(before.data.videos));
+  assert.deepEqual(allTitles(stored.videos), [
+    ...kept("m0-0", "m1-0", "m2-0"),
+    "Ново",
+    "Ново видео",
+    "На живо",
+  ]);
+  assert.deepEqual(storage.deleted, [objectName(60)]);
+  assert.equal(stored.pendingFileDeletes, undefined);
+});
+
+test("on a full list the poster's own oldest entry leaves when the poster's channel is one of the biggest", async () => {
+  const { store, storage, media } = service();
+  // Twenty channels of 10 fill the list; Carol's oldest entry is an upload.
+  const members = Array.from({ length: 19 }, (_, n) =>
+    entriesOf(`m${n}-`, userHandleFor(`member${n}@example.com`), 10),
+  ).flat();
+  const carols = entriesOf("carol-", handleOf(carol), 10);
+  carols[0] = storedEntry("carol-0", handleOf(carol), objectName(64));
+  await store.set(COLLECTION, DOC_ID, { videos: [...members, ...carols], subscriptions: {} });
+  const before = allTitles((await storedDoc(store)).data.videos);
+
+  // Carol is as big as the biggest: her own oldest leaves, not member0's older one.
+  await media.publish(carol, { title: "carol-new", videoUrl: YOUTUBE_LINK });
+  let stored = (await storedDoc(store)).data;
+  assert.deepEqual(allTitles(stored.videos), [...before.filter((title) => title !== "carol-0"), "carol-new"]);
+  assert.deepEqual(storage.deleted, [objectName(64)]);
+
+  // A newcomer takes the oldest entry among the biggest channels.
+  await media.publish(alice, { title: "alice-new", videoUrl: YOUTUBE_LINK });
+  stored = (await storedDoc(store)).data;
+  assert.deepEqual(allTitles(stored.videos), [
+    ...before.filter((title) => title !== "carol-0" && title !== "m0-0"),
+    "carol-new",
+    "alice-new",
+  ]);
+  assert.deepEqual(storage.attempts, [objectName(64)]);
 });
 
 test("a channel at its 20-entry limit gives up its own oldest entry; one over it from before keeps its size", async () => {
@@ -415,13 +445,14 @@ test("a channel at its 20-entry limit gives up its own oldest entry; one over it
   assert.equal(stored.pendingFileDeletes, undefined);
 });
 
-test("an upload whose place is taken meanwhile is refused and its file deleted; an unreadable list uploads nothing", async () => {
+test("an upload that loses the last place meanwhile still gets in; an unreadable list uploads nothing", async () => {
   const store = createLocalDocumentStore();
   // 199 entries: one place left, and neither Alice nor Bob has an entry.
   await store.set(COLLECTION, DOC_ID, {
     videos: [...nineFullChannels(), ...entriesOf("dora-", userHandleFor("dora@example.com"), 19)],
     subscriptions: {},
   });
+  const before = allTitles((await storedDoc(store)).data.videos);
   const storage = fakeStorage();
   const other = new MediaChannelsService({ store, storage: fakeStorage() });
   let raced = false;
@@ -443,14 +474,17 @@ test("an upload whose place is taken meanwhile is refused and its file deleted; 
     .post("/api/media/upload")
     .set("Content-Type", "video/mp4")
     .send(Buffer.from("fake video bytes"));
-  assert.equal(response.status, 409);
-  assert.equal(response.body.error, LIST_FULL);
+  assert.equal(response.status, 201);
   assert.equal(storage.uploads.length, 1);
-  assert.deepEqual(storage.deleted, [storage.uploads[0].name]);
+  assert.deepEqual(storage.deleted, []);
+  // The write reads the list again: it is full now, so the oldest entry of
+  // the biggest channels makes room.
   const stored = (await storedDoc(store)).data;
-  assert.equal(stored.videos.length, 200);
-  assert.deepEqual(titlesOf(stored.videos, handleOf(bob)), ["Последното място"]);
-  assert.deepEqual(titlesOf(stored.videos, handleOf(alice)), []);
+  assert.deepEqual(allTitles(stored.videos), [
+    ...before.filter((title) => title !== "m0-0"),
+    "Последното място",
+    "Ново видео",
+  ]);
 
   // A list that cannot be read: refused before any file goes up.
   const downStorage = fakeStorage();

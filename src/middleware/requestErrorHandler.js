@@ -7,8 +7,10 @@ import { logSafeError } from "../utils/safeLogging.js";
 export function requestErrorHandler(error, req, res, next) {
   logSafeError("[Request] Failure", error);
   if (res.headersSent) {
-    // The answer has already started: end it, without Express printing it.
-    res.end();
+    // The answer has already started: cut the connection, as Express does,
+    // so the client sees a broken answer and never a short one that looks
+    // whole. Express itself would print the error.
+    res.destroy();
     return;
   }
   const status =

@@ -23,8 +23,8 @@ export function createMediaRouter({
         const objectName = `videos/${Date.now()}-${crypto.randomBytes(6).toString("hex")}.${ext}`;
         const rawTitle = String(req.headers["x-video-title"] || "").trim();
         const title = rawTitle ? decodeURIComponent(rawTitle) : "Ново видео";
-        // A full list refuses before the file is uploaded.
-        await service.assertRoomFor(req.owner);
+        // No sign-in or an unreadable list refuses before the file is uploaded.
+        await service.assertCanUpload(req.owner);
         const upload = await storage.upload({ objectName, contentType, body: buf });
         if (upload.reason === "no-identity") {
           return res.status(503).json({ error: "Качването на видеа работи само в облачната среда." });

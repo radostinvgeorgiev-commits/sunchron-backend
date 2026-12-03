@@ -28,7 +28,7 @@ import {
   listApprovedKnowledgeForExport,
 } from "./knowledgeService.js";
 import { deletePlanData, exportPlanData } from "./productPlansService.js";
-import { createAuthClient } from "./userAuthService.js";
+import { createAuthClient, isPublicRegistration } from "./userAuthService.js";
 import {
   auditIdentifiersFor,
   deleteAuditEntriesFor,
@@ -70,9 +70,11 @@ import {
   listContactMessagesFor,
 } from "../routes/contactRouter.js";
 import {
+  approveTesterAccess,
   exportTesterAccess,
   forgetTesterAccess,
 } from "./testerAccessService.js";
+import { logSafeError } from "../utils/safeLogging.js";
 import {
   exportActivityMarkers,
   forgetActivityMarkers,
@@ -478,6 +480,11 @@ export async function deleteAccount(
     clearPlanData = (owner) => deletePlanData(owner),
     deleteActionLog = (ids) => deleteAuditEntriesFor(ids),
     forgetSignInAccess = (owner) => forgetTesterAccess(owner),
+    // When the sign-in profile cannot be removed, the person must be able to
+    // sign in and try again. In invite mode that needs the access record
+    // removed just before; with public sign-up a missing record blocks nobody.
+    restoreSignInAccess = (owner) =>
+      isPublicRegistration() ? null : approveTesterAccess(owner),
     // The person's entry in „Хора в NovariumAI“; the messages stay, as they
     // are shared with the other person.
     forgetChatPerson = (owner) => getDirectMessageService().forgetPerson(owner),
@@ -561,8 +568,18 @@ export async function deleteAccount(
   await deleteActionLog(actionLogIds);
   await forgetSignInAccess(identity);
 
-  const removed = await client.auth.deleteAccount(accessToken);
+  let removed;
+  try {
+    removed = await client.auth.deleteAccount(accessToken);
+  } catch (error) {
+    removed = { error };
+  }
   if (removed?.error) {
+    try {
+      await restoreSignInAccess(identity);
+    } catch (error) {
+      logSafeError("[Account] Sign-in access restore failure", error);
+    }
     throw new AccountDataError(
       "Данните са изтрити, но профилът за вход не беше премахнат. Опитай отново.",
       503,

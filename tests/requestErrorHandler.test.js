@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import http from "node:http";
+import express from "express";
 import request from "supertest";
 import { requestErrorHandler } from "../src/middleware/requestErrorHandler.js";
 
@@ -42,6 +44,9 @@ function fakeResponse({ headersSent = false } = {}) {
     },
     end() {
       this.ended = true;
+    },
+    destroy() {
+      this.destroyed = true;
     },
   };
 }
@@ -104,12 +109,46 @@ test("any other failure answers 500 and logs only the kind of error", async () =
   assert.equal(lines.join("\n").includes("secret"), false);
 });
 
-test("an answer that has already started is only ended", async () => {
+test("an answer that has already started is cut off, so a short one never looks whole", async () => {
   const res = fakeResponse({ headersSent: true });
   await captureErrors(() =>
     requestErrorHandler(new Error("late failure"), {}, res, () => {}),
   );
-  assert.equal(res.ended, true);
+  assert.equal(res.destroyed, true);
+  assert.equal(res.ended, false);
   assert.equal(res.statusCode, null);
   assert.equal(res.body, null);
+
+  // A real answer that fails halfway: the client gets a broken answer.
+  const half = express();
+  half.get("/half", (_req, response, next) => {
+    response.setHeader("Content-Type", "application/json");
+    response.write('{"items":[1,2');
+    next(new Error("late failure"));
+  });
+  half.use(requestErrorHandler);
+  const server = http.createServer(half);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { result: outcome, lines } = await captureErrors(
+      () =>
+        new Promise((resolve) => {
+          http
+            .get(`http://127.0.0.1:${server.address().port}/half`, (response) => {
+              let body = "";
+              response.setEncoding("utf8");
+              response.on("data", (chunk) => {
+                body += chunk;
+              });
+              response.on("end", () => resolve({ complete: response.complete, body }));
+              response.on("error", () => resolve({ complete: false, body }));
+            })
+            .on("error", () => resolve({ complete: false, body: "" }));
+        }),
+    );
+    assert.equal(outcome.complete, false);
+    assert.equal(lines.join("\n").includes("late failure"), false);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

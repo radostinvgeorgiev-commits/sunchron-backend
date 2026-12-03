@@ -7,8 +7,8 @@ const COLLECTION = "synchron-media-v1";
 const DOC_ID = "videos";
 // The whole list is one document; this cap keeps it small.
 const MAX_VIDEOS = 200;
-// One channel keeps at most this many entries. A new post only ever pushes
-// out its own channel's oldest entry, never another person's (roomFor).
+// One channel keeps at most this many entries; at that size a new post
+// pushes out the channel's own oldest entry (roomFor).
 const MAX_CHANNEL_VIDEOS = 20;
 // File deletes that did not go through wait in the list document for the
 // cleanup timer. The cap only guards the document size.
@@ -210,27 +210,30 @@ function videoKind(video) {
 }
 
 // Where a new entry of `channelId` finds its place: -1 when there is room,
-// else the index of that channel's own oldest entry, which leaves for it.
-// Another channel's entry never leaves for it: a channel with nothing of its
-// own to give up is refused. One entry leaves at most, so a channel that is
-// over the limit from before keeps its size.
+// else the index of the entry that leaves for it. A channel at its limit
+// gives up its own oldest entry. A full list takes the oldest entry among
+// the channels with the most entries, the poster's own first when it is one
+// of them, so nobody is locked out and the biggest channels shrink first.
+// One entry leaves at most, so a channel over the limit from before keeps
+// its size. The list is kept oldest first.
 function roomFor(videos, channelId) {
-  let own = 0;
-  let oldest = -1;
+  const counts = new Map();
+  const oldest = new Map();
   videos.forEach((video, index) => {
-    if (video.channelId !== channelId) return;
-    if (oldest < 0) oldest = index;
-    own += 1;
+    const id = video.channelId;
+    counts.set(id, (counts.get(id) || 0) + 1);
+    if (!oldest.has(id)) oldest.set(id, index);
   });
-  if (videos.length < MAX_VIDEOS && own < MAX_CHANNEL_VIDEOS) return -1;
-  if (oldest < 0) {
-    throw mediaError(
-      `„Медия“ е пълна (${MAX_VIDEOS} видеа). Опитай пак, когато се освободи място.`,
-      409,
-      "MEDIA_LIST_FULL",
-    );
+  const own = counts.get(channelId) || 0;
+  if (own >= MAX_CHANNEL_VIDEOS) return oldest.get(channelId);
+  if (videos.length < MAX_VIDEOS) return -1;
+  const most = Math.max(...counts.values());
+  if (own > 0 && own >= most) return oldest.get(channelId);
+  let pick = -1;
+  for (const [id, count] of counts) {
+    if (count === most && (pick < 0 || oldest.get(id) < pick)) pick = oldest.get(id);
   }
-  return oldest;
+  return pick;
 }
 
 function addVideo(draft, leaving, entry) {
@@ -492,17 +495,17 @@ export class MediaChannelsService {
     return this._serialize(state, owner);
   }
 
-  // Before an upload: a list with no room for this person refuses early, so
-  // no file is uploaded only to be thrown away. The write checks again.
-  async assertRoomFor(owner) {
+  // Before an upload: no file goes up for a person who is not signed in or
+  // while the list cannot be read. There is always room: a full list makes
+  // room when the entry is written (roomFor).
+  async assertCanUpload(owner) {
     const author = normalizeAuthor(owner);
     if (!author.id) {
       const err = new Error("Нужен е вход в профила.");
       err.status = 401;
       throw err;
     }
-    const { state } = await this._readCurrent();
-    roomFor(state.videos, author.id);
+    await this._readCurrent();
   }
 
   async publishUploaded(owner, { title, mediaUrl } = {}) {

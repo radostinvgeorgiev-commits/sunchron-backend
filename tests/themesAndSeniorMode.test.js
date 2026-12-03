@@ -54,7 +54,10 @@ test("NovariumTheme validates themes, falls back to cosmos, and persists changes
   assert.equal(dataset.theme, "gold");
   assert.equal(storage.get("novariumTheme"), "gold");
   assert.equal(events.at(-1)?.type, "novarium:theme-change");
-  assert.deepEqual(events.at(-1)?.detail, { theme: "gold", seniorMode: false });
+  assert.deepEqual(
+    { ...events.at(-1)?.detail },
+    { theme: "gold", seniorMode: false },
+  );
 
   assert.equal(api.setTheme("not-a-theme"), "cosmos");
   assert.equal(dataset.theme, "cosmos");

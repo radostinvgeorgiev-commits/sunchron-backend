@@ -3,6 +3,7 @@ import { getGoogleCloudRuntimeStatus } from "./googleCloudService.js";
 import { getSystemConfigurationReport } from "./systemConfigurationService.js";
 import { listTasks } from "./taskManagementService.js";
 import { getReadinessStatus } from "../routes/health.js";
+import { listTools, registerCoreTools } from "../tools/toolRegistry.js";
 
 // Real, read-only checks for the tools that have no Google or GitHub call of
 // their own, so „Работи“ in the tools list means something answered just
@@ -31,6 +32,55 @@ async function settle(run) {
 
 const ok = () => ({ ok: true });
 const fail = (reason) => ({ ok: false, reason });
+
+function mapCatalogTool(tool) {
+  return {
+    id: tool.id,
+    provider: tool.provider,
+    name: tool.name,
+    version: tool.version,
+    category: tool.category,
+    description: tool.description,
+    license: tool.license,
+    cost: tool.cost,
+    permissions: tool.permissions,
+    rights: tool.permissions,
+    dependencies: tool.dependencies,
+    enabled: tool.enabled,
+    requiresConfirmation: tool.requiresConfirmation,
+    healthStatus: tool.healthStatus,
+  };
+}
+
+const DEPENDENCY_REMEDIATIONS = Object.freeze({
+  "google-oauth": "Свържи Google от „Инструменти“ и позволи нужния scope.",
+  "github-oauth": "Свържи GitHub от „Инструменти“ и потвърди достъпа до хранилището.",
+  "google-cloud-runtime": "Провери Cloud Run средата и Firestore достъпа в Google Cloud.",
+  "ai-provider-runtime": "Провери AI ключовете и runtime настройките.",
+});
+
+export function suggestMissingTools(
+  statusByToolId = {},
+  availableTools = listTools(),
+) {
+  return availableTools
+    .filter((tool) => tool.enabled && statusByToolId[tool.id]?.ok === false)
+    .slice(0, 8)
+    .map((tool) => {
+      const dependency = tool.dependencies?.[0] || "runtime";
+      return {
+        id: `suggest-${tool.id}`,
+        toolId: tool.id,
+        toolName: tool.name,
+        dependency,
+        reason: statusByToolId[tool.id]?.reason || "Инструментът не отговори.",
+        requiresApproval: true,
+        proposedAction:
+          DEPENDENCY_REMEDIATIONS[dependency] ||
+          "Провери настройките и свързаността, после пусни нова read-only проверка.",
+      };
+    });
+}
 
 export async function checkCoreTools(
   { ownerId = "" } = {},
@@ -84,5 +134,21 @@ export async function checkCoreTools(
     "google-cloud-write": cloudOk,
     "google-firestore-memory": memoryOk,
     "synchron-tasks": taskList.failed ? fail("Задачите не се прочетоха.") : ok(),
+  };
+}
+
+export async function checkCoreToolsReport(
+  { ownerId = "" } = {},
+  dependencies = {},
+) {
+  registerCoreTools();
+  const [tools, registryTools] = await Promise.all([
+    checkCoreTools({ ownerId }, dependencies),
+    Promise.resolve(listTools()),
+  ]);
+  return {
+    tools,
+    catalog: registryTools.map(mapCatalogTool),
+    suggestions: suggestMissingTools(tools, registryTools),
   };
 }

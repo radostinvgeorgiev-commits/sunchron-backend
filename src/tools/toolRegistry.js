@@ -1,10 +1,95 @@
 const HEALTH_STATUSES = new Set(["healthy", "degraded", "unavailable"]);
+const COST_MODELS = new Set([
+  "included",
+  "free",
+  "metered",
+  "requires-external-account",
+]);
+const DEFAULT_LICENSE_BY_PROVIDER = Object.freeze({
+  synchron: "proprietary",
+  github: "GitHub Terms",
+  google: "Google API Terms",
+  "vertex-gemini": "Google API Terms",
+  anthropic: "Anthropic Terms",
+});
+const DEFAULT_COST_BY_PROVIDER = Object.freeze({
+  synchron: "included",
+  github: "requires-external-account",
+  google: "metered",
+  "vertex-gemini": "metered",
+  anthropic: "metered",
+});
+
+function cleanText(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function uniqList(values = [], { lower = false } = {}) {
+  if (!Array.isArray(values)) return [];
+  return [...new Set(values
+    .map((item) => (typeof item === "string" ? item.trim() : ""))
+    .filter(Boolean)
+    .map((item) => (lower ? item.toLowerCase() : item)))];
+}
+
+function inferDependencies(definition) {
+  const dependencies = [];
+  const permissions = uniqList(definition.permissions, { lower: true });
+  if (definition.provider === "github") dependencies.push("github-oauth");
+  if (
+    definition.provider === "google" ||
+    permissions.some((permission) =>
+      ["drive.", "mail.", "calendar.", "contacts.", "youtube."].some((prefix) =>
+        permission.startsWith(prefix),
+      ),
+    )
+  ) {
+    dependencies.push("google-oauth");
+  }
+  if (
+    definition.provider === "vertex-gemini" ||
+    definition.provider === "anthropic"
+  ) {
+    dependencies.push("ai-provider-runtime");
+  }
+  if (definition.id.startsWith("google-cloud-")) {
+    dependencies.push("google-cloud-runtime");
+  }
+  return dependencies;
+}
+
+function withCatalogMetadata(definition) {
+  const provider = cleanText(definition.provider).toLowerCase();
+  const capabilities = uniqList(definition.capabilities);
+  const description =
+    cleanText(definition.description) ||
+    `${cleanText(definition.name) || "Tool"} (${capabilities.join(", ") || cleanText(definition.category) || "capability"}).`;
+  const license =
+    cleanText(definition.license) ||
+    DEFAULT_LICENSE_BY_PROVIDER[provider] ||
+    "custom";
+  const cost =
+    cleanText(definition.cost) ||
+    DEFAULT_COST_BY_PROVIDER[provider] ||
+    "included";
+  const dependencies = uniqList(definition.dependencies, { lower: true });
+  const normalizedDependencies =
+    dependencies.length > 0 ? dependencies : inferDependencies(definition);
+  return {
+    ...definition,
+    description,
+    license,
+    cost,
+    dependencies: normalizedDependencies,
+  };
+}
 
 function freezeTool(tool) {
   return Object.freeze({
     ...tool,
     capabilities: Object.freeze([...tool.capabilities]),
     permissions: Object.freeze([...tool.permissions]),
+    dependencies: Object.freeze([...(tool.dependencies || [])]),
     capabilityPermissions: Object.freeze({
       ...(tool.capabilityPermissions || {}),
     }),
@@ -14,60 +99,73 @@ function freezeTool(tool) {
 const tools = new Map();
 
 export function registerTool(definition) {
+  const candidate = withCatalogMetadata(definition || {});
   const requiredStrings = ["id", "provider", "name", "version", "category"];
   for (const field of requiredStrings) {
-    if (typeof definition?.[field] !== "string" || !definition[field].trim()) {
+    if (typeof candidate?.[field] !== "string" || !candidate[field].trim()) {
       throw new TypeError(`Tool Registry: липсва валидно поле "${field}".`);
     }
   }
+  if (!candidate.description) {
+    throw new TypeError("Tool Registry: липсва описание.");
+  }
+  if (!candidate.license) {
+    throw new TypeError("Tool Registry: липсва лиценз.");
+  }
+  if (!COST_MODELS.has(candidate.cost)) {
+    throw new TypeError("Tool Registry: невалиден cost.");
+  }
+  if (!Array.isArray(candidate.dependencies)) {
+    throw new TypeError("Tool Registry: dependencies трябва да е списък.");
+  }
   if (
-    !Array.isArray(definition.capabilities) ||
-    !definition.capabilities.length
+    !Array.isArray(candidate.capabilities) ||
+    !candidate.capabilities.length
   ) {
     throw new TypeError(
       "Tool Registry: инструментът трябва да има способности.",
     );
   }
-  if (!Array.isArray(definition.permissions)) {
+  if (!Array.isArray(candidate.permissions)) {
     throw new TypeError("Tool Registry: permissions трябва да е списък.");
   }
   if (
-    definition.capabilityPermissions !== undefined &&
-    (definition.capabilityPermissions === null ||
-      Array.isArray(definition.capabilityPermissions) ||
-      typeof definition.capabilityPermissions !== "object")
+    candidate.capabilityPermissions !== undefined &&
+    (candidate.capabilityPermissions === null ||
+      Array.isArray(candidate.capabilityPermissions) ||
+      typeof candidate.capabilityPermissions !== "object")
   ) {
     throw new TypeError(
       "Tool Registry: capabilityPermissions трябва да е обект.",
     );
   }
-  for (const capability of definition.capabilities) {
-    const permission = definition.capabilityPermissions?.[capability];
+  for (const capability of candidate.capabilities) {
+    const permission = candidate.capabilityPermissions?.[capability];
     if (
       typeof permission !== "string" ||
-      !definition.permissions.includes(permission)
+      !candidate.permissions.includes(permission)
     ) {
       throw new TypeError(
         `Tool Registry: липсва валидно разрешение за "${capability}".`,
       );
     }
   }
-  if (typeof definition.enabled !== "boolean") {
+  if (typeof candidate.enabled !== "boolean") {
     throw new TypeError("Tool Registry: enabled трябва да е boolean.");
   }
-  if (typeof definition.requiresConfirmation !== "boolean") {
+  if (typeof candidate.requiresConfirmation !== "boolean") {
     throw new TypeError(
       "Tool Registry: requiresConfirmation трябва да е boolean.",
     );
   }
-  if (!HEALTH_STATUSES.has(definition.healthStatus)) {
+  if (!HEALTH_STATUSES.has(candidate.healthStatus)) {
     throw new TypeError("Tool Registry: невалиден healthStatus.");
   }
-  if (tools.has(definition.id)) {
-    throw new Error(`Tool Registry: дублиран id "${definition.id}".`);
+  if (tools.has(candidate.id)) {
+    throw new Error(`Tool Registry: дублиран id "${candidate.id}".`);
   }
 
-  const tool = freezeTool(definition);
+  const tool = freezeTool(candidate);
   tools.set(tool.id, tool);
   return tool;
 }

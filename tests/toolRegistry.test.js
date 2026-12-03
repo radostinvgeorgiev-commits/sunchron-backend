@@ -77,6 +77,14 @@ test("регистрира съществуващите интеграции с 
     "infrastructure.googlecloud.write",
   ]);
   assert.equal(getTool("google-cloud-write").requiresConfirmation, true);
+  assert.equal(getTool("google-cloud-write").license, "Google API Terms");
+  assert.equal(getTool("google-cloud-write").cost, "metered");
+  assert.ok(
+    getTool("google-cloud-write").dependencies.includes(
+      "google-cloud-runtime",
+    ),
+  );
+  assert.ok(getTool("google-cloud-write").description.length > 10);
   assert.deepEqual(getTool("synchron-agent-chat").capabilities, [
     "chat.send_message",
     "chat.read_reply",

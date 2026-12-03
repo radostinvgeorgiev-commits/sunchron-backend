@@ -5,12 +5,15 @@ import {
   createMcpCapabilityHandler,
   MCP_CAPABILITY_TOOLS,
 } from "../src/services/mcpCapabilityService.js";
+import { resetToolRegistryForTests } from "../src/tools/toolRegistry.js";
 import {
   MCP_AGENT_CHAT_SCOPE,
   MCP_GOOGLE_WRITE_SCOPE,
   MCP_INFRASTRUCTURE_WRITE_SCOPE,
   MCP_MEMORY_WRITE_SCOPE,
 } from "../src/services/mcpOAuthService.js";
+
+test.beforeEach(() => resetToolRegistryForTests());
 
 test("granular MCP capabilities have unique names, strict schemas and exact scopes", () => {
   const names = MCP_CAPABILITY_TOOLS.map((item) => item.name);
@@ -362,4 +365,26 @@ test("list_action_history stays owner-scoped and redacts sensitive fields", asyn
   assert.equal(items[0].resource, "https://novariumai.com/api/google/connect");
   assert.match(items[0].details, /\[redacted\]/u);
   assert.doesNotMatch(JSON.stringify(items), /owner-b@example\.com|ya29\.|owner-b-secret/u);
+});
+
+test("list_available_capabilities returns enriched catalog metadata", async () => {
+  const handler = createMcpCapabilityHandler({
+    audit: async () => {},
+    resolveLatestGoogleSession: async () => null,
+    resolveLatestGitHubSession: async () => null,
+  });
+  const response = await handler(
+    "list_available_capabilities",
+    {},
+    { ownerId: "owner-a" },
+  );
+  const tools = response.result.structuredContent.tools;
+  assert.ok(Array.isArray(tools));
+  assert.ok(tools.length >= 20);
+  const githubRead = tools.find((tool) => tool.id === "github-read");
+  assert.equal(githubRead.license, "GitHub Terms");
+  assert.equal(githubRead.cost, "requires-external-account");
+  assert.deepEqual(githubRead.rights, githubRead.permissions);
+  assert.ok(Array.isArray(githubRead.dependencies));
+  assert.equal(typeof githubRead.description, "string");
 });

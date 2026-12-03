@@ -36,6 +36,11 @@ specialist: designer
 title: Примерен стил
 keywords: лого, цвят, шрифт
 summary: Кратко описание
+version: 2.3.0
+license: MIT
+cost: free
+permissions: memory.read, memory.write
+dependencies: google-drive, playwright
 ---
 1. Първа стъпка.
 2. Втора стъпка.
@@ -44,7 +49,28 @@ summary: Кратко описание
   assert.equal(parsed.specialist, "designer");
   assert.equal(parsed.title, "Примерен стил");
   assert.deepEqual(parsed.keywords, ["лого", "цвят", "шрифт"]);
+  assert.equal(parsed.version, "2.3.0");
+  assert.equal(parsed.license, "MIT");
+  assert.equal(parsed.cost, "free");
+  assert.deepEqual(parsed.permissions, ["memory.read", "memory.write"]);
+  assert.deepEqual(parsed.dependencies, ["google-drive", "playwright"]);
   assert.match(parsed.body, /Първа стъпка/u);
+});
+
+test("skill markdown keeps safe defaults when metadata is missing", () => {
+  const parsed = parseSkillMarkdown(`---
+name: minimal-skill
+specialist: assistant
+title: Минимален
+keywords: помощ, план, действие
+---
+Кратко тяло.
+`);
+  assert.equal(parsed.version, "1.0.0");
+  assert.equal(parsed.license, "internal-use");
+  assert.equal(parsed.cost, "included");
+  assert.deepEqual(parsed.permissions, []);
+  assert.deepEqual(parsed.dependencies, []);
 });
 
 test("selects relevant SKILL.md procedures for active specialists or modular avatar roles", () => {

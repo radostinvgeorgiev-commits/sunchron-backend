@@ -42,8 +42,12 @@ test("integration status exposes Google Cloud and Vertex code readiness without 
     assert.equal(codeWrite.configured, false);
     assert.equal(codeWrite.authenticated, true);
     assert.equal(codeWrite.healthStatus, "unavailable");
+    assert.equal(codeWrite.license, "GitHub Terms");
+    assert.equal(codeWrite.cost, "requires-external-account");
+    assert.deepEqual(codeWrite.rights, codeWrite.permissions);
     const cloud = status.tools.find(({ id }) => id === "google-cloud-read");
     assert.equal(cloud.configured, true);
+    assert.ok(cloud.dependencies.includes("google-cloud-runtime"));
     const cloudWrite = status.tools.find(
       ({ id }) => id === "google-cloud-write",
     );

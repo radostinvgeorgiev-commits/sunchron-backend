@@ -10,6 +10,17 @@ import { fileURLToPath } from "node:url";
 const DEFAULT_SKILLS_ROOT = fileURLToPath(new URL("../skills", import.meta.url));
 const MAX_SKILL_BODY_CHARS = 900;
 const MAX_SKILLS_CONTEXT_CHARS = 2200;
+const DEFAULT_SKILL_VERSION = "1.0.0";
+const DEFAULT_SKILL_LICENSE = "internal-use";
+const DEFAULT_SKILL_COST = "included";
+
+function parseCsv(value, { lower = false } = {}) {
+  return String(value || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map((item) => (lower ? item.toLowerCase() : item));
+}
 
 export function parseSkillMarkdown(raw, fallbackMeta = {}) {
   const text = String(raw || "").replace(/\r\n/g, "\n").trim();
@@ -28,10 +39,12 @@ export function parseSkillMarkdown(raw, fallbackMeta = {}) {
     }
   }
 
-  const keywords = String(meta.keywords || "")
-    .split(",")
-    .map((item) => item.trim().toLowerCase())
-    .filter(Boolean);
+  const keywords = parseCsv(meta.keywords, { lower: true });
+  const permissions = Object.freeze(parseCsv(meta.permissions, { lower: true }));
+  const dependencies = Object.freeze(parseCsv(meta.dependencies, { lower: true }));
+  const version = String(meta.version || DEFAULT_SKILL_VERSION).trim() || DEFAULT_SKILL_VERSION;
+  const license = String(meta.license || DEFAULT_SKILL_LICENSE).trim() || DEFAULT_SKILL_LICENSE;
+  const cost = String(meta.cost || DEFAULT_SKILL_COST).trim() || DEFAULT_SKILL_COST;
 
   return Object.freeze({
     id: `${meta.specialist || "general"}/${meta.name || "skill"}`,
@@ -40,6 +53,11 @@ export function parseSkillMarkdown(raw, fallbackMeta = {}) {
     title: meta.title || meta.name || "",
     summary: meta.summary || "",
     keywords: Object.freeze(keywords),
+    version,
+    license,
+    cost,
+    permissions,
+    dependencies,
     body: body.slice(0, MAX_SKILL_BODY_CHARS).trim(),
   });
 }

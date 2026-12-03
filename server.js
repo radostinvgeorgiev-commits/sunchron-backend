@@ -28,7 +28,7 @@ import {
 
 import chatRouter from "./src/routes/chat.js";
 import healthRouter from "./src/routes/health.js";
-import { checkCoreTools } from "./src/services/toolLiveCheckService.js";
+import { checkCoreToolsReport } from "./src/services/toolLiveCheckService.js";
 import { summarizeRegisteredAccounts } from "./src/services/registeredAccountsService.js";
 import memoryRouter from "./src/routes/memoryRouter.js";
 import cloudRouter from "./src/routes/cloudRouter.js";
@@ -324,9 +324,14 @@ app.get(
   async (req, res) => {
     try {
       res.set("Cache-Control", "no-store");
+      const report = await checkCoreToolsReport({
+        ownerId: req.owner?.memoryOwnerId || "",
+      });
       res.json({
         checkedAt: new Date().toISOString(),
-        tools: await checkCoreTools({ ownerId: req.owner?.memoryOwnerId || "" }),
+        tools: report.tools,
+        catalog: report.catalog,
+        suggestions: report.suggestions,
       });
     } catch (error) {
       logSafeError("[Tools] check", error);

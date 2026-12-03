@@ -553,7 +553,17 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
       const toolConfiguration = configuration[tool.id] || {};
       return {
         id: tool.id,
+        provider: tool.provider,
         name: tool.name,
+        category: tool.category,
+        version: tool.version,
+        description: tool.description,
+        license: tool.license,
+        cost: tool.cost,
+        dependencies: tool.dependencies,
+        capabilities: tool.capabilities,
+        permissions: tool.permissions,
+        rights: tool.permissions,
         enabled: tool.enabled && toolConfiguration.runtimeEnabled !== false,
         executable: isToolExecutable(tool.id),
         configured: Boolean(toolConfiguration.configured),

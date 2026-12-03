@@ -26,5 +26,9 @@ export function createFirestoreTesterAccessStore({
     set(id, data, options) {
       return store.set(collection, id, data, options);
     },
+    // Removes one record by its exact id (account deletion).
+    delete(id) {
+      return store.delete(collection, id);
+    },
   });
 }

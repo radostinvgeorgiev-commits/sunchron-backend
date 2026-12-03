@@ -168,7 +168,16 @@ export function createRoutinesService({
     );
   }
 
-  return { list, create, toggle, run, remove };
+  // Account deletion: every routine of the person goes. The download uses
+  // `list`, which returns every routine with all its fields.
+  async function clear(ownerId) {
+    await db().commitOperations([
+      { type: "delete", collection: ROUTINES_COLLECTION, id: docId(ownerId) },
+    ]);
+    return true;
+  }
+
+  return { list, create, toggle, run, remove, clear };
 }
 
 let defaultService;

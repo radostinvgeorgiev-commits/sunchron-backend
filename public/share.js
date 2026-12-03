@@ -45,6 +45,12 @@
     $(".share-stop").hidden = !url;
     $(".share-create").textContent = text(url ? "Нов линк с последните съобщения" : "Създай линк");
   };
+  // „Създай линк“ and „Спри линка“ wait while either request runs, so a
+  // double click cannot make two links at once.
+  const lock = (locked) =>
+    dialog.querySelectorAll(".share-create, .share-stop").forEach((action) => {
+      action.disabled = locked;
+    });
   const call = async (method, path, body) => {
     const response = await fetch(path, {
       method,
@@ -78,22 +84,28 @@
   });
   $(".share-create").addEventListener("click", async () => {
     setStatus(text("Създаване…"));
+    lock(true);
     try {
       const data = await call("POST", "/api/share", { sessionId });
       showLink(data.url);
       setStatus(text("Линкът е готов. Старият линк, ако е имало, вече не работи."));
     } catch (error) {
       setStatus(error.message);
+    } finally {
+      lock(false);
     }
   });
   $(".share-stop").addEventListener("click", async () => {
     setStatus(text("Спиране…"));
+    lock(true);
     try {
       await call("DELETE", `/api/share/${encodeURIComponent(sessionId)}`);
       showLink("");
       setStatus(text("Линкът е спрян. Който го отвори, няма да види разговора."));
     } catch (error) {
       setStatus(error.message);
+    } finally {
+      lock(false);
     }
   });
   $(".share-copy").addEventListener("click", async () => {

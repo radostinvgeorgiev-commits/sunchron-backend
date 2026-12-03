@@ -229,6 +229,47 @@ export async function listTasks(
   }
 }
 
+// The person's data download: every task with its notes, also past the 100
+// that listTasks shows, without the owner key. Newest change first.
+export async function exportTasks(ownerId, { client, env = process.env } = {}) {
+  try {
+    const documents = await taskStore({ client, env }).listAllByOwner(
+      ownerFingerprint(ownerId),
+    );
+    return documents
+      .map(({ id, data }) => taskFromHit({ _id: id, _source: data }))
+      .sort((left, right) =>
+        String(right.updatedAt || "").localeCompare(
+          String(left.updatedAt || ""),
+        ),
+      );
+  } catch (error) {
+    if (error instanceof TaskManagementError) throw error;
+    throw new TaskManagementError(
+      "Задачите не можаха да бъдат прочетени.",
+      503,
+      "TASK_EXPORT_FAILED",
+    );
+  }
+}
+
+// Account deletion: every task of the person goes, notes too. Returns how
+// many tasks were deleted.
+export async function clearTasks(ownerId, { client, env = process.env } = {}) {
+  try {
+    return await taskStore({ client, env }).deleteByOwner(
+      ownerFingerprint(ownerId),
+    );
+  } catch (error) {
+    if (error instanceof TaskManagementError) throw error;
+    throw new TaskManagementError(
+      "Задачите не можаха да бъдат изтрити.",
+      503,
+      "TASK_CLEAR_FAILED",
+    );
+  }
+}
+
 export async function createTaskDraft(
   { ownerId, title, projectId, note } = {},
   {

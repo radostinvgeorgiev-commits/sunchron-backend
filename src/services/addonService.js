@@ -325,6 +325,34 @@ const publicView = (item) => ({
   updatedAt: item.updatedAt || null,
 });
 
+// The data copy (accountDataService.js): plain fields only. The store's
+// author key is an internal key and never leaves the server.
+const exportedContent = (item) => ({
+  id: item.id ?? null,
+  kind: addonKind(item),
+  name: item.name || "",
+  description: item.description || "",
+  code: item.code || "",
+  dataUrl: item.dataUrl || "",
+  instructions: item.instructions || "",
+  mcpUrl: item.mcpUrl || "",
+});
+const exportedAddon = (item) => ({
+  ...exportedContent(item),
+  status: item.status || null,
+  published: Boolean(item.published),
+  reviewNote: item.reviewNote || "",
+  createdAt: item.createdAt ?? null,
+  updatedAt: item.updatedAt ?? null,
+});
+const exportedStoreCopy = (row, status) => ({
+  ...exportedContent(row),
+  status,
+  submittedAt: row.submittedAt ?? null,
+  approvedAt: row.approvedAt ?? null,
+  updatedAt: row.updatedAt ?? null,
+});
+
 export function createAddonService({
   store,
   env = process.env,
@@ -545,6 +573,21 @@ export function createAddonService({
         rows.push({ id: row.id, kind: addonKind(row), name: row.name, description: row.description, own });
       }
       return rows;
+    },
+    // The data copy: the person's own add-ons in every state, and the copies
+    // they sent to the store, waiting for review ("pending") or visible to
+    // everyone ("public"). A store copy is theirs only by its exact author key.
+    async exportAll(ownerId) {
+      const key = authorKey(ownerId);
+      const [mine, catalog] = await Promise.all([readByKey(key), readCatalog()]);
+      const own = (row) => Boolean(row) && row.authorKey === key;
+      return {
+        addons: mine.filter(Boolean).map(exportedAddon),
+        submitted: [
+          ...catalog.pending.filter(own).map((row) => exportedStoreCopy(row, "pending")),
+          ...catalog.public.filter(own).map((row) => exportedStoreCopy(row, "public")),
+        ],
+      };
     },
     // Account deletion: the person's add-ons and their store copies go.
     async clear(ownerId) {

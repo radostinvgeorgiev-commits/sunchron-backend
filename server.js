@@ -53,10 +53,10 @@ import { getActivityService } from "./src/services/activityService.js";
 import { logSafeError } from "./src/utils/safeLogging.js";
 import { requestErrorHandler } from "./src/middleware/requestErrorHandler.js";
 import {
-  removeStaleConfirmations,
   requiresPersistentConfirmations,
   STALE_CLEANUP_INTERVAL_MS,
 } from "./src/services/confirmationService.js";
+import { runPeriodicCleanup } from "./src/services/periodicCleanupService.js";
 import testerAuthAdminRouter from "./src/routes/testerAuthAdminRouter.js";
 import systemRouter from "./src/routes/systemRouter.js";
 import workspacesRouter from "./src/routes/workspacesRouter.js";
@@ -733,12 +733,13 @@ function startServer() {
   const PORT = process.env.PORT || 8080;
   app.listen(PORT, () => {
     console.log(`✅ Server running on port ${PORT}`);
-    // Pending actions nobody used are deleted (Поверителност: valid for 10
-    // minutes, then deleted automatically): now and every 10 minutes.
+    // The site's cleanup (periodicCleanupService.js): pending actions nobody
+    // used, and everything whose keeping time in „Поверителност“ is over.
+    // Now and every 10 minutes.
     if (requiresPersistentConfirmations()) {
-      void removeStaleConfirmations();
+      void runPeriodicCleanup();
       setInterval(
-        () => void removeStaleConfirmations(),
+        () => void runPeriodicCleanup(),
         STALE_CLEANUP_INTERVAL_MS,
       ).unref();
     }

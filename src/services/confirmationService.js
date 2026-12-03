@@ -8,11 +8,12 @@ import {
 import { createFirestoreOperationalStore } from "./firestoreOperationalStore.js";
 
 const CONFIRMATION_TTL_MS = 10 * 60 * 1000; // 10 minutes
-// A stored pending action is removed when it is used. One never used is
-// removed an hour after it was made (well after it expired): by a cleanup at
-// server start and every 10 minutes after, and when a new one is saved (at
-// most once every 10 minutes). One cleanup removes up to 20 batches of 50.
-const STALE_CONFIRMATION_AGE_MS = 60 * 60 * 1000;
+// A stored pending action is removed when it is used or cancelled, and when
+// it is found expired. One never touched again is removed 15 minutes after it
+// was made (5 minutes after it expired): by a cleanup at server start and
+// every 10 minutes after, and when a new one is saved (at most once every 10
+// minutes). One cleanup removes up to 20 batches of 50.
+const STALE_CONFIRMATION_AGE_MS = 15 * 60 * 1000;
 export const STALE_CLEANUP_INTERVAL_MS = 10 * 60 * 1000;
 const STALE_CLEANUP_BATCH_SIZE = 50;
 const STALE_CLEANUP_MAX_BATCHES = 20;
@@ -142,7 +143,7 @@ async function removeStaleConfirmationsQuietly(store, { force = false } = {}) {
 }
 
 /**
- * Removes stored pending actions that nobody used (made over an hour ago).
+ * Removes stored pending actions that nobody used (made over 15 minutes ago).
  * The server runs it at start and every 10 minutes. Never throws.
  */
 export async function removeStaleConfirmations() {
@@ -155,6 +156,27 @@ export async function removeStaleConfirmations() {
     return 0;
   }
   return removeStaleConfirmationsQuietly(store, { force: true });
+}
+
+// Stored copies are kept in production and when a test sets a store.
+function storedConfirmationsInUse() {
+  return Boolean(firestoreOperationalStoreOverride) || requiresPersistentConfirmations();
+}
+
+// Best effort: the stored copy of a cancelled or expired action goes at once;
+// the cleanup removes any that remain.
+function forgetStoredConfirmation(confirmationId) {
+  if (!storedConfirmationsInUse() || !resolvePersistenceBackend(process.env)) return;
+  let store;
+  try {
+    store = getFirestoreOperationalStoreOrThrow();
+  } catch (error) {
+    logSafeError("[Confirmation] Delete failure", error);
+    return;
+  }
+  Promise.resolve()
+    .then(() => store.deleteConfirmation(confirmationId))
+    .catch((error) => logSafeError("[Confirmation] Delete failure", error));
 }
 
 async function persistConfirmation(confirmation) {
@@ -423,7 +445,12 @@ export async function validateDurableConfirmation(confirmationId, sessionId) {
     const stored = await loadStoredConfirmation(confirmationId);
     if (stored) pendingConfirmations.set(stored.id, stored);
   }
-  return validateConfirmation(confirmationId, sessionId);
+  try {
+    return validateConfirmation(confirmationId, sessionId);
+  } catch (error) {
+    if (error?.code === "CONFIRMATION_EXPIRED") forgetStoredConfirmation(confirmationId);
+    throw error;
+  }
 }
 
 /**
@@ -467,6 +494,7 @@ export function denyConfirmation(confirmationId, sessionId) {
   }
 
   pendingConfirmations.delete(confirmationId);
+  forgetStoredConfirmation(confirmationId);
   return conf;
 }
 

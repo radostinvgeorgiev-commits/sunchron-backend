@@ -16,6 +16,9 @@ export const KNOWLEDGE_LIMITS = Object.freeze({
   passages: 4,
 });
 
+// A store commit takes up to 500 writes.
+const COMMIT_WRITES = 500;
+
 export class KnowledgeFilesError extends Error {
   constructor(message, status = 400, code = "KNOWLEDGE_INVALID") {
     super(message);
@@ -51,6 +54,21 @@ export function splitIntoChunks(text, size = KNOWLEDGE_LIMITS.chunkChars) {
   }
   push();
   return chunks;
+}
+
+// Puts a file's text back together from its chunks, for the person's data
+// copy. Paragraphs were joined by a blank line; a paragraph longer than a
+// chunk was cut into pieces of exactly `size` characters with no blank line
+// inside, and those pieces join back without one.
+export function joinChunks(chunks, size = KNOWLEDGE_LIMITS.chunkChars) {
+  let text = "";
+  let joiner = "";
+  for (const chunk of Array.isArray(chunks) ? chunks : []) {
+    if (typeof chunk !== "string") continue;
+    text += joiner + chunk;
+    joiner = chunk.length === size && !chunk.includes("\n\n") ? "" : "\n\n";
+  }
+  return text;
 }
 
 const STOP_WORDS = new Set(
@@ -144,6 +162,7 @@ export function createKnowledgeFilesService({
   let runtimeStore = store;
   const db = () => (runtimeStore ||= createFirestoreDocumentStore({ env }));
   const indexId = (ownerId) => `index-${ownerKey(ownerId)}`;
+  const fileDocId = (ownerId, fileId) => `file-${ownerKey(ownerId)}-${fileId}`;
 
   async function index(ownerId) {
     const row = await db().get(KNOWLEDGE_FILES_COLLECTION, indexId(ownerId));
@@ -173,8 +192,15 @@ export function createKnowledgeFilesService({
       {
         type: "set",
         collection: KNOWLEDGE_FILES_COLLECTION,
-        id: `file-${ownerKey(ownerId)}-${id}`,
-        data: { name: cleanName, chunks: splitIntoChunks(cleanText) },
+        id: fileDocId(ownerId, id),
+        // The owner key finds the file even when two saves at the same moment
+        // leave it off the list (account deletion and the data copy).
+        data: {
+          owner: ownerKey(ownerId),
+          name: cleanName,
+          addedAt: entry.addedAt,
+          chunks: splitIntoChunks(cleanText),
+        },
       },
       {
         type: "set",
@@ -190,7 +216,7 @@ export function createKnowledgeFilesService({
     const files = await index(ownerId);
     if (!files.some(({ id }) => id === fileId)) return { removed: false };
     await db().commitOperations([
-      { type: "delete", collection: KNOWLEDGE_FILES_COLLECTION, id: `file-${ownerKey(ownerId)}-${fileId}` },
+      { type: "delete", collection: KNOWLEDGE_FILES_COLLECTION, id: fileDocId(ownerId, fileId) },
       {
         type: "set",
         collection: KNOWLEDGE_FILES_COLLECTION,
@@ -207,7 +233,7 @@ export function createKnowledgeFilesService({
       const files = await index(ownerId);
       if (!files.length) return [];
       const loaded = await Promise.all(
-        files.map(async ({ id }) => (await db().get(KNOWLEDGE_FILES_COLLECTION, `file-${ownerKey(ownerId)}-${id}`))?.data),
+        files.map(async ({ id }) => (await db().get(KNOWLEDGE_FILES_COLLECTION, fileDocId(ownerId, id)))?.data),
       );
       const cleaned = loaded.filter(Boolean);
       try {
@@ -222,7 +248,68 @@ export function createKnowledgeFilesService({
     }
   }
 
-  return { list, add, remove, search };
+  // File documents with the person's owner key that are not on the list (two
+  // saves at the same moment can leave one off). Read page by page in id
+  // order; pages are small because one file can be large.
+  async function unlistedFiles(ownerId, listedIds) {
+    const prefix = fileDocId(ownerId, "");
+    const rows = [];
+    let startAfterId;
+    for (;;) {
+      const page = await db().query(KNOWLEDGE_FILES_COLLECTION, {
+        filters: [{ field: "owner", value: ownerKey(ownerId) }],
+        orderBy: { field: "__name__", direction: "ASCENDING" },
+        startAfterId,
+        limit: KNOWLEDGE_LIMITS.files,
+      });
+      rows.push(...page.filter(({ id }) => id.startsWith(prefix) && !listedIds.has(id)));
+      if (page.length < KNOWLEDGE_LIMITS.files) return rows;
+      if (page.at(-1).id === startAfterId) {
+        throw new KnowledgeFilesError("Файловете не могат да се прочетат.", 503, "KNOWLEDGE_UNAVAILABLE");
+      }
+      startAfterId = page.at(-1).id;
+    }
+  }
+
+  // Account deletion: every file of the person with its text, then the list.
+  // The list goes in the last commit, so a run that stops halfway can be
+  // repeated. Returns how many files were deleted.
+  async function clear(ownerId) {
+    const listed = new Set((await index(ownerId)).map(({ id }) => fileDocId(ownerId, id)));
+    const ids = [...listed, ...(await unlistedFiles(ownerId, listed)).map(({ id }) => id)];
+    const deletes = [...ids, indexId(ownerId)].map((id) => ({
+      type: "delete",
+      collection: KNOWLEDGE_FILES_COLLECTION,
+      id,
+    }));
+    for (let start = 0; start < deletes.length; start += COMMIT_WRITES) {
+      await db().commitOperations(deletes.slice(start, start + COMMIT_WRITES));
+    }
+    return ids.length;
+  }
+
+  // The person's data copy: every file with its name, saved time and full
+  // text, put back together from its chunks.
+  async function exportAll(ownerId) {
+    const files = await index(ownerId);
+    const listed = await Promise.all(
+      files.map(async ({ id, name, addedAt }) => {
+        const row = await db().get(KNOWLEDGE_FILES_COLLECTION, fileDocId(ownerId, id));
+        return { id, name: name ?? null, addedAt: addedAt ?? null, text: joinChunks(row?.data?.chunks) };
+      }),
+    );
+    const prefix = fileDocId(ownerId, "");
+    const listedIds = new Set(files.map(({ id }) => fileDocId(ownerId, id)));
+    const unlisted = (await unlistedFiles(ownerId, listedIds)).map(({ id, data }) => ({
+      id: id.slice(prefix.length),
+      name: data.name ?? null,
+      addedAt: data.addedAt ?? null,
+      text: joinChunks(data.chunks),
+    }));
+    return [...listed, ...unlisted];
+  }
+
+  return { list, add, remove, search, clear, exportAll };
 }
 
 let defaultService;

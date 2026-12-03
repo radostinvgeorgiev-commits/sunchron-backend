@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { logSafeError } from "../utils/safeLogging.js";
 import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
 
 const COLLECTION = "synchron-direct-messages-v1";
@@ -17,6 +18,19 @@ const ALLOWED_MIME = new Set([
   "text/csv",
 ]);
 const ALLOWED_REACTIONS = new Set(["❤️", "👍", "😂", "🔥"]);
+// The people list is one shared document. A change is written only if nobody
+// wrote it after it was read; on a clash it is read and changed again (a
+// removal tries harder than a "was here" update, which the next visit redoes).
+const PEOPLE_WRITE_ATTEMPTS = 8;
+const PEOPLE_TOUCH_ATTEMPTS = 3;
+const WRITE_CLASHES = new Set(["ABORTED", "ALREADY_EXISTS", "FAILED_PRECONDITION"]);
+// "Was here" is rewritten at most once a minute, not on every page check.
+const SEEN_REFRESH_MS = 60 * 1000;
+// A removed person's handle and the time of removal stay in the people
+// document this long (nothing else), so a page of theirs that is still open
+// cannot add them back before their sign-in is gone. Any change of the list
+// after that, and removeExpiredPeopleHolds, drops it.
+const REMOVAL_HOLD_MS = 10 * 60 * 1000;
 
 function normalizeKey(value) {
   return String(value || "").trim().toLowerCase();
@@ -34,6 +48,26 @@ function initialsFor(name) {
   if (!parts.length) return "П";
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+// A copy of the people map in a stored people document (empty if none).
+function peopleOf(data) {
+  return data?.people && typeof data.people === "object" && !Array.isArray(data.people)
+    ? { ...data.people }
+    : {};
+}
+
+// The removal holds of a stored people document that still run, and how
+// many have run out.
+function holdsOf(data, currentAt) {
+  const stored = data?.holds && typeof data.holds === "object" && !Array.isArray(data.holds)
+    ? data.holds
+    : {};
+  const live = {};
+  for (const [handle, at] of Object.entries(stored)) {
+    if (Number.isFinite(at) && Math.abs(currentAt - at) < REMOVAL_HOLD_MS) live[handle] = at;
+  }
+  return { live, expired: Object.keys(stored).length - Object.keys(live).length };
 }
 
 function threadIdFor(a, b) {
@@ -69,10 +103,12 @@ function sanitizeAttachment(raw) {
 }
 
 export class DirectMessageService {
-  constructor({ store = null } = {}) {
+  constructor({ store = null, now = Date.now } = {}) {
     this._store = store;
+    this._now = now;
     this._mem = [];
     this._memPeople = {};
+    this._memHolds = {};
   }
 
   _docStore() {
@@ -119,35 +155,174 @@ export class DirectMessageService {
     try {
       const row = await store.get(COLLECTION, PEOPLE_DOC_ID);
       const data = row?.data || row;
-      return data?.people && typeof data.people === "object" ? { ...data.people } : {};
+      return peopleOf(data);
     } catch {
-      return { ...this._memPeople };
+      // No older copy from memory: it could still list a removed person.
+      return {};
     }
+  }
+
+  async _writePeople(store, { people, holds }, precondition) {
+    const data = { people, holds, updatedAt: new Date(this._now()).toISOString() };
+    if (typeof store.commitOperations === "function") {
+      await store.commitOperations([
+        { type: "set", collection: COLLECTION, id: PEOPLE_DOC_ID, data, ...precondition },
+      ]);
+    } else if (typeof store.set === "function") {
+      await store.set(PEOPLE_DOC_ID, data);
+    }
+  }
+
+  // Applies `change` to a fresh copy of the list ({ people, holds }) and
+  // writes it only if nobody wrote the list in between, so two servers never
+  // undo each other: a removed person never comes back from an older copy.
+  // Every write drops removal holds that ran out, and a write is made for
+  // that alone when one has. `change(state, currentAt)` returns
+  // { write, value }. With `strict`, a failure throws; otherwise the list as
+  // read is returned and nothing is written. `pruned` counts dropped holds.
+  async _changePeople(change, { strict = false } = {}) {
+    const store = this._docStore();
+    if (!store) {
+      const currentAt = this._now();
+      const { live, expired } = holdsOf({ holds: this._memHolds }, currentAt);
+      const state = { people: { ...this._memPeople }, holds: live };
+      const { write, value } = change(state, currentAt);
+      if (write) this._memPeople = state.people;
+      this._memHolds = state.holds;
+      return { people: state.people, value, pruned: expired };
+    }
+    let people = {};
+    const attempts = strict ? PEOPLE_WRITE_ATTEMPTS : PEOPLE_TOUCH_ATTEMPTS;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      if (attempt > 0 && strict) {
+        await new Promise((resolve) => setTimeout(resolve, 20 + Math.floor(Math.random() * 80)));
+      }
+      let record;
+      try {
+        record = await store.get(COLLECTION, PEOPLE_DOC_ID, { includeMetadata: true });
+      } catch (error) {
+        if (strict) throw error;
+        return { people: {}, value: undefined, pruned: 0 };
+      }
+      const currentAt = this._now();
+      const data = record?.data || record;
+      const { live, expired } = holdsOf(data, currentAt);
+      const state = { people: peopleOf(data), holds: live };
+      people = state.people;
+      const { write, value } = change(state, currentAt);
+      if (!write && !expired) return { people, value, pruned: 0 };
+      const precondition = !record
+        ? { createOnly: true }
+        : record.updateTime ? { updateTime: record.updateTime } : {};
+      try {
+        await this._writePeople(store, state, precondition);
+        return { people, value, pruned: expired };
+      } catch (error) {
+        if (!WRITE_CLASHES.has(error?.upstreamErrorStatus)) {
+          if (strict) throw error;
+          return { people, value, pruned: 0 };
+        }
+      }
+    }
+    if (strict) {
+      const error = new Error("Списъкът с хора е зает. Опитай отново след малко.");
+      error.status = 503;
+      error.code = "DM_PEOPLE_BUSY";
+      throw error;
+    }
+    return { people, value: undefined, pruned: 0 };
   }
 
   async _touchPerson(user) {
     if (!user?.id) return {};
-    const people = await this._readPeople();
-    people[user.id] = {
-      id: user.id,
-      name: user.name,
-      initials: user.initials,
-      lastSeenAt: new Date().toISOString(),
-    };
-    this._memPeople = people;
-    const store = this._docStore();
-    if (store) {
-      try {
-        if (typeof store.commitOperations === "function") {
-          await store.commitOperations([
-            { type: "set", collection: COLLECTION, id: PEOPLE_DOC_ID, data: { people, updatedAt: new Date().toISOString() } },
-          ]);
-        } else if (typeof store.set === "function") {
-          await store.set(PEOPLE_DOC_ID, { people, updatedAt: new Date().toISOString() });
-        }
-      } catch {}
-    }
+    const { people } = await this._changePeople(({ people: list, holds }, currentAt) => {
+      // Removed a moment ago (account deletion): not added back.
+      if (Object.hasOwn(holds, user.id)) return { write: false };
+      const current = list[user.id];
+      const seenRecently = currentAt - Date.parse(current?.lastSeenAt || "") < SEEN_REFRESH_MS;
+      if (current && current.name === user.name && current.initials === user.initials && seenRecently) {
+        return { write: false };
+      }
+      list[user.id] = {
+        id: user.id,
+        name: user.name,
+        initials: user.initials,
+        lastSeenAt: new Date(currentAt).toISOString(),
+      };
+      return { write: true };
+    });
     return people;
+  }
+
+  // Account deletion: the person's entry in the shared people list goes, so
+  // nobody finds or sees them there any more. The entry is found by the same
+  // handle the chat uses for this owner. For 10 minutes the list keeps only
+  // that handle and the time, so a page of theirs that is still open cannot
+  // add them back. Messages stay: each one also belongs to the other person.
+  // Returns whether an entry was removed; throws when the list could not be
+  // read or changed.
+  async forgetPerson(owner) {
+    const me = normalizeUser(owner);
+    if (!me.id) return false;
+    const { value } = await this._changePeople(({ people: list, holds }, currentAt) => {
+      const removed = Object.hasOwn(list, me.id);
+      delete list[me.id];
+      holds[me.id] = currentAt;
+      return { write: true, value: removed };
+    }, { strict: true });
+    // The copy in memory (used only without a store) must not keep it either.
+    delete this._memPeople[me.id];
+    return value === true;
+  }
+
+  // Drops removal holds whose 10 minutes are over; returns how many went.
+  async removeExpiredHolds() {
+    const { pruned } = await this._changePeople(() => ({ write: false }), { strict: true });
+    return pruned;
+  }
+
+  // The data copy: the person's entry in the people list and every stored
+  // message they sent or received (attachments included), oldest first.
+  // Throws when the store cannot be read, so a copy never silently lacks them.
+  async exportPerson(owner) {
+    const me = normalizeUser(owner);
+    if (!me.id) return { handle: null, person: null, messages: [] };
+    const store = this._docStore();
+    let items = [...this._mem];
+    let people = { ...this._memPeople };
+    if (store) {
+      const [messagesRow, peopleRow] = await Promise.all([
+        store.get(COLLECTION, DOC_ID),
+        store.get(COLLECTION, PEOPLE_DOC_ID),
+      ]);
+      const messagesData = messagesRow?.data || messagesRow;
+      items = Array.isArray(messagesData?.items) ? messagesData.items : [];
+      people = peopleOf(peopleRow?.data || peopleRow);
+    }
+    const entry = people[me.id];
+    const messages = items
+      .filter((m) => Array.isArray(m?.participants) && m.participants.includes(me.id))
+      .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
+      .map((m) => ({
+        id: m.id,
+        sentByMe: m.from === me.id,
+        from: m.from,
+        fromName: m.fromName || null,
+        to: m.to,
+        body: m.body || "",
+        attachment: m.attachment
+          ? { name: m.attachment.name, mimeType: m.attachment.mimeType, dataUrl: m.attachment.dataUrl }
+          : null,
+        reactions: m.reactions && typeof m.reactions === "object" ? m.reactions : {},
+        createdAt: m.createdAt || null,
+      }));
+    return {
+      handle: me.id,
+      person: entry
+        ? { name: entry.name || null, initials: entry.initials || null, lastSeenAt: entry.lastSeenAt || null }
+        : null,
+      messages,
+    };
   }
 
   async listPeople(owner, { query = "" } = {}) {
@@ -158,7 +333,10 @@ export class DirectMessageService {
       .filter((p) => p.id !== me.id)
       .filter((p) => !q || String(p.name || "").toLowerCase().includes(q))
       .sort((a, b) => String(b.lastSeenAt || "").localeCompare(String(a.lastSeenAt || "")))
-      .slice(0, 100);
+      .slice(0, 100)
+      // Others see only who is there, never when someone was last here
+      // (Поверителност: only your name is in the people list).
+      .map(({ id, name, initials }) => ({ id, name, initials }));
   }
 
   async sendMessage(owner, { to, body, attachment } = {}) {
@@ -279,4 +457,17 @@ let singleton = null;
 export function getDirectMessageService() {
   if (!singleton) singleton = new DirectMessageService();
   return singleton;
+}
+
+// For the server's cleanup timer: drops removal holds whose 10 minutes are
+// over from the people list; returns how many went. Never throws: a failure
+// is logged and the next run tries again.
+export async function removeExpiredPeopleHolds(options = {}) {
+  try {
+    const service = options?.service || getDirectMessageService();
+    return await service.removeExpiredHolds();
+  } catch (error) {
+    logSafeError("[Direct messages] Removal hold cleanup failure", error);
+    return 0;
+  }
 }

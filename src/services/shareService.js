@@ -10,6 +10,12 @@ export const SHARE_COLLECTION = "synchron-shared-chats-v1";
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{32}$/u;
 const MAX_MESSAGES = 200;
 const MAX_TOTAL_CHARS = 600_000;
+// Copies looked up at once. Each holds a whole conversation and normally a
+// conversation has one, so the pages stay small.
+const COPY_PAGE = 20;
+// Firestore's answer when the row changed between reading and deleting it,
+// because a new link was made meanwhile.
+const ROW_CHANGED = new Set(["ABORTED", "FAILED_PRECONDITION"]);
 
 export class ShareError extends Error {
   constructor(message, status, code) {
@@ -67,6 +73,23 @@ export function createShareService({
     return isShareToken(token) ? { shared: true, token } : { shared: false };
   }
 
+  // Every copy carries its conversation's key, so all copies are found even
+  // when two overlapping „Създай линк“ requests each made one and the row
+  // names only the last.
+  const copiesOf = (key) =>
+    db().query(SHARE_COLLECTION, {
+      filters: [{ field: "sessionKey", value: key }],
+      limit: COPY_PAGE,
+    });
+
+  // The copy the row names (links made before copies carried the key) and
+  // every copy that carries the key.
+  function copyDeletes(row, copies) {
+    const ids = new Set(copies.map((copy) => copy.id));
+    if (isShareToken(row?.data?.token)) ids.add(row.data.token);
+    return [...ids].map((id) => ({ type: "delete", collection: SHARE_COLLECTION, id }));
+  }
+
   async function create({ ownerId, sessionId, title }) {
     const session = cleanSession(sessionId);
     const messages = snapshotMessages(await listMessages(session, ownerId));
@@ -74,7 +97,7 @@ export function createShareService({
       throw new ShareError("Разговорът още е празен или не е запазен.", 409, "SHARE_EMPTY");
     }
     const key = sessionKey(ownerId, session);
-    const previous = await db().get(SHARE_COLLECTION, key);
+    const [previous, copies] = await Promise.all([db().get(SHARE_COLLECTION, key), copiesOf(key)]);
     const token = newToken();
     const createdAt = new Date(now()).toISOString();
     const operations = [
@@ -90,32 +113,57 @@ export function createShareService({
               .slice(0, 80),
           messages,
           createdAt,
+          sessionKey: key,
         },
       },
       { type: "set", collection: SHARE_COLLECTION, id: key, data: { token, createdAt } },
+      // A new link replaces the old one, so earlier copies stop working.
+      ...copyDeletes(previous, copies),
     ];
-    // A new link replaces the old one, so an earlier copy stops working.
-    if (isShareToken(previous?.data?.token)) {
-      operations.push({ type: "delete", collection: SHARE_COLLECTION, id: previous.data.token });
-    }
     await db().commitOperations(operations);
     return { shared: true, token, messages: messages.length };
   }
 
-  async function remove({ ownerId, sessionId }) {
-    const key = sessionKey(ownerId, cleanSession(sessionId));
-    const row = await db().get(SHARE_COLLECTION, key);
-    const operations = [{ type: "delete", collection: SHARE_COLLECTION, id: key }];
-    if (isShareToken(row?.data?.token)) {
-      operations.push({ type: "delete", collection: SHARE_COLLECTION, id: row.data.token });
+  // Stops one conversation's link: deletes the row and every copy, a page
+  // at a time. The row is deleted only if it is unchanged since it was
+  // read; if a new link was made meanwhile, the lookup runs again, so its
+  // copy cannot stay behind. Says whether there was anything to delete.
+  async function stopLink(key) {
+    let found = false;
+    let changed = 0;
+    for (;;) {
+      const [row, copies] = await Promise.all([
+        db().get(SHARE_COLLECTION, key, { includeMetadata: true }),
+        copiesOf(key),
+      ]);
+      const operations = copyDeletes(row, copies);
+      if (row) {
+        operations.push({
+          type: "delete",
+          collection: SHARE_COLLECTION,
+          id: key,
+          ...(row.updateTime ? { updateTime: row.updateTime } : {}),
+        });
+      }
+      if (!operations.length) return found;
+      try {
+        await db().commitOperations(operations);
+      } catch (error) {
+        if (!ROW_CHANGED.has(error?.upstreamErrorStatus) || ++changed > 3) throw error;
+        continue;
+      }
+      found = true;
+      if (copies.length < COPY_PAGE) return found;
     }
-    await db().commitOperations(operations);
+  }
+
+  async function remove({ ownerId, sessionId }) {
+    await stopLink(sessionKey(ownerId, cleanSession(sessionId)));
     return { shared: false };
   }
 
   // Deleting the account stops every link to the person's conversations,
-  // and the copies go with them. The links are looked up a few at a time
-  // and removed in large batches.
+  // and the copies go with them, a few conversations at a time.
   async function removeAll({ ownerId, sessionIds }) {
     const ids = [
       ...new Set(
@@ -124,26 +172,13 @@ export function createShareService({
           .filter((value) => value && value.length <= 200),
       ),
     ];
-    const operations = [];
     let removed = 0;
-    const flush = async () => {
-      if (!operations.length) return;
-      await db().commitOperations(operations.splice(0));
-    };
     for (let start = 0; start < ids.length; start += 20) {
-      const keys = ids.slice(start, start + 20).map((id) => sessionKey(ownerId, id));
-      const rows = await Promise.all(keys.map((key) => db().get(SHARE_COLLECTION, key)));
-      rows.forEach((row, index) => {
-        if (!row) return;
-        removed += 1;
-        operations.push({ type: "delete", collection: SHARE_COLLECTION, id: keys[index] });
-        if (isShareToken(row.data?.token)) {
-          operations.push({ type: "delete", collection: SHARE_COLLECTION, id: row.data.token });
-        }
-      });
-      if (operations.length >= 400) await flush();
+      const stopped = await Promise.all(
+        ids.slice(start, start + 20).map((id) => stopLink(sessionKey(ownerId, id))),
+      );
+      removed += stopped.filter(Boolean).length;
     }
-    await flush();
     return { removed };
   }
 

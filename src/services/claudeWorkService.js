@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { DEFAULT_CLAUDE_CHAT_MODEL } from "./novariumService.js";
 import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
+import { logSafeError } from "../utils/safeLogging.js";
 
 // "Работа с Claude": a person hands a bigger task to Claude, which works in
 // Anthropic's closed container with its ready skills (presentation, Word,
@@ -32,6 +33,18 @@ export const CLAUDE_WORK_SKILLS = Object.freeze({
   pdf: "PDF",
 });
 const API = "https://api.anthropic.com/v1";
+const DELETE_TIMEOUT_MS = 20_000;
+// File ids at Anthropic whose delete was not confirmed when their owner
+// deleted the account. Only the ids are kept, with nothing about whose they
+// were (the person's own list goes with the account); the site's cleanup
+// tries them again (periodicCleanupService.js). The cap only guards the
+// document size: 30 files a person, so it is never near.
+const PENDING_DELETES_ID = "pending-file-deletes";
+const MAX_PENDING_DELETES = 10_000;
+const PENDING_RETRY_LIMIT = 20;
+const WRITE_ATTEMPTS = 3;
+const WRITE_CLASHES = new Set(["ABORTED", "ALREADY_EXISTS", "FAILED_PRECONDITION"]);
+const isWriteClash = (error) => WRITE_CLASHES.has(String(error?.upstreamErrorStatus || ""));
 const SYSTEM = [
   "Ти си Claude и работиш за човек в NovariumAI (novariumai.com) като помощник за по-големи задачи.",
   "Отговаряй на езика, на който е написана задачата. Пиши ясно и кратко, без технически жаргон.",
@@ -141,6 +154,88 @@ export function createClaudeWorkService({ store, env = process.env, fetchImpl = 
     return Array.isArray(row?.data?.files) ? row.data.files : [];
   }
 
+  // Deletes one file at Anthropic. Null when the file is gone (deleted now,
+  // or already: 404); otherwise what went wrong, for the log: a status or an
+  // error's kind, never a file id or a key.
+  async function deleteAtAnthropic(id) {
+    if (!apiKey()) return { code: "CLAUDE_WORK_NO_KEY" };
+    try {
+      const response = await fetchImpl(`${API}/files/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers: headers(),
+        signal: AbortSignal.timeout(DELETE_TIMEOUT_MS),
+      });
+      return response.ok || response.status === 404 ? null : { status: response.status };
+    } catch (error) {
+      return error;
+    }
+  }
+
+  // Deletes the given files at Anthropic, in order. After the first delete
+  // that is not confirmed the rest are not tried (Anthropic or the key is
+  // not working now, and each try can wait 20 seconds); they wait with it.
+  async function deleteAllAtAnthropic(ids) {
+    const done = [];
+    const failed = [];
+    let failure = null;
+    for (const id of ids) {
+      if (failure) {
+        failed.push(id);
+        continue;
+      }
+      failure = await deleteAtAnthropic(id);
+      (failure ? failed : done).push(id);
+    }
+    return { done, failed, failure };
+  }
+
+  async function readPending() {
+    const row = await db().get(CLAUDE_WORK_COLLECTION, PENDING_DELETES_ID, { includeMetadata: true });
+    if (!row) return null;
+    const ids = Array.isArray(row.data?.fileIds)
+      ? row.data.fileIds.filter((id) => typeof id === "string" && id)
+      : [];
+    return { ids, updateTime: row.updateTime || null };
+  }
+
+  // The write that leaves `ids` as the waiting list, made only if nobody
+  // changed the list since it was read as `current`.
+  function pendingWrite(ids, current) {
+    const kept = [...new Set(ids)];
+    if (kept.length > MAX_PENDING_DELETES) {
+      logSafeError("[Claude work] Pending file deletes over the cap", {
+        code: "CLAUDE_WORK_PENDING_CAP",
+        status: kept.length - MAX_PENDING_DELETES,
+      });
+    }
+    const guard = current?.updateTime ? { updateTime: current.updateTime } : current ? {} : { createOnly: true };
+    if (!kept.length) {
+      return current ? { type: "delete", collection: CLAUDE_WORK_COLLECTION, id: PENDING_DELETES_ID, ...guard } : null;
+    }
+    return {
+      type: "set",
+      collection: CLAUDE_WORK_COLLECTION,
+      id: PENDING_DELETES_ID,
+      data: { fileIds: kept.slice(-MAX_PENDING_DELETES), updatedAt: now() },
+      ...guard,
+    };
+  }
+
+  // Runs `build` on a fresh read of the waiting list and commits what it
+  // returns; a write that lost a race with another one reads again.
+  async function changePending(build) {
+    for (let attempt = 1; ; attempt += 1) {
+      const operations = build(await readPending()).filter(Boolean);
+      if (!operations.length) return;
+      try {
+        await db().commitOperations(operations);
+        return;
+      } catch (error) {
+        if (!isWriteClash(error) || attempt >= WRITE_ATTEMPTS) throw error;
+      }
+    }
+  }
+
   async function fileInfo(id, signal) {
     const response = await fetchImpl(`${API}/files/${encodeURIComponent(id)}`, { headers: headers(), signal });
     if (!response.ok) return { id, name: "file", mimeType: "application/octet-stream", size: 0 };
@@ -247,13 +342,56 @@ export function createClaudeWorkService({ store, env = process.env, fetchImpl = 
     async listFiles(ownerId) {
       return (await readFiles(ownerId)).map(({ id, name, mimeType, size, createdAt }) => ({ id, name, mimeType, size, createdAt }));
     },
-    // Account deletion: the files at Anthropic and the list go.
+    // The data copy (accountDataService.js): the list of files Claude made
+    // for the person. The files stay at Anthropic, and their ids there stay
+    // out of the copy. No call to Anthropic is made.
+    async exportAll(ownerId) {
+      return (await readFiles(ownerId)).filter(Boolean).map((file) => ({
+        name: file.name ?? null,
+        mimeType: file.mimeType ?? null,
+        size: file.size ?? null,
+        createdAt: file.createdAt ?? null,
+      }));
+    },
+    // Account deletion: the person's files at Anthropic are deleted, then
+    // the list goes. A file whose delete Anthropic does not confirm (no key,
+    // an error, no answer) does not stop the account deletion: its id moves
+    // to the waiting list in the same write that deletes the person's list,
+    // and the cleanup tries it again. Only a list that cannot be read or
+    // written stops it, and then deleting the account can be tried again.
     async clear(ownerId) {
-      const files = await readFiles(ownerId).catch(() => []);
-      for (const file of files) {
-        await fetchImpl(`${API}/files/${encodeURIComponent(file.id)}`, { method: "DELETE", headers: headers() }).catch(() => null);
+      const key = ownerKey(ownerId);
+      const files = await readFiles(ownerId);
+      const ids = [...new Set(files.map((file) => file?.id).filter((id) => typeof id === "string" && id))];
+      const { done, failed, failure } = await deleteAllAtAnthropic(ids);
+      if (failure) logSafeError("[Claude work] File delete failed", failure);
+      const removeList = { type: "delete", collection: CLAUDE_WORK_COLLECTION, id: key };
+      if (!failed.length) {
+        await db().commitOperations([removeList]);
+      } else {
+        await changePending((current) => [pendingWrite([...(current?.ids || []), ...failed], current), removeList]);
       }
-      await db().commitOperations([{ type: "delete", collection: CLAUDE_WORK_COLLECTION, id: ownerKey(ownerId) }]);
+      return { deleted: done.length, waiting: failed.length };
+    },
+    // The cleanup's step: up to 20 waiting files are deleted at Anthropic.
+    // Deleted ones (or ones already gone) leave the list; the others move to
+    // its end, so every file gets its turn. Without the key nothing can be
+    // deleted, and the list waits as it is.
+    async retryPendingDeletes({ limit = PENDING_RETRY_LIMIT } = {}) {
+      if (!apiKey()) return 0;
+      const pending = await readPending();
+      if (!pending?.ids.length) return 0;
+      const { done, failed, failure } = await deleteAllAtAnthropic(pending.ids.slice(0, limit));
+      if (failure) logSafeError("[Claude work] Pending file delete failed", failure);
+      if (!done.length && pending.ids.length <= failed.length) return 0;
+      const gone = new Set(done);
+      const retry = new Set(failed);
+      await changePending((current) => {
+        if (!current) return [];
+        const stay = current.ids.filter((id) => !gone.has(id) && !retry.has(id));
+        return [pendingWrite([...stay, ...current.ids.filter((id) => retry.has(id))], current)];
+      });
+      return done.length;
     },
   };
 }
@@ -261,4 +399,10 @@ export function createClaudeWorkService({ store, env = process.env, fetchImpl = 
 let defaultService;
 export function getClaudeWorkService() {
   return (defaultService ||= createClaudeWorkService());
+}
+
+// For the site's cleanup (periodicCleanupService.js): how many waiting
+// files were deleted at Anthropic in this run.
+export function retryPendingClaudeWorkDeletes() {
+  return getClaudeWorkService().retryPendingDeletes();
 }

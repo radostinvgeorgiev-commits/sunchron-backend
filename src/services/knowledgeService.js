@@ -124,6 +124,117 @@ export async function listApprovedKnowledge({
     .slice(0, Math.min(Math.max(Number(limit) || 1, 1), MAX_CONTEXT_ITEMS));
 }
 
+// Approved items stay until the person deletes them with the account. A
+// query returns up to 1000 documents and a commit takes up to 500 writes, so
+// owner-wide reads and deletes go one page of 500 at a time.
+const OWNER_PAGE_SIZE = 500;
+
+// Every field saveApprovedKnowledgeItems writes except the owner key: the
+// person's data copy shows each item with all of them.
+const EXPORT_FIELDS = Object.freeze([
+  "text",
+  "category",
+  "scope",
+  "sourceId",
+  "sourceTitle",
+  "sourceType",
+  "sourceCreatedAt",
+  "confidence",
+  "status",
+  "source",
+  "createdAt",
+  "updatedAt",
+  "approvedAt",
+]);
+
+// Owner-wide reads and deletes take the exact owner id the items were saved
+// under; an empty one names nobody.
+function exactOwnerId(ownerId) {
+  if (typeof ownerId !== "string" || !ownerId.trim()) {
+    const error = new Error("Липсва собственик на знанието.");
+    error.code = "KNOWLEDGE_OWNER_REQUIRED";
+    error.status = 400;
+    throw error;
+  }
+  return ownerId;
+}
+
+function compareText(left, right) {
+  const a = String(left ?? "");
+  const b = String(right ?? "");
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// Hands `visit` each page of the person's items in id order: one equality
+// filter on ownerId ordered by document id, which the automatic single-field
+// index serves. Only items whose ownerId is exactly the person's are passed.
+async function forEachOwnerPage(store, ownerId, visit) {
+  const collection = collectionName();
+  let startAfterId;
+  for (;;) {
+    const page = await store.queryEqual(
+      collection,
+      "ownerId",
+      ownerId,
+      OWNER_PAGE_SIZE,
+      { orderBy: { field: "__name__", direction: "ASCENDING" }, startAfterId },
+    );
+    const own = page.filter((document) => document?.data?.ownerId === ownerId);
+    if (own.length) await visit(own, collection);
+    if (page.length < OWNER_PAGE_SIZE) return;
+    const nextCursor = page.at(-1)?.id;
+    if (!nextCursor || nextCursor === startAfterId) {
+      const error = new Error("Архивното знание не може да бъде прочетено.");
+      error.code = "KNOWLEDGE_PAGINATION_STALLED";
+      error.status = 503;
+      throw error;
+    }
+    startAfterId = nextCursor;
+  }
+}
+
+// Account deletion: every archive knowledge item of the person, of any
+// status, and nothing of anyone else. Deletes page by page, at most 500
+// writes per commit, and returns how many items went.
+export async function deleteAllApprovedKnowledge(ownerId, { store } = {}) {
+  const owner = exactOwnerId(ownerId);
+  const db = store || getFirestoreStoreOrThrow();
+  let deleted = 0;
+  await forEachOwnerPage(db, owner, async (documents, collection) => {
+    for (let start = 0; start < documents.length; start += OWNER_PAGE_SIZE) {
+      const batch = documents.slice(start, start + OWNER_PAGE_SIZE);
+      await db.commitOperations(
+        batch.map(({ id }) => ({ type: "delete", collection, id })),
+      );
+      deleted += batch.length;
+    }
+  });
+  return deleted;
+}
+
+// The person's data copy: every archive knowledge item of the person, of any
+// status, with all its saved fields except the owner key, oldest first.
+export async function listApprovedKnowledgeForExport(ownerId, { store } = {}) {
+  const owner = exactOwnerId(ownerId);
+  const db = store || getFirestoreStoreOrThrow();
+  const items = new Map();
+  await forEachOwnerPage(db, owner, (documents) => {
+    for (const { id, data } of documents) {
+      items.set(id, {
+        id,
+        ...Object.fromEntries(
+          EXPORT_FIELDS.map((field) => [field, data[field] ?? null]),
+        ),
+      });
+    }
+  });
+  return [...items.values()].sort(
+    (left, right) =>
+      compareText(left.createdAt, right.createdAt) ||
+      compareText(left.id, right.id),
+  );
+}
+
 export function buildKnowledgeContext(items = []) {
   let remaining = MAX_CONTEXT_LENGTH;
   const approved = [];
@@ -147,18 +258,40 @@ export function buildKnowledgeContext(items = []) {
   ].join("\n");
 }
 
+// A stand-in for tests that keeps the document store's limits: at most
+// `limit` results, id order with a cursor, up to 500 writes per commit.
 export function createInMemoryKnowledgeStore() {
   const documents = new Map();
   return {
-    async queryEqual(_collection, field, value) {
-      return [...documents.entries()]
+    async queryEqual(_collection, field, value, limit = 200, options = {}) {
+      const byName = options.orderBy?.field === "__name__";
+      const descending = options.orderBy?.direction === "DESCENDING";
+      if (options.startAfterId && (!byName || descending)) {
+        throw new Error("Невалиден Firestore cursor.");
+      }
+      let rows = [...documents.entries()]
         .filter(([, data]) => data?.[field] === value)
-        .map(([id, data]) => ({ id, data }));
+        .map(([id, data]) => ({ id, data: { ...data } }));
+      if (byName) {
+        rows = rows
+          .sort(
+            (left, right) =>
+              compareText(left.id, right.id) * (descending ? -1 : 1),
+          )
+          .filter(
+            ({ id }) => !options.startAfterId || id > options.startAfterId,
+          );
+      }
+      return rows.slice(0, Math.min(Math.max(Number(limit) || 1, 1), 1_000));
     },
     async commitOperations(operations) {
+      if (operations.length > OWNER_PAGE_SIZE) {
+        throw new Error("Firestore commit надвишава безопасния лимит.");
+      }
       for (const operation of operations) {
         if (operation.type === "set")
           documents.set(operation.id, { ...operation.data });
+        if (operation.type === "delete") documents.delete(operation.id);
       }
     },
     async get(_collection, id) {

@@ -130,6 +130,37 @@ export function createFirestoreMemoryStore({
         startAfterId = nextCursor;
       }
     },
+    // Whether another account also saved messages under this chat number.
+    // Before 2026-12-03 a second account that signed in in the same browser
+    // went on with the first account's number, so one number can hold the
+    // messages of two accounts. Reads page by page and stops at the first
+    // message of another account.
+    async conversationSessionHasOtherOwner(sessionId, ownerId) {
+      let startAfterId;
+      for (;;) {
+        const page = await store.queryEqual(
+          conversationCollection,
+          "sessionId",
+          sessionId,
+          CONVERSATION_EXPORT_PAGE_SIZE,
+          {
+            orderBy: { field: "__name__", direction: "ASCENDING" },
+            startAfterId,
+          },
+        );
+        if (page.some((document) => document.data?.ownerId !== ownerId)) {
+          return true;
+        }
+        if (page.length < CONVERSATION_EXPORT_PAGE_SIZE) return false;
+        const nextCursor = page.at(-1)?.id;
+        if (!nextCursor || nextCursor === startAfterId) {
+          throw new Error(
+            "Firestore conversation pagination did not advance.",
+          );
+        }
+        startAfterId = nextCursor;
+      }
+    },
     async listConversationSessionDocuments(ownerId, sessionId, limit = 20) {
       // Filter the bounded owner result locally for the same index-free behavior.
       const documents = await store.queryEqual(

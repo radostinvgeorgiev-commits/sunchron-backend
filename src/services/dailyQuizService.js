@@ -206,7 +206,22 @@ export function createDailyQuizService({
     };
   }
 
-  return { getToday, submitToday };
+  // The person's data download: the stored stars, streak and last day
+  // played, or null when they never played.
+  async function exportAll(ownerId) {
+    const row = await db().get(DAILY_QUIZ_COLLECTION, docId(ownerId));
+    return row?.data || null;
+  }
+
+  // Account deletion: the person's quiz stars and streak go.
+  async function clear(ownerId) {
+    await db().commitOperations([
+      { type: "delete", collection: DAILY_QUIZ_COLLECTION, id: docId(ownerId) },
+    ]);
+    return true;
+  }
+
+  return { getToday, submitToday, exportAll, clear };
 }
 
 let defaultService;

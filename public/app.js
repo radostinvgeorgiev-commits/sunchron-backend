@@ -305,8 +305,17 @@ async function handleForgotPassword() {
   }
 }
 
+// A chat number belongs to one account: whoever signs in next in this
+// browser starts with a new one, so two accounts never write under the same
+// number (their action log could not be told apart).
+function startFreshSessionId() {
+  state.sessionId = createSessionId();
+  writeLocalStorage("synchronSessionId", state.sessionId);
+}
+
 async function handleLogout() {
   elements.logoutBtn.disabled = true;
+  startFreshSessionId();
   try {
     await fetch("/api/auth/logout", { method: "POST" });
   } finally {
@@ -360,6 +369,7 @@ async function init() {
       await startApplication(session.user);
       return;
     }
+    startFreshSessionId();
     elements.authGate.hidden = false;
     elements.appShell.hidden = true;
     if (!session.configured) {

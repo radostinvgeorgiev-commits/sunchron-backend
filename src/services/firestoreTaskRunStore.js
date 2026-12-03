@@ -1,4 +1,8 @@
 import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
+import {
+  deleteAllOwnerDocuments,
+  listAllOwnerDocuments,
+} from "./firestoreTaskStore.js";
 
 const DEFAULT_COLLECTION = "synchron-task-runs-v1";
 
@@ -38,6 +42,14 @@ export function createFirestoreTaskRunStore({
         ownerHash,
         Math.min(Math.max(Number(limit) || 1, 1), 1_000),
       );
+    },
+    // The data download: every run, also past the 1000 of listByOwner.
+    listAllByOwner(ownerHash) {
+      return listAllOwnerDocuments(store, collection, ownerHash);
+    },
+    // Account deletion: every run of the owner; returns how many went.
+    deleteByOwner(ownerHash) {
+      return deleteAllOwnerDocuments(store, collection, ownerHash);
     },
   });
 }

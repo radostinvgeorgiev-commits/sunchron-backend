@@ -37,6 +37,17 @@ export async function forgetAvatarDriveFolder(ownerId) {
   await settings().delete(COLLECTION, keyFor(ownerId));
 }
 
+// The data copy (accountDataService.js): the folder „Свържи папка Drive“
+// chose, or null. Only the folder's Drive id is kept here; the files stay in
+// the person's Drive. `store` is for tests.
+export async function exportAvatarDriveFolder(ownerId, { store: documents } = {}) {
+  if (typeof ownerId !== "string" || !ownerId.trim()) {
+    throw new GoogleDriveError("Липсва профил.", 401, "DRIVE_OWNER_REQUIRED");
+  }
+  const rootId = (await (documents || settings()).get(COLLECTION, keyFor(ownerId)))?.data?.rootId;
+  return typeof rootId === "string" && rootId ? { folderId: rootId } : null;
+}
+
 export function parseAvatarDriveCommand(message) {
   const clean = String(message || "").trim();
   const bind = ROOT_COMMAND.exec(clean);

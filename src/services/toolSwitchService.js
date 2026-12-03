@@ -235,6 +235,18 @@ export function createToolSwitchService({ store, env = process.env, now = () => 
     return list(ownerId, identity);
   }
 
+  // The data copy (accountDataService.js): the tools this person turned off,
+  // as stored, and when a switch last changed. A read that fails fails the
+  // copy, so it is never silently empty.
+  async function exportAll(ownerId) {
+    const data = (await readRow(ownerId))?.data;
+    const off = Array.isArray(data?.off) ? data.off : [];
+    return {
+      off: [...new Set(off.filter((id) => typeof id === "string"))],
+      updatedAt: data?.updatedAt ?? null,
+    };
+  }
+
   // The person's switches go with their account (accountDataService.js).
   async function forget(ownerId) {
     try {
@@ -245,7 +257,7 @@ export function createToolSwitchService({ store, env = process.env, now = () => 
     }
   }
 
-  return Object.freeze({ toolsOff, capabilitiesOff, stateOf, isOff, list, set, forget });
+  return Object.freeze({ toolsOff, capabilitiesOff, stateOf, isOff, list, set, exportAll, forget });
 }
 
 let defaultService = null;

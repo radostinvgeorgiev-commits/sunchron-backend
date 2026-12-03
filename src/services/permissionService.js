@@ -1,7 +1,30 @@
 import { createHash, randomUUID } from "node:crypto";
 import { resolvePersistenceBackend } from "../config/memoryBackend.js";
+import { logSafeError } from "../utils/safeLogging.js";
 import { createFirestoreOperationalStore } from "./firestoreOperationalStore.js";
 import { resetLocalDocumentStoreForTests } from "./localDocumentStore.js";
+
+// The action log is kept for a year (security checks and finding faults);
+// older entries are removed by the cleanup timer. Nothing needs them: the
+// log's readers (the owner's page, the MCP action history, the chat's action
+// history) show only the newest 100 entries at most.
+export const AUDIT_RETENTION_DAYS = 365;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// One cleanup removes up to 20 batches of 50; the rest goes next time.
+const AUDIT_CLEANUP_BATCH_SIZE = 50;
+const AUDIT_CLEANUP_MAX_BATCHES = 20;
+// Exact lookups for one person run a few at a time.
+const AUDIT_LOOKUP_CONCURRENCY = 8;
+const MAX_AUDIT_ID_LENGTH = 500;
+// Actor names the server writes itself: "novarium", "novarium-memory",
+// "chatgpt-mcp", ... and, until the rename of 2026-11-27, "synchron-x",
+// "synchron-x-google", "ai-core-avatar", ... (entries of that time are still
+// kept). Everyone shares them, so they never name a person.
+const SYSTEM_ACTOR =
+  /^(?:(?:novarium|synchron-x|ai-core)(?:-[a-z0-9]+)*|[a-z0-9]+-mcp)$/u;
+// Session ids the memory routes write when a request names none. Everyone
+// shares them, so a person's delete or copy never matches by them.
+const SHARED_SESSION_IDS = new Set(["archive-preview", "memory-archive"]);
 
 const MAX_FALLBACK_EVENTS = 500;
 const fallbackEvents = [];
@@ -400,6 +423,324 @@ export async function listAuditEvents(limit = 50, ownerId = null) {
     safeLimit,
     cleanOwnerId,
   );
+}
+
+// The values under which the log keeps one member's entries (see the callers
+// of recordAuditEvent): the data owner id (task steps and the MCP connector,
+// which also writes it as the session), the sign-in id (connections and
+// account changes write it as actor and session), the Gmail panel session and
+// the chat session ids (the site's chat and memory panel write only those).
+// Pass only the person's own chats: a chat id another account also saved
+// messages under (one browser, two accounts) names both, and most of its
+// entries name nobody, so the caller leaves it out.
+export function auditIdentifiersFor(identity, chatSessionIds = []) {
+  const ownerId = cleanText(identity?.memoryOwnerId);
+  const userId = cleanText(identity?.id);
+  return {
+    ownerIds: ownerId ? [ownerId] : [],
+    sessionIds: [
+      ...(ownerId ? [ownerId, `gmail-panel:${ownerId}`] : []),
+      ...(userId ? [userId] : []),
+      ...(Array.isArray(chatSessionIds) ? chatSessionIds : []),
+    ],
+    actors: userId ? [userId] : [],
+  };
+}
+
+function idList(values) {
+  const list = Array.isArray(values) ? values : [];
+  return [
+    ...new Set(
+      list
+        .map((value) => cleanText(value))
+        .filter((value) => value && value.length <= MAX_AUDIT_ID_LENGTH),
+    ),
+  ];
+}
+
+// The owner's data id. A member's delete or copy never reaches the owner's
+// log, also when a member started a chat under that name.
+function ownerDataIds() {
+  return new Set(
+    ["primary-user", cleanText(process.env.MEMORY_OWNER_ID)].filter(Boolean),
+  );
+}
+
+// The exact values that name one person. A value everyone shares (a server
+// actor, a default session, the owner's id) is dropped, and a session id
+// shaped like an account id ("<provider>:<id>", "gmail-panel:<owner>") is
+// used only when it is this person's own: anyone can name a chat session.
+function personAuditIds({ ownerIds, sessionIds, actors } = {}) {
+  const reserved = ownerDataIds();
+  const owners = idList(ownerIds).filter((id) => !reserved.has(id));
+  const people = idList(actors).filter(
+    (id) => !reserved.has(id) && !SYSTEM_ACTOR.test(id),
+  );
+  // The person's own account ids, also written as a session, and their Gmail
+  // panel. Every other session id is a chat.
+  const own = new Set([
+    ...owners,
+    ...people,
+    ...owners.map((id) => `gmail-panel:${id}`),
+  ]);
+  const sessions = idList(sessionIds).filter(
+    (id) =>
+      !reserved.has(id) &&
+      !SHARED_SESSION_IDS.has(id) &&
+      (own.has(id) || !id.includes(":")),
+  );
+  return {
+    ownerSet: new Set(owners),
+    sessionSet: new Set(sessions),
+    chatSet: new Set(sessions.filter((id) => !own.has(id))),
+    peopleSet: new Set(people),
+    lookups: [
+      ...owners.map((value) => ({ field: "ownerId", value })),
+      ...people.map((value) => ({ field: "actor", value })),
+      ...sessions.map((value) => ({
+        field: "sessionId",
+        value,
+        chat: !own.has(value),
+      })),
+    ],
+  };
+}
+
+// An entry found by one of the person's values is theirs unless its owner or
+// its personal actor is another account; such an entry is left alone. Most
+// entries name nobody (the chat writes only its session, and no entry before
+// 2026-12-02 holds an owner), so this alone cannot split a shared chat.
+function entryOfPerson(entry, ids) {
+  const owner = cleanText(entry?.ownerId);
+  if (owner && !ids.ownerSet.has(owner)) return false;
+  const actor = cleanText(entry?.actor);
+  if (actor && !SYSTEM_ACTOR.test(actor) && !ids.peopleSet.has(actor)) {
+    return false;
+  }
+  return true;
+}
+
+// The entry holds the person's data owner id or sign-in id; the owner and
+// actor lookups find every such entry.
+function namesPerson(entry, ids) {
+  return (
+    ids.ownerSet.has(cleanText(entry?.ownerId)) ||
+    ids.peopleSet.has(cleanText(entry?.actor))
+  );
+}
+
+// A chat with an entry that names another account was used by two accounts
+// (one browser, one after the other). Its entries that name nobody cannot be
+// told apart, so neither account's copy or deletion takes them; they stay
+// until the yearly cleanup. Only the entries that name the person are theirs.
+function sharedChat(entries, ids) {
+  return entries.some((entry) => !entryOfPerson(entry, ids));
+}
+
+function chatEntriesOfPerson(entries, ids) {
+  const shared = sharedChat(entries, ids);
+  return entries.filter(
+    (entry) => entryOfPerson(entry, ids) && (!shared || namesPerson(entry, ids)),
+  );
+}
+
+// The in-memory log (no persistent backend), under the same rules.
+function fallbackEntriesOfPerson(ids) {
+  const sharedChats = new Set();
+  for (const entry of fallbackEvents) {
+    const session = cleanText(entry?.sessionId);
+    if (ids.chatSet.has(session) && !entryOfPerson(entry, ids)) {
+      sharedChats.add(session);
+    }
+  }
+  return fallbackEvents.filter((entry) => {
+    const session = cleanText(entry?.sessionId);
+    const bySession = ids.sessionSet.has(session) && !sharedChats.has(session);
+    return (bySession || namesPerson(entry, ids)) && entryOfPerson(entry, ids);
+  });
+}
+
+// Runs `run` over the items, at most `limit` at a time; stops at a failure.
+async function eachLimited(items, limit, run) {
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed && next < items.length) {
+      const item = items[next];
+      next += 1;
+      try {
+        await run(item);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, worker),
+  );
+}
+
+/**
+ * Account deletion: removes every entry whose ownerId, sessionId or actor
+ * equals one of the given values exactly (auditIdentifiersFor builds them),
+ * unless the entry names another account; of a chat with an entry that
+ * names another account, only the entries that name this person go. Returns
+ * how many went. Throws when the log cannot be reached. A chat's entries are
+ * found only by its session id, so a retry is complete only while the caller
+ * still has those ids: read them before the chats are deleted and run this
+ * before deleting them.
+ */
+export async function deleteAuditEntriesFor({
+  ownerIds = [],
+  sessionIds = [],
+  actors = [],
+} = {}) {
+  const ids = personAuditIds({ ownerIds, sessionIds, actors });
+  if (!ids.lookups.length) return 0;
+  if (!resolvePersistenceBackend(process.env)) {
+    const gone = new Set(fallbackEntriesOfPerson(ids));
+    const kept = fallbackEvents.filter((entry) => !gone.has(entry));
+    fallbackEvents.splice(0, fallbackEvents.length, ...kept);
+    return gone.size;
+  }
+  const store = getFirestoreOperationalStoreOrThrow();
+  const shouldDelete = (entry) => entryOfPerson(entry, ids);
+  let deleted = 0;
+  const remove = async ({ field, value, chat }) => {
+    if (chat) {
+      // Whether a chat is shared shows only once all of it is read. In a
+      // shared chat the entries that name this person went with the owner
+      // and actor lookups; the rest stay.
+      const found = await store.listAuditEntriesBy(field, value);
+      if (!found.length || sharedChat(found, ids)) return;
+    }
+    const count = await store.deleteAuditEntriesBy(field, value, {
+      shouldDelete,
+    });
+    deleted += count;
+  };
+  // Owner and actor lookups finish first, so no session lookup can meet an
+  // entry already counted; an entry has one session id, so the session
+  // lookups never meet the same entry twice.
+  const sessionLookups = ids.lookups.filter(
+    ({ field }) => field === "sessionId",
+  );
+  for (const lookup of ids.lookups) {
+    if (lookup.field !== "sessionId") await remove(lookup);
+  }
+  await eachLimited(sessionLookups, AUDIT_LOOKUP_CONCURRENCY, remove);
+  return deleted;
+}
+
+// The data copy shows what was done and when; internal ids, the session and
+// the confirmation fingerprint stay out.
+function exportedAuditEntry(entry) {
+  return {
+    action: cleanText(entry?.action),
+    capability: cleanText(entry?.capability),
+    decision: cleanText(entry?.decision),
+    outcome: cleanText(entry?.outcome),
+    resource: cleanText(entry?.resource),
+    details: cleanText(entry?.details),
+    timestamp: cleanText(entry?.timestamp),
+  };
+}
+
+/**
+ * The data copy: every entry of the person (same values and rules as
+ * deleteAuditEntriesFor), each once, newest first. Throws when the log cannot
+ * be read, so a copy is never silently missing it.
+ */
+export async function listAuditEntriesForExport({
+  ownerIds = [],
+  sessionIds = [],
+  actors = [],
+} = {}) {
+  const ids = personAuditIds({ ownerIds, sessionIds, actors });
+  if (!ids.lookups.length) return [];
+  let entries;
+  if (!resolvePersistenceBackend(process.env)) {
+    entries = fallbackEntriesOfPerson(ids);
+  } else {
+    const store = getFirestoreOperationalStoreOrThrow();
+    entries = [];
+    await eachLimited(
+      ids.lookups,
+      AUDIT_LOOKUP_CONCURRENCY,
+      async ({ field, value, chat }) => {
+        const found = await store.listAuditEntriesBy(field, value);
+        entries.push(
+          ...(chat
+            ? chatEntriesOfPerson(found, ids)
+            : found.filter((entry) => entryOfPerson(entry, ids))),
+        );
+      },
+    );
+  }
+  const seen = new Set();
+  return entries
+    .filter((entry) => {
+      const id = cleanText(entry?.id);
+      if (!id) return true;
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    })
+    .sort(
+      (left, right) =>
+        String(right?.timestamp || "").localeCompare(
+          String(left?.timestamp || ""),
+        ) || String(left?.id || "").localeCompare(String(right?.id || "")),
+    )
+    .map(exportedAuditEntry);
+}
+
+function timeOf(now) {
+  const value = typeof now === "function" ? now() : now;
+  const time = value instanceof Date ? value.getTime() : Number(value);
+  return Number.isFinite(time) ? time : Date.now();
+}
+
+/**
+ * The cleanup timer: removes entries written more than `maxAgeDays` days
+ * before `now` (by their stored timestamp), up to 20 batches of 50 per run.
+ * Never throws; a failure is logged and the rest goes at the next run.
+ */
+export async function removeExpiredAuditEntries({
+  now = Date.now(),
+  maxAgeDays = AUDIT_RETENTION_DAYS,
+} = {}) {
+  let removed = 0;
+  try {
+    const days = Number(maxAgeDays);
+    // Less than a day would remove the log of today; the default is kept.
+    const keepDays =
+      Number.isFinite(days) && days >= 1 ? days : AUDIT_RETENTION_DAYS;
+    const before = new Date(timeOf(now) - keepDays * DAY_MS).toISOString();
+    if (!resolvePersistenceBackend(process.env)) {
+      const kept = fallbackEvents.filter(
+        (entry) =>
+          !(typeof entry?.timestamp === "string" && entry.timestamp < before),
+      );
+      removed = fallbackEvents.length - kept.length;
+      fallbackEvents.splice(0, fallbackEvents.length, ...kept);
+      return removed;
+    }
+    const store = getFirestoreOperationalStoreOrThrow();
+    if (typeof store.removeAuditEntriesBefore !== "function") return 0;
+    for (let batch = 0; batch < AUDIT_CLEANUP_MAX_BATCHES; batch += 1) {
+      const count = await store.removeAuditEntriesBefore(
+        before,
+        AUDIT_CLEANUP_BATCH_SIZE,
+      );
+      removed += count;
+      if (count < AUDIT_CLEANUP_BATCH_SIZE) break;
+    }
+  } catch (error) {
+    logSafeError("[Audit] Retention cleanup failure", error);
+  }
+  return removed;
 }
 
 export function resetAuditFallbackForTests() {

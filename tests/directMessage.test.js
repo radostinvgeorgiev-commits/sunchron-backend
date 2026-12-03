@@ -25,6 +25,7 @@ test("direct messages support people directory (no emails), handle-based DM, att
   assert.equal(peopleForAlice.length, 1);
   assert.equal(peopleForAlice[0].name, "Боб");
   assert.equal(peopleForAlice[0].email, undefined); // Never leaks emails!
+  assert.deepEqual(Object.keys(peopleForAlice[0]).sort(), ["id", "initials", "name"]);
 
   // Send message by handle (no email typing!)
   const sent = await service.sendMessage(alice, {

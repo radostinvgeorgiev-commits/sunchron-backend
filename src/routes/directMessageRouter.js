@@ -3,10 +3,89 @@ import express from "express";
 import { getDirectMessageService, userHandleFor } from "../services/directMessageService.js";
 import { createFirestoreDocumentStore } from "../services/firestoreDocumentStore.js";
 import { getPushNotificationService } from "../services/pushNotificationService.js";
+import { logSafeError } from "../utils/safeLogging.js";
 
 import { DEFAULT_GEMINI_CHAT_MODEL } from "../services/novariumService.js";
 
 const RTC_COLLECTION = "synchron-rtc-signals-v1";
+// The cleanup removes a call room whose last signal is older than this: a
+// call that never ended normally (see removeStaleCallRooms).
+export const CALL_ROOM_MAX_AGE_HOURS = 24;
+// An ended room waits this long for the other person to read the end; then
+// the cleanup removes it even if nobody did.
+const ENDED_ROOM_GRACE_MS = 2 * 60 * 1000;
+const CLEANUP_BATCH_SIZE = 50;
+const CLEANUP_MAX_BATCHES = 20;
+// A translation stays in this server's memory at most 10 minutes (and at
+// most about 500 at a time); it is never stored.
+const TRANSLATION_CACHE_TTL_MS = 10 * 60 * 1000;
+const TRANSLATION_CACHE_MAX = 500;
+
+// What stays of a room when the call ends: who is in it and the hang-up
+// itself (and whether it was a decline), so the other person still learns
+// of it. Offers, answers, network candidates (with IP addresses) and
+// captions go at once.
+function endedRoomData({ event, participants, currentAt }) {
+  return {
+    events: [{ ...event, payload: event.payload?.declined === true ? { declined: true } : {} }],
+    seq: event.seq,
+    participants,
+    updatedAt: currentAt,
+    endedAt: currentAt,
+    ended: true,
+    offerEvent: null,
+    answerEvent: null,
+  };
+}
+
+// Site-wide cleanup for the server timer: deletes call rooms whose last
+// signal is older than `maxAgeHours` (24 by default) and ended rooms nobody
+// read within 2 minutes; returns how many went. One run deletes up to 20
+// batches of 50. Never throws: a failure is logged and the rest goes at the
+// next run.
+export async function removeStaleCallRooms(options = {}) {
+  let removed = 0;
+  try {
+    // Options: { now, maxAgeHours, store, env }; all optional.
+    const {
+      now = Date.now(),
+      maxAgeHours = CALL_ROOM_MAX_AGE_HOURS,
+      store,
+      env = process.env,
+    } = options || {};
+    const current = Number(typeof now === "function" ? now() : now);
+    if (!Number.isFinite(current)) throw new TypeError("Invalid cleanup time.");
+    const hours = Number(maxAgeHours) > 0 ? Number(maxAgeHours) : CALL_ROOM_MAX_AGE_HOURS;
+    const db = store || createFirestoreDocumentStore({ env });
+    // Each pass is one range filter on one field, which Firestore's automatic
+    // single-field indexes serve. Found rooms are deleted, so the next query
+    // finds the next ones. Only ended rooms have endedAt; every room ever
+    // written has updatedAt.
+    const passes = [
+      { field: "endedAt", before: Math.floor(current - ENDED_ROOM_GRACE_MS) },
+      { field: "updatedAt", before: Math.floor(current - hours * 60 * 60 * 1000) },
+    ];
+    let batches = 0;
+    for (const { field, before } of passes) {
+      while (batches < CLEANUP_MAX_BATCHES) {
+        const found = await db.query(RTC_COLLECTION, {
+          filters: [{ field, op: "LESS_THAN", value: before }],
+          limit: CLEANUP_BATCH_SIZE,
+        });
+        if (!found.length) break;
+        await db.commitOperations(
+          found.map(({ id }) => ({ type: "delete", collection: RTC_COLLECTION, id })),
+        );
+        batches += 1;
+        removed += found.length;
+        if (found.length < CLEANUP_BATCH_SIZE) break;
+      }
+    }
+  } catch (error) {
+    logSafeError("[Calls] Stale room cleanup failure", error);
+  }
+  return removed;
+}
 
 export function createDirectMessageRouter({
   service = getDirectMessageService(),
@@ -95,7 +174,33 @@ export function createDirectMessageRouter({
     }
   });
 
+  // Only in this server's memory: each translation goes when its 10 minutes
+  // are up, even if nobody asks for it again. The map keeps the order in
+  // which entries were made, so the oldest is always first.
   const translateCache = new Map();
+  let pruneTimer = null;
+  const pruneTranslations = () => {
+    pruneTimer = null;
+    const currentAt = now();
+    for (const [key, entry] of translateCache) {
+      const left = TRANSLATION_CACHE_TTL_MS - (currentAt - entry.at);
+      if (left > 0) {
+        pruneTimer = setTimeout(pruneTranslations, left).unref();
+        return;
+      }
+      translateCache.delete(key);
+    }
+  };
+  const cachedTranslation = (key) => {
+    const entry = translateCache.get(key);
+    return entry && now() - entry.at < TRANSLATION_CACHE_TTL_MS ? entry.result : null;
+  };
+  const rememberTranslation = (key, result) => {
+    if (translateCache.size > TRANSLATION_CACHE_MAX) translateCache.clear();
+    translateCache.delete(key);
+    translateCache.set(key, { result, at: now() });
+    pruneTimer ||= setTimeout(pruneTranslations, TRANSLATION_CACHE_TTL_MS).unref();
+  };
 
   router.post("/translate", async (req, res) => {
     try {
@@ -104,9 +209,8 @@ export function createDirectMessageRouter({
       const targetLang = /^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$/u.test(requestedLang) ? requestedLang : "bg";
       if (!text) return res.json({ translated: "", sameLanguage: true });
       const cacheKey = `${targetLang}::${text}`;
-      if (translateCache.has(cacheKey)) {
-        return res.json(translateCache.get(cacheKey));
-      }
+      const cached = cachedTranslation(cacheKey);
+      if (cached) return res.json(cached);
       const apiKey = String(env.GEMINI_API_KEY || "").trim();
       if (!apiKey) return res.json({ translated: text, sameLanguage: true, unavailable: true });
       const model = env.GEMINI_MODEL || DEFAULT_GEMINI_CHAT_MODEL;
@@ -138,8 +242,7 @@ export function createDirectMessageRouter({
         translated,
         sameLanguage: translated.toLowerCase() === text.toLowerCase(),
       };
-      if (translateCache.size > 500) translateCache.clear();
-      translateCache.set(cacheKey, result);
+      rememberTranslation(cacheKey, result);
       return res.json(result);
     } catch {
       return res.json({ translated: String(req.body?.text || "").slice(0, 1000), sameLanguage: true, unavailable: true });
@@ -155,6 +258,20 @@ export function createDirectMessageRouter({
   const allowedInRoom = (room, me) => !room?.participants || room.participants.includes(me);
   const isBoundRoom = (roomId) => roomId.startsWith("nv2_");
   const validRoom = (roomId) => /^[a-zA-Z0-9_-]{1,48}$/u.test(roomId);
+  // A room without a valid time counts as stale.
+  const roomExpired = (room, currentAt) =>
+    !Number.isFinite(room.updatedAt) || currentAt - room.updatedAt > roomLifetime;
+  const endedBy = (room) => (room.events || []).find((event) => event.type === "hangup")?.sender;
+  // Once the other person has read the end (GET) or hung up too, its room
+  // goes. Best effort: removeStaleCallRooms removes whatever is left.
+  const removeEndedRoom = async (store, roomId, record, me) => {
+    if (!record?.data?.ended || endedBy(record.data) === me) return;
+    try {
+      await store.delete(RTC_COLLECTION, roomId, record.updateTime ? { updateTime: record.updateTime } : {});
+    } catch {
+      // Already gone, or changed meanwhile.
+    }
+  };
 
   router.post("/rtc/:room", async (req, res) => {
     const roomId = req.params.room;
@@ -176,13 +293,20 @@ export function createDirectMessageRouter({
         const record = await store.get(RTC_COLLECTION, roomId, { includeMetadata: true });
         const room = record?.data;
         const currentAt = now();
-        if (!allowedInRoom(room, me) || (!room && isBoundRoom(roomId) && type !== "offer")) {
-          return callError(res, 404, "Обаждането не е намерено.");
+        if (!allowedInRoom(room, me)) return callError(res, 404, "Обаждането не е намерено.");
+        // A bound room that is not there has ended and been removed (or was
+        // never made); only an offer starts one.
+        if (!room && isBoundRoom(roomId) && type !== "offer") {
+          return callError(res, 410, "Разговорът приключи.");
         }
         const currentEvents = room?.events || [];
         const duplicate = retryId && currentEvents.find((event) => event.sender === me && event.id === retryId);
         if (duplicate) return res.json({ ok: true, seq: duplicate.seq });
-        if (room && (room.ended || currentAt - room.updatedAt > roomLifetime)) {
+        if (room && (room.ended || roomExpired(room, currentAt))) {
+          // Only the other person's own hang-up removes the room here. A late
+          // candidate or caption leaves it, so their next read still learns
+          // how the call ended (and whether it was declined).
+          if (type === "hangup") await removeEndedRoom(store, roomId, record, me);
           return callError(res, 410, "Разговорът приключи.");
         }
 
@@ -197,14 +321,13 @@ export function createDirectMessageRouter({
 
         const seq = (room?.seq || currentEvents.at(-1)?.seq || 0) + 1;
         const event = { seq, sender: me, type, payload, id: retryId };
-        const events = type === "hangup"
-          ? [...currentEvents.filter((item) => item.type !== "caption"), event].slice(-150)
-          : [...currentEvents, event].slice(-150);
-        const data = {
-          events, seq, participants, updatedAt: currentAt, ended: type === "hangup",
-          offerEvent: type === "offer" ? event : room?.offerEvent || null,
-          answerEvent: type === "answer" ? event : room?.answerEvent || null,
-        };
+        const data = type === "hangup"
+          ? endedRoomData({ event, participants, currentAt })
+          : {
+              events: [...currentEvents, event].slice(-150), seq, participants, updatedAt: currentAt, ended: false,
+              offerEvent: type === "offer" ? event : room?.offerEvent || null,
+              answerEvent: type === "answer" ? event : room?.answerEvent || null,
+            };
         await store.set(RTC_COLLECTION, roomId, data, record ? { updateTime: record.updateTime } : { createOnly: true });
         return res.json({ ok: true, seq });
       } catch (error) {
@@ -220,11 +343,13 @@ export function createDirectMessageRouter({
     if (!me) return callError(res, 401, "Нужен е вход в профила.");
     if (!validRoom(roomId)) return callError(res, 400, "Невалидна стая.");
     const since = Math.max(0, Number(req.query?.since) || 0);
-    const room = (await getRtcStore().get(RTC_COLLECTION, roomId))?.data;
+    const store = getRtcStore();
+    const record = await store.get(RTC_COLLECTION, roomId, { includeMetadata: true });
+    const room = record?.data;
     if (!allowedInRoom(room, me) || (!room && isBoundRoom(roomId))) {
       return callError(res, 404, "Обаждането не е намерено.");
     }
-    if (room && now() - room.updatedAt > roomLifetime) return callError(res, 410, "Разговорът приключи.");
+    if (room && roomExpired(room, now())) return callError(res, 410, "Разговорът приключи.");
     const eventsBySeq = new Map((room?.events || []).map((event) => [event.seq, event]));
     for (const event of [room?.offerEvent, room?.answerEvent]) {
       if (event) eventsBySeq.set(event.seq, event);
@@ -233,6 +358,8 @@ export function createDirectMessageRouter({
       .filter((event) => event.seq > since && event.sender !== me && event.sender !== req.owner.email?.toLowerCase())
       .sort((a, b) => a.seq - b.seq)
       .map(({ seq, type, payload }) => ({ seq, type, payload }));
+    // This answer tells the other person that the call ended.
+    await removeEndedRoom(store, roomId, record, me);
     return res.json({ events, ended: Boolean(room?.ended) });
   });
 

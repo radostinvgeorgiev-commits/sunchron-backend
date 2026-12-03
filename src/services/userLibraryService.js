@@ -93,7 +93,15 @@ export function createUserLibraryService({ store, env = process.env, now = () =>
       return null;
     }
   }
-  return { read, save, resolveAssistant };
+  // Account deletion: the person's assistants and saved prompts go. The
+  // download uses `read`, which returns the whole library.
+  async function clear(ownerId) {
+    await db().commitOperations([
+      { type: "delete", collection: USER_LIBRARY_COLLECTION, id: documentId(ownerId) },
+    ]);
+    return true;
+  }
+  return { read, save, resolveAssistant, clear };
 }
 
 let defaultService;

@@ -1045,7 +1045,7 @@ function activeCognitiveMemory(record) {
 function historyMemoryDocumentId(ownerId, predecessorId, marker) {
   return profileMemoryDocumentId(
     ownerId,
-    `history:${predecessorId}:${String(marker || "").slice(0, 80)}`,
+    `history:${predecessorId}:${String(marker || "").slice(0, 240)}`,
   );
 }
 
@@ -1661,7 +1661,7 @@ async function saveProfileMemoryAttempt(
       ? historyMemoryDocumentId(
           ownerId,
           previous.id,
-          previous.updatedAt || previous.fact,
+          `${previous.updatedAt || ""}|${previous.fact || ""}|${previous.supersedesId || ""}`,
         )
       : previous.id;
     versions.push({
@@ -1888,7 +1888,7 @@ async function updateProfileMemoryByIdAttempt(
       ? historyMemoryDocumentId(
           ownerId,
           record.id,
-          record.updatedAt || record.fact,
+          `${record.updatedAt || ""}|${record.fact || ""}|${record.supersedesId || ""}`,
         )
       : record.id;
     return {
@@ -2302,6 +2302,30 @@ export async function listAllConversationMessages(ownerId = OWNER_ID) {
       }),
     ),
   );
+}
+
+// Which of these chat numbers another account has also saved messages under
+// (two accounts that signed in one after the other in one browser shared a
+// number before 2026-12-03). The action log of such a number cannot be told
+// apart between the two, so neither one's copy or deletion takes it.
+export async function listConversationSessionsSharedWithOthers(
+  ownerId = OWNER_ID,
+  sessionIds = [],
+) {
+  const store = getFirestoreStoreOrThrow();
+  if (typeof store.conversationSessionHasOtherOwner !== "function") return [];
+  const ids = [...new Set(sessionIds.filter((id) => typeof id === "string" && id))];
+  const shared = [];
+  for (let start = 0; start < ids.length; start += 10) {
+    const slice = ids.slice(start, start + 10);
+    const found = await Promise.all(
+      slice.map((id) => store.conversationSessionHasOtherOwner(id, ownerId)),
+    );
+    slice.forEach((id, index) => {
+      if (found[index]) shared.push(id);
+    });
+  }
+  return shared;
 }
 
 // The id of every conversation the person has. Deleting the account stops

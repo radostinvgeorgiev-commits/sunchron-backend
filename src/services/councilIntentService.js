@@ -10,6 +10,10 @@ const MAX_NEXT_STEPS = 8;
 const MAX_STEP_LENGTH = 600;
 const INTENT_TTL_MS = 30 * 60 * 1000;
 const SAFE_ID_PATTERN = /^council-[a-z0-9-]{8,80}$/iu;
+// Account deletion and the data download read one person's intents a page at
+// a time: a query returns at most 1000 documents and a commit takes at most
+// 500 writes.
+const OWNER_PAGE_SIZE = 500;
 
 let firestoreStore = null;
 let firestoreConfiguration = null;
@@ -103,6 +107,16 @@ function getStore(env = process.env) {
       get: (id, options) => documentStore.get(collection, id, options),
       set: (id, data, options) =>
         documentStore.set(collection, id, data, options),
+      // One page of one person's intents, in id order.
+      listByOwner: (ownerHash, limit, startAfterId) =>
+        documentStore.queryEqual(collection, "ownerHash", ownerHash, limit, {
+          orderBy: { field: "__name__", direction: "ASCENDING" },
+          startAfterId,
+        }),
+      deleteMany: (ids) =>
+        documentStore.commitOperations(
+          ids.map((id) => ({ type: "delete", collection, id })),
+        ),
     };
     firestoreConfiguration = configuration;
   }
@@ -271,5 +285,55 @@ export async function consumeCouncilIntent(
   } finally {
     release();
     if (intentLocks.get(id) === current) intentLocks.delete(id);
+  }
+}
+
+// The two calls below take the store as configured instead of requiring
+// Firestore: local development keeps no intents, so the data download and
+// account deletion still work there.
+
+// The person's data download: every intent, used or not, with all that is
+// stored except the owner key. Newest first.
+export async function listCouncilIntentsForExport(
+  ownerId,
+  { env = process.env } = {},
+) {
+  const ownerHash = hashOwner(ownerId);
+  const store = getStore(env);
+  const intents = [];
+  let startAfterId;
+  for (;;) {
+    const page = await store.listByOwner(
+      ownerHash,
+      OWNER_PAGE_SIZE,
+      startAfterId,
+    );
+    for (const { id, data } of page) {
+      intents.push({
+        ...intentFromData(id, data),
+        sessionId: data.sessionId || null,
+        selectedAt: data.selectedAt || null,
+      });
+    }
+    if (page.length < OWNER_PAGE_SIZE) break;
+    startAfterId = page.at(-1).id;
+  }
+  return intents.sort((left, right) =>
+    String(right.createdAt || "").localeCompare(String(left.createdAt || "")),
+  );
+}
+
+// Account deletion: every intent of the person goes, used or not, with the
+// question text in it. Each round deletes what one query finds, until a query
+// finds less than a page. Returns how many were deleted.
+export async function clearCouncilIntents(ownerId, { env = process.env } = {}) {
+  const ownerHash = hashOwner(ownerId);
+  const store = getStore(env);
+  let deleted = 0;
+  for (;;) {
+    const page = await store.listByOwner(ownerHash, OWNER_PAGE_SIZE);
+    if (page.length) await store.deleteMany(page.map(({ id }) => id));
+    deleted += page.length;
+    if (page.length < OWNER_PAGE_SIZE) return deleted;
   }
 }

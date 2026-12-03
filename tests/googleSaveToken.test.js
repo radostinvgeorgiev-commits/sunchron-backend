@@ -23,6 +23,20 @@ import {
   setGoogleRevokeTimeoutForTests,
 } from "../src/services/googleDriveService.js";
 import googleDriveRouter from "../src/routes/googleDriveRouter.js";
+import { setFirestoreMemoryStoreForTests } from "../src/services/memoryService.js";
+
+// Disconnecting first deletes the person's Gmail data (т. 10); here that store
+// is a stand-in, so these tests stay about the Google tokens.
+const gmailDataDeletes = [];
+test.before(() => {
+  setFirestoreMemoryStoreForTests({
+    async deleteGmailConversationDocuments(ownerId) {
+      gmailDataDeletes.push(ownerId);
+      return { deleted: 0 };
+    },
+  });
+});
+test.after(() => setFirestoreMemoryStoreForTests(null));
 
 // "Прекъсни връзката" also revokes NovariumAI's access at Google. These tests
 // never reach Google: they record which tokens would be revoked.
@@ -631,9 +645,12 @@ test("disconnecting removes every stored Google token of the person, and nobody 
         { method: "POST", headers: { cookie: `synchron_google_session=${main}` } },
       );
       assert.equal(response.status, 200);
+      assert.equal((await response.json()).gmailDataDeleted, true);
     } finally {
       server.close();
     }
+    // The person's Gmail data went first, and only theirs.
+    assert.deepEqual(gmailDataDeletes, [owner.memoryOwnerId]);
     // The older connection does not come back on the next "Свържи Google".
     assert.deepEqual([...store.documents.keys()], [theirs]);
     assert.equal(await latestMainSessionFor(owner), null);

@@ -1,3 +1,7 @@
+import {
+  gmailDataReadThisTurn,
+  gmailRetentionFields,
+} from "./gmailRetentionService.js";
 import { createHash, randomUUID } from "node:crypto";
 import { resolveMemoryBackend } from "../config/memoryBackend.js";
 import {
@@ -2388,6 +2392,8 @@ export async function saveConversationTurn(
         role: "assistant",
         content: replyText,
         ...(replySource ? { source: replySource } : {}),
+        // The reply was made from the person's Gmail: kept 30 days at most.
+        ...(gmailDataReadThisTurn() ? gmailRetentionFields(timestamp) : {}),
         createdAt: new Date(timestamp + 1).toISOString(),
         ...buildCognitiveMemoryMetadata({
           recordType: "conversation",
@@ -2398,6 +2404,29 @@ export async function saveConversationTurn(
     },
   ];
   await getFirestoreStoreOrThrow().commitConversationDocuments(documents);
+}
+
+// Disconnecting Google: every saved reply made from the person's Gmail goes,
+// all at once. Throws when it could not be done, so the caller keeps the
+// connection and the person can try again.
+function gmailDataStoreConfigured() {
+  return Boolean(firestoreStoreOverride) || resolveMemoryBackend(process.env) === "firestore";
+}
+
+export async function deleteGmailDerivedData(ownerId) {
+  if (!ownerId || !gmailDataStoreConfigured()) return { deleted: 0 };
+  const store = getFirestoreStoreOrThrow();
+  if (typeof store.deleteGmailConversationDocuments !== "function") return { deleted: 0 };
+  return store.deleteGmailConversationDocuments(ownerId);
+}
+
+// Gmail data of anyone whose 30 days are over.
+export async function deleteExpiredGmailData(nowMs = Date.now()) {
+  // Nothing is stored when memory is not set up (local runs, tests).
+  if (!gmailDataStoreConfigured()) return { deleted: 0 };
+  const store = getFirestoreStoreOrThrow();
+  if (typeof store.deleteExpiredGmailConversationDocuments !== "function") return { deleted: 0 };
+  return store.deleteExpiredGmailConversationDocuments(nowMs);
 }
 
 export const MAX_IMPORTED_CONVERSATION_MESSAGES = 50;

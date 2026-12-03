@@ -1967,13 +1967,14 @@
   const openCommunity = async (initialTab = "feed") => {
     if (dialog.hidden) returnFocus = document.activeElement;
     dialog.hidden = false;
-    if (appShell) appShell.inert = true;
+    if (appShell && !dialog.dataset.workspaceMounted) appShell.inert = true;
     setTab(initialTab);
     $(".community-tab.is-active")?.focus();
   };
 
   document.addEventListener("novarium:community", () => void openCommunity("feed"));
   document.addEventListener("novarium:dm", () => void openCommunity("chat"));
+  document.addEventListener("novarium:media", () => void openCommunity("media"));
   document.getElementById("televisionBtn")?.addEventListener("click", () => {
     if (document.getElementById("sidebar")?.classList.contains("mobile-visible")) document.getElementById("mobileMenuBtn")?.click();
     void openCommunity("media");

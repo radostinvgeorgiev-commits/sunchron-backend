@@ -31,6 +31,13 @@ export function runInGmailTurnScope(work) {
   return turn.run({ gmailRead: false }, work);
 }
 
+// Runs `work` in the scope it is already in, or in a fresh one when there is
+// none, so a connector turn is marked like a site chat request and a nested
+// call still marks the request around it.
+export function withGmailTurnScope(work) {
+  return turn.getStore() ? work() : turn.run({ gmailRead: false }, work);
+}
+
 // Called by every function that reads a person's mail from Gmail.
 export function markGmailDataRead() {
   const scope = turn.getStore();

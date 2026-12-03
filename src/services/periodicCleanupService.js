@@ -9,19 +9,21 @@ import { retryPendingVideoFileDeletes } from "./mediaChannelsService.js";
 import { retryPendingClaudeWorkDeletes } from "./claudeWorkService.js";
 import { removeExpiredPeopleHolds } from "./directMessageService.js";
 import { removeStaleCallRooms } from "../routes/directMessageRouter.js";
+import { deleteExpiredGmailData } from "./memoryService.js";
 import { logSafeError } from "../utils/safeLogging.js";
 
 // The site's cleanup, run by the server at start and every 10 minutes
 // (server.js) while the server is active. Each step deletes what its own
 // keeping time allows, as „Поверителност“ says: pending actions 15 minutes
 // after they were made, memory suggestions after 30 days, connected
-// assistants 30 days after they ended, the action log, contact messages and
-// early-access requests after a year, daily activity marks after the next
-// day, call rooms nobody hung up 24 hours after their last signal and ended
-// rooms nobody read after 2 minutes. Failed video file deletions and
-// „Работа с Claude“ files Anthropic did not confirm deleting are retried,
-// and the short holds that keep a deleted person off the people list are
-// dropped after 10 minutes.
+// assistants 30 days after they ended (and their expired one-time sign-in
+// marks), the action log, contact messages and early-access requests after a
+// year, daily activity marks after the next day, call rooms nobody hung up
+// 24 hours after their last signal and ended rooms nobody read after 2
+// minutes, chat replies made from Gmail after 30 days (the chat also sweeps
+// those hourly). Failed video file deletions and „Работа с Claude“ files
+// Anthropic did not confirm deleting are retried, and the short holds that
+// keep a deleted person off the people list are dropped after 10 minutes.
 //
 // Every step runs, in order, even when one before it fails: a failure is
 // logged in one line and the rest goes at the next run.
@@ -37,6 +39,7 @@ export const PERIODIC_CLEANUP_STEPS = Object.freeze([
   ["claudeWorkFiles", () => retryPendingClaudeWorkDeletes()],
   ["peopleHolds", () => removeExpiredPeopleHolds()],
   ["callRooms", () => removeStaleCallRooms()],
+  ["gmailReplies", async () => (await deleteExpiredGmailData())?.deleted],
 ]);
 
 let running = null;

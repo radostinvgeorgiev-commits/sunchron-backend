@@ -33,6 +33,7 @@ export async function askWithFallback(askAi, request, env = process.env) {
     return askAi({ ...request, provider: fallback, model: undefined });
   }
 }
+import { withGmailTurnScope } from "./gmailRetentionService.js";
 import { loadWorkspaceState } from "./workspaceStateService.js";
 import {
   planCapabilities,
@@ -149,7 +150,13 @@ function bridgeIdentity(identity) {
   };
 }
 
-export async function sendMcpAgentMessage(
+// A connector turn that reads the person's Gmail is saved with the same
+// 30-day limit as the site chat (gmailRetentionService.js).
+export function sendMcpAgentMessage(input, dependencies) {
+  return withGmailTurnScope(() => sendMcpAgentMessageInScope(input, dependencies));
+}
+
+async function sendMcpAgentMessageInScope(
   { ownerId, message, sessionId, projectId, agentId, identity },
   {
     loadWorkspace = loadWorkspaceState,

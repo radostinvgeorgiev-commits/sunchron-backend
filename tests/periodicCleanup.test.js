@@ -89,6 +89,7 @@ test("the site's cleanup holds every keeping-time step", () => {
       "claudeWorkFiles",
       "peopleHolds",
       "callRooms",
+      "gmailReplies",
     ],
   );
   for (const [, step] of PERIODIC_CLEANUP_STEPS) {

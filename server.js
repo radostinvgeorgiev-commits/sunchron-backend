@@ -703,6 +703,7 @@ app.get("/transparency", (_req, res) =>
 app.get("/help", (_req, res) =>
   res.sendFile("public/help.html", { root: process.cwd() }),
 );
+app.get("/contact", (_req, res) => res.redirect(301, "/help#contact"));
 app.get("/plans", (req, res) => {
   if (req.method === "GET" && !req.query.request) {
     logCampaignEvent("campaign_landing", readCampaignAttribution(req.query));

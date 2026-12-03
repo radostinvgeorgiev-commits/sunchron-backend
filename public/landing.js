@@ -72,7 +72,7 @@
     document.querySelectorAll(".landing-panels .landing-section").forEach((panel) => panel.classList.remove("is-open"));
   };
   const syncPanel = () => {
-    const id = decodeURIComponent(window.location.hash.slice(1));
+    const id = window.location.hash.slice(1);
     document.querySelectorAll(".landing-panels .landing-section").forEach((panel) => panel.classList.toggle("is-open", Boolean(id) && panel.id === id));
   };
   window.addEventListener("hashchange", syncPanel);

@@ -1287,8 +1287,7 @@ async function talkFlow(origin, requests, media) {
 async function statusPage(origin, live) {
   const { page, errors } = await openPage(origin, { width: 390, height: 844 }, "/status");
   await step(`${live ? "Жив сайт" : "Страница"}: състоянието показва сайта и моделите`, async () => {
-    // On the live site the check asks every model for a short answer, which
-    // can take longer than a fixed wait (it was 4 s), so wait for the answer.
+    // A cold provider probe can take longer than the initial page load.
     await page
       .waitForFunction(() => document.getElementById("statusTitle")?.textContent !== "Проверка…", null, {
         timeout: live ? 45_000 : 3_000,
@@ -1369,11 +1368,13 @@ async function publicChecks(origin) {
   await step("Жив сайт: началото е новото, с „Твоят AI. Твоят свят.“", async () => {
     await page.waitForTimeout(1500);
     expect(await page.locator("#publicTitle").isVisible(), "няма заглавие");
-    expect((await page.textContent(".landing-kicker")).includes("Твоят AI. Твоят свят."), "няма слогана");
+    const slogan = page.locator(".landing-hero .landing-kicker");
+    expect(await slogan.isVisible(), "слоганът е скрит");
+    expect((await slogan.innerText()).includes("Твоят AI. Твоят свят."), "няма слогана");
     expect(!errors.length, errors[0]);
   });
   await step("Жив сайт: демото „Как помни“ се плъзга отстрани и отговаря без вход", async () => {
-    await page.click('.landing-dock a[href="#how"]');
+    await page.click('.landing-info-cards a[href="#how"]', { timeout: 5000 });
     await page.locator("#how.is-open").waitFor({ timeout: 5000 });
     await page.waitForTimeout(400);
     await page.click('[data-demo="1"]');
@@ -1384,7 +1385,7 @@ async function publicChecks(origin) {
     await page.waitForFunction(() => !document.querySelector("#how.is-open"), null, { timeout: 5000 });
   });
   await step("Жив сайт: безплатната проверка на глава е видима без вход", async () => {
-    await page.click('.landing-dock a[href="#free-check"]');
+    await page.click('.landing-footer a[href="#free-check"]', { timeout: 5000 });
     await page.locator("#free-check.is-open").waitFor({ timeout: 5000 });
     await page.waitForTimeout(400);
     expect(await page.locator('[data-free-check] textarea[name="facts"]').isVisible(), "няма поле за фактите");
@@ -1400,6 +1401,12 @@ async function publicChecks(origin) {
   });
   await step("Жив сайт: има бутон „Вход с Google“", async () => {
     expect(await page.locator(".auth-google").first().isVisible(), "бутонът липсва");
+  });
+  await step("Жив сайт: „Контакт“ отваря формуляра", async () => {
+    if (await page.locator("#authDialog").isVisible()) await page.keyboard.press("Escape");
+    await page.locator('.landing-footer a[href*="contact"]').click({ timeout: 5000 });
+    await page.locator("#contact-form").waitFor({ state: "visible", timeout: 5000 });
+    expect(new URL(page.url()).hash === "#contact", "формулярът не е целта на връзката");
   });
   await page.close();
   const shared = await openPage(origin, { width: 390, height: 844 }, "/s/AbCdEfGhIjKlMnOpQrStUvWxYz012345");
@@ -1418,6 +1425,24 @@ async function publicChecks(origin) {
     expect(!help.errors.length, help.errors[0]);
   });
   await help.page.close();
+}
+
+async function memoryWhenWorkspaceUnavailable(origin) {
+  const { page } = await openPage(origin, { width: 390, height: 844 });
+  try {
+    await page.route("**/memory/profile", (route) => route.fulfill({
+      json: { items: [{ id: "robot-memory", kind: "fact", fact: "Записът се вижда", scope: "personal" }] },
+    }));
+    await page.route("**/api/workspaces", (route) => route.fulfill({ status: 503 }));
+    await openNavigationGroup(page, "module-memory-files");
+    await page.locator("#memoryBtn").click();
+    const drawer = page.locator("#dataDrawer");
+    await drawer.getByText("Записът се вижда", { exact: true }).first().waitFor({ timeout: 5000 });
+    expect(await drawer.getByText("Настройките за запомняне временно не са достъпни.").isVisible(), "липсва причина за недостъпните настройки");
+    expect((await drawer.locator("[data-memory-policy]").count()) === 0, "има неработещи настройки");
+  } finally {
+    await page.close();
+  }
 }
 
 // Signed in on the live site with a test account. Only free actions: no AI
@@ -1501,8 +1526,8 @@ async function liveSignedIn(origin) {
   });
   await step("Жив сайт: телевизията се отваря с бутон и пази гледането в сайта", () => television(page, "live"));
   await step("Жив сайт: аватарът уточнява в долния чат", async () => {
-    const fresh = page.locator("#newChatBtn:visible, #mobileNewChatBtn:visible").first();
-    await fresh.click();
+    await showSidebar(page);
+    await page.locator("#newChatBtn").click({ timeout: 5000 });
     expect(await page.locator(".avatar-composer-label").isVisible(), "аватарът не се вижда в композитора");
     const send = async (value) => {
       await page.waitForFunction(() => !document.getElementById("chatInput").disabled);
@@ -1528,10 +1553,21 @@ async function liveSignedIn(origin) {
       await panel.locator('[data-web="browser"]').click();
       const preview = panel.frameLocator(".nv-web-browser iframe:not([hidden])").frameLocator("#nvWebContent");
       await preview.locator("#publicTitle").waitFor({ timeout: 10000 });
-      await compose.fill("Проверка на разделения изглед");
+      const chatPane = page.locator('.mobile-pane-switch [data-mobile-pane="chat"]');
+      const panelPane = page.locator('.mobile-pane-switch [data-mobile-pane="panel"]');
+      if (await chatPane.isVisible()) await chatPane.click();
+      await compose.fill("Проверка на разделения изглед", { timeout: 5000 });
       expect(await compose.inputValue() === "Проверка на разделения изглед", "чатът не приема чернова");
+      if (await panelPane.isVisible()) {
+        await panelPane.click();
+        await preview.locator("#publicTitle").waitFor({ timeout: 5000 });
+        await chatPane.click();
+        expect(await compose.inputValue() === "Проверка на разделения изглед", "черновата се загуби");
+      }
       await compose.clear();
     } finally {
+      const panelPane = page.locator('.mobile-pane-switch [data-mobile-pane="panel"]');
+      if (await panelPane.isVisible() && !(await panel.isVisible())) await panelPane.click();
       if (await panel.isVisible()) await panel.locator('[data-web="close"]').click();
     }
   });
@@ -1879,6 +1915,7 @@ if (publicOrigin) {
   await composerRow(stub.origin);
   await sharedPage(stub.origin);
   await statusPage(stub.origin, false);
+  await step("Памет: записите остават достъпни при проблем с настройките", () => memoryWhenWorkspaceUnavailable(stub.origin));
   await plansPage(stub.origin);
   await contactForm(stub.origin, stub.contactMessages);
   stub.server.close();

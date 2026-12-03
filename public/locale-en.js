@@ -1115,6 +1115,7 @@ NovariumAI никога не запомня сам. Записва само ко
 Поверителност|Privacy
 Общи условия|Terms
 Контакт|Contact
+Настройките за запомняне временно не са достъпни.|Memory settings are temporarily unavailable.
 Прозрачност|Transparency
 Планове|Plans
 Аватар & Специалисти|Avatar & Specialists

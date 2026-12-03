@@ -3,8 +3,8 @@
   const meta = document.getElementById("statusMeta");
   const list = document.getElementById("statusList");
   const TITLES = {
-    ok: "Всичко работи",
-    partial: "Работи, но един от моделите не отговаря",
+    ok: "Проверените услуги работят",
+    partial: "Част от проверените модели не отговарят",
     down: "Има проблем с услугата",
   };
   const row = (name, working) => {
@@ -24,13 +24,13 @@
       const data = await response.json();
       title.textContent = TITLES[data.status] || TITLES.down;
       document.body.dataset.status = data.status;
-      meta.textContent = `Проверено в ${new Date(data.checkedAt).toLocaleTimeString("bg-BG", { hour: "2-digit", minute: "2-digit" })}`;
+      meta.textContent = `Обновено в ${new Date(data.checkedAt).toLocaleTimeString("bg-BG", { hour: "2-digit", minute: "2-digit" })}`;
       list.replaceChildren(row("Сайтът", data.site), ...data.models.map((m) => row(m.name, m.working)));
     } catch {
-      title.textContent = TITLES.down;
-      document.body.dataset.status = "down";
-      meta.textContent = "Сайтът не отговори на проверката.";
-      list.replaceChildren(row("Сайтът", false));
+      title.textContent = "Статусът временно не е достъпен";
+      delete document.body.dataset.status;
+      meta.textContent = "";
+      list.replaceChildren();
     }
   }
   refresh();

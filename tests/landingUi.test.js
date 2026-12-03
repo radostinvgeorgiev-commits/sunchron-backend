@@ -11,18 +11,18 @@ const [html, script, css, english] = await Promise.all([
   read("locale-en.js"),
 ]);
 
-test("the start page leads with NovariumAI, a short description and two entry actions", async () => {
+test("the compact start page links to the memory demo, chapter check and contact form", () => {
   assert.match(html, /id="publicTitle"[\s\S]{0,120}NovariumAI/u);
   assert.match(html, /Личен AI аватар за разговори, задачи и памет — под твой контрол\./u);
   assert.match(html, /data-open-auth="start">Започни безплатно/u);
   const header = html.match(/<header class="landing-header">[\s\S]*?<\/header>/u)?.[0];
   assert.match(header, /data-open-auth="signin">Вход/u);
   assert.match(html, /class="landing-info-cards"[\s\S]*?<article>[\s\S]*?<article>[\s\S]*?<article>/u);
+  assert.match(html, /class="landing-info-cards"[\s\S]*?href="#how">Как помни/u);
   const footer = html.match(/<footer class="landing-footer">[\s\S]*?<\/footer>/u)?.[0];
   assert.deepEqual([...footer.matchAll(/href="([^"]+)"/gu)].map((match) => match[1]), [
-    "/privacy", "/terms", "/contact", "/transparency", "/plans",
+    "/privacy", "/terms", "/help#contact", "/transparency", "/plans", "#free-check",
   ]);
-  assert.match(await read("pr6-split-screen.css"), /\.landing-panels\s*\{[\s\S]*?display:\s*none/u);
   assert.match(html, /href="\/landing\.css\?v=/u);
   assert.match(html, /src="\/landing\.js\?v=[^"]+" defer/u);
 });
@@ -44,7 +44,7 @@ test("the sign-in card sits in a window that opens from the buttons", () => {
 test("the demo answers from the page, without any request", () => {
   // The only request on the start page is the free chapter check.
   assert.deepEqual(script.match(/fetch\("[^"]+"/gu), ['fetch("/api/free-check"']);
-  const dom = new JSDOM(html, { runScripts: "outside-only", url: "https://novariumai.com/" });
+  const dom = new JSDOM(html, { runScripts: "outside-only", url: "https://novariumai.com/#%" });
   dom.window.HTMLDialogElement.prototype.showModal ??= function showModal() {
     this.setAttribute("open", "");
   };
@@ -151,7 +151,8 @@ test("the landing uses one restrained primary pulse and no pulsing dock", () => 
 
 test("the start page fits one screen: the rest opens in side panels, and every page is dark", async () => {
   const splitCss = await read("pr6-split-screen.css");
-  assert.match(splitCss, /\.landing-panels\s*\{[\s\S]*?display:\s*none/u);
+  assert.doesNotMatch(splitCss, /\.landing-panels\s*\{\s*display:\s*none/u);
+  assert.match(css, /\.landing-panels \.landing-section\.is-open\s*\{[^}]*visibility:\s*visible/u);
   assert.match(splitCss, /\.landing-info-cards\s*\{[\s\S]*?repeat\(3/u);
   for (const page of ["help", "plans", "developers", "privacy", "terms", "cookies", "transparency", "status", "avatar", "shared"]) {
     assert.match(await read(`${page}.html`), /href="\/neon-pages\.css\?v=/u, page);

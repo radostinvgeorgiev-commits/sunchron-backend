@@ -21,13 +21,10 @@ body {
 }
 .landing-header .landing-wordmark,
 .landing-header .landing-nav,
-.landing-header [data-language-switch],
-.landing-kicker,
 .landing-ghost,
 .landing-note,
 .landing-dock,
-.landing-orb,
-.landing-panels {
+.landing-orb {
   display: none !important;
 }
 .landing-header {
@@ -87,6 +84,12 @@ body {
   margin: 0;
   color: var(--nv-muted);
   line-height: 1.5;
+}
+.landing-info-cards a {
+  display: inline-block;
+  margin-top: 8px;
+  color: var(--nv-cyan);
+  text-underline-offset: .2em;
 }
 .landing-footer {
   align-items: center;

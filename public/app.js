@@ -1744,8 +1744,10 @@ async function openSystemConfigurationDrawer() {
 
 // Whether „Инструменти“ is the open drawer: a „Разкачи“ there opens it again.
 let toolsDrawerOpen = false;
+let dataDrawerRevision = 0;
 
 function openDataDrawer(title) {
+  dataDrawerRevision += 1;
   toolsDrawerOpen = false;
   elements.dataDrawerTitle.textContent = title;
   elements.dataDrawer.hidden = false;
@@ -1754,6 +1756,7 @@ function openDataDrawer(title) {
 }
 
 function closeDataDrawer() {
+  dataDrawerRevision += 1;
   toolsDrawerOpen = false;
   const wasOpen = !elements.dataDrawer.hidden;
   elements.dataDrawer.hidden = true;
@@ -2190,6 +2193,8 @@ async function handleConnectionAction(event) {
 
 async function openMemoryDrawer() {
   openDataDrawer("Памет");
+  const revision = dataDrawerRevision;
+  const isCurrent = () => revision === dataDrawerRevision && !elements.dataDrawer.hidden;
   renderDrawerLoading();
   try {
     const [
@@ -2204,21 +2209,22 @@ async function openMemoryDrawer() {
         `/memory/profile${state.showMemoryHistory ? "?includeHistory=true" : ""}`,
         { cache: "no-store" },
       ),
-      fetch("/api/workspaces", { cache: "no-store" }),
+      fetch("/api/workspaces", { cache: "no-store" }).catch(() => null),
       fetch("/memory/knowledge", { cache: "no-store" }).catch(() => null),
       fetch("/api/avatar-link", { cache: "no-store", credentials: "same-origin" }).catch(() => null),
       fetch("/api/task-runs", { cache: "no-store" }).catch(() => null),
       fetch("/api/reminders", { cache: "no-store" }).catch(() => null),
     ]);
-    if (!response.ok || !workspaceResponse.ok) {
+    if (!response.ok) {
       throw new Error("Паметта временно не е достъпна.");
     }
-    const [data, workspace, knowledge, taskRuns, reminders] = await Promise.all([
+    const [data, workspace, knowledge, avatar, taskRuns, reminders] = await Promise.all([
       response.json(),
-      workspaceResponse.json(),
+      workspaceResponse?.ok ? workspaceResponse.json().catch(() => null) : null,
       knowledgeResponse?.ok
         ? knowledgeResponse.json().catch(() => ({ items: [] }))
         : Promise.resolve({ items: [] }),
+      avatarResponse?.ok ? avatarResponse.json().catch(() => null) : null,
       taskRunsResponse?.ok
         ? taskRunsResponse.json().catch(() => ({ items: [] }))
         : Promise.resolve({ items: [] }),
@@ -2226,6 +2232,7 @@ async function openMemoryDrawer() {
         ? remindersResponse.json().catch(() => ({ items: [] }))
         : Promise.resolve({ items: [] }),
     ]);
+    if (!isCurrent()) return;
     state.memoryItems = Array.isArray(data.items) ? data.items : [];
     state.memoryTopics = Array.isArray(data.topics) ? data.topics : [];
     state.taskRuns = Array.isArray(taskRuns.items) ? taskRuns.items : [];
@@ -2235,13 +2242,12 @@ async function openMemoryDrawer() {
       ? knowledge.items
       : [];
     state.memoryWorkspace = workspace;
-    const avatar = avatarResponse?.ok ? await avatarResponse.json().catch(() => null) : null;
     state.avatarLink = avatar
       ? { active: Boolean(avatar.active), knowledge: String(avatar.card?.knowledge || "") }
       : null;
     renderMemoryItems();
   } catch (error) {
-    renderDrawerError(error.message);
+    if (isCurrent()) renderDrawerError(error.message);
   }
 }
 
@@ -2326,6 +2332,7 @@ function renderMemoryItems() {
   );
   const project = state.memoryItems.filter((item) => item.scope === "project");
   const selectedMode = state.memoryWorkspace?.state?.preferences?.memoryMode;
+  const memoryPolicyAvailable = Boolean(state.memoryWorkspace?.state);
   const memoryMode = selectedMode === "disabled" ? "disabled"
     : selectedMode === "automatic" && state.automaticMemoryAvailable ? "automatic"
     : "confirm";
@@ -2489,11 +2496,11 @@ function renderMemoryItems() {
       <p>${localizedMarkup(state.automaticMemoryAvailable
         ? "Ако включиш автоматичната памет, аватарът запазва важни решения и предпочитания по теми. Не записва автоматично здравни или чувствителни данни. Можеш да спреш новите записи по всяко време."
         : "NovariumAI никога не запомня сам. Записва само когато кажеш „Запомни: …“ или натиснеш „Запомни“ под отговор. Можеш и напълно да забраниш записването.")}</p>
-      <div class="memory-policy-actions">
+      ${memoryPolicyAvailable ? `<div class="memory-policy-actions">
         ${state.automaticMemoryAvailable ? `<button type="button" data-memory-policy="automatic" aria-pressed="${memoryMode === "automatic"}">${localizedMarkup("Запомняй автоматично")}</button>` : ""}
         <button type="button" data-memory-policy="confirm" aria-pressed="${memoryMode === "confirm"}">${localizedMarkup("Само когато кажа")}</button>
         <button type="button" data-memory-policy="disabled" aria-pressed="${memoryMode === "disabled"}">${localizedMarkup("Не записвай")}</button>
-      </div>
+      </div>` : `<p class="drawer-state">${localizedMarkup("Настройките за запомняне временно не са достъпни.")}</p>`}
       <div class="memory-policy-actions memory-quick-exports">
         <button type="button" data-memory-history-toggle>
           ${localizedMarkup(state.showMemoryHistory ? "Скрий историята" : "Покажи историята")}

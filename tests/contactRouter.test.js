@@ -15,6 +15,11 @@ const { default: app } = await import("../server.js");
 
 const nowMs = Date.parse("2026-11-28T10:00:00Z");
 
+test("old contact links redirect to the public contact form", async () => {
+  await request(app).get("/contact").expect(301).expect("Location", "/help#contact");
+  await request(app).get("/help").expect(200).expect(/id="contact-form"/u);
+});
+
 function memoryStore({ failSet = false, old = [] } = {}) {
   const saved = new Map();
   const deleted = [];

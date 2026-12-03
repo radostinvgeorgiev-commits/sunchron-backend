@@ -76,3 +76,40 @@ html[data-senior-mode="true"] textarea:focus-visible {
   outline: 3px solid var(--nv-theme-accent, #22d3ee);
   outline-offset: 2px;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-senior-mode="true"] *,
+  html[data-senior-mode="true"] *::before,
+  html[data-senior-mode="true"] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (forced-colors: active) {
+  :root {
+    --nv-theme-bg: Canvas;
+    --nv-theme-text: CanvasText;
+    --nv-theme-accent: LinkText;
+    --nv-theme-border: ButtonText;
+  }
+
+  html[data-senior-mode="true"] button,
+  html[data-senior-mode="true"] a[role="button"] {
+    border: 3px solid ButtonText;
+  }
+}
+
+@media (prefers-contrast: more) and (forced-colors: none) {
+  :root {
+    --nv-theme-border: currentColor;
+  }
+
+  html[data-senior-mode="true"] button,
+  html[data-senior-mode="true"] a[role="button"] {
+    border-width: 3px;
+    border-style: solid;
+  }
+}

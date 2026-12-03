@@ -85,4 +85,7 @@ test("themes-and-senior-mode.css defines all 4 themes and senior mode rules", ()
   }
   assert.match(css, /data-senior-mode="true"/);
   assert.match(css, /min-height:\s*48px/);
+  assert.match(css, /prefers-reduced-motion:\s*reduce/);
+  assert.match(css, /forced-colors:\s*active/);
+  assert.match(css, /prefers-contrast:\s*more/);
 });

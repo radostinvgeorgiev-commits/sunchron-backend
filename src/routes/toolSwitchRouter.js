@@ -1,6 +1,10 @@
 import express from "express";
 
 import { ToolSwitchError } from "../services/toolSwitchService.js";
+import {
+  buildUnifiedToolCatalog,
+  suggestCatalogEntriesForGoal,
+} from "../services/unifiedToolCatalogService.js";
 import { logSafeError } from "../utils/safeLogging.js";
 
 // „Разкачи“ and „Свържи“ on the cards in „Инструменти“: each person's own
@@ -23,6 +27,17 @@ export function createToolSwitchRouter({ service }) {
     } catch (error) {
       fail(res, error, "Инструментите не могат да се заредят.");
     }
+  });
+  router.get("/catalog", (req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.json(buildUnifiedToolCatalog({ role: req.owner?.role || "member" }));
+  });
+  router.get("/catalog/suggest", (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const q = typeof req.query?.q === "string" ? req.query.q : "";
+    res.json(
+      suggestCatalogEntriesForGoal(q, { role: req.owner?.role || "member" }),
+    );
   });
   router.put("/:toolId", async (req, res) => {
     try {

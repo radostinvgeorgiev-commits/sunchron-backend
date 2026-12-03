@@ -37,8 +37,11 @@ function ownerKey(ownerId) {
 // Splits a file's text into chunks of at most `size` characters, paragraph
 // by paragraph; a paragraph longer than a chunk is cut into pieces of
 // exactly `size`. `cuts` holds the index of every chunk that the same
-// paragraph runs on from into the next chunk, so the text joins back exactly
-// (joinChunks). A piece's own spaces stay, also at the start of the rest.
+// paragraph runs on from into the next chunk, so joinChunks puts every
+// paragraph back whole, in its place. A piece's own spaces stay, also at the
+// start of the rest. What does not come back as it was: Windows line ends
+// become plain ones, the spaces at a paragraph's start and end are dropped,
+// and paragraphs come back one blank line apart.
 export function chunkText(text, size = KNOWLEDGE_LIMITS.chunkChars) {
   const paragraphs = String(text || "").replace(/\r\n/gu, "\n").split(/\n{2,}/u);
   const chunks = [];
@@ -69,10 +72,11 @@ export function splitIntoChunks(text, size = KNOWLEDGE_LIMITS.chunkChars) {
 
 // Puts a file's text back together from its chunks, for the person's data
 // copy. Paragraphs were joined by a blank line; a cut piece runs on into the
-// next chunk without one. A file saved with `cuts` (chunkText) joins
-// exactly. A file saved before them has none: a chunk of exactly `size`
-// characters with no blank line inside is taken for a cut piece, so there a
-// paragraph that ended at exactly `size` characters runs on into the next.
+// next chunk without one. A file saved with `cuts` (chunkText) keeps every
+// paragraph apart. A file saved before them has none: a chunk of exactly
+// `size` characters with no blank line inside is taken for a cut piece, so
+// there a paragraph that ended at exactly `size` characters runs on into the
+// next.
 export function joinChunks(chunks, size = KNOWLEDGE_LIMITS.chunkChars, cuts = null) {
   const exact = Array.isArray(cuts) ? new Set(cuts) : null;
   let text = "";
@@ -214,7 +218,7 @@ export function createKnowledgeFilesService({
           owner: ownerKey(ownerId),
           name: cleanName,
           addedAt: entry.addedAt,
-          // The chunks and where a paragraph runs on, for an exact data copy.
+          // The chunks and where a paragraph runs on, for the data copy.
           ...chunkText(cleanText),
         },
       },

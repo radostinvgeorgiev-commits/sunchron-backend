@@ -19,19 +19,13 @@ body {
   min-height: 100dvh;
   background: var(--nv-night);
 }
-.landing-header .landing-wordmark,
-.landing-header .landing-nav,
-.landing-header [data-language-switch],
-.landing-kicker,
 .landing-ghost,
 .landing-note,
-.landing-dock,
-.landing-orb,
-.landing-panels {
+.landing-dock {
   display: none !important;
 }
 .landing-header {
-  justify-content: flex-end;
+  justify-content: space-between;
   min-height: 68px;
 }
 .landing-header-actions {
@@ -154,9 +148,9 @@ body {
 }
 #appShell > #sidebar > #sidebarMore {
   order: 2;
-  flex: 1 1 160px;
-  min-height: 145px;
-  max-height: 36vh;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
   overflow-y: auto;
 }
 #appShell > #sidebar > .sidebar-section {
@@ -683,7 +677,7 @@ body {
   #appShell:not([hidden]) {
     display: block !important;
     position: relative;
-    height: 100dvh;
+    height: 100svh;
     overflow: hidden;
   }
   #appShell > #sidebar {
@@ -693,7 +687,7 @@ body {
     display: flex;
     width: min(84vw, 320px);
     max-width: calc(100vw - 48px);
-    height: calc(100dvh - env(safe-area-inset-top));
+    height: calc(100svh - env(safe-area-inset-top));
     transform: translateX(-105%);
     visibility: hidden;
     transition: transform .2s ease, visibility .2s;
@@ -705,7 +699,7 @@ body {
   #appShell > #chat-container {
     display: flex !important;
     width: 100%;
-    height: 100dvh;
+    height: 100svh;
     min-height: 0;
   }
   #appShell.workspace-open #workspacePanel {
@@ -713,7 +707,7 @@ body {
     inset: 0;
     z-index: 2;
     width: 100%;
-    height: 100dvh;
+    height: 100svh;
     padding-top: calc(52px + env(safe-area-inset-top));
     border: 0;
   }
@@ -759,6 +753,12 @@ body {
   #appShell #chat-container .chat-toolbar {
     min-height: 54px !important;
     padding-top: calc(54px + env(safe-area-inset-top)) !important;
+  }
+  #appShell #chat-container .mobile-new-chat {
+    display: inline-flex !important;
+  }
+  #appShell > #sidebar.mobile-visible ~ #chat-container .mobile-new-chat {
+    display: none !important;
   }
   #appShell .chat-input-area {
     grid-template-columns: 42px minmax(0, 1fr) 42px 42px;

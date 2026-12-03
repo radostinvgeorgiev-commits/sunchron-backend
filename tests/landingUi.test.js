@@ -17,12 +17,15 @@ test("the start page leads with NovariumAI, a short description and two entry ac
   assert.match(html, /data-open-auth="start">Започни безплатно/u);
   const header = html.match(/<header class="landing-header">[\s\S]*?<\/header>/u)?.[0];
   assert.match(header, /data-open-auth="signin">Вход/u);
+  for (const label of ["Как помни", "Провери глава", "Цени", "Специалисти", "Въпроси"]) {
+    assert.match(header, new RegExp(`>${label}<`, "u"));
+  }
   assert.match(html, /class="landing-info-cards"[\s\S]*?<article>[\s\S]*?<article>[\s\S]*?<article>/u);
   const footer = html.match(/<footer class="landing-footer">[\s\S]*?<\/footer>/u)?.[0];
   assert.deepEqual([...footer.matchAll(/href="([^"]+)"/gu)].map((match) => match[1]), [
-    "/privacy", "/terms", "/contact", "/transparency", "/plans",
+    "/privacy", "/terms", "/help#contact", "/help#merchant", "/transparency", "/plans",
   ]);
-  assert.match(await read("pr6-split-screen.css"), /\.landing-panels\s*\{[\s\S]*?display:\s*none/u);
+  assert.doesNotMatch(await read("pr6-split-screen.css"), /\.landing-(?:panels|nav|kicker)\s*\{[\s\S]*?display:\s*none/u);
   assert.match(html, /href="\/landing\.css\?v=/u);
   assert.match(html, /src="\/landing\.js\?v=[^"]+" defer/u);
 });
@@ -151,7 +154,7 @@ test("the landing uses one restrained primary pulse and no pulsing dock", () => 
 
 test("the start page fits one screen: the rest opens in side panels, and every page is dark", async () => {
   const splitCss = await read("pr6-split-screen.css");
-  assert.match(splitCss, /\.landing-panels\s*\{[\s\S]*?display:\s*none/u);
+  assert.doesNotMatch(splitCss, /\.landing-(?:panels|nav|kicker)\s*\{[\s\S]*?display:\s*none/u);
   assert.match(splitCss, /\.landing-info-cards\s*\{[\s\S]*?repeat\(3/u);
   for (const page of ["help", "plans", "developers", "privacy", "terms", "cookies", "transparency", "status", "avatar", "shared"]) {
     assert.match(await read(`${page}.html`), /href="\/neon-pages\.css\?v=/u, page);

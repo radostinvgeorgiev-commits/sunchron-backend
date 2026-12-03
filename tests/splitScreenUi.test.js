@@ -162,3 +162,26 @@ test("the right-panel drawer closes mounted dialogs via their close button", asy
     dom.window.close();
   }
 });
+
+test("opening a module closes the drawer automatically", async () => {
+  const dom = createDom(1280);
+  try {
+    const { document } = dom.window;
+    const workspace = document.getElementById("workspacePanel");
+    const drawer = document.getElementById("dataDrawer");
+    const dialog = workspace.querySelector(".share-dialog");
+
+    drawer.hidden = false;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(workspace.hidden, false);
+    assert.equal(drawer.hidden, false);
+
+    dialog.hidden = false;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(drawer.hidden, true);
+    assert.equal(dialog.hidden, false);
+    assert.equal(workspace.hidden, false);
+  } finally {
+    dom.window.close();
+  }
+});

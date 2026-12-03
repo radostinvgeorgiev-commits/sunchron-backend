@@ -8,7 +8,7 @@ const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
 test("the site allows its own microphone for voice input and nothing else", () => {
   assert.match(server, /microphone=\(self\)/u);
   assert.doesNotMatch(server, /microphone=\(\)/u);
-  assert.match(server, /camera=\(\)/u);
+  assert.match(server, /camera=\(self\)/u);
 });
 
 test("voice errors explain what to do", () => {

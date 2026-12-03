@@ -41,6 +41,7 @@ const state = {
   knowledgePreview: [],
   knowledgeImportConfirmation: null,
   memoryWorkspace: null,
+  memoryWorkspaceUnavailable: false,
   recognition: null,
   listening: false,
   authenticatedUser: null,
@@ -95,6 +96,7 @@ const elements = {
   conversationSearch: document.getElementById("conversationSearch"),
   searchChatsBtn: document.getElementById("searchChatsBtn"),
   mobileMenuBtn: document.getElementById("mobileMenuBtn"),
+  mobileNewChatBtn: document.getElementById("mobileNewChatBtn"),
   sidebar: document.getElementById("sidebar"),
   sidebarBackdrop: document.getElementById("sidebarBackdrop"),
   imagesBtn: document.getElementById("imagesBtn"),
@@ -414,6 +416,7 @@ async function startApplication(user) {
   });
   elements.chatInput.addEventListener("input", resizeChatInput);
   elements.newChatBtn.addEventListener("click", startNewChat);
+  elements.mobileNewChatBtn?.addEventListener("click", startNewChat);
   elements.toggleStatusBtn.addEventListener("click", toggleProfileActions);
   elements.profileStatusBtn.addEventListener("click", openStatus);
   elements.myDataBtn?.addEventListener("click", openMyDataDrawer);
@@ -1751,6 +1754,9 @@ function openDataDrawer(title) {
   elements.dataDrawer.hidden = false;
   elements.drawerBackdrop.hidden = false;
   closeSidebar();
+  if (matchMedia("(max-width: 653px)").matches) {
+    globalThis.NovariumWorkspace?.setMobilePane?.("panel");
+  }
 }
 
 function closeDataDrawer() {
@@ -2204,18 +2210,20 @@ async function openMemoryDrawer() {
         `/memory/profile${state.showMemoryHistory ? "?includeHistory=true" : ""}`,
         { cache: "no-store" },
       ),
-      fetch("/api/workspaces", { cache: "no-store" }),
+      fetch("/api/workspaces", { cache: "no-store" }).catch(() => null),
       fetch("/memory/knowledge", { cache: "no-store" }).catch(() => null),
       fetch("/api/avatar-link", { cache: "no-store", credentials: "same-origin" }).catch(() => null),
       fetch("/api/task-runs", { cache: "no-store" }).catch(() => null),
       fetch("/api/reminders", { cache: "no-store" }).catch(() => null),
     ]);
-    if (!response.ok || !workspaceResponse.ok) {
+    if (!response.ok) {
       throw new Error("Паметта временно не е достъпна.");
     }
     const [data, workspace, knowledge, taskRuns, reminders] = await Promise.all([
       response.json(),
-      workspaceResponse.json(),
+      workspaceResponse?.ok
+        ? workspaceResponse.json().catch(() => null)
+        : Promise.resolve(null),
       knowledgeResponse?.ok
         ? knowledgeResponse.json().catch(() => ({ items: [] }))
         : Promise.resolve({ items: [] }),
@@ -2235,12 +2243,14 @@ async function openMemoryDrawer() {
       ? knowledge.items
       : [];
     state.memoryWorkspace = workspace;
+    state.memoryWorkspaceUnavailable = !workspaceResponse?.ok || !workspace;
     const avatar = avatarResponse?.ok ? await avatarResponse.json().catch(() => null) : null;
     state.avatarLink = avatar
       ? { active: Boolean(avatar.active), knowledge: String(avatar.card?.knowledge || "") }
       : null;
     renderMemoryItems();
   } catch (error) {
+    state.memoryWorkspaceUnavailable = true;
     renderDrawerError(error.message);
   }
 }
@@ -2326,6 +2336,7 @@ function renderMemoryItems() {
   );
   const project = state.memoryItems.filter((item) => item.scope === "project");
   const selectedMode = state.memoryWorkspace?.state?.preferences?.memoryMode;
+  const memoryPolicyControlsEnabled = Boolean(state.memoryWorkspace?.state);
   const memoryMode = selectedMode === "disabled" ? "disabled"
     : selectedMode === "automatic" && state.automaticMemoryAvailable ? "automatic"
     : "confirm";
@@ -2490,10 +2501,13 @@ function renderMemoryItems() {
         ? "Ако включиш автоматичната памет, аватарът запазва важни решения и предпочитания по теми. Не записва автоматично здравни или чувствителни данни. Можеш да спреш новите записи по всяко време."
         : "NovariumAI никога не запомня сам. Записва само когато кажеш „Запомни: …“ или натиснеш „Запомни“ под отговор. Можеш и напълно да забраниш записването.")}</p>
       <div class="memory-policy-actions">
-        ${state.automaticMemoryAvailable ? `<button type="button" data-memory-policy="automatic" aria-pressed="${memoryMode === "automatic"}">${localizedMarkup("Запомняй автоматично")}</button>` : ""}
-        <button type="button" data-memory-policy="confirm" aria-pressed="${memoryMode === "confirm"}">${localizedMarkup("Само когато кажа")}</button>
-        <button type="button" data-memory-policy="disabled" aria-pressed="${memoryMode === "disabled"}">${localizedMarkup("Не записвай")}</button>
+        ${state.automaticMemoryAvailable ? `<button type="button" data-memory-policy="automatic" aria-pressed="${memoryMode === "automatic"}"${memoryPolicyControlsEnabled ? "" : " disabled"}>${localizedMarkup("Запомняй автоматично")}</button>` : ""}
+        <button type="button" data-memory-policy="confirm" aria-pressed="${memoryMode === "confirm"}"${memoryPolicyControlsEnabled ? "" : " disabled"}>${localizedMarkup("Само когато кажа")}</button>
+        <button type="button" data-memory-policy="disabled" aria-pressed="${memoryMode === "disabled"}"${memoryPolicyControlsEnabled ? "" : " disabled"}>${localizedMarkup("Не записвай")}</button>
       </div>
+      ${state.memoryWorkspaceUnavailable
+        ? `<small class="memory-provenance">${localizedMarkup("Настройките за режима на паметта временно не са достъпни, но записите остават видими.")}</small>`
+        : ""}
       <div class="memory-policy-actions memory-quick-exports">
         <button type="button" data-memory-history-toggle>
           ${localizedMarkup(state.showMemoryHistory ? "Скрий историята" : "Покажи историята")}
@@ -3230,6 +3244,7 @@ function setChatBusy(isBusy) {
   if (sendLabel) sendLabel.textContent = chatText(isBusy ? "Спри" : "Изпрати");
   elements.chatInput.disabled = isBusy;
   elements.newChatBtn.disabled = isBusy;
+  if (elements.mobileNewChatBtn) elements.mobileNewChatBtn.disabled = isBusy;
   elements.attachBtn.disabled = isBusy;
   elements.voiceBtn.disabled = isBusy;
   const liveVoice = document.getElementById("liveVoiceMenuBtn");

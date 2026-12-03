@@ -15,14 +15,29 @@ const DEFAULT_SERVICE = "synchron-backend-google";
 const DEFAULT_CLOUD_BUILD_LOCATION = "global";
 const DEFAULT_CLOUD_BUILD_TRIGGER_ID = "d943b5bc-a267-4273-a48a-3c750f484a42";
 const DEFAULT_CLOUD_BUILD_TRIGGER_NAME = "synchron-main-deploy";
+const DEFAULT_GITHUB_REPOSITORY =
+  "radostinvgeorgiev-commits/sunchron-backend";
+const DEFAULT_GITHUB_API_URL = "https://api.github.com";
 const SAFE_SHA_PATTERN = /^[a-f0-9]{40}$/iu;
 const SAFE_TRIGGER_ID_PATTERN = /^[a-z0-9-]{8,128}$/iu;
+const SAFE_GITHUB_REPOSITORY_PATTERN =
+  /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const PROJECT_ROLE_PATTERN =
   /^(?:roles\/[A-Za-z0-9_.-]+|projects\/[A-Za-z0-9-]+\/roles\/[A-Za-z0-9_.-]+)$/u;
 const PRINCIPAL_PATTERN =
   /^(?:user|serviceAccount|group|domain):[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+$/u;
 const SERVICE_ACCOUNT_PATTERN =
   /^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,61}[a-z0-9]\.iam\.gserviceaccount\.com$/u;
+const DEPLOY_REQUIRED_GITHUB_CHECKS = Object.freeze([
+  {
+    label: "UI robot",
+    match: (name) => /^robot$/iu.test(name),
+  },
+  {
+    label: "Node.js tests",
+    match: (name) => /^test \(/iu.test(name),
+  },
+]);
 
 const ACTIONS = Object.freeze({
   GRANT_PROJECT_ROLE: "infrastructure.write:grant_project_role",
@@ -764,6 +779,136 @@ async function runCloudBuildTrigger({
   };
 }
 
+function configuredGitHubRepository(env = process.env) {
+  const repository = cleanText(
+    env.GITHUB_REPOSITORY || DEFAULT_GITHUB_REPOSITORY,
+    200,
+    "githubRepository",
+    { required: true },
+  );
+  if (!SAFE_GITHUB_REPOSITORY_PATTERN.test(repository)) {
+    throw new GoogleCloudActionError(
+      "GITHUB_REPOSITORY е невалиден.",
+      503,
+      "GITHUB_REPOSITORY_INVALID",
+    );
+  }
+  return repository;
+}
+
+function splitRepository(repository) {
+  const [owner, repo] = String(repository).split("/", 2);
+  if (!owner || !repo) {
+    throw new GoogleCloudActionError(
+      "GITHUB_REPOSITORY е невалиден.",
+      503,
+      "GITHUB_REPOSITORY_INVALID",
+    );
+  }
+  return { owner, repo };
+}
+
+async function githubJsonRequest(path, { fetchImpl = fetch, env = process.env } = {}) {
+  const baseUrl = String(env.GITHUB_API_URL || DEFAULT_GITHUB_API_URL)
+    .trim()
+    .replace(/\/+$/u, "");
+  const headers = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "NovariumAI",
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+  const token = String(env.GITHUB_TOKEN || "").trim();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const response = await fetchImpl(`${baseUrl}${path}`, { headers });
+  const text = await response.text();
+  let payload = null;
+  try {
+    payload = text ? JSON.parse(text) : null;
+  } catch {
+    payload = null;
+  }
+  if (!response.ok) {
+    throw new GoogleCloudActionError(
+      `GitHub API върна HTTP ${response.status}.`,
+      response.status,
+      "GITHUB_API_FAILED",
+    );
+  }
+  return payload || {};
+}
+
+async function getGitHubCommitChecks({
+  repository,
+  commitSha,
+  fetchImpl,
+  env = process.env,
+}) {
+  const { owner, repo } = splitRepository(repository);
+  const payload = await githubJsonRequest(
+    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(commitSha)}/check-runs?filter=latest&per_page=100`,
+    { fetchImpl, env },
+  );
+  const checkRuns = Array.isArray(payload?.check_runs) ? payload.check_runs : [];
+  return checkRuns.map((check) => ({
+    name: String(check?.name || ""),
+    status: String(check?.status || ""),
+    conclusion:
+      check?.conclusion === null || check?.conclusion === undefined
+        ? null
+        : String(check.conclusion),
+  }));
+}
+
+function assertRequiredDeployChecks(checkRuns) {
+  const failures = [];
+  for (const rule of DEPLOY_REQUIRED_GITHUB_CHECKS) {
+    const matched = checkRuns.filter((check) => rule.match(check.name));
+    if (!matched.length) {
+      failures.push(`${rule.label}: липсва резултат`);
+      continue;
+    }
+    if (matched.some((check) => check.status !== "completed")) {
+      failures.push(`${rule.label}: още се изпълнява`);
+    }
+    const badConclusions = matched
+      .filter(
+        (check) =>
+          check.status === "completed" &&
+          check.conclusion !== "success",
+      )
+      .map((check) => check.conclusion || "no-conclusion");
+    if (badConclusions.length) {
+      failures.push(
+        `${rule.label}: ${[...new Set(badConclusions)].join(", ")}`,
+      );
+    }
+  }
+  if (failures.length) {
+    throw new GoogleCloudActionError(
+      `Cloud Build deploy е блокиран: ${failures.join("; ")}.`,
+      409,
+      "GOOGLE_CLOUD_DEPLOY_CHECKS_BLOCKED",
+    );
+  }
+}
+
+async function assertCloudBuildDeployChecks({
+  commitSha,
+  fetchImpl,
+  getCommitChecks = getGitHubCommitChecks,
+  env = process.env,
+}) {
+  const repository = configuredGitHubRepository(env);
+  const checks = await getCommitChecks({
+    repository,
+    commitSha,
+    fetchImpl,
+    env,
+  });
+  assertRequiredDeployChecks(checks);
+}
+
 export async function confirmGoogleCloudAction(
   { ownerId, sessionId, confirmationId } = {},
   {
@@ -796,6 +941,14 @@ export async function confirmGoogleCloudAction(
     await (adapters.getCloudBuildTrigger || getCloudBuildTrigger)({
       ...resource,
       fetchImpl,
+    });
+    await (
+      adapters.assertCloudBuildDeployChecks || assertCloudBuildDeployChecks
+    )({
+      commitSha: resource.commitSha,
+      fetchImpl,
+      getCommitChecks: adapters.getGitHubCommitChecks,
+      env: adapters.env || process.env,
     });
   }
   await consumeConfirmation(confirmationId);

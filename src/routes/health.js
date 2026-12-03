@@ -37,6 +37,7 @@ import { isToolExecutable } from "../tools/capabilityEngine.js";
 import { listTools, registerCoreTools } from "../tools/toolRegistry.js";
 import {
   getAiProviderStatus,
+  isAiProviderConfigured,
   isNovariumConfigured,
 } from "../services/novariumService.js";
 import { createFirestoreMemoryStore } from "../services/firestoreMemoryStore.js";
@@ -572,28 +573,82 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
 export function createPublicStatusHandler({
   probe = probeAiProviders,
   ready = async () => (await getReadinessStatus()).status === "ready",
+  env = process.env,
 } = {}) {
   return async (_req, res) => {
     res.setHeader("Cache-Control", "public, max-age=60");
-    let models = [];
+    let probeModels = [];
     try {
-      models = (await probe()).filter(({ configured }) => configured).map(({ label, working }) => ({
-        name: label,
-        working: working === true,
-      }));
+      probeModels = (await probe()).map(
+        ({ id, label, configured, working }) => ({
+          id,
+          name: label,
+          working: configured === true && working === true,
+          state:
+            configured === true
+              ? working === true
+                ? "working"
+                : "error"
+              : "disabled",
+        }),
+      );
     } catch {
-      models = [];
+      probeModels = [];
     }
+
+    const mandatoryModels = [
+      { id: "openai", name: "OpenAI" },
+      { id: "claude", name: "Claude" },
+    ].map(({ id, name }) => {
+      const probed = probeModels.find((model) => model.id === id);
+      if (probed) return { ...probed, name };
+      return isAiProviderConfigured(id, env)
+        ? {
+            id,
+            name,
+            working: false,
+            state: "error",
+          }
+        : {
+            id,
+            name,
+            working: false,
+            state: "disabled",
+          };
+    });
+
+    const models = [
+      ...mandatoryModels,
+      ...probeModels.filter(
+        (model) =>
+          model.id !== "openai" &&
+          model.id !== "claude",
+      ),
+    ].map(({ name, working, state }) => ({
+      name,
+      working,
+      state,
+    }));
+
     let siteReady = false;
     try {
       siteReady = (await ready()) === true;
     } catch {
       siteReady = false;
     }
-    const allModels = models.length > 0 && models.every(({ working }) => working);
-    const someModels = models.some(({ working }) => working);
+
+    const enabledModels = models.filter(({ state }) => state !== "disabled");
+    const allModels =
+      enabledModels.length > 0 &&
+      enabledModels.every(({ working }) => working === true);
+    const someModels = enabledModels.some(({ working }) => working === true);
     res.json({
-      status: !siteReady || !someModels ? "down" : allModels ? "ok" : "partial",
+      status:
+        !siteReady || (!someModels && enabledModels.length > 0)
+          ? "down"
+          : allModels
+            ? "ok"
+            : "partial",
       site: siteReady,
       models,
       checkedAt: new Date().toISOString(),

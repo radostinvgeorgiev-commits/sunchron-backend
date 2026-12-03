@@ -16,27 +16,44 @@ test("public status reports ok, partial and down without internal details", asyn
   const all = await call(createPublicStatusHandler({
     ready: async () => true,
     probe: probe([
-      { label: "Claude", configured: true, working: true, reason: null, model: "m" },
-      { label: "Vertex", configured: false, working: false, reason: "няма ключ" },
+      { id: "claude", label: "Claude", configured: true, working: true, reason: null, model: "m" },
+      { id: "openai", label: "OpenAI", configured: false, working: false, reason: "няма ключ" },
     ]),
+    env: {},
   }));
   assert.equal(all.body.status, "ok");
-  assert.deepEqual(all.body.models, [{ name: "Claude", working: true }]);
+  assert.deepEqual(all.body.models, [
+    { name: "OpenAI", working: false, state: "disabled" },
+    { name: "Claude", working: true, state: "working" },
+  ]);
   assert.match(all.headers["Cache-Control"], /max-age=60/u);
 
   const partial = await call(createPublicStatusHandler({
     ready: async () => true,
     probe: probe([
-      { label: "Claude", configured: true, working: true },
-      { label: "Gemini", configured: true, working: false, reason: "503 secret detail" },
+      { id: "claude", label: "Claude", configured: true, working: true },
+      { id: "openai", label: "OpenAI", configured: true, working: false },
+      { id: "gemini", label: "Gemini", configured: true, working: false, reason: "503 secret detail" },
     ]),
+    env: {},
   }));
   assert.equal(partial.body.status, "partial");
   assert.doesNotMatch(JSON.stringify(partial.body), /secret detail/u);
 
+  const disabled = await call(createPublicStatusHandler({
+    ready: async () => true,
+    probe: probe([]),
+    env: {},
+  }));
+  assert.deepEqual(disabled.body.models, [
+    { name: "OpenAI", working: false, state: "disabled" },
+    { name: "Claude", working: false, state: "disabled" },
+  ]);
+
   const down = await call(createPublicStatusHandler({
     ready: async () => { throw new Error("x"); },
-    probe: probe([{ label: "Claude", configured: true, working: true }]),
+    probe: probe([{ id: "claude", label: "Claude", configured: true, working: true }]),
+    env: {},
   }));
   assert.equal(down.body.status, "down");
   assert.equal(down.body.site, false);

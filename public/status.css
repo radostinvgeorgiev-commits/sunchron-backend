@@ -5,10 +5,12 @@
 }
 .status-list li.ok strong { color: #5b3fe0; }
 .status-list li.bad strong { color: #a3261c; }
-.status-list li.ok::before, .status-list li.bad::before {
+.status-list li.neutral strong { color: #4a5568; }
+.status-list li.ok::before, .status-list li.bad::before, .status-list li.neutral::before {
   content: ""; width: 12px; height: 12px; border-radius: 50%; flex: none; background: #2f9b68;
 }
 .status-list li.bad::before { background: #c93a2e; }
+.status-list li.neutral::before { background: #7f8a9a; }
 .status-list li span { flex: 1; }
 body[data-status="ok"] #statusTitle { color: #5b3fe0; }
 body[data-status="down"] #statusTitle { color: #a3261c; }

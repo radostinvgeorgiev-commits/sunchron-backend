@@ -1,4 +1,5 @@
 import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
+import { isExpiredGmailRecord, isGmailRecord } from "./gmailRetentionService.js";
 
 const DEFAULT_PROFILE_COLLECTION = "synchron-profile-memory-v1";
 const DEFAULT_CONVERSATION_COLLECTION = "synchron-conversation-memory-v1";
@@ -46,6 +47,35 @@ export function createFirestoreMemoryStore({
     env.FIRESTORE_CONVERSATION_COLLECTION || DEFAULT_CONVERSATION_COLLECTION,
     "Firestore conversation collection",
   );
+
+  async function deleteConversationIds(ids) {
+    for (let index = 0; index < ids.length; index += 400) {
+      await store.commitOperations(
+        ids.slice(index, index + 400).map((id) => ({
+          type: "delete",
+          collection: conversationCollection,
+          id,
+        })),
+      );
+    }
+  }
+
+  // Gmail data older than 30 days is never returned; it is deleted when met
+  // (best effort: a failed delete still keeps it out of every answer).
+  async function withoutExpiredGmail(documents) {
+    const current = now();
+    const expired = documents.filter((document) =>
+      isExpiredGmailRecord(document.data, current),
+    );
+    if (!expired.length) return documents;
+    try {
+      await deleteConversationIds(expired.map(({ id }) => id));
+    } catch {
+      console.warn("[Gmail retention] expired mail data could not be removed this time.");
+    }
+    const gone = new Set(expired.map(({ id }) => id));
+    return documents.filter(({ id }) => !gone.has(id));
+  }
 
   return Object.freeze({
     backend: "firestore",
@@ -97,11 +127,13 @@ export function createFirestoreMemoryStore({
     async listConversationDocuments(ownerId, limit = 1_000) {
       // Keep production reads independent of optional composite Firestore indexes.
       // The owner-first scan is deliberately bounded for the current personal app.
-      const documents = await store.queryEqual(
-        conversationCollection,
-        "ownerId",
-        ownerId,
-        MAX_OWNER_CONVERSATION_DOCUMENTS,
+      const documents = await withoutExpiredGmail(
+        await store.queryEqual(
+          conversationCollection,
+          "ownerId",
+          ownerId,
+          MAX_OWNER_CONVERSATION_DOCUMENTS,
+        ),
       );
       return newestConversationDocuments(documents, limit);
     },
@@ -120,7 +152,9 @@ export function createFirestoreMemoryStore({
           },
         );
         documents.push(...page);
-        if (page.length < CONVERSATION_EXPORT_PAGE_SIZE) return documents;
+        if (page.length < CONVERSATION_EXPORT_PAGE_SIZE) {
+          return withoutExpiredGmail(documents);
+        }
         const nextCursor = page.at(-1)?.id;
         if (!nextCursor || nextCursor === startAfterId) {
           throw new Error(
@@ -163,11 +197,13 @@ export function createFirestoreMemoryStore({
     },
     async listConversationSessionDocuments(ownerId, sessionId, limit = 20) {
       // Filter the bounded owner result locally for the same index-free behavior.
-      const documents = await store.queryEqual(
-        conversationCollection,
-        "ownerId",
-        ownerId,
-        MAX_OWNER_CONVERSATION_DOCUMENTS,
+      const documents = await withoutExpiredGmail(
+        await store.queryEqual(
+          conversationCollection,
+          "ownerId",
+          ownerId,
+          MAX_OWNER_CONVERSATION_DOCUMENTS,
+        ),
       );
       return newestConversationDocuments(
         documents.filter((document) => document.data?.sessionId === sessionId),
@@ -231,15 +267,45 @@ export function createFirestoreMemoryStore({
       return { deleted: ids.length };
     },
     async deleteConversationDocuments(ids) {
-      for (let index = 0; index < ids.length; index += 400) {
-        await store.commitOperations(
-          ids.slice(index, index + 400).map((id) => ({
-            type: "delete",
-            collection: conversationCollection,
-            id,
-          })),
+      await deleteConversationIds(ids);
+    },
+    // Every conversation record of the person that holds Gmail data, all
+    // pages, deleted at once (disconnecting Google).
+    async deleteGmailConversationDocuments(ownerId) {
+      const ids = [];
+      let startAfterId;
+      for (;;) {
+        const page = await store.queryEqual(
+          conversationCollection,
+          "ownerId",
+          ownerId,
+          CONVERSATION_EXPORT_PAGE_SIZE,
+          {
+            orderBy: { field: "__name__", direction: "ASCENDING" },
+            startAfterId,
+          },
         );
+        ids.push(...page.filter((document) => isGmailRecord(document.data)).map(({ id }) => id));
+        if (page.length < CONVERSATION_EXPORT_PAGE_SIZE) break;
+        const nextCursor = page.at(-1)?.id;
+        if (!nextCursor || nextCursor === startAfterId) {
+          throw new Error("Firestore conversation pagination did not advance.");
+        }
+        startAfterId = nextCursor;
       }
+      await deleteConversationIds(ids);
+      return { deleted: ids.length };
+    },
+    // Gmail data of anyone whose 30 days are over (the hourly sweep).
+    async deleteExpiredGmailConversationDocuments(nowMs = now(), limit = 200) {
+      const expired = await store.query(conversationCollection, {
+        filters: [
+          { field: "gmailExpiresAt", op: "LESS_THAN_OR_EQUAL", value: new Date(nowMs) },
+        ],
+        limit,
+      });
+      await deleteConversationIds(expired.map(({ id }) => id));
+      return { deleted: expired.length };
     },
     commitConversationDocuments(documents) {
       return store.commitOperations(

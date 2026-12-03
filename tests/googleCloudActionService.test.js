@@ -223,6 +223,18 @@ test("Cloud Build confirmation rechecks trigger and runs only the exact prepared
             github: { push: { branch: "^main$" } },
           };
         },
+        getGitHubCommitChecks: async ({ repository, commitSha }) => {
+          calls.push(["checks", repository, commitSha]);
+          return [
+            { name: "robot", status: "completed", conclusion: "success" },
+            { name: "test (22)", status: "completed", conclusion: "success" },
+            {
+              name: "test (22.22.2)",
+              status: "completed",
+              conclusion: "success",
+            },
+          ];
+        },
         runCloudBuildTrigger: async (input) => {
           calls.push(["run", input.commitSha, input.branch]);
           return {
@@ -240,6 +252,11 @@ test("Cloud Build confirmation rechecks trigger and runs only the exact prepared
   });
   assert.deepEqual(calls, [
     ["get-trigger", env.CLOUD_BUILD_TRIGGER_ID, "synchron-main-deploy"],
+    [
+      "checks",
+      "radostinvgeorgiev-commits/sunchron-backend",
+      "6dbfb750813c47cca439db5bc3e9a3debbbb5a3a",
+    ],
     ["consume", "confirmation-build-2"],
     [
       "execute",
@@ -283,6 +300,15 @@ test("Cloud Build uses the regional trigger endpoint and direct RepoSource body"
       consumeConfirmation: async () => {},
       executeWrite: async (input) => input.execute(),
       adapters: {
+        getGitHubCommitChecks: async () => [
+          { name: "robot", status: "completed", conclusion: "success" },
+          { name: "test (22)", status: "completed", conclusion: "success" },
+          {
+            name: "test (22.22.2)",
+            status: "completed",
+            conclusion: "success",
+          },
+        ],
         fetchImpl: async (url, options = {}) => {
           requests.push({ url, options });
           if (url.startsWith("http://metadata.google.internal/")) {
@@ -322,6 +348,73 @@ test("Cloud Build uses the regional trigger endpoint and direct RepoSource body"
   assert.deepEqual(JSON.parse(requests[3].options.body), {
     commitSha: "6dbfb750813c47cca439db5bc3e9a3debbbb5a3a",
   });
+});
+
+test("Cloud Build confirmation blocks deploy when robot or tests are not green", async () => {
+  let preparedConfirmation;
+  await prepareGoogleCloudAction(
+    {
+      ownerId: "owner-1",
+      sessionId: "session-1",
+      operation: "run_cloud_build_trigger",
+      input: {
+        commitSha: "6dbfb750813c47cca439db5bc3e9a3debbbb5a3a",
+        branch: "main",
+      },
+      env,
+    },
+    {
+      createConfirmation: async (confirmation) => {
+        preparedConfirmation = confirmation;
+        return { id: "confirmation-build-blocked", expiresAt: 12345 };
+      },
+    },
+  );
+
+  await assert.rejects(
+    () =>
+      confirmGoogleCloudAction(
+        {
+          ownerId: "owner-1",
+          sessionId: "session-1",
+          confirmationId: "confirmation-build-blocked",
+        },
+        {
+          validateConfirmation: async () => preparedConfirmation,
+          consumeConfirmation: async () => {
+            throw new Error("consume should not run");
+          },
+          executeWrite: async () => {
+            throw new Error("execute should not run");
+          },
+          adapters: {
+            getCloudBuildTrigger: async (input) => ({
+              displayName: input.triggerName,
+              disabled: false,
+              github: { push: { branch: "^main$" } },
+            }),
+            getGitHubCommitChecks: async () => [
+              { name: "robot", status: "completed", conclusion: "failure" },
+              {
+                name: "test (22)",
+                status: "completed",
+                conclusion: "success",
+              },
+              {
+                name: "test (22.22.2)",
+                status: "completed",
+                conclusion: "success",
+              },
+            ],
+          },
+        },
+      ),
+    (error) => {
+      assert.equal(error.code, "GOOGLE_CLOUD_DEPLOY_CHECKS_BLOCKED");
+      assert.match(error.message, /UI robot/u);
+      return true;
+    },
+  );
 });
 
 test("Cloud Build trigger run rejects non-main and non-exact revisions", async () => {

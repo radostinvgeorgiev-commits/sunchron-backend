@@ -1955,6 +1955,14 @@
     returnFocus?.focus();
   };
   $(".share-close").addEventListener("click", close);
+  new MutationObserver(() => {
+    if (!dialog.hidden) return;
+    clearInterval(pollTimer);
+    if (!$(".dm-call-overlay").hidden) closeCallOverlay({ restoreFocus: false });
+    else stopRecognition();
+    stopLiveMedia();
+    if (appShell) appShell.inert = false;
+  }).observe(dialog, { attributes: true, attributeFilter: ["hidden"] });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !dialog.hidden) {
       if (!$(".dm-call-overlay").hidden) closeCallOverlay();
@@ -1967,13 +1975,16 @@
   const openCommunity = async (initialTab = "feed") => {
     if (dialog.hidden) returnFocus = document.activeElement;
     dialog.hidden = false;
-    if (appShell) appShell.inert = true;
+    if (appShell && !dialog.dataset.workspaceMounted) appShell.inert = true;
     setTab(initialTab);
     $(".community-tab.is-active")?.focus();
   };
 
   document.addEventListener("novarium:community", () => void openCommunity("feed"));
   document.addEventListener("novarium:dm", () => void openCommunity("chat"));
+  document.addEventListener("novarium:media", () => void openCommunity("media"));
+  document.addEventListener("novarium:market", () => void openCommunity("market"));
+  document.addEventListener("novarium:services", () => void openCommunity("services"));
   document.getElementById("televisionBtn")?.addEventListener("click", () => {
     if (document.getElementById("sidebar")?.classList.contains("mobile-visible")) document.getElementById("mobileMenuBtn")?.click();
     void openCommunity("media");

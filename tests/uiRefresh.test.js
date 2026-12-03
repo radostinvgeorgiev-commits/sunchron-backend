@@ -15,11 +15,14 @@ test("the public page has one message, two entry actions, three cards and the re
   assert.match(html, /<h1 id="publicTitle">[\s\S]*?NovariumAI/u);
   assert.match(html, /data-open-auth="start">Започни безплатно/u);
   assert.match(header, /data-open-auth="signin">Вход/u);
+  for (const label of ["Как помни", "Провери глава", "Цени", "Специалисти", "Въпроси"]) {
+    assert.match(header, new RegExp(`>${label}<`, "u"));
+  }
   assert.match(html, /class="landing-info-cards"[\s\S]*?<article>[\s\S]*?<article>[\s\S]*?<article>/u);
   assert.deepEqual([...footer.matchAll(/href="([^"]+)"/gu)].map((match) => match[1]), [
-    "/privacy", "/terms", "/contact", "/transparency", "/plans",
+    "/privacy", "/terms", "/help#contact", "/help#merchant", "/transparency", "/plans",
   ]);
-  assert.match(splitCss, /\.landing-panels\s*\{?\s*display:\s*none/u);
+  assert.doesNotMatch(splitCss, /\.landing-(?:panels|nav|kicker)\s*\{[\s\S]*?display:\s*none/u);
 });
 
 test("the composer plus menu exposes only the requested creation actions", () => {

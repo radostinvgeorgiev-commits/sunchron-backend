@@ -90,7 +90,13 @@ import {
   PROPOSAL_MEMORY_FORM,
   saveAutomaticAvatarMemory,
   saveConversationTurn,
+  deleteExpiredGmailData,
 } from "../services/memoryService.js";
+import {
+  createGmailSweeper,
+  gmailDataReadThisTurn,
+  gmailTurnScope,
+} from "../services/gmailRetentionService.js";
 import { confirmPlainMemoryFacts } from "../services/memoryFactCheck.js";
 import {
   extractMemoryCandidates,
@@ -310,6 +316,14 @@ import {
 } from "../services/smartRoutingService.js";
 
 const router = express.Router();
+// Google's rule for Gmail data (т. 10): each request knows whether it read
+// Gmail, and Gmail data older than 30 days is swept at most once an hour.
+const sweepExpiredGmailData = createGmailSweeper({ sweep: (now) => deleteExpiredGmailData(now) });
+router.use(gmailTurnScope);
+router.use((_req, _res, next) => {
+  sweepExpiredGmailData();
+  next();
+});
 const HEARTBEAT_INTERVAL_MS = 15000;
 const DEFAULT_AI_TIMEOUT_MS = 120000;
 const WORK_ATTEMPT_TIMEOUT_MS = 30_000;
@@ -509,6 +523,37 @@ export function todayContext(language, now = new Date()) {
     : `[ДНЕС] Днес е ${day}, ${time} ч. (София). Ползвай тази дата винаги, когато човекът пита за ден или дата, и смятай „утре“ и дните от седмицата от нея.`;
 }
 
+export function sanitizeWorkspacePanelContext(raw) {
+  if (!raw || typeof raw !== "object" || raw.open !== true) return null;
+  const allowedModules = new Set([
+    "drawer",
+    "browser",
+    "dialog",
+    "code",
+    "dashboard",
+    "panel",
+  ]);
+  const module =
+    typeof raw.module === "string" && allowedModules.has(raw.module.trim())
+      ? raw.module.trim()
+      : "panel";
+  const title =
+    typeof raw.title === "string"
+      ? raw.title.replace(/[\r\n\t\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80)
+      : "";
+  if (!title) return null;
+  return { open: true, module, title };
+}
+
+export function buildWorkspacePanelContextLine(panelContext, language = "bg") {
+  const clean = sanitizeWorkspacePanelContext(panelContext);
+  if (!clean) return "";
+  if (useEnglishReplyFallback(language)) {
+    return `Currently open right-hand workspace panel: "${clean.title}" (${clean.module}). Use this only as UI context if the user refers to what is open on screen; never invent unseen contents.`;
+  }
+  return `Отворен десен панел в момента: „${clean.title}“ (${clean.module}). Използвай това само като контекст, ако потребителят пита за отвореното на екрана; не измисляй невидяно съдържание.`;
+}
+
 export function buildAvatarMessages(
   memories,
   history,
@@ -534,6 +579,7 @@ export function buildAvatarMessages(
     interaction.mode === "work"
       ? buildWorkModeContext(interaction.workContext)
       : "",
+    buildWorkspacePanelContextLine(interaction.workspaceContext, interaction.language),
     interaction.avatarProfile || "",
     interaction.assistant?.instruction || "",
     interaction.skillsContext || "",
@@ -2870,6 +2916,7 @@ router.post("/chat", async (req, res) => {
     assistant,
     mediaCard,
     primaryAvatar,
+    workspaceContext,
   } = req.body || {};
   // Only this account's own Google connection is used: this browser's, or
   // the account's newest one, which this browser then keeps (the person
@@ -3622,6 +3669,7 @@ router.post("/chat", async (req, res) => {
     {
       mode: interactionMode,
       workContext: cleanWorkContext,
+      workspaceContext: sanitizeWorkspacePanelContext(workspaceContext),
       language,
       assistant: chatAssistant,
       skillsContext,
@@ -4929,7 +4977,10 @@ router.post("/chat", async (req, res) => {
       ownerId,
       avatarIsPrimary ? { replySource: AVATAR_FINAL } : undefined,
     );
-    if (!identityReply && driveMemory && memoryReplyParts?.note && !aiResponse.truncated) {
+    // A reply made from Gmail never becomes a lasting note (Google's 30-day
+    // rule): the saved turn itself expires, a note would not.
+    const gmailTurn = gmailDataReadThisTurn();
+    if (!identityReply && !gmailTurn && driveMemory && memoryReplyParts?.note && !aiResponse.truncated) {
       try {
         driveMemoryStatus = (await driveMemory.save(memoryReplyParts.note, cleanSessionId))
           ? "saved" : "not_saved";
@@ -4938,7 +4989,7 @@ router.post("/chat", async (req, res) => {
         logSafeError("[Avatar Drive memory] Write failed", error);
       }
     }
-    if (topicMemoryEnabled && !identityReply && conversationPersisted && !aiResponse.truncated &&
+    if (topicMemoryEnabled && !identityReply && !gmailTurn && conversationPersisted && !aiResponse.truncated &&
         !abortController.signal.aborted && topicMemoryDraft(cleanMessage, topicReplyParts?.note)) {
       try {
         // Respect a pause set while the model was answering; never infer opt-in

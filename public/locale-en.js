@@ -1122,6 +1122,13 @@ NovariumAI никога не запомня сам. Записва само ко
 Магазин & Каузи|Store & Causes
 Проекти & Код & Терминал|Projects & Code & Terminal
 Браузър & Връзки|Browser & Links
+Рутини|Routines
+Публичен линк|Public link
+Социална мрежа|Community
+Съобщения и Видео|Messages & Video
+Радио и Канали|Radio & Channels
+Каузи (80%)|Causes (80%)
+Дневна викторина|Daily quiz
 Работен панел|Workspace
 Отвори модул от навигацията. Разговорът остава запазен вляво.|Open a module from navigation. Your conversation stays on the left.
 Промени ширината на работния панел|Resize the workspace panel

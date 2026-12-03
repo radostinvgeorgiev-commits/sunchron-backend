@@ -50,20 +50,71 @@
     return !workspace.hidden;
   }
 
+  const DIALOG_SELECTOR = ".share-dialog:not([hidden]), .community-dialog:not([hidden])";
+  const BODY_DIALOG_SELECTOR = "body > .share-dialog, body > .community-dialog";
+  let wasDrawerOpen = false;
+  let wasBrowserOpen = false;
+  let wasCodeOpen = false;
+  let wasDialogOpen = false;
+
+  function closeMountedDialog(dialog) {
+    if (!dialog || dialog.hidden) return;
+    const closeButton = dialog.querySelector(".share-close");
+    if (closeButton) {
+      closeButton.click();
+      if (!dialog.hidden) dialog.hidden = true;
+      return;
+    }
+    dialog.hidden = true;
+  }
+
+  function hideMountedDialogs(except = null) {
+    for (const dialog of workspace.querySelectorAll(DIALOG_SELECTOR)) {
+      if (dialog !== except) closeMountedDialog(dialog);
+    }
+  }
+
   function sync(activateMobile = false) {
     const browser = document.getElementById("nvWebPanel");
-    if (!dataDrawer.hidden && browser && !browser.hidden) {
-      browser.querySelector('[data-web="close"]')?.click();
+    const browserOpen = Boolean(browser && !browser.hidden);
+    let activeDialog = workspace.querySelector(DIALOG_SELECTOR);
+    const drawerOpen = !dataDrawer.hidden;
+    const codeOpen = Boolean(codeWorkspace?.open);
+    const dialogOpen = Boolean(activeDialog);
+    const moduleOpen = browserOpen || codeOpen || dialogOpen;
+    const moduleJustOpened =
+      (browserOpen && !wasBrowserOpen) ||
+      (codeOpen && !wasCodeOpen) ||
+      (dialogOpen && !wasDialogOpen);
+    const drawerJustOpened = drawerOpen && !wasDrawerOpen;
+    if (drawerOpen && moduleOpen) {
+      if (moduleJustOpened && !drawerJustOpened) {
+        dataDrawer.hidden = true;
+        document.getElementById("drawerBackdrop").hidden = true;
+      } else {
+        browser?.querySelector('[data-web="close"]')?.click();
+        if (codeWorkspace?.open) codeWorkspace.close();
+        if (activeDialog) {
+          hideMountedDialogs();
+          activeDialog = workspace.querySelector(DIALOG_SELECTOR);
+        }
+      }
     }
-    const activeDialog = workspace.querySelector(".share-dialog:not([hidden])");
-    if (codeWorkspace?.open && (!dataDrawer.hidden || (browser && !browser.hidden) || activeDialog)) {
+    activeDialog = workspace.querySelector(DIALOG_SELECTOR);
+    if (codeWorkspace?.open && (browserOpen || activeDialog)) {
       codeWorkspace.close();
     }
-    if (activeDialog && browser && !browser.hidden) {
-      browser.querySelector('[data-web="close"]')?.click();
+    if (activeDialog && (codeWorkspace?.open || browserOpen)) {
+      hideMountedDialogs();
+      activeDialog = workspace.querySelector(DIALOG_SELECTOR);
     }
-    if (activeDialog && !dataDrawer.hidden) dataDrawer.hidden = true;
-    const hasModule = !dataDrawer.hidden || Boolean(browser && !browser.hidden) || Boolean(activeDialog) || Boolean(codeWorkspace?.open);
+    if (activeDialog) hideMountedDialogs(activeDialog);
+    activeDialog = workspace.querySelector(DIALOG_SELECTOR);
+    const hasModule =
+      !dataDrawer.hidden ||
+      browserOpen ||
+      Boolean(activeDialog) ||
+      Boolean(codeWorkspace?.open);
     if (hasModule) dashboardRequested = false;
     const isOpen = dashboardRequested || hasModule;
     workspace.hidden = !isOpen;
@@ -82,10 +133,15 @@
         button.setAttribute("aria-pressed", String(button.dataset.mobilePane === "chat"));
       }
     }
+    wasDrawerOpen = !dataDrawer.hidden;
+    wasBrowserOpen = Boolean(browser && !browser.hidden);
+    wasCodeOpen = Boolean(codeWorkspace?.open);
+    wasDialogOpen = Boolean(workspace.querySelector(DIALOG_SELECTOR));
   }
 
   function openDashboard() {
     dashboardRequested = true;
+    hideMountedDialogs();
     if (codeWorkspace?.open) codeWorkspace.close();
     document.getElementById("nvWebPanel")?.querySelector('[data-web="close"]')?.click();
     dataDrawer.hidden = true;
@@ -95,6 +151,7 @@
 
   function closeWorkspace() {
     dashboardRequested = false;
+    hideMountedDialogs();
     if (codeWorkspace?.open) codeWorkspace.close();
     document.getElementById("nvWebPanel")?.querySelector('[data-web="close"]')?.click();
     dataDrawer.hidden = true;
@@ -103,11 +160,50 @@
     if (isMobile()) setMobilePane("chat");
   }
 
+  function getContext() {
+    if (!workspaceOpen()) {
+      return { open: false, module: "none", title: "" };
+    }
+    const cleanTitle = (value) =>
+      String(value || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    if (!dataDrawer.hidden) {
+      const title = cleanTitle(document.getElementById("dataDrawerTitle")?.textContent);
+      return { open: true, module: "drawer", title: title || "Панел" };
+    }
+    const browser = document.getElementById("nvWebPanel");
+    if (browser && !browser.hidden) {
+      const heading = cleanTitle(
+        browser.querySelector("h2, h3, .nv-web-title")?.textContent || "Браузър",
+      );
+      return { open: true, module: "browser", title: heading };
+    }
+    if (codeWorkspace?.open) {
+      const heading = cleanTitle(
+        codeWorkspace.querySelector("h2, h3, header")?.textContent || "Код",
+      );
+      return { open: true, module: "code", title: heading };
+    }
+    const activeDialog = workspace.querySelector(DIALOG_SELECTOR);
+    if (activeDialog) {
+      const heading = cleanTitle(
+        activeDialog.querySelector("h2, h3, .share-title, .community-title")?.textContent ||
+          activeDialog.getAttribute("aria-label") ||
+          "Модул",
+      );
+      return { open: true, module: "dialog", title: heading };
+    }
+    if (!dashboard.hidden) {
+      return { open: true, module: "dashboard", title: "Работен панел" };
+    }
+    return { open: true, module: "panel", title: "Работен панел" };
+  }
+
   globalThis.NovariumWorkspace = Object.freeze({
     open: openDashboard,
     close: closeWorkspace,
     sync,
     setMobilePane,
+    getContext,
   });
 
   for (const button of document.querySelectorAll(".mobile-pane-switch [data-mobile-pane]")) {
@@ -138,6 +234,9 @@
   }
   document.querySelectorAll("#sidebarMore > .sidebar-group > summary").forEach((summary) => {
     summary.addEventListener("click", () => {
+      if (shell.classList.contains("nv-left-folded")) {
+        document.getElementById("sidebarRailBtn")?.click();
+      }
       const current = summary.parentElement;
       for (const group of document.querySelectorAll("#sidebarMore > .sidebar-group")) {
         if (group !== current) group.open = false;
@@ -171,17 +270,20 @@
         attributeFilter: ["open"],
       });
     }
-    for (const dialog of document.querySelectorAll("body > .share-dialog")) {
+    let mountedVisible = false;
+    for (const dialog of document.querySelectorAll(BODY_DIALOG_SELECTOR)) {
       if (dialog.dataset.workspaceMounted) continue;
       dialog.dataset.workspaceMounted = "true";
       dialog.setAttribute("aria-modal", "false");
       workspace.append(dialog);
+      if (!dialog.hidden) mountedVisible = true;
       new MutationObserver(() => sync(true)).observe(dialog, {
         attributes: true,
         attributeFilter: ["hidden"],
       });
     }
-    sync();
+    const browser = document.getElementById("nvWebPanel");
+    sync(mountedVisible || Boolean(browser && !browser.hidden));
   };
   new MutationObserver(observeWorkspaceModules).observe(document.body, { childList: true });
   observeWorkspaceModules();

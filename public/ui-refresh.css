@@ -8,7 +8,9 @@
 .chat-toolbar .status-indicator { display: none !important; }
 .chat-toolbar [data-language-switch] { display: none !important; }
 .chat-toolbar .work-context-controls { display: none !important; }
-.mobile-new-chat { display: none !important; }
+@media (min-width: 654px) {
+  .mobile-new-chat { display: none !important; }
+}
 /* Profile card in the sidebar is replaced by the top-right Google-style circle. */
 .sidebar > #toggleStatusBtn,
 .sidebar > #profileActions { display: none !important; }

@@ -40,6 +40,7 @@ import connectionsRouter from "./src/routes/connectionsRouter.js";
 import memoryInboxRouter from "./src/routes/memoryInboxRouter.js";
 import accountRouter from "./src/routes/accountRouter.js";
 import googleDriveRouter from "./src/routes/googleDriveRouter.js";
+import microsoft365Router from "./src/routes/microsoft365Router.js";
 import githubOAuthRouter from "./src/routes/githubOAuthRouter.js";
 import webSearchRouter from "./src/routes/webSearchRouter.js";
 import publicConfigRouter from "./src/routes/publicConfigRouter.js";
@@ -662,6 +663,14 @@ app.get(
   // name asks for its own session (src/middleware/returnToConnectStart.js).
   returnToConnectStart({ path: "/api/google/callback", cookie: "synchron_google_state" }),
 );
+// A Microsoft 365 connect pressed on the site's other name finishes there.
+app.get(
+  "/api/m365/callback",
+  returnToConnectStart({
+    path: "/api/m365/callback",
+    cookie: "synchron_m365_state",
+  }),
+);
 // Every account connects its own Google; owner-only parts are guarded inside.
 app.use(
   "/api/google",
@@ -669,6 +678,13 @@ app.use(
   requireOwnerSession,
   privateApiRateLimiter,
   googleDriveRouter,
+);
+app.use(
+  "/api/m365",
+  signInFirst(),
+  requireOwnerSession,
+  privateApiRateLimiter,
+  microsoft365Router,
 );
 app.use(
   "/search",

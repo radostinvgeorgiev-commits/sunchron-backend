@@ -210,34 +210,40 @@ function videoKind(video) {
 }
 
 // Where a new entry of `channelId` finds its place: -1 when there is room,
-// else the index of the entry that leaves for it. A channel at its limit
-// gives up its own oldest entry. A full list takes the oldest entry among
-// the channels with the most entries, the poster's own first when it is one
-// of them, so nobody is locked out and the biggest channels shrink first.
-// One entry leaves at most, so a channel over the limit from before keeps
-// its size. The list is kept oldest first.
+// the index of the poster's own entry that leaves for it, or LIST_FULL. A
+// channel at its limit gives up its own oldest entry, and so does a poster
+// with an entry in a full list. A full list never takes another person's
+// entry: one person's post never removes someone else's video or its file
+// (AGENTS.md: owner isolation). A poster with no entry in a full list is
+// refused until someone takes an entry down. One entry leaves at most, so a
+// channel over the limit from before keeps its size. The list is kept
+// oldest first.
+const LIST_FULL = -2;
+
 function roomFor(videos, channelId) {
-  const counts = new Map();
-  const oldest = new Map();
+  let own = 0;
+  let oldestOwn = -1;
   videos.forEach((video, index) => {
-    const id = video.channelId;
-    counts.set(id, (counts.get(id) || 0) + 1);
-    if (!oldest.has(id)) oldest.set(id, index);
+    if (video.channelId !== channelId) return;
+    own += 1;
+    if (oldestOwn < 0) oldestOwn = index;
   });
-  const own = counts.get(channelId) || 0;
-  if (own >= MAX_CHANNEL_VIDEOS) return oldest.get(channelId);
+  if (own >= MAX_CHANNEL_VIDEOS) return oldestOwn;
   if (videos.length < MAX_VIDEOS) return -1;
-  const most = Math.max(...counts.values());
-  if (own > 0 && own >= most) return oldest.get(channelId);
-  let pick = -1;
-  for (const [id, count] of counts) {
-    if (count === most && (pick < 0 || oldest.get(id) < pick)) pick = oldest.get(id);
-  }
-  return pick;
+  return own > 0 ? oldestOwn : LIST_FULL;
+}
+
+function listFullError() {
+  return mediaError(
+    `„Медия“ е пълна: ${MAX_VIDEOS} записа на всички хора заедно. Ще можеш да публикуваш, когато някой махне свой запис.`,
+    409,
+    "MEDIA_FULL",
+  );
 }
 
 function addVideo(draft, leaving, entry) {
   const index = roomFor(draft.videos, entry.channelId);
+  if (index === LIST_FULL) throw listFullError();
   if (index >= 0) leaving.push(...draft.videos.splice(index, 1));
   draft.videos.push(entry);
 }
@@ -495,9 +501,11 @@ export class MediaChannelsService {
     return this._serialize(state, owner);
   }
 
-  // Before an upload: no file goes up for a person who is not signed in or
-  // while the list cannot be read. There is always room: a full list makes
-  // room when the entry is written (roomFor).
+  // Before an upload: no file goes up for a person who is not signed in,
+  // while the list cannot be read, or when the list is full and holds no
+  // entry of this person to make room (roomFor). A list that fills up
+  // between this check and the write refuses there, and the upload route
+  // deletes the file.
   async assertCanUpload(owner) {
     const author = normalizeAuthor(owner);
     if (!author.id) {
@@ -505,7 +513,8 @@ export class MediaChannelsService {
       err.status = 401;
       throw err;
     }
-    await this._readCurrent();
+    const { state } = await this._readCurrent();
+    if (roomFor(state.videos, author.id) === LIST_FULL) throw listFullError();
   }
 
   async publishUploaded(owner, { title, mediaUrl } = {}) {

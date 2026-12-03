@@ -34,12 +34,18 @@ function ownerKey(ownerId) {
   return createHash("sha256").update(ownerId).digest("hex").slice(0, 40);
 }
 
-export function splitIntoChunks(text, size = KNOWLEDGE_LIMITS.chunkChars) {
+// Splits a file's text into chunks of at most `size` characters, paragraph
+// by paragraph; a paragraph longer than a chunk is cut into pieces of
+// exactly `size`. `cuts` holds the index of every chunk that the same
+// paragraph runs on from into the next chunk, so the text joins back exactly
+// (joinChunks). A piece's own spaces stay, also at the start of the rest.
+export function chunkText(text, size = KNOWLEDGE_LIMITS.chunkChars) {
   const paragraphs = String(text || "").replace(/\r\n/gu, "\n").split(/\n{2,}/u);
   const chunks = [];
+  const cuts = [];
   let current = "";
   const push = () => {
-    if (current.trim()) chunks.push(current.trim());
+    if (current.trim()) chunks.push(current.trimEnd());
     current = "";
   };
   for (const paragraph of paragraphs) {
@@ -47,27 +53,36 @@ export function splitIntoChunks(text, size = KNOWLEDGE_LIMITS.chunkChars) {
     while (rest.length > size) {
       push();
       chunks.push(rest.slice(0, size));
+      cuts.push(chunks.length - 1);
       rest = rest.slice(size);
     }
     if (current.length + rest.length + 2 > size) push();
     current += (current ? "\n\n" : "") + rest;
   }
   push();
-  return chunks;
+  return { chunks, cuts };
+}
+
+export function splitIntoChunks(text, size = KNOWLEDGE_LIMITS.chunkChars) {
+  return chunkText(text, size).chunks;
 }
 
 // Puts a file's text back together from its chunks, for the person's data
-// copy. Paragraphs were joined by a blank line; a paragraph longer than a
-// chunk was cut into pieces of exactly `size` characters with no blank line
-// inside, and those pieces join back without one.
-export function joinChunks(chunks, size = KNOWLEDGE_LIMITS.chunkChars) {
+// copy. Paragraphs were joined by a blank line; a cut piece runs on into the
+// next chunk without one. A file saved with `cuts` (chunkText) joins
+// exactly. A file saved before them has none: a chunk of exactly `size`
+// characters with no blank line inside is taken for a cut piece, so there a
+// paragraph that ended at exactly `size` characters runs on into the next.
+export function joinChunks(chunks, size = KNOWLEDGE_LIMITS.chunkChars, cuts = null) {
+  const exact = Array.isArray(cuts) ? new Set(cuts) : null;
   let text = "";
   let joiner = "";
-  for (const chunk of Array.isArray(chunks) ? chunks : []) {
-    if (typeof chunk !== "string") continue;
+  (Array.isArray(chunks) ? chunks : []).forEach((chunk, index) => {
+    if (typeof chunk !== "string") return;
     text += joiner + chunk;
-    joiner = chunk.length === size && !chunk.includes("\n\n") ? "" : "\n\n";
-  }
+    const runsOn = exact ? exact.has(index) : chunk.length === size && !chunk.includes("\n\n");
+    joiner = runsOn ? "" : "\n\n";
+  });
   return text;
 }
 
@@ -199,7 +214,8 @@ export function createKnowledgeFilesService({
           owner: ownerKey(ownerId),
           name: cleanName,
           addedAt: entry.addedAt,
-          chunks: splitIntoChunks(cleanText),
+          // The chunks and where a paragraph runs on, for an exact data copy.
+          ...chunkText(cleanText),
         },
       },
       {
@@ -295,7 +311,7 @@ export function createKnowledgeFilesService({
     const listed = await Promise.all(
       files.map(async ({ id, name, addedAt }) => {
         const row = await db().get(KNOWLEDGE_FILES_COLLECTION, fileDocId(ownerId, id));
-        return { id, name: name ?? null, addedAt: addedAt ?? null, text: joinChunks(row?.data?.chunks) };
+        return { id, name: name ?? null, addedAt: addedAt ?? null, text: joinChunks(row?.data?.chunks, undefined, row?.data?.cuts) };
       }),
     );
     const prefix = fileDocId(ownerId, "");
@@ -304,7 +320,7 @@ export function createKnowledgeFilesService({
       id: id.slice(prefix.length),
       name: data.name ?? null,
       addedAt: data.addedAt ?? null,
-      text: joinChunks(data.chunks),
+      text: joinChunks(data.chunks, undefined, data.cuts),
     }));
     return [...listed, ...unlisted];
   }

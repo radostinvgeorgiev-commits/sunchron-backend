@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createMeetingNotesHandler } from "../src/routes/chat.js";
 import {
   KNOWLEDGE_FILES_COLLECTION,
+  chunkText,
   createKnowledgeFilesService,
   joinChunks,
   splitIntoChunks,
@@ -123,6 +124,33 @@ test("a long text cut into pieces comes back whole, paragraphs keep their blank 
   assert.equal(joinChunks(splitIntoChunks(mixed)), mixed);
   assert.equal(joinChunks(undefined), "");
   assert.equal(joinChunks(["а", null, "б"]), "а\n\nб");
+});
+
+// Paragraphs that end at exactly one chunk's length, or a whole number of
+// them, look like cut pieces; the saved cuts keep them apart.
+const EDGE_TEXTS = [
+  `${"а".repeat(1200)}\n\nвтори абзац`,
+  `${"б".repeat(2400)}\n\nследващ`,
+  `${"в".repeat(1200)} ${"г".repeat(10)}\n\nкрай`,
+  `едно\n\n${"д".repeat(1198)}\n\nпоследно`,
+];
+
+test("a paragraph that ends at exactly a chunk's length keeps its blank line in the data copy", async () => {
+  for (const text of EDGE_TEXTS) {
+    const { chunks, cuts } = chunkText(text);
+    assert.equal(joinChunks(chunks, undefined, cuts), text);
+  }
+  // Without cuts (a file saved before them) the old rule runs the first
+  // two on into the next paragraph.
+  assert.equal(joinChunks(chunkText(EDGE_TEXTS[0]).chunks), `${"а".repeat(1200)}втори абзац`);
+
+  const { store } = recordingStore();
+  const service = createKnowledgeFilesService({ store, now: () => Date.parse("2026-12-03T10:00:00.000Z") });
+  for (const [index, text] of EDGE_TEXTS.entries()) {
+    await service.add("alice", { name: `edge-${index}.txt`, text });
+  }
+  const copy = await service.exportAll("alice");
+  assert.deepEqual(copy.map((file) => file.text), EDGE_TEXTS);
 });
 
 test("a file saved before the owner key is still exported and deleted through the list", async () => {

@@ -523,7 +523,7 @@
           <div id="conversationList" class="conversation-list"></div>
         </div>
         <nav class="sidebar-nav" id="sidebarMore" aria-label="Основно меню">
-          <details class="sidebar-group" id="module-avatar-specialists" open>
+          <details class="sidebar-group" id="module-avatar-specialists">
             <summary><i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>Аватар &amp; Специалисти</span></summary>
             <button type="button" data-nav-event="novarium:avatar-profile"><i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>Моят аватар</span></button>
             <button type="button" data-nav-event="novarium:pick-assistant"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span>Специалисти</span></button>
@@ -554,14 +554,15 @@
           </details>
           <details class="sidebar-group" id="module-media">
             <summary><i class="fa-solid fa-photo-film" aria-hidden="true"></i><span>Медия</span></summary>
-            <button id="televisionBtn" type="button"><i class="fa-solid fa-tv" aria-hidden="true"></i><span>Телевизия</span></button>
-            <button type="button" data-nav-event="novarium:media"><i class="fa-solid fa-radio" aria-hidden="true"></i><span>Радио и Канали</span></button>
-            <button id="imagesBtn" type="button"><i class="fa-solid fa-image" aria-hidden="true"></i><span>Снимки</span></button>
+            <button id="televisionBtn" type="button"><i class="fa-solid fa-tv" aria-hidden="true"></i><span>Телевизия и Радио</span></button>
+            <button id="imagesBtn" type="button" data-nav-event="novarium:draw-image"><i class="fa-solid fa-image" aria-hidden="true"></i><span>Снимки</span></button>
             <button type="button" data-nav-event="novarium:meeting"><i class="fa-solid fa-microphone-lines" aria-hidden="true"></i><span>Запис от среща</span></button>
           </details>
           <details class="sidebar-group" id="module-store-causes">
             <summary><i class="fa-solid fa-store" aria-hidden="true"></i><span>Магазин &amp; Каузи</span></summary>
-            <button id="sidebarPluginsBtn" type="button"><i class="fa-solid fa-puzzle-piece" aria-hidden="true"></i><span>Магазин и добавки</span></button>
+            <button type="button" data-nav-event="novarium:market"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i><span>Пазар</span></button>
+            <button type="button" data-nav-event="novarium:services"><i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i><span>Услуги</span></button>
+            <button id="sidebarPluginsBtn" type="button"><i class="fa-solid fa-puzzle-piece" aria-hidden="true"></i><span>Добавки</span></button>
             <button type="button" data-nav-event="novarium:causes"><i class="fa-solid fa-hand-holding-heart" aria-hidden="true"></i><span>Каузи (80%)</span></button>
             <button type="button" data-nav-event="novarium:daily-quiz"><i class="fa-solid fa-star" aria-hidden="true"></i><span>Дневна викторина</span></button>
           </details>

@@ -162,6 +162,9 @@
   }
   document.querySelectorAll("#sidebarMore > .sidebar-group > summary").forEach((summary) => {
     summary.addEventListener("click", () => {
+      if (shell.classList.contains("nv-left-folded")) {
+        document.getElementById("sidebarRailBtn")?.click();
+      }
       const current = summary.parentElement;
       for (const group of document.querySelectorAll("#sidebarMore > .sidebar-group")) {
         if (group !== current) group.open = false;
@@ -195,17 +198,20 @@
         attributeFilter: ["open"],
       });
     }
+    let mountedVisible = false;
     for (const dialog of document.querySelectorAll(BODY_DIALOG_SELECTOR)) {
       if (dialog.dataset.workspaceMounted) continue;
       dialog.dataset.workspaceMounted = "true";
       dialog.setAttribute("aria-modal", "false");
       workspace.append(dialog);
+      if (!dialog.hidden) mountedVisible = true;
       new MutationObserver(() => sync(true)).observe(dialog, {
         attributes: true,
         attributeFilter: ["hidden"],
       });
     }
-    sync();
+    const browser = document.getElementById("nvWebPanel");
+    sync(mountedVisible || Boolean(browser && !browser.hidden));
   };
   new MutationObserver(observeWorkspaceModules).observe(document.body, { childList: true });
   observeWorkspaceModules();

@@ -24,10 +24,11 @@ test('M365 строи OAuth URL с тесни scopes', () => {
   const cfg = getM365Config({ MS_CLIENT_ID: 'test-client', MS_REDIRECT_URI: 'https://example.com/cb' });
   assert.equal(cfg.enabled, true);
   const url = buildM365AuthUrl(cfg, 'state123');
-  assert.ok(url.includes('login.microsoftonline.com'));
-  assert.ok(url.includes('client_id=test-client'));
-  assert.ok(url.includes('Mail.Read'));
-  assert.ok(!url.includes('Mail.Send')); // тесен по подразбиране
+  const parsed = new URL(url);
+  assert.equal(parsed.hostname, 'login.microsoftonline.com');
+  assert.ok(parsed.searchParams.get('client_id') === 'test-client');
+  assert.ok(parsed.searchParams.get('scope').includes('Mail.Read'));
+  assert.ok(!parsed.searchParams.get('scope').includes('Mail.Send'));
 });
 
 test('M365 политика: четене = allow, запис = confirm', () => {

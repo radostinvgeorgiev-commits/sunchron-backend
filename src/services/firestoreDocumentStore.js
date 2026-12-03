@@ -44,6 +44,10 @@ export function encodeFirestoreValue(value) {
   if (typeof value === "boolean") return { booleanValue: value };
   if (Number.isInteger(value)) return { integerValue: String(value) };
   if (typeof value === "number") return { doubleValue: value };
+  // A Date is stored as a real Firestore timestamp (a TTL policy needs it).
+  if (value instanceof Date && Number.isFinite(value.getTime())) {
+    return { timestampValue: value.toISOString() };
+  }
   if (Array.isArray(value)) {
     return { arrayValue: { values: value.map(encodeFirestoreValue) } };
   }
@@ -70,6 +74,7 @@ export function decodeFirestoreValue(value = {}) {
   }
   if (Object.hasOwn(value, "doubleValue")) return value.doubleValue;
   if (Object.hasOwn(value, "nullValue")) return null;
+  if (Object.hasOwn(value, "timestampValue")) return value.timestampValue;
   if (value.arrayValue) {
     return (value.arrayValue.values || []).map(decodeFirestoreValue);
   }

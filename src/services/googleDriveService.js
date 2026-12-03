@@ -1,3 +1,4 @@
+import { markGmailDataRead } from "./gmailRetentionService.js";
 import crypto from "node:crypto";
 import {
   resolveFirestoreDatabaseId,
@@ -1042,7 +1043,12 @@ export async function googleFetch(
     ...options,
     headers: { ...(options.headers || {}), Authorization: `Bearer ${token}` },
   });
-  if (response.ok) return response;
+  if (response.ok) {
+    // Anything that came from Gmail makes this turn's saved reply Gmail data
+    // (kept 30 days at most, deleted on disconnect).
+    if (String(url).startsWith(GMAIL_API_URL)) markGmailDataRead();
+    return response;
+  }
 
   const details = await googleErrorDetails(response);
   const reasonText = [details.message, ...details.reasons]

@@ -31,6 +31,7 @@ import {
   publishSessionFor,
   uploadVideoToYoutube,
 } from "../services/googleDriveService.js";
+import { deleteGmailDerivedData } from "../services/memoryService.js";
 import {
   createGoogleDoc,
   createGoogleSheet,
@@ -275,23 +276,44 @@ router.get("/check", async (req, res) => {
   });
 });
 
-router.post("/disconnect", async (req, res) => {
-  try {
-    await disconnectGoogleAccount(await sessionId(req), req.owner);
-  } catch (error) {
-    // The page says so and keeps its "Прекъсни връзката" button.
-    logSafeError("[Google disconnect]", error);
-    return res.status(503).json({
-      error: "Връзката с Google не се прекъсна. Опитай отново.",
-      code: "GOOGLE_DISCONNECT_FAILED",
-    });
-  }
-  res.setHeader(
-    "Set-Cookie",
-    "synchron_google_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0",
-  );
-  res.json({ connected: false });
-});
+// Disconnecting Google (Google's rule for Gmail data, т. 10): everything the
+// site kept from the person's Gmail is deleted first, all at once, then the
+// link is cut. When the deletion fails, nothing is cut, so the page keeps its
+// „Прекъсни връзката“ button and the person can try again.
+export function createGoogleDisconnectHandler({
+  disconnect = disconnectGoogleAccount,
+  deleteGmailData = deleteGmailDerivedData,
+  currentSessionId = sessionId,
+} = {}) {
+  return async (req, res) => {
+    try {
+      await deleteGmailData(req.owner?.memoryOwnerId);
+    } catch (error) {
+      logSafeError("[Google disconnect] Gmail data delete failed", error);
+      return res.status(503).json({
+        error: "Данните от пощата не се изтриха, затова връзката с Google не е прекъсната. Опитай отново.",
+        code: "GMAIL_DATA_DELETE_FAILED",
+      });
+    }
+    try {
+      await disconnect(await currentSessionId(req), req.owner);
+    } catch (error) {
+      // The page says so and keeps its "Прекъсни връзката" button.
+      logSafeError("[Google disconnect]", error);
+      return res.status(503).json({
+        error: "Връзката с Google не се прекъсна. Опитай отново.",
+        code: "GOOGLE_DISCONNECT_FAILED",
+      });
+    }
+    res.setHeader(
+      "Set-Cookie",
+      "synchron_google_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0",
+    );
+    res.json({ connected: false, gmailDataDeleted: true });
+  };
+}
+
+router.post("/disconnect", createGoogleDisconnectHandler());
 
 router.get("/files", async (req, res) => {
   try {

@@ -90,7 +90,13 @@ import {
   PROPOSAL_MEMORY_FORM,
   saveAutomaticAvatarMemory,
   saveConversationTurn,
+  deleteExpiredGmailData,
 } from "../services/memoryService.js";
+import {
+  createGmailSweeper,
+  gmailDataReadThisTurn,
+  gmailTurnScope,
+} from "../services/gmailRetentionService.js";
 import { confirmPlainMemoryFacts } from "../services/memoryFactCheck.js";
 import {
   extractMemoryCandidates,
@@ -310,6 +316,14 @@ import {
 } from "../services/smartRoutingService.js";
 
 const router = express.Router();
+// Google's rule for Gmail data (т. 10): each request knows whether it read
+// Gmail, and Gmail data older than 30 days is swept at most once an hour.
+const sweepExpiredGmailData = createGmailSweeper({ sweep: (now) => deleteExpiredGmailData(now) });
+router.use(gmailTurnScope);
+router.use((_req, _res, next) => {
+  sweepExpiredGmailData();
+  next();
+});
 const HEARTBEAT_INTERVAL_MS = 15000;
 const DEFAULT_AI_TIMEOUT_MS = 120000;
 const WORK_ATTEMPT_TIMEOUT_MS = 30_000;
@@ -4963,7 +4977,10 @@ router.post("/chat", async (req, res) => {
       ownerId,
       avatarIsPrimary ? { replySource: AVATAR_FINAL } : undefined,
     );
-    if (!identityReply && driveMemory && memoryReplyParts?.note && !aiResponse.truncated) {
+    // A reply made from Gmail never becomes a lasting note (Google's 30-day
+    // rule): the saved turn itself expires, a note would not.
+    const gmailTurn = gmailDataReadThisTurn();
+    if (!identityReply && !gmailTurn && driveMemory && memoryReplyParts?.note && !aiResponse.truncated) {
       try {
         driveMemoryStatus = (await driveMemory.save(memoryReplyParts.note, cleanSessionId))
           ? "saved" : "not_saved";
@@ -4972,7 +4989,7 @@ router.post("/chat", async (req, res) => {
         logSafeError("[Avatar Drive memory] Write failed", error);
       }
     }
-    if (topicMemoryEnabled && !identityReply && conversationPersisted && !aiResponse.truncated &&
+    if (topicMemoryEnabled && !identityReply && !gmailTurn && conversationPersisted && !aiResponse.truncated &&
         !abortController.signal.aborted && topicMemoryDraft(cleanMessage, topicReplyParts?.note)) {
       try {
         // Respect a pause set while the model was answering; never infer opt-in

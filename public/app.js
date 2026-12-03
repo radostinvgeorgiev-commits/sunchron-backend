@@ -2431,21 +2431,53 @@ function renderMemoryItems() {
     </nav>
     ${tabContent}`;
   const totalTopicRecords = state.memoryItems.length;
+  const topicFilterFilled = state.memoryTopicFilter === "filled";
+  const filledTopicCount = state.memoryTopics.filter((topic) =>
+    state.memoryItems.some((item) => item.topicIds?.includes(topic.id)),
+  ).length;
+  const visibleTopics = topicFilterFilled
+    ? state.memoryTopics.filter((topic) =>
+        state.memoryItems.some((item) => item.topicIds?.includes(topic.id)),
+      )
+    : state.memoryTopics;
   const topicBrowser = state.memoryTopics.length
     ? `<section class="memory-topic-browser">
-        <h3>Памет по секции <span>${state.memoryTopics.length}</span></h3>
-        ${state.memoryTopics.map((topic) => {
-          const matching = state.memoryItems.filter((item) =>
-            item.topicIds?.includes(topic.id),
-          );
-          const share = totalTopicRecords
-            ? Math.round((matching.length / totalTopicRecords) * 100)
-            : 0;
-          return `<details class="memory-topic">
-            <summary><span>${escapeHtml(topic.label)}</span><small>${matching.length} записа · ${share}% от видимите</small></summary>
-            ${matching.length ? section(escapeHtml(topic.label), matching) : '<p class="drawer-empty">Няма записи в тази секция.</p>'}
-          </details>`;
-        }).join("")}
+        <div class="memory-topic-toolbar">
+          <h3>Памет по секции <span>${filledTopicCount}/${state.memoryTopics.length}</span></h3>
+          <div class="memory-policy-actions">
+            <button type="button" data-memory-topic-filter="all" aria-pressed="${!topicFilterFilled}">Всички (${state.memoryTopics.length})</button>
+            <button type="button" data-memory-topic-filter="filled" aria-pressed="${topicFilterFilled}">Само с записи (${filledTopicCount})</button>
+          </div>
+        </div>
+        ${visibleTopics.length
+          ? visibleTopics.map((topic) => {
+              const matching = state.memoryItems.filter((item) =>
+                item.topicIds?.includes(topic.id),
+              );
+              const share = totalTopicRecords
+                ? Math.round((matching.length / totalTopicRecords) * 100)
+                : 0;
+              return `<details class="memory-topic">
+                <summary>
+                  <span class="memory-topic-head">
+                    <span>${escapeHtml(topic.label)}</span>
+                    <small>${matching.length} записа · ${share}%</small>
+                  </span>
+                  <span class="memory-topic-bar" aria-hidden="true"><span style="width:${share}%"></span></span>
+                </summary>
+                ${
+                  matching.length
+                    ? `<div class="memory-topic-actions">
+                        <button type="button" data-memory-topic-summarize="${escapeHtml(topic.id)}" data-memory-topic-label="${escapeHtml(topic.label)}">
+                          <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Обобщи секцията
+                        </button>
+                      </div>
+                      ${section(escapeHtml(topic.label), matching)}`
+                    : '<p class="drawer-empty">Няма записи в тази секция.</p>'
+                }
+              </details>`;
+            }).join("")
+          : '<p class="drawer-empty">Все още няма попълнени секции.</p>'}
       </section>`
     : "";
   elements.dataDrawerBody.innerHTML =
@@ -2462,9 +2494,17 @@ function renderMemoryItems() {
         <button type="button" data-memory-policy="confirm" aria-pressed="${memoryMode === "confirm"}">${localizedMarkup("Само когато кажа")}</button>
         <button type="button" data-memory-policy="disabled" aria-pressed="${memoryMode === "disabled"}">${localizedMarkup("Не записвай")}</button>
       </div>
-      <button type="button" data-memory-history-toggle>
-        ${localizedMarkup(state.showMemoryHistory ? "Скрий историята" : "Покажи историята")}
-      </button>
+      <div class="memory-policy-actions memory-quick-exports">
+        <button type="button" data-memory-history-toggle>
+          ${localizedMarkup(state.showMemoryHistory ? "Скрий историята" : "Покажи историята")}
+        </button>
+        <button type="button" data-memory-export-json>
+          <i class="fa-solid fa-download" aria-hidden="true"></i> ${localizedMarkup("Изтегли JSON")}
+        </button>
+        <button type="button" data-memory-sync-drive>
+          <i class="fa-brands fa-google-drive" aria-hidden="true"></i> ${localizedMarkup("Запази в Drive")}
+        </button>
+      </div>
     </section>` +
     memoryTabs +
     topicBrowser +
@@ -2684,6 +2724,50 @@ async function handleDataDrawerAction(event) {
   if (memoryTab) {
     state.memoryTab = memoryTab.dataset.memoryTab;
     renderMemoryItems();
+    return;
+  }
+  const topicFilter = event.target.closest("[data-memory-topic-filter]");
+  if (topicFilter) {
+    state.memoryTopicFilter =
+      topicFilter.dataset.memoryTopicFilter === "filled" ? "filled" : "all";
+    renderMemoryItems();
+    return;
+  }
+  const topicSummarize = event.target.closest("[data-memory-topic-summarize]");
+  if (topicSummarize) {
+    const topicId = topicSummarize.dataset.memoryTopicSummarize || "";
+    const topicLabel = topicSummarize.dataset.memoryTopicLabel || topicId;
+    const matching = state.memoryItems
+      .filter((item) => item.topicIds?.includes(topicId))
+      .slice(0, 12)
+      .map((item) => `- ${item.fact}`)
+      .join("\n");
+    if (elements.chatInput && matching) {
+      elements.chatInput.value = `Обобщи секция „${topicLabel}“ от паметта ми в 3-5 ясни точки и ми кажи кои записи да запазим и кои да архивираме (без да изтриваш нищо без потвърждение):\n${matching}`;
+      resizeChatInput();
+      elements.chatInput.focus();
+      if (matchMedia("(max-width: 653px)").matches) {
+        globalThis.NovariumWorkspace?.setMobilePane?.("chat");
+      }
+      logAction(`Подготвено обобщение за „${topicLabel}“`);
+    }
+    return;
+  }
+  if (event.target.closest("[data-memory-export-json]")) {
+    window.location.assign("/api/account/export");
+    logAction("Изтегляне на резервно копие на паметта (JSON)");
+    return;
+  }
+  if (event.target.closest("[data-memory-sync-drive]")) {
+    if (elements.chatInput) {
+      elements.chatInput.value = "Запази паметта ми в Google Drive";
+      resizeChatInput();
+      elements.chatInput.focus();
+      if (matchMedia("(max-width: 653px)").matches) {
+        globalThis.NovariumWorkspace?.setMobilePane?.("chat");
+      }
+      logAction("Подготвен запис на паметта в Google Drive");
+    }
     return;
   }
   if (event.target.closest("[data-memory-history-toggle]")) {
@@ -5089,6 +5173,9 @@ async function sendMessage({
         ...(resend ? { rewrite: true } : {}),
         ...(globalThis.SynchronUi?.assistant?.()
           ? { assistant: globalThis.SynchronUi.assistant() }
+          : {}),
+        ...(globalThis.NovariumWorkspace?.getContext?.()?.open
+          ? { workspaceContext: globalThis.NovariumWorkspace.getContext() }
           : {}),
         ...interaction,
       }),

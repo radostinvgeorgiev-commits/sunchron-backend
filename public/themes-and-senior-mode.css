@@ -1,0 +1,115 @@
+/* NovariumAI Themes (T. 30) & Senior Mode (T. 31)
+ * Non-invasive CSS custom properties & accessible overrides keyed on <html data-theme> and <html data-senior-mode="true">.
+ */
+
+:root,
+html[data-theme="cosmos"] {
+  --nv-theme-bg: #0b1020;
+  --nv-theme-surface: #121a30;
+  --nv-theme-surface-alt: #182342;
+  --nv-theme-text: #f1f5f9;
+  --nv-theme-muted: #94a3b8;
+  --nv-theme-accent: #6366f1;
+  --nv-theme-border: rgba(148, 163, 184, 0.22);
+}
+
+html[data-theme="day"] {
+  --nv-theme-bg: #f8fafc;
+  --nv-theme-surface: #ffffff;
+  --nv-theme-surface-alt: #f1f5f9;
+  --nv-theme-text: #0f172a;
+  --nv-theme-muted: #475569;
+  --nv-theme-accent: #2563eb;
+  --nv-theme-border: rgba(15, 23, 42, 0.16);
+}
+
+html[data-theme="gold"] {
+  --nv-theme-bg: #120f08;
+  --nv-theme-surface: #1c170c;
+  --nv-theme-surface-alt: #282112;
+  --nv-theme-text: #fef9c3;
+  --nv-theme-muted: #d6c28c;
+  --nv-theme-accent: #eab308;
+  --nv-theme-border: rgba(234, 179, 8, 0.28);
+}
+
+html[data-theme="minimal"] {
+  --nv-theme-bg: #111317;
+  --nv-theme-surface: #171a20;
+  --nv-theme-surface-alt: #1f232b;
+  --nv-theme-text: #e5e7eb;
+  --nv-theme-muted: #9ca3af;
+  --nv-theme-accent: #10b981;
+  --nv-theme-border: rgba(229, 231, 235, 0.14);
+}
+
+html[data-theme="day"] body,
+html[data-theme="gold"] body,
+html[data-theme="minimal"] body {
+  background-color: var(--nv-theme-bg);
+  color: var(--nv-theme-text);
+}
+
+/* Senior Mode (T. 31): larger readable text, clearer focus & 48px minimum tap targets */
+html[data-senior-mode="true"] {
+  font-size: 125%;
+}
+
+html[data-senior-mode="true"] body {
+  line-height: 1.65;
+  letter-spacing: 0.01em;
+}
+
+html[data-senior-mode="true"] button,
+html[data-senior-mode="true"] a[role="button"],
+html[data-senior-mode="true"] input,
+html[data-senior-mode="true"] select,
+html[data-senior-mode="true"] textarea {
+  min-height: 48px;
+  font-size: 1rem;
+}
+
+html[data-senior-mode="true"] button:focus-visible,
+html[data-senior-mode="true"] a:focus-visible,
+html[data-senior-mode="true"] input:focus-visible,
+html[data-senior-mode="true"] textarea:focus-visible {
+  outline: 3px solid var(--nv-theme-accent, #22d3ee);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-senior-mode="true"] *,
+  html[data-senior-mode="true"] *::before,
+  html[data-senior-mode="true"] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (forced-colors: active) {
+  :root {
+    --nv-theme-bg: Canvas;
+    --nv-theme-text: CanvasText;
+    --nv-theme-accent: LinkText;
+    --nv-theme-border: ButtonText;
+  }
+
+  html[data-senior-mode="true"] button,
+  html[data-senior-mode="true"] a[role="button"] {
+    border: 3px solid ButtonText;
+  }
+}
+
+@media (prefers-contrast: more) and (forced-colors: none) {
+  :root {
+    --nv-theme-border: currentColor;
+  }
+
+  html[data-senior-mode="true"] button,
+  html[data-senior-mode="true"] a[role="button"] {
+    border-width: 3px;
+    border-style: solid;
+  }
+}

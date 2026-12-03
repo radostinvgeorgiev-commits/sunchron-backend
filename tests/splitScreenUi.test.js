@@ -27,6 +27,7 @@ function createDom(width) {
         <button data-workspace-close>Close</button>
         <div id="drawerBackdrop" hidden></div>
       </main>
+      <div class="share-dialog" hidden><button class="share-close">Close dialog</button></div>
     </body>`, { runScripts: "outside-only", url: "https://novariumai.test/" });
   Object.defineProperty(dom.window, "innerWidth", { configurable: true, value: width, writable: true });
   dom.window.matchMedia = (query) => ({ matches: query === "(max-width: 653px)" && width <= 653 });
@@ -131,6 +132,32 @@ test("the native code workspace is mounted in the right panel without modal over
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(workspace.hidden, true);
     assert.equal(shell.dataset.mobilePane, "chat");
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("the right-panel drawer closes mounted dialogs via their close button", async () => {
+  const dom = createDom(1280);
+  try {
+    const { document } = dom.window;
+    const workspace = document.getElementById("workspacePanel");
+    const drawer = document.getElementById("dataDrawer");
+    const dialog = workspace.querySelector(".share-dialog");
+    const closeButton = dialog.querySelector(".share-close");
+    let closeClicks = 0;
+    closeButton.addEventListener("click", () => {
+      closeClicks += 1;
+      dialog.hidden = true;
+    });
+
+    dialog.hidden = false;
+    drawer.hidden = false;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(closeClicks, 1);
+    assert.equal(dialog.hidden, true);
+    assert.equal(drawer.hidden, false);
+    assert.equal(workspace.hidden, false);
   } finally {
     dom.window.close();
   }

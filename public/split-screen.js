@@ -53,9 +53,20 @@
   const DIALOG_SELECTOR = ".share-dialog:not([hidden]), .community-dialog:not([hidden])";
   const BODY_DIALOG_SELECTOR = "body > .share-dialog, body > .community-dialog";
 
+  function closeMountedDialog(dialog) {
+    if (!dialog || dialog.hidden) return;
+    const closeButton = dialog.querySelector(".share-close");
+    if (closeButton) {
+      closeButton.click();
+      if (!dialog.hidden) dialog.hidden = true;
+      return;
+    }
+    dialog.hidden = true;
+  }
+
   function hideMountedDialogs(except = null) {
     for (const dialog of workspace.querySelectorAll(DIALOG_SELECTOR)) {
-      if (dialog !== except) dialog.hidden = true;
+      if (dialog !== except) closeMountedDialog(dialog);
     }
   }
 
@@ -64,15 +75,16 @@
     if (!dataDrawer.hidden && browser && !browser.hidden) {
       browser.querySelector('[data-web="close"]')?.click();
     }
-    const activeDialog = workspace.querySelector(DIALOG_SELECTOR);
+    let activeDialog = workspace.querySelector(DIALOG_SELECTOR);
     if (codeWorkspace?.open && (!dataDrawer.hidden || (browser && !browser.hidden) || activeDialog)) {
       codeWorkspace.close();
     }
-    if (activeDialog && browser && !browser.hidden) {
-      browser.querySelector('[data-web="close"]')?.click();
+    if (activeDialog && (codeWorkspace?.open || !dataDrawer.hidden || (browser && !browser.hidden))) {
+      hideMountedDialogs();
+      activeDialog = workspace.querySelector(DIALOG_SELECTOR);
     }
-    if (activeDialog && !dataDrawer.hidden) dataDrawer.hidden = true;
     if (activeDialog) hideMountedDialogs(activeDialog);
+    activeDialog = workspace.querySelector(DIALOG_SELECTOR);
     const hasModule = !dataDrawer.hidden || Boolean(browser && !browser.hidden) || Boolean(activeDialog) || Boolean(codeWorkspace?.open);
     if (hasModule) dashboardRequested = false;
     const isOpen = dashboardRequested || hasModule;

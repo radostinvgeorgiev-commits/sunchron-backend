@@ -209,6 +209,7 @@ body {
   grid-row: 1;
   display: flex;
   flex-direction: column;
+  container: workspace-panel / inline-size;
   width: auto;
   min-width: 0;
   min-height: 0;
@@ -323,6 +324,14 @@ body {
   border-radius: 0;
   border: 0;
 }
+#workspacePanel > .community-dialog[data-workspace-mounted] .dm-call-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+}
+#workspacePanel > .community-dialog[data-workspace-mounted] .dm-call-subtitles {
+  max-height: 42%;
+}
 /* Ensure readable dark contrast for task journal cards inside workspace panel. */
 #workspacePanel .task-add-form,
 #workspacePanel .task-column {
@@ -338,6 +347,26 @@ body {
 #workspacePanel .task-empty {
   color: var(--nv-text);
 }
+#workspacePanel .task-column-header {
+  background: rgba(9, 12, 32, 0.95);
+  border-bottom-color: var(--nv-line);
+}
+#workspacePanel .task-column-icon {
+  color: var(--nv-text);
+  background: rgba(123, 92, 255, 0.24);
+}
+#workspacePanel .task-column-now .task-column-icon {
+  color: #ffd18a;
+  background: rgba(138, 75, 0, 0.28);
+}
+#workspacePanel .task-column-done .task-column-icon {
+  color: #9af0b2;
+  background: rgba(19, 115, 51, 0.3);
+}
+#workspacePanel .task-count {
+  color: var(--nv-text);
+  background: rgba(123, 92, 255, 0.28);
+}
 #workspacePanel .task-add-row input {
   background: rgba(5, 6, 15, 0.85);
   border-color: var(--nv-line);
@@ -350,10 +379,34 @@ body {
   background: rgba(8, 10, 30, 0.92);
   border-color: var(--nv-line);
 }
+#workspacePanel .task-card.task-done {
+  background: rgba(10, 24, 18, 0.72);
+}
 #workspacePanel .task-card p,
 #workspacePanel .task-card small,
-#workspacePanel .task-column-header span {
+#workspacePanel .task-column-header p,
+#workspacePanel .task-storage-note {
   color: var(--nv-muted);
+}
+#workspacePanel .task-priority {
+  color: #d7ddff;
+  background: rgba(123, 92, 255, 0.24);
+}
+#workspacePanel .task-now .task-priority {
+  color: #ffd18a;
+  background: rgba(138, 75, 0, 0.24);
+}
+#workspacePanel .task-done .task-priority {
+  color: #9af0b2;
+  background: rgba(19, 115, 51, 0.26);
+}
+#workspacePanel .task-move-btn {
+  color: var(--nv-text);
+  background: rgba(123, 92, 255, 0.24);
+}
+#workspacePanel .task-remove-btn {
+  color: #ffd5d1;
+  background: rgba(180, 35, 24, 0.28);
 }
 #workspacePanel > .share-dialog[hidden] {
   display: none !important;
@@ -375,6 +428,87 @@ body {
 }
 .mobile-pane-switch {
   display: none;
+}
+
+@container workspace-panel (max-width: 920px) {
+  #workspacePanel > .community-dialog[data-workspace-mounted] .community-brand {
+    display: none;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .community-topbar {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .community-nav {
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    justify-content: flex-start;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .community-tab {
+    flex: 1 0 auto;
+    padding: 4px 5px;
+    gap: 2px;
+    flex-direction: column;
+    font-size: .66rem;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .community-feed-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding-top: 12px;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .community-topics {
+    position: static;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .community-topics h2 {
+    margin-bottom: 4px;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .community-filters {
+    display: flex;
+    overflow-x: auto;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .community-filters button {
+    white-space: nowrap;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] [data-pane="chat"] {
+    grid-template-columns: minmax(0, 1fr);
+    border: 0;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .dm-placeholder,
+  #workspacePanel > .community-dialog[data-workspace-mounted].has-room .dm-list-view {
+    display: none;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .dm-list-view {
+    border: 0;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .dm-room-head .dm-back-btn {
+    display: inline-grid;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .dm-room-head {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .dm-composer {
+    padding-inline: 6px;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .dm-messages {
+    padding-inline: 10px;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .tv-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .tv-channel-list {
+    max-height: 330px;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .tv-view {
+    position: sticky;
+    top: -14px;
+    z-index: 1;
+    background: #151c2d;
+    padding-bottom: 6px;
+  }
+  #workspacePanel > .community-dialog[data-workspace-mounted] .tv-caption {
+    display: none;
+  }
 }
 
 /* Eight native, keyboard-accessible module groups replace the long menu. */

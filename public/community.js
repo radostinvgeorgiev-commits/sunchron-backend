@@ -1955,6 +1955,14 @@
     returnFocus?.focus();
   };
   $(".share-close").addEventListener("click", close);
+  new MutationObserver(() => {
+    if (!dialog.hidden) return;
+    clearInterval(pollTimer);
+    if (!$(".dm-call-overlay").hidden) closeCallOverlay({ restoreFocus: false });
+    else stopRecognition();
+    stopLiveMedia();
+    if (appShell) appShell.inert = false;
+  }).observe(dialog, { attributes: true, attributeFilter: ["hidden"] });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !dialog.hidden) {
       if (!$(".dm-call-overlay").hidden) closeCallOverlay();

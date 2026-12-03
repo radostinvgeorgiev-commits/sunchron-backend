@@ -1865,6 +1865,7 @@ function openMyDataDrawer() {
     <section class="drawer-section my-data-danger">
       <h3>${localizedMarkup("Изтрий профила")}</h3>
       <p>${localizedMarkup("Изтрива окончателно паметта, разговорите, проектите, предложенията и профила за вход и прекъсва свързаните AI асистенти. Счетоводните документи за плащания се пазят, както изисква законът.")}</p>
+      <p>${localizedMarkup("Публикациите и коментарите в общността, каузите, обявите и личните ти съобщения не се изтриват заедно с профила.")} <a href="/data-deletion">${localizedMarkup("Изтриване на данни")}</a></p>
       <form class="my-data-delete" data-account-delete>
         <label for="accountDeletePassword">${localizedMarkup("Парола (само ако влизаш с имейл и парола)")}</label>
         <input id="accountDeletePassword" type="password" autocomplete="current-password" />

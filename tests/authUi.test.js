@@ -74,13 +74,13 @@ test("hides owner-only tools for member profiles and exposes logout", () => {
   assert.match(app, /\/api\/auth\/logout/u);
 });
 
-test("the profile ellipsis opens clear status and logout actions", () => {
+test("the profile menu opens account, plan, privacy and logout actions", () => {
   assert.match(
     html,
     /id="toggleStatusBtn"[\s\S]*aria-controls="profileActions"/u,
   );
-  assert.match(html, /id="profileStatusBtn"[\s\S]*Състояние и настройки/u);
-  assert.match(html, /id="sidebarLogoutBtn"[\s\S]*Излез от профила/u);
+  assert.match(html, /id="profileStatusBtn"[\s\S]*Профил/u);
+  assert.match(html, /id="profileActions"[\s\S]*href="\/plans"[\s\S]*href="\/privacy"[\s\S]*id="sidebarLogoutBtn"[\s\S]*Изход/u);
   assert.match(
     app,
     /toggleStatusBtn\.addEventListener\("click", toggleProfileActions\)/u,

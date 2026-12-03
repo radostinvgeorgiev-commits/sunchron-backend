@@ -2,14 +2,13 @@
    Perplexity, Poe): a quiet header, everything optional behind "+", the
    profile and settings at the bottom of the sidebar. Loaded last. */
 
-/* Header: no language picker, server pill, 3-dots menu, work-context pill or
-   duplicate new-chat button. New chat & model picker sit in the composer;
-   projects & plugins live in the left sidebar; find/share/export live in "+". */
+/* Header: no language picker, server pill, work-context pill or duplicate
+   new-chat button. New chat & model picker sit in the composer; projects and
+   plugins live in the left sidebar. */
 .chat-toolbar .status-indicator { display: none !important; }
 .chat-toolbar [data-language-switch] { display: none !important; }
 .chat-toolbar .work-context-controls { display: none !important; }
 .mobile-new-chat { display: none !important; }
-#chatOptions { display: none !important; }
 /* Profile card in the sidebar is replaced by the top-right Google-style circle. */
 .sidebar > #toggleStatusBtn,
 .sidebar > #profileActions { display: none !important; }
@@ -767,7 +766,7 @@ body.talk-mode .voice-btn.listening {
   color: #a4eafe; background: rgba(0, 240, 255, .10); border-color: #a4eafe;
 }
 #appShell .composer-pickers #workModeToolbarBtn[hidden],
-body[data-user-role="member"] #appShell .composer-pickers #workModeToolbarBtn {
+body[data-user-role="member"] #appShell #workModeToolbarBtn {
   display: none !important;
 }
 #appShell .chat-input-area #liveVoiceMenuBtn {

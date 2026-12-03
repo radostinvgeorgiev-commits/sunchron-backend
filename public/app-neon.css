@@ -704,7 +704,7 @@ body:has(#appShell:not([hidden])) .model-picker-btn {
 }
 
 /* ── Left sidebar + top-right Google-style profile circle (no permanent right strip) ── */
-body:has(#appShell:not([hidden])) .app-shell {
+body:has(#appShell:not([hidden])) .app-shell:not(.workspace-open) {
   grid-template-columns: var(--nv-left, 260px) minmax(0, 1fr) !important;
   transition: grid-template-columns 0.28s cubic-bezier(0.2, 0.7, 0.2, 1);
 }

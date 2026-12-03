@@ -6,10 +6,14 @@
   --web-muted: #b9c6e5;
   --web-accent: #a4eafe;
   container: web-panel / inline-size;
-  position: fixed;
-  inset: 0 0 0 auto;
-  width: var(--nv-web-width);
-  z-index: 65;
+  position: relative;
+  inset: auto;
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  z-index: auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -23,9 +27,6 @@
 }
 
 .nv-web-panel[hidden], .nv-web-panel [hidden], .nv-web-frame-page [hidden] { display: none !important; }
-body.nv-web-open { --nv-web-width: clamp(470px, 51vw, 900px); }
-body.nv-web-open #appShell:not([hidden]) { width: calc(100% - var(--nv-web-width)); margin-inline: 0 auto; }
-body.nv-web-open #appShell .nv-rail-right { right: calc(var(--nv-web-width) + 12px); }
 .nv-web-panel :is(header, form, nav) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .nv-web-panel header strong { flex: 1; }
 .nv-web-panel input { flex: 1; min-width: 120px; }
@@ -54,17 +55,6 @@ body.nv-web-open #appShell .nv-rail-right { right: calc(var(--nv-web-width) + 12
 #chat-container #webPanelBtn { flex: 0 0 auto; font-size: .85rem; }
 #webPanelBtn span { margin-inline-start: 5px; }
 
-@media (min-width: 881px) and (max-width: 1400px) {
-  body.nv-web-open:has(#appShell:not([hidden])) #appShell { grid-template-columns: minmax(0, 1fr) !important; }
-  body.nv-web-open #appShell > .sidebar { display: none; }
-}
-@media (max-width: 880px) {
-  body.nv-web-open #appShell:not([hidden]) { width: 100%; height: 56dvh; }
-  body.nv-web-open #appShell #chat-container { height: 56dvh !important; min-height: 0; }
-  body.nv-web-open #appShell .nv-rail-right { right: 12px; }
-  .nv-web-panel { inset: 56dvh 0 0; width: 100%; padding: 9px 10px; border-inline-start: 0; border-top: 1px solid var(--web-line); }
-  #webPanelBtn span { display: none; }
-}
 .nv-web-panel .nv-web-view { display: flex; flex: 1 0 180px; flex-direction: column; gap: 8px; min-height: 0; }
 .nv-web-view img { align-self: flex-start; max-width: 100%; max-height: 55vh; object-fit: contain; }
 .nv-web-view pre, .nv-web-question output { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

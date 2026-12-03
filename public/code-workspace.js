@@ -92,7 +92,13 @@
 
   function open() {
     if (dialog.open) return;
-    dialog.showModal();
+    if (dialog.parentElement?.id === "workspacePanel" && globalThis.NovariumWorkspace) {
+      globalThis.NovariumWorkspace.close();
+      dialog.show();
+      globalThis.NovariumWorkspace.sync(true);
+    } else {
+      dialog.showModal();
+    }
     if (!busy && repository.options.length < 2) void loadRepository();
   }
 

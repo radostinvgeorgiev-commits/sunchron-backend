@@ -373,9 +373,11 @@ export function createClaudeWorkService({ store, env = process.env, fetchImpl = 
       }
       return { deleted: done.length, waiting: failed.length };
     },
-    // The cleanup's step: up to 20 waiting files are deleted at Anthropic.
-    // Deleted ones (or ones already gone) leave the list; the others move to
-    // its end, so every file gets its turn. Without the key nothing can be
+    // The cleanup's step: up to 20 waiting files are deleted at Anthropic,
+    // in order, until one is not confirmed. Deleted ones (or ones already
+    // gone) leave the list; the one that was not confirmed moves to its end
+    // and the ones not tried keep their place, so one file that keeps
+    // failing never holds up the others. Without the key nothing can be
     // deleted, and the list waits as it is.
     async retryPendingDeletes({ limit = PENDING_RETRY_LIMIT } = {}) {
       if (!apiKey()) return 0;
@@ -383,9 +385,11 @@ export function createClaudeWorkService({ store, env = process.env, fetchImpl = 
       if (!pending?.ids.length) return 0;
       const { done, failed, failure } = await deleteAllAtAnthropic(pending.ids.slice(0, limit));
       if (failure) logSafeError("[Claude work] Pending file delete failed", failure);
-      if (!done.length && pending.ids.length <= failed.length) return 0;
+      // Only the first id of `failed` was tried; the rest were not.
+      const tried = failed.slice(0, 1);
+      if (!done.length && pending.ids.length <= tried.length) return 0;
       const gone = new Set(done);
-      const retry = new Set(failed);
+      const retry = new Set(tried);
       await changePending((current) => {
         if (!current) return [];
         const stay = current.ids.filter((id) => !gone.has(id) && !retry.has(id));

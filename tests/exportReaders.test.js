@@ -506,8 +506,8 @@ test("Claude work: the cleanup deletes waiting files 20 at a time and keeps the 
   assert.equal(calls, 0);
   assert.deepEqual(await pendingIds(store), ids);
 
-  // Anthropic not answering: the tried files move to the end, so the next
-  // run starts with the others.
+  // Anthropic not answering: the one file tried moves to the end, and the
+  // ones not tried keep their place, so the next run starts with them.
   const failing = createClaudeWorkService({
     store,
     env: WORK_ENV,
@@ -521,7 +521,7 @@ test("Claude work: the cleanup deletes waiting files 20 at a time and keeps the 
   assert.equal(calls, 1);
   assert.equal(logged.mock.callCount(), lines + 1);
   assert.deepEqual(logged.mock.calls.at(-1).arguments, ["[Claude work] Pending file delete failed", { name: "Error", status: 503 }]);
-  assert.deepEqual(await pendingIds(store), [...ids.slice(20), ...ids.slice(0, 20)]);
+  assert.deepEqual(await pendingIds(store), [...ids.slice(1), ids[0]]);
 
   // Anthropic answering: 20 go (one was already gone there), the rest next time.
   const deleted = [];
@@ -537,14 +537,43 @@ test("Claude work: the cleanup deletes waiting files 20 at a time and keeps the 
     },
   });
   assert.equal(await working.retryPendingDeletes(), 20);
-  assert.deepEqual(deleted, [...ids.slice(20), ...ids.slice(0, 15)]);
-  assert.deepEqual(await pendingIds(store), ids.slice(15, 20));
+  assert.deepEqual(deleted, ids.slice(1, 21));
+  assert.deepEqual(await pendingIds(store), [...ids.slice(21), ids[0]]);
   assert.equal(await working.retryPendingDeletes(), 5);
   assert.equal(await store.get(CLAUDE_WORK_COLLECTION, PENDING_ID), null);
   assert.equal(await working.retryPendingDeletes(), 0);
   assert.equal(deleted.length, 25);
   const text = JSON.stringify(logged.mock.calls.map((call) => call.arguments));
   for (const secret of ["file_wait", "test-key"]) assert.equal(text.includes(secret), false, secret);
+});
+
+test("Claude work: one waiting file that keeps failing never holds up the others", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const store = createLocalDocumentStore();
+  const ids = ["file_w_0", "file_w_1", "file_w_2", "file_w_3", "file_w_4"];
+  await store.set(CLAUDE_WORK_COLLECTION, PENDING_ID, { fileIds: ids, updatedAt: NOW });
+  const tried = [];
+  const work = createClaudeWorkService({
+    store,
+    env: WORK_ENV,
+    now: () => NOW,
+    fetchImpl: async (url) => {
+      const id = decodeURIComponent(String(url).split("/").pop());
+      tried.push(id);
+      return new Response("{}", { status: id === "file_w_0" ? 400 : 200 });
+    },
+  });
+  // The first run stops at the bad file and moves it to the end.
+  assert.equal(await work.retryPendingDeletes(), 0);
+  assert.deepEqual(tried, ["file_w_0"]);
+  assert.deepEqual(await pendingIds(store), [...ids.slice(1), "file_w_0"]);
+  // The next run deletes every other file; only the bad one waits.
+  assert.equal(await work.retryPendingDeletes(), 4);
+  assert.deepEqual(await pendingIds(store), ["file_w_0"]);
+  // Alone, it is tried every run and the list stays as it is.
+  assert.equal(await work.retryPendingDeletes(), 0);
+  assert.deepEqual(await pendingIds(store), ["file_w_0"]);
+  assert.deepEqual(tried, ["file_w_0", "file_w_1", "file_w_2", "file_w_3", "file_w_4", "file_w_0", "file_w_0"]);
 });
 
 test("tool switches: the copy says which tools the person turned off; an unreadable store fails the copy", async () => {

@@ -3229,8 +3229,10 @@ globalThis.SynchronChat = {
   renderMarkdown: (element, text) => renderAgentText(element, text),
   append: (role, text, options) => appendMessage(role, text, null, options),
   // The page's own picture and clip lines (daily-plan.js): marked, so the
-  // server and retry tell them apart from what the person and the model wrote.
-  remember: (role, text) => rememberConversationMessage(role, text, { page: true }),
+  // server and retry tell them apart from what the person and the model wrote;
+  // `typed` when the person typed the description in the box.
+  remember: (role, text, options) =>
+    rememberConversationMessage(role, text, { page: true, typed: options?.typed === true }),
   setBusy: (busy) => setChatBusy(busy),
   language: () => chatLocale?.language || "bg",
 };
@@ -5452,8 +5454,9 @@ function conversationWindow(history) {
 }
 
 // Adds a turn to the history and returns its entry (null when there is
-// nothing to add). options.page marks the page's own picture and clip lines.
-function rememberConversationMessage(role, text, { page = false } = {}) {
+// nothing to add). options.page marks the page's own picture and clip lines,
+// options.typed those of a description the person typed in the box.
+function rememberConversationMessage(role, text, { page = false, typed = false } = {}) {
   const normalizedRole = role === "agent" ? "assistant" : role;
   const content = typeof text === "string" ? text.trim() : "";
   if (
@@ -5462,7 +5465,9 @@ function rememberConversationMessage(role, text, { page = false } = {}) {
   ) {
     return null;
   }
-  const entry = page ? { role: normalizedRole, content, page: true } : { role: normalizedRole, content };
+  const entry = page
+    ? { role: normalizedRole, content, page: true, ...(typed ? { typed: true } : {}) }
+    : { role: normalizedRole, content };
   state.recentConversationMessages.push(entry);
   state.recentConversationMessages = conversationWindow(state.recentConversationMessages);
   return entry;

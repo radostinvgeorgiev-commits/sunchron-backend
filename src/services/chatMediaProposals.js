@@ -1010,6 +1010,38 @@ export function isPageMediaLine(message) {
   );
 }
 
+// The description a page line carries, as daily-plan.js writes it: the
+// person's line is the sign and the description; the line of the made
+// picture or clip has the page's own words before it, up to a colon
+// ("🎨 Нарисувах картинка: …", "🎨 Image dessinée : …"). null for any other
+// line.
+export function pageLineDescription(message) {
+  if (!isPageMediaLine(message)) return null;
+  const text = message.content.trim();
+  const rest = text.slice(text.indexOf(" ") + 1);
+  if (message.role === "user") return rest;
+  const colon = rest.indexOf(":");
+  return colon >= 0 && colon <= 40 ? rest.slice(colon + 1).trimStart() : null;
+}
+
+// A description the way the page keeps it in its lines (brief in
+// daily-plan.js): one line of at most 200 characters, a longer one cut to
+// 199 and "…".
+export function pageLineBrief(value) {
+  const characters = Array.from(String(value).replace(/\s+/gu, " ").trim());
+  return characters.length > 200 ? `${characters.slice(0, 199).join("").trimEnd()}…` : characters.join("");
+}
+
+// The descriptions these answers offer, as the page's lines carry them: what
+// the page can have made from those answers (their card, or a short yes).
+export function offeredPageDescriptions(answers) {
+  const offered = new Set();
+  for (const answer of Array.isArray(answers) ? answers : []) {
+    for (const item of extractMediaProposals(answer)) offered.add(pageLineBrief(item.prompt));
+  }
+  return offered;
+}
+
 // The whole text turns, newest last, at most the last 48: the page sends its
 // last 12 turns and at most 24 of its own picture and clip lines among them.
 function textTurns(value) {

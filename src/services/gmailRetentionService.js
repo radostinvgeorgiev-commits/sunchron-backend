@@ -5,8 +5,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 // at once when the person disconnects Google.
 //
 // How it works:
-// - every chat request runs inside its own small scope; any read from Gmail
-//   in that request marks the scope;
+// - every chat request runs inside its own small scope; any call to Gmail in
+//   that request (a read, or an action: a draft, sending, the bin) marks the
+//   scope, since what the model writes next may quote the mail;
 // - a conversation turn saved from a marked scope gets `gmailDerived: true`
 //   and `gmailExpiresAt` (a Firestore timestamp, 30 days ahead), so a
 //   Firestore TTL policy on that field can remove it too;
@@ -24,10 +25,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 //   deleted when met and by a sweep at most once an hour;
 // - on disconnect every Gmail-derived turn of the person is deleted before
 //   the Google link is cut;
-// - another app (Claude, ChatGPT) that gets the mail, or a saved reply made
-//   from it, through the connector keeps it in its own conversation: for 30
-//   days after such a call, what that app saves here is marked too, the
-//   message it sent included (gmailExposureService.js).
+// - an app of the person (Claude, ChatGPT) that gets the mail or a saved
+//   reply made from it through the connector, or does something in the mail,
+//   keeps it in its own conversation: for 30 days after such a call, what any
+//   of the person's apps saves here through the connector is marked too, the
+//   messages they send included (gmailExposureService.js).
 
 export const GMAIL_RETENTION_DAYS = 30;
 export const GMAIL_RETENTION_MS = GMAIL_RETENTION_DAYS * 24 * 60 * 60 * 1000;
@@ -52,7 +54,8 @@ export function withGmailTurnScope(work) {
   return turn.getStore() ? work() : turn.run({ gmailRead: false }, work);
 }
 
-// Called by every function that reads a person's mail from Gmail.
+// Called on every successful call to Gmail (googleFetch): a read, and an
+// action too (a draft, sending, the bin).
 export function markGmailDataRead() {
   const scope = turn.getStore();
   if (scope) scope.gmailRead = true;
@@ -116,19 +119,22 @@ export function isGmailRecord(data) {
 }
 
 // Called with saved records this request read back. Those made from Gmail
-// and not yet expired pass their end on to what the request saves. Returns
-// whether any did. Outside a request scope nothing is carried.
+// and not yet expired pass their end on to what the request saves (the
+// earliest of them), and each one's own end is kept for a connector call
+// (gmailShownEndsThisTurn). Returns whether any did. Outside a request scope
+// nothing is carried.
 export function carryGmailData(records, nowMs = Date.now()) {
   const scope = turn.getStore();
   if (!scope || !Array.isArray(records)) return false;
   let earliest = Number.POSITIVE_INFINITY;
   for (const record of records) {
     if (!isGmailRecord(record) || isExpiredGmailRecord(record, nowMs)) continue;
-    earliest = Math.min(earliest, timeOf(record.gmailExpiresAt));
+    const end = timeOf(record.gmailExpiresAt);
+    earliest = Math.min(earliest, end);
+    (scope.readBackEnds ||= new Set()).add(end);
   }
   if (!Number.isFinite(earliest)) return false;
   scope.carriedExpiresAt = Math.min(scope.carriedExpiresAt ?? Number.POSITIVE_INFINITY, earliest);
-  scope.readBackExpiresAt = Math.min(scope.readBackExpiresAt ?? Number.POSITIVE_INFINITY, earliest);
   return true;
 }
 
@@ -147,17 +153,17 @@ export function connectorHeldGmailThisTurn() {
   return turn.getStore()?.connectorHeldGmail === true;
 }
 
-// When what this request showed (a fresh Gmail read, or saved replies made
-// from Gmail that it read back) stops being kept: the earliest such end, or
-// null when it showed nothing from Gmail. An end carried in by
-// carryConnectorGmailEnd does not count: that app had it already.
-export function gmailShownEndThisTurn(nowMs = Date.now()) {
+// When each thing this request showed from Gmail stops being kept: a fresh
+// Gmail read in 30 days, and every saved reply made from Gmail that it read
+// back at its own end; earliest first, none when it showed nothing from
+// Gmail. An end carried in by carryConnectorGmailEnd does not count: that app
+// had it already.
+export function gmailShownEndsThisTurn(nowMs = Date.now()) {
   const scope = turn.getStore();
-  if (!scope) return null;
-  const ends = [];
-  if (scope.gmailRead === true) ends.push(nowMs + GMAIL_RETENTION_MS);
-  if (Number.isFinite(scope.readBackExpiresAt)) ends.push(scope.readBackExpiresAt);
-  return ends.length ? Math.min(...ends) : null;
+  if (!scope) return [];
+  const ends = new Set(scope.readBackEnds || []);
+  if (scope.gmailRead === true) ends.add(nowMs + GMAIL_RETENTION_MS);
+  return [...ends].sort((left, right) => left - right);
 }
 
 // The fields for a record this request saves, or null when it holds nothing

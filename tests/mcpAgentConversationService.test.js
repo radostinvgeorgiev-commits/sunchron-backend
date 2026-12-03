@@ -471,3 +471,34 @@ test("MCP agent conversation reads a member's own Google, never the owner's", as
   ]);
   assert.equal(ownerGoogle, 0);
 });
+
+// The answer goes back even when the turn cannot be saved, marked so, as in
+// the site chat; a saved turn says it was saved.
+test("an answer whose turn cannot be saved still comes back, marked not saved", async () => {
+  const base = {
+    loadWorkspace: async () => workspace(),
+    listMemories: async () => [],
+    listMessages: async () => [],
+    readWords: async () => ({ type: "none" }),
+    askAi: async () => "Отговорът.",
+  };
+  const unsaved = await sendMcpAgentMessage(
+    { ownerId: "primary-user", message: "Здравей", sessionId: "bridge-unsaved", identity: { role: "owner", displayName: "Радко" } },
+    {
+      ...base,
+      saveTurn: async () => {
+        throw Object.assign(new Error("not saved"), { code: "CONVERSATION_HISTORY_UNREAD" });
+      },
+    },
+  );
+  assert.equal(unsaved.response, "Отговорът.");
+  assert.equal(unsaved.conversationPersisted, false);
+  assert.equal(unsaved.warningCode, "CONVERSATION_NOT_SAVED");
+
+  const saved = await sendMcpAgentMessage(
+    { ownerId: "primary-user", message: "Здравей", sessionId: "bridge-saved", identity: { role: "owner", displayName: "Радко" } },
+    { ...base, saveTurn: async () => {} },
+  );
+  assert.equal(saved.conversationPersisted, true);
+  assert.equal(saved.warningCode, undefined);
+});

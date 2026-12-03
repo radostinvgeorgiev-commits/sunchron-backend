@@ -132,6 +132,8 @@ import {
   mediaYesAnswer,
   mediaYesKinds,
   mediaYesReply,
+  offeredPageDescriptions,
+  pageLineDescription,
   previousExchange,
   shortYesTurns,
   withoutDescriptionLines,
@@ -925,34 +927,45 @@ function newestCleaned(messages, { maxMessages, maxLength }) {
 }
 
 // The page's turns the server can vouch for. The page sends the turns it
-// shows, and an answer among them may have been made from mail that is gone:
-// deleted when the person disconnected Google, over its 30 days, or never
-// saved. Sent on, it would make the next answer from the mail with no Gmail
-// mark, so that answer would outlive the 30 days and could become a lasting
-// note. An answer of the page is kept only when the chat's saved turns read
-// for this request (expired Gmail replies already left out) hold the same
-// text; reading them back is also what carries a Gmail reply's end on to
-// this request. The person's own words and the page's picture and clip
-// lines stay. With no saved turn read (a memory command reads none), no
-// answer of the page is kept; a request whose read failed uses the page's
-// turns as sent and saves nothing (markGmailCarryUnknown).
+// shows, and some of them may come from mail that is gone: deleted when the
+// person disconnected Google, over its 30 days, or never saved. Sent on, they
+// would make the next answer from the mail with no Gmail mark, so that answer
+// would outlive the 30 days and could become a lasting note.
+// - An answer of the page is kept only when the chat's saved turns read for
+//   this request (expired Gmail replies already left out) hold the same text;
+//   reading them back is also what carries a Gmail reply's end on to this
+//   request.
+// - A picture or clip line of the page (isPageMediaLine) made from an
+//   answer's description (its card, or a short yes to it) is kept only when
+//   one of the newest saved answers still offers that description: the
+//   description is the model's text from that answer.
+// - The person's own words stay: their messages, and the page's lines for a
+//   description they typed in the box (the page marks those `typed`).
+// With no saved turn read (a memory command reads none, or the read failed,
+// see markGmailCarryUnknown) only the person's own words stay.
+const VOUCHING_ANSWERS = 100;
 export function pageTurnsKnownToServer(recent, saved) {
   if (!Array.isArray(recent)) return [];
-  const answers = new Set(
-    (Array.isArray(saved) ? saved : [])
-      .filter(
-        (message) =>
-          message?.role === "assistant" && typeof message.content === "string",
-      )
-      .map((message) => message.content.trim()),
-  );
-  return recent.filter(
-    (message) =>
+  const savedAnswers = (Array.isArray(saved) ? saved : [])
+    .filter(
+      (message) =>
+        message?.role === "assistant" && typeof message.content === "string",
+    )
+    .map((message) => message.content);
+  const answers = new Set(savedAnswers.map((content) => content.trim()));
+  let offered = null;
+  return recent.filter((message) => {
+    if (isPageMediaLine(message)) {
+      if (message.typed === true) return true;
+      offered ||= offeredPageDescriptions(savedAnswers.slice(-VOUCHING_ANSWERS));
+      return offered.has(pageLineDescription(message));
+    }
+    return (
       message?.role !== "assistant" ||
-      isPageMediaLine(message) ||
       (typeof message.content === "string" &&
-        answers.has(message.content.trim())),
-  );
+        answers.has(message.content.trim()))
+    );
+  });
 }
 
 // The history the model sees. "Следва:"/"Next:" lines are stripped from whole
@@ -2508,19 +2521,26 @@ export async function loadChatMemoryContext({
       ...(typeof listKnowledge === "function" ? { knowledge: [] } : {}),
     };
   }
-  const [memories, history, knowledge] = await Promise.all([
+  // The reads settle apart: when only profile memory fails, the chat's turns
+  // that were read (and the Gmail ends their read carried) still count, and
+  // the failure is returned as `profileError`. A failed read of the turns
+  // fails the whole load, as the turns are then not known.
+  const [memories, history, knowledge] = await Promise.allSettled([
     listMemories({ ownerId }),
     listMessages(sessionId, undefined, ownerId),
     typeof listKnowledge === "function"
       ? listKnowledge({ ownerId })
       : Promise.resolve(undefined),
   ]);
+  if (history.status === "rejected") throw history.reason;
+  if (knowledge.status === "rejected") throw knowledge.reason;
   return {
-    memories,
-    history,
+    memories: memories.status === "fulfilled" ? memories.value : [],
+    history: history.value,
     ...(typeof listKnowledge === "function"
-      ? { knowledge: knowledge || [] }
+      ? { knowledge: knowledge.value || [] }
       : {}),
+    ...(memories.status === "rejected" ? { profileError: memories.reason } : {}),
   };
 }
 
@@ -2887,14 +2907,15 @@ async function answerShortYesToMedia(
   // The saved turns are read every time: an answer of the page counts only
   // when they hold it (pageTurnsKnownToServer), and reading them carries a
   // Gmail reply's end on to this yes and its reply. When they cannot be
-  // read, the page's turns are used as sent and the turn is not saved.
+  // read, only the person's own words of the page count and the turn is not
+  // saved.
   try {
     saved = await listConversationMessages(sessionId, undefined, ownerId);
     savedRead = true;
   } catch (error) {
     logSafeError("[Chat] Short yes history", error);
   }
-  const pageTurns = savedRead ? pageTurnsKnownToServer(recentHistory, saved) : recentHistory;
+  const pageTurns = pageTurnsKnownToServer(recentHistory, saved);
   const reply = mediaYesAnswer(message, shortYesTurns(saved, pageTurns, { rewrite }), {
     mediaCard,
     available,
@@ -3408,10 +3429,12 @@ router.post("/chat", async (req, res) => {
         }
       }
     }
+    let profileError;
     ({
       memories,
       history,
       knowledge = [],
+      profileError,
     } = await loadChatMemoryContext({
       explicitMemoryIntent,
       sessionId: cleanSessionId,
@@ -3438,6 +3461,12 @@ router.post("/chat", async (req, res) => {
         }
       },
     }));
+    if (profileError) {
+      // Only profile memory could not be read: the chat goes on without it,
+      // with its saved turns, and the turn is saved as usual.
+      logSafeError("[Memory] Profile memory read failure", profileError);
+      memoryAvailable = false;
+    }
   } catch (error) {
     logSafeError("[Memory] Chat request failure", error);
     if (
@@ -3487,9 +3516,10 @@ router.post("/chat", async (req, res) => {
     history = [];
     knowledge = [];
     memoryAvailable = false;
-    // The chat's saved turns are not known: the page's are used as sent, and
-    // nothing this turn makes is saved or becomes a note (a Gmail reply's
-    // end could not be carried). „Съвет“ never gets the chat's turns.
+    // The chat's saved turns are not known: only the person's own words of
+    // the page are used (pageTurnsKnownToServer), and nothing this turn makes
+    // is saved or becomes a note (a Gmail reply's end could not be carried).
+    // „Съвет“ never gets the chat's turns.
     if (!councilRequested) markGmailCarryUnknown();
   }
 
@@ -3505,11 +3535,9 @@ router.post("/chat", async (req, res) => {
       logSafeError("[Project context] Workspace load failed", error);
     }
   }
-  // Only the page's answers the saved turns hold (pageTurnsKnownToServer);
-  // all of the page's turns when they could not be read (marked above).
-  const knownRecentHistory = memoryAvailable
-    ? pageTurnsKnownToServer(recentHistory, history)
-    : recentHistory;
+  // Only the page's turns the saved turns vouch for (pageTurnsKnownToServer);
+  // only the person's own words when they could not be read (marked above).
+  const knownRecentHistory = pageTurnsKnownToServer(recentHistory, history);
   // Next lines are stripped once, from whole messages: stripping the cut text
   // again would take the code before a lone closing fence for text.
   const effectiveHistory = effectiveConversationHistory(history, knownRecentHistory, {

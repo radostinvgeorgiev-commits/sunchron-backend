@@ -229,3 +229,30 @@ test("the connector's reader gets the person's switches, so it asks nothing abou
   );
   assert.deepEqual(seen, [off]);
 });
+
+// A confirmed send that is done is reported as done even when the turn
+// cannot be saved (for example when the record of mail shown to the
+// person's apps could not be read): an error here would invite sending again.
+test("a confirmed email whose turn cannot be saved is still reported as sent", async (t) => {
+  const sends = gmail(t);
+  const deps = dependencies(await ownGoogle(), "mcp-confirm-unsaved");
+  const prepared = await sendMcpAgentMessage({ ownerId: "primary-user", message: HIS_WORDS, identity }, deps);
+  const id = confirmationIn(prepared.response);
+  assert.ok(id, prepared.response);
+  const confirmed = await sendMcpAgentMessage(
+    { ownerId: "primary-user", sessionId: prepared.sessionId, message: `Потвърждавам NovariumAI задача: ${id}`, identity },
+    {
+      ...deps,
+      saveTurn: async () => {
+        throw Object.assign(new Error("The conversation could not be read, so this turn is not saved."), {
+          code: "CONVERSATION_HISTORY_UNREAD",
+        });
+      },
+    },
+  );
+  assert.equal(sends.length, 1);
+  assert.match(confirmed.response, /изпълнена: 1 операции/u);
+  assert.equal(confirmed.externalActionsExecuted, true);
+  assert.equal(confirmed.conversationPersisted, false);
+  assert.equal(confirmed.warningCode, "CONVERSATION_NOT_SAVED");
+});

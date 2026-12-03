@@ -85,7 +85,10 @@
   // chat marks these lines as the page's own (SynchronChat.remember), and the
   // server knows them by that mark and their shape ("🎨 …", one line of at
   // most 400 characters): it leaves them out when it matches the page's turns
-  // with the saved ones, and they do not count as turns.
+  // with the saved ones, and they do not count as turns. A line is also marked
+  // `typed` when the person typed the description in the box: the server keeps
+  // those as the person's own words, and a line with an answer's description
+  // only while that answer is saved (pageTurnsKnownToServer).
   const brief = (value) => {
     const characters = Array.from(value.replace(/\s+/gu, " ").trim());
     return characters.length > 200 ? `${characters.slice(0, 199).join("").trimEnd()}…` : characters.join("");
@@ -93,9 +96,9 @@
   // The person's line for a picture or a clip: shown whole, remembered brief.
   // Like the progress line and the result, it is the page's own turn, with
   // no retry or edit.
-  const askedFor = (chat, sign, description) => {
+  const askedFor = (chat, sign, description, typed) => {
     chat.append("user", `${sign} ${description}`, { media: true, remember: false });
-    chat.remember?.("user", `${sign} ${brief(description)}`);
+    chat.remember?.("user", `${sign} ${brief(description)}`, { typed });
   };
   // From the chat a description waits while an answer or another picture is
   // still being made (up to five minutes), instead of being dropped.
@@ -134,7 +137,9 @@
     const description = await takeDescription(prompt, options, "Първо опиши картинката, после избери „Нарисувай картинка“");
     if (!description) return false;
     const chat = globalThis.SynchronChat;
-    askedFor(chat, "🎨", description);
+    // Typed in the box (the "+" menu), not written by an answer.
+    const typed = typeof prompt !== "string";
+    askedFor(chat, "🎨", description, typed);
     chat.setBusy(true);
     // The progress line is only shown; the history gets the result.
     const bubble = chat.append("agent", text("🎨 Рисувам… това отнема до половин минута."), {
@@ -166,7 +171,7 @@
       // Copy, Read aloud, search and export read this line, not the progress one.
       const made = text("🎨 Нарисувах картинка: {prompt}", { prompt: brief(description) });
       bubble.dataset.rawText = made;
-      chat.remember?.("assistant", made);
+      chat.remember?.("assistant", made, { typed });
       return true;
     } catch (error) {
       render(bubble, `❌ ${error.message}`);
@@ -243,7 +248,8 @@
     );
     if (!description) return false;
     const chat = globalThis.SynchronChat;
-    askedFor(chat, "🎬", description);
+    const typed = typeof prompt !== "string";
+    askedFor(chat, "🎬", description, typed);
     chat.setBusy(true);
     const bubble = chat.append(
       "agent",
@@ -292,7 +298,7 @@
       bubble.replaceChildren(figure);
       const made = text("🎬 Направих видео: {prompt}", { prompt: brief(description) });
       bubble.dataset.rawText = made;
-      chat.remember?.("assistant", made);
+      chat.remember?.("assistant", made, { typed });
       return true;
     } catch (error) {
       render(bubble, `❌ ${error.message}`);

@@ -66,3 +66,50 @@ test("normal chat can load approved knowledge without changing legacy callers", 
     { id: "knowledge-1", status: "approved" },
   ]);
 });
+
+test("a failed profile memory read keeps the chat's turns; a failed read of the turns fails the load", async () => {
+  const down = new Error("profile read down");
+  const context = await loadChatMemoryContext({
+    explicitMemoryIntent: false,
+    sessionId: "s",
+    ownerId: "owner-a",
+    listMemories: async () => {
+      throw down;
+    },
+    listMessages: async () => [{ id: "message-1" }],
+    listKnowledge: async () => [{ id: "knowledge-1" }],
+  });
+  assert.deepEqual(context, {
+    memories: [],
+    history: [{ id: "message-1" }],
+    knowledge: [{ id: "knowledge-1" }],
+    profileError: down,
+  });
+  await assert.rejects(
+    loadChatMemoryContext({
+      explicitMemoryIntent: false,
+      sessionId: "s",
+      ownerId: "owner-a",
+      listMemories: async () => [],
+      listMessages: async () => {
+        throw new Error("history read down");
+      },
+    }),
+    /history read down/u,
+  );
+  // Both down: the turns are not known.
+  await assert.rejects(
+    loadChatMemoryContext({
+      explicitMemoryIntent: false,
+      sessionId: "s",
+      ownerId: "owner-a",
+      listMemories: async () => {
+        throw down;
+      },
+      listMessages: async () => {
+        throw new Error("history read down");
+      },
+    }),
+    /history read down/u,
+  );
+});

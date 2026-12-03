@@ -1058,10 +1058,10 @@ export function createMcpCapabilityHandler({
         },
         ownerId,
       );
-      // Saved while this app may still hold the person's mail: say until
-      // when it is kept (gmailExposureService.js).
+      // Saved while one of the person's apps may still hold their mail: say
+      // until when it is kept (gmailExposureService.js).
       const keptUntil = saved.keptUntil
-        ? ` Пази се до ${saved.keptUntil.slice(0, 10)}, защото през последните 30 дни приложението е получило от NovariumAI писма от Gmail на човека или отговори, направени от тях.`
+        ? ` Пази се до ${saved.keptUntil.slice(0, 10)}, защото през последните 30 дни свързан AI асистент на човека е получил от NovariumAI писма от Gmail или отбелязани съобщения, или е направил нещо в пощата му.`
         : "";
       result = textResult(
         saved,

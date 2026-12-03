@@ -58,6 +58,10 @@ const CONVERSATION_ANNOTATIONS = Object.freeze({
 const SAFE_MCP_ERROR_NAMES = new Set([
   "GitHubActionError",
   "GitHubServiceError",
+  // The record of mail shown to the person's apps could not be kept
+  // (gmailExposureService.js): its fixed message says an action asked for
+  // may already be done, so the app does not simply repeat it.
+  "GmailExposureError",
   "GoogleActionError",
   "GoogleCloudActionError",
   "GoogleDriveError",

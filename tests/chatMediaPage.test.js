@@ -556,6 +556,15 @@ test("the history keeps the last 12 turns and the page's own picture and clip li
   ]);
   assert.equal(turn("user", "   "), null);
   assert.equal(turn("system", "x"), null);
+  // A description typed in the box is marked so; a turn never is.
+  assert.deepEqual(page.rememberConversationMessage("user", "🎨 Залез", { page: true, typed: true }), {
+    role: "user",
+    content: "🎨 Залез",
+    page: true,
+    typed: true,
+  });
+  assert.deepEqual(page.rememberConversationMessage("user", "Залез", { typed: true }), { role: "user", content: "Залез" });
+  page.state.recentConversationMessages.splice(-2);
   // Only the page's mark makes a page line; a typed "🎬 …" is a turn.
   assert.equal(page.isPageMediaLine({ role: "user", content: "🎬 Видео за кафенето" }), false);
   assert.equal(page.isPageMediaLine({ role: "user", content: "🎬 Видео за кафенето", page: true }), true);
@@ -1052,7 +1061,8 @@ function generatorPage(t, { busy = false, respond, englishPage = false } = {}) {
       window.document.getElementById("chatMessages").append(bubble);
       return bubble;
     },
-    remember: (role, text) => remembered.push({ role, content: text }),
+    remember: (role, text, options) =>
+      remembered.push({ role, content: text, ...(options?.typed === true ? { typed: true } : {}) }),
     renderMarkdown: (element, text) => {
       element.textContent = text;
     },
@@ -1183,10 +1193,12 @@ test("the „+“ menu still uses the box: reads and clears it, hints when it is
   await until(() => page.window.document.querySelector(".generated-image"), "no picture");
   assert.deepEqual(page.posts, [{ url: "/api/images", body: { prompt: "котка на луната" } }]);
   assert.equal(page.bubbles()[0], "🎨 котка на луната");
-  // Its history, too, keeps what was made rather than "Рисувам…".
+  // Its history, too, keeps what was made rather than "Рисувам…"; both lines
+  // are marked as typed by the person, so the server keeps them as their own
+  // words (a line from an answer stays only while that answer is saved).
   assert.deepEqual(page.remembered, [
-    { role: "user", content: "🎨 котка на луната" },
-    { role: "assistant", content: "🎨 Нарисувах картинка: котка на луната" },
+    { role: "user", content: "🎨 котка на луната", typed: true },
+    { role: "assistant", content: "🎨 Нарисувах картинка: котка на луната", typed: true },
   ]);
 
   // An event with a description makes that one and leaves the box alone.
@@ -1207,8 +1219,12 @@ test("the „+“ menu still uses the box: reads and clears it, hints when it is
 
 test("the chat API, the English lines, the card's look and the new asset versions", async () => {
   assert.match(app, /append: \(role, text, options\) => appendMessage\(role, text, null, options\),/u);
-  // Its remembered lines are marked as the page's own (review r2).
-  assert.match(app, /remember: \(role, text\) => rememberConversationMessage\(role, text, \{ page: true \}\),/u);
+  // Its remembered lines are marked as the page's own (review r2), and as
+  // typed when the person typed the description in the box.
+  assert.match(
+    app,
+    /remember: \(role, text, options\) =>\n    rememberConversationMessage\(role, text, \{ page: true, typed: options\?\.typed === true \}\),/u,
+  );
   assert.match(dailyPlan, /globalThis\.SynchronMedia = \{ drawImage, makeVideo \};/u);
   for (const line of [
     "Картинки и видео|Pictures and video",

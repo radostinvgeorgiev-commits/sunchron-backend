@@ -1070,8 +1070,9 @@ export async function googleFetch(
     headers: { ...(options.headers || {}), Authorization: `Bearer ${token}` },
   });
   if (response.ok) {
-    // Anything that came from Gmail makes this turn's saved reply Gmail data
-    // (kept 30 days at most, deleted on disconnect).
+    // Any call to Gmail (a read, or a draft, sending, the bin) makes this
+    // turn's saved reply Gmail data (kept 30 days at most, deleted on
+    // disconnect).
     if (String(url).startsWith(GMAIL_API_URL)) markGmailDataRead();
     return response;
   }

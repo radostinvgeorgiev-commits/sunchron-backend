@@ -10,6 +10,7 @@ import {
 } from "../src/services/gmailExposureService.js";
 import {
   GMAIL_RETENTION_MS,
+  carryGmailData,
   markGmailDataRead,
   runInGmailTurnScope,
   withGmailTurnScope,
@@ -170,6 +171,57 @@ test("a saved reply from Gmail that a call shows again is recorded with its own 
   assert.equal(await exposure.earliestLiveEnd("readback-owner"), Math.floor(replyEnd / HOUR) * HOUR);
 });
 
+test("every end a call shows is kept, not only the earliest: a fresh read next to read-back replies, and replies with different ends", async () => {
+  const store = createLocalDocumentStore();
+  const exposure = createGmailExposureService({ store, now: () => Date.now() });
+  const owner = "many-ends-owner";
+  const hour = (end) => Math.floor(end / HOUR) * HOUR;
+  // One call reads back two saved replies made from Gmail, ending in 2 and
+  // in 9 days (and one already over, which is not shown), and reads new mail.
+  const replyEnds = [2, 9].map((days) => Date.now() + days * 24 * HOUR);
+  const before = Date.now();
+  await withGmailTurnScope(() =>
+    exposure.guardCall(owner, async () => {
+      carryGmailData([
+        { role: "assistant", gmailDerived: true, gmailExpiresAt: new Date(replyEnds[1]) },
+        { role: "assistant", gmailDerived: true, gmailExpiresAt: new Date(replyEnds[0]).toISOString() },
+        { role: "assistant", gmailDerived: true, gmailExpiresAt: new Date(before - HOUR) },
+        { role: "user", content: "без поща" },
+      ]);
+      markGmailDataRead();
+    }),
+  );
+  const kept = (await exposure.exportAll(owner)).ends.map((end) => Date.parse(end));
+  assert.deepEqual(kept.slice(0, 2), replyEnds.map(hour));
+  assert.equal(kept.length, 3);
+  assert.ok(kept[2] >= hour(before + GMAIL_RETENTION_MS) && kept[2] <= Date.now() + GMAIL_RETENTION_MS);
+  // What the app saves now ends with the earliest of them; once that one has
+  // passed, with the next, and so on.
+  assert.equal(await exposure.earliestLiveEnd(owner), kept[0]);
+  const later = createGmailExposureService({ store, now: () => kept[0] + 1 });
+  assert.equal(await later.earliestLiveEnd(owner), kept[1]);
+  const latest = createGmailExposureService({ store, now: () => kept[1] + 1 });
+  assert.equal(await latest.earliestLiveEnd(owner), kept[2]);
+});
+
+test("a list of ends is kept in one write, without repeats or passed ones", async () => {
+  const store = createLocalDocumentStore();
+  const writes = [];
+  const counting = { ...store, set: async (...args) => (writes.push(args), store.set(...args)) };
+  const exposure = createGmailExposureService({ store: counting, now: clock() });
+  const ends = [START + 3 * 24 * HOUR, START + 30 * 24 * HOUR, START + 3 * 24 * HOUR + 60 * 1000, START - 1];
+  await exposure.record("list-owner", ends);
+  assert.equal(writes.length, 1);
+  assert.deepEqual((await exposure.exportAll("list-owner")).ends, [
+    new Date(START + 3 * 24 * HOUR).toISOString(),
+    new Date(START + 30 * 24 * HOUR).toISOString(),
+  ]);
+  await exposure.record("list-owner", [START + 30 * 24 * HOUR]);
+  assert.equal(writes.length, 1, "nothing new, no write");
+  await exposure.record("list-owner", []);
+  assert.equal(writes.length, 1);
+});
+
 test("when the record cannot be read, the call saves nothing; when it cannot be kept, the mail is not handed over", async () => {
   const down = async () => {
     throw Object.assign(new Error("Firestore down"), { status: 503 });
@@ -208,6 +260,36 @@ test("when the record cannot be read, the call saves nothing; when it cannot be 
     ),
     GmailExposureError,
   );
+});
+
+test("through the connector: when the record cannot be kept after a call used the mail, the app is told an action may already be done", async () => {
+  const unwritable = {
+    ...createLocalDocumentStore(),
+    set: async () => {
+      throw Object.assign(new Error("Firestore down"), { status: 503 });
+    },
+  };
+  const exposure = createGmailExposureService({ store: unwritable, now: () => Date.now() });
+  const handle = createMcpRequestHandler({
+    audit: async () => {},
+    toolState: async () => "on",
+    gmailExposure: () => exposure,
+    // A confirmed send (googleDriveService.js marks any Gmail call).
+    runAgentConversation: async () => {
+      markGmailDataRead();
+      return { sessionId: "mcp-agent", response: "Потвърдената NovariumAI задача е изпълнена: 1 операции." };
+    },
+  });
+  const reply = await handle(
+    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "talk_to_novarium", arguments: { message: "Потвърждавам" } } },
+    "unwritable-owner",
+    { role: "owner" },
+  );
+  assert.equal(reply.result, undefined);
+  assert.equal(reply.error.code, -32000);
+  assert.equal(reply.error.data.code, "GMAIL_EXPOSURE_UNAVAILABLE");
+  assert.match(reply.error.message, /провери дали вече е направено, преди да го повториш/u);
+  assert.doesNotMatch(reply.error.message, /временно не може/u);
 });
 
 test("through the connector: a call that reads the mail, then save_conversation, keeps the saved chat only until that mail's end", async () => {

@@ -34,6 +34,7 @@ export async function askWithFallback(askAi, request, env = process.env) {
   }
 }
 import { withGmailTurnScope } from "./gmailRetentionService.js";
+import { logSafeError } from "../utils/safeLogging.js";
 import { loadWorkspaceState } from "./workspaceStateService.js";
 import {
   planCapabilities,
@@ -150,6 +151,28 @@ function bridgeIdentity(identity) {
   };
 }
 
+// The answer goes back even when the turn cannot be saved, as in the site
+// chat: a picture already drawn or a confirmed step already done is not
+// turned into an error that invites doing it again. A turn whose Gmail end
+// could not be checked is never saved (CONVERSATION_HISTORY_UNREAD in
+// memoryService.js); then, as on any other failure, the reply says
+// conversationPersisted: false.
+async function saveTurnBestEffort(saveTurn, sessionId, message, response, ownerId) {
+  try {
+    await saveTurn(sessionId, message, response, ownerId);
+    return true;
+  } catch (error) {
+    logSafeError("[MCP agent] Turn not saved", error);
+    return false;
+  }
+}
+
+function persistence(saved) {
+  return saved
+    ? { conversationPersisted: true }
+    : { conversationPersisted: false, warningCode: "CONVERSATION_NOT_SAVED" };
+}
+
 // A connector turn that reads the person's Gmail is saved with the same
 // 30-day limit as the site chat (gmailRetentionService.js).
 export function sendMcpAgentMessage(input, dependencies) {
@@ -241,7 +264,7 @@ async function sendMcpAgentMessageInScope(
         });
   if (plainWordsPlan.type === "ask") {
     const response = plainWordsPlan.text;
-    await saveTurn(cleanSessionId, cleanMessage, response, cleanOwnerId);
+    const saved = await saveTurnBestEffort(saveTurn, cleanSessionId, cleanMessage, response, cleanOwnerId);
     return Object.freeze({
       sessionId: cleanSessionId,
       response,
@@ -251,7 +274,7 @@ async function sendMcpAgentMessageInScope(
         name: agent.name,
         role: agent.role,
       }),
-      conversationPersisted: true,
+      ...persistence(saved),
       capabilities: Object.freeze([]),
       task: null,
       plannerUsed: false,
@@ -282,7 +305,7 @@ async function sendMcpAgentMessageInScope(
           ? `Картинката не стана: ${error.message}`
           : "Картинката не стана. Опитай пак.";
     }
-    await saveTurn(cleanSessionId, cleanMessage, response, cleanOwnerId);
+    const saved = await saveTurnBestEffort(saveTurn, cleanSessionId, cleanMessage, response, cleanOwnerId);
     return Object.freeze({
       sessionId: cleanSessionId,
       response,
@@ -293,7 +316,7 @@ async function sendMcpAgentMessageInScope(
         name: agent.name,
         role: agent.role,
       }),
-      conversationPersisted: true,
+      ...persistence(saved),
       capabilities: Object.freeze(image ? ["image.generate"] : []),
       task: null,
       plannerUsed: false,
@@ -402,7 +425,7 @@ async function sendMcpAgentMessageInScope(
       ...(owner ? {} : { allowItem: (item) => isMemberOwnGoogleWrite(item.capability) }),
     });
     const response = `Потвърдената NovariumAI задача е изпълнена: ${confirmed.results.length} операции.`;
-    await saveTurn(cleanSessionId, cleanMessage, response, cleanOwnerId);
+    const saved = await saveTurnBestEffort(saveTurn, cleanSessionId, cleanMessage, response, cleanOwnerId);
     return Object.freeze({
       sessionId: cleanSessionId,
       response,
@@ -412,7 +435,7 @@ async function sendMcpAgentMessageInScope(
         name: agent.name,
         role: agent.role,
       }),
-      conversationPersisted: true,
+      ...persistence(saved),
       capabilities: Object.freeze(
         confirmed.results.map((item) => item.capability).filter(Boolean),
       ),
@@ -497,7 +520,7 @@ async function sendMcpAgentMessageInScope(
         reasoningEffort: "low",
         verbosity: "medium",
       });
-  await saveTurn(cleanSessionId, cleanMessage, response, cleanOwnerId);
+  const saved = await saveTurnBestEffort(saveTurn, cleanSessionId, cleanMessage, response, cleanOwnerId);
 
   return Object.freeze({
     sessionId: cleanSessionId,
@@ -508,7 +531,7 @@ async function sendMcpAgentMessageInScope(
       name: agent.name,
       role: agent.role,
     }),
-    conversationPersisted: true,
+    ...persistence(saved),
     capabilities: Object.freeze(
       (taskExecution?.requests || []).map((request) => request.capability),
     ),

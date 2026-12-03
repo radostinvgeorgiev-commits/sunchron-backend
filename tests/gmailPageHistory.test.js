@@ -167,11 +167,11 @@ test("only the page's answers that the chat's saved turns hold are vouched for",
     { role: "assistant", content: "🎨 Направих картинка: кафе", page: true },
     { role: "system", content: "x" },
   ];
+  // The picture line made from the answer that is gone goes with it.
   assert.deepEqual(pageTurnsKnownToServer(page, saved), [
     { role: "user", content: "a" },
     { role: "assistant", content: "Отговор едно." },
     { role: "user", content: "b" },
-    { role: "assistant", content: "🎨 Направих картинка: кафе", page: true },
     { role: "system", content: "x" },
   ]);
   // A page line that is not one (several lines) is an answer like any other.
@@ -181,6 +181,49 @@ test("only the page's answers that the chat's saved turns hold are vouched for",
   );
   assert.deepEqual(pageTurnsKnownToServer(page.slice(0, 4), []), [page[0], page[2]]);
   assert.deepEqual(pageTurnsKnownToServer(undefined, saved), []);
+});
+
+test("a picture or clip line stays only when a saved answer still offers its description, or the person typed it", () => {
+  const long = `Покана за рождения ден на Иван в събота от 18:00, ${"с торта и балони ".repeat(20)}край.`;
+  const brief = `${Array.from(long.replace(/\s+/gu, " ").trim()).slice(0, 199).join("").trimEnd()}…`;
+  const offer = [
+    "Ето идеи:",
+    "",
+    "**Картинка 1:** Чаша кафе на   прозорец, утро",
+    "",
+    `**Видео:** ${long}`,
+    "",
+    "Следва: напиши „да“ и правя картинката и видеото.",
+  ].join("\n");
+  const saved = [
+    { role: "user", content: "идеи" },
+    { role: "assistant", content: offer },
+  ];
+  const card = [
+    { role: "user", content: "🎨 Чаша кафе на прозорец, утро", page: true },
+    { role: "assistant", content: "🎨 Нарисувах картинка: Чаша кафе на прозорец, утро", page: true },
+    { role: "assistant", content: "🎨 Image dessinée : Чаша кафе на прозорец, утро", page: true },
+    { role: "user", content: `🎬 ${brief}`, page: true },
+    { role: "assistant", content: `🎬 Направих видео: ${brief}`, page: true },
+  ];
+  assert.deepEqual(pageTurnsKnownToServer(card, saved), card);
+  // Once that answer is gone (Google disconnected, its 30 days over), so are
+  // the lines made from it, and with no saved turn read none of them stays.
+  assert.deepEqual(pageTurnsKnownToServer(card, saved.slice(0, 1)), []);
+  assert.deepEqual(pageTurnsKnownToServer(card, []), []);
+  // A description no answer wrote, or one changed on the way, is not vouched for.
+  const other = [
+    { role: "user", content: "🎨 Чаша чай на прозорец, утро", page: true },
+    { role: "assistant", content: "🎨 Чаша кафе на прозорец, утро", page: true },
+    { role: "assistant", content: `🎨 ${"Дълги думи без двоеточие ".repeat(3)}: Чаша кафе на прозорец, утро`, page: true },
+  ];
+  assert.deepEqual(pageTurnsKnownToServer(other, saved), []);
+  // What the person typed in the box stays: their own words.
+  const typed = [
+    { role: "user", content: "🎨 Залез над морето", page: true, typed: true },
+    { role: "assistant", content: "🎨 Нарисувах картинка: Залез над морето", page: true, typed: true },
+  ];
+  assert.deepEqual(pageTurnsKnownToServer(typed, []), typed);
 });
 
 test("a Gmail reply deleted when Google was disconnected, still on the page, is not sent to the model again", async (t) => {
@@ -218,6 +261,60 @@ test("an expired Gmail reply, or one never saved, still on the page is not sent 
   );
 });
 
+test("picture lines made from a Gmail reply go with it: deleted on disconnect or over their end, they reach no model", async (t) => {
+  const { documents, store } = withMemoryStore(t);
+  const claude = stubClaude(t);
+  const offer = [
+    "Писмо от Иван: покана за събота.",
+    "",
+    "**Картинка 1:** Покана от Иван Петров, ул. Шипка 5, събота 18:00",
+    "",
+    "Следва: напиши „да“ и правя картинката.",
+  ].join("\n");
+  const lines = [
+    QUESTION,
+    { role: "assistant", content: offer },
+    { role: "user", content: "🎨 Покана от Иван Петров, ул. Шипка 5, събота 18:00", page: true },
+    { role: "assistant", content: "🎨 Нарисувах картинка: Покана от Иван Петров, ул. Шипка 5, събота 18:00", page: true },
+  ];
+
+  // While the reply is saved, its lines are the chat's context and the next
+  // reply ends with it.
+  await mailReplySaved("page-card-live", offer);
+  await followUp("page-card-live", lines, "какво направихме досега?");
+  assert.ok(JSON.stringify(claude[0].messages).includes("Шипка 5"));
+  const [liveMail, liveNext] = replies(documents, "page-card-live");
+  assert.equal(liveNext.gmailDerived, true);
+  assert.equal(liveNext.gmailExpiresAt.getTime(), liveMail.gmailExpiresAt.getTime());
+
+  // Google disconnected: the reply is deleted, and its picture lines on the
+  // page are not sent either.
+  await mailReplySaved("page-card-gone", offer);
+  assert.equal((await store.deleteGmailConversationDocuments(owner.memoryOwnerId)).deleted, 3);
+  await followUp("page-card-gone", lines, "какво направихме досега?");
+  assert.equal(JSON.stringify(claude[1]).includes("Шипка"), false, "the mail is not sent again");
+  assert.ok(JSON.stringify(claude[1].messages).includes("какво направихме досега?"));
+  const [gone] = replies(documents, "page-card-gone");
+  assert.equal(gone.gmailDerived, undefined, "not made from mail");
+
+  // Over its end, the same.
+  await mailReplySaved("page-card-old", offer);
+  for (const row of documents.rows.values()) {
+    if (row.data.sessionId === "page-card-old" && row.data.gmailDerived) {
+      row.data.gmailExpiresAt = new Date(Date.now() - 1_000);
+    }
+  }
+  await followUp("page-card-old", lines, "какво направихме досега?");
+  assert.equal(JSON.stringify(claude[2]).includes("Шипка"), false);
+
+  // What the person typed in the box stays theirs.
+  await followUp("page-card-typed", [
+    { role: "user", content: "🎨 Залез над морето", page: true, typed: true },
+    { role: "assistant", content: "🎨 Нарисувах картинка: Залез над морето", page: true, typed: true },
+  ], "и още една");
+  assert.ok(JSON.stringify(claude[3].messages).includes("Залез над морето"));
+});
+
 test("a saved Gmail reply on the page is sent, and the reply after it ends with it, never later", async (t) => {
   const { documents } = withMemoryStore(t);
   const claude = stubClaude(t);
@@ -233,7 +330,7 @@ test("a saved Gmail reply on the page is sent, and the reply after it ends with 
   assert.equal(next.gmailExpiresAt.getTime(), mail.gmailExpiresAt.getTime());
 });
 
-test("when the chat's saved turns cannot be read, the page's turns are used and nothing is saved", async (t) => {
+test("when the chat's saved turns cannot be read, only the person's own words of the page are used and nothing is saved", async (t) => {
   const documents = fakeDocumentStore();
   const store = createFirestoreMemoryStore({ documentStore: documents });
   setFirestoreMemoryStoreForTests({
@@ -255,10 +352,50 @@ test("when the chat's saved turns cannot be read, the page's turns are used and 
   assert.equal(done.memoryAvailable, false);
   assert.equal(done.conversationPersisted, false);
   assert.equal(done.warningCode, "CONVERSATION_NOT_SAVED");
-  // The chat goes on with what the page shows, as before the read.
-  assert.ok(JSON.stringify(claude[0].messages).includes("Иван"));
+  // The chat goes on with the person's own words; the page's answers cannot
+  // be vouched for, so none of them is sent.
+  assert.ok(JSON.stringify(claude[0].messages).includes(QUESTION.content));
+  assert.equal(JSON.stringify(claude[0]).includes("Иван"), false);
   // The writes still work, yet nothing of this turn was saved.
   assert.equal(documents.rows.size, 0);
+});
+
+test("when only profile memory cannot be read, the turn is saved and the page is still checked against the saved turns", async (t) => {
+  const documents = fakeDocumentStore();
+  const store = createFirestoreMemoryStore({ documentStore: documents });
+  setFirestoreMemoryStoreForTests({
+    ...store,
+    listProfileDocuments: async () => {
+      throw new Error("Firestore profile read down");
+    },
+  });
+  t.after(() => setFirestoreMemoryStoreForTests(null));
+  const claude = stubClaude(t);
+  const originalError = console.error;
+  console.error = () => {};
+  t.after(() => {
+    console.error = originalError;
+  });
+
+  // An ordinary chat: saved as usual.
+  const plain = doneEvent((await followUp("profile-down", [], "как върви?")).text);
+  assert.equal(plain.memoryAvailable, false);
+  assert.equal(plain.conversationPersisted, true);
+  assert.equal(replies(documents, "profile-down").length, 1);
+
+  // A Gmail reply that is gone is still not sent from the page.
+  await followUp("profile-down-gone", [QUESTION, { role: "assistant", content: MAIL_REPLY }]);
+  assert.equal(JSON.stringify(claude[1]).includes("Иван"), false);
+
+  // A live Gmail reply is the context, and the reply after it ends with it.
+  await mailReplySaved("profile-down-live");
+  const [mail] = replies(documents, "profile-down-live");
+  mail.gmailExpiresAt = new Date(Date.now() + 3 * DAY);
+  await followUp("profile-down-live", [QUESTION, { role: "assistant", content: MAIL_REPLY }]);
+  assert.ok(JSON.stringify(claude[2].messages).includes("Иван"));
+  const [, next] = replies(documents, "profile-down-live");
+  assert.equal(next.gmailDerived, true);
+  assert.equal(next.gmailExpiresAt.getTime(), mail.gmailExpiresAt.getTime());
 });
 
 test("the mark for an unread chat refuses the save and closes the note gates, only in its own request", async () => {

@@ -3,19 +3,21 @@ import { createHash } from "node:crypto";
 import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
 import {
   carryConnectorGmailEnd,
-  gmailShownEndThisTurn,
+  gmailShownEndsThisTurn,
   markGmailCarryUnknown,
 } from "./gmailRetentionService.js";
 import { logSafeError } from "../utils/safeLogging.js";
 
-// Another app (Claude, ChatGPT) that gets the person's mail through the
-// connector, or a saved reply made from it, keeps that text in its own
-// conversation and may send it back with a later call: a conversation it
-// saves here, or a message to the assistant. So the end of every such read
-// is kept here (only the date, never the text) until it passes. While one has
-// not passed, what any connector call of the person saves gets the Gmail
-// mark and the earliest of those ends (gmailRetentionService.js), so it goes
-// with the mail and on disconnect. After the end, what an app sends is kept
+// An app of the person (Claude, ChatGPT) that gets their mail through the
+// connector, gets a saved reply made from it, or does something in the mail
+// (a draft, sending, the bin) keeps that text in its own conversation and may
+// send it back with a later call: a conversation it saves here, or a message
+// to the assistant. So the end of every such call is kept here (only the
+// date, never the text) until it passes. The record is the person's, not one
+// app's (which app made a call is not known for sure): while one end has not
+// passed, what any connector call of the person saves gets the Gmail mark
+// and the earliest of those ends (gmailRetentionService.js), so it goes with
+// the mail and on disconnect. After the last end, what an app sends is kept
 // like what the person types. The record goes with the account.
 
 export const GMAIL_EXPOSURE_COLLECTION = "novarium-gmail-exposure-v1";
@@ -106,19 +108,24 @@ export function createGmailExposureService({
     return ends.length ? ends[0] : null;
   }
 
-  // Keeps one more end. Two calls at once each name the version they read;
-  // the one that lost reads again, so no end is lost.
-  async function record(ownerId, endMs) {
-    if (!hasOwner(ownerId) || !Number.isFinite(endMs)) return;
+  // Keeps more ends (one, or a list), in one write. Two calls at once each
+  // name the version they read; the one that lost reads again, so no end is
+  // lost.
+  async function record(ownerId, endsMs) {
+    const wanted = (Array.isArray(endsMs) ? endsMs : [endsMs]).filter((end) => Number.isFinite(end));
+    if (!hasOwner(ownerId) || !wanted.length) return;
     const id = gmailExposureDocumentId(ownerId);
     for (let attempt = 0; ; attempt += 1) {
       const nowMs = now();
-      if (endMs <= nowMs) return;
-      const end = roundedEnd(endMs, nowMs);
+      const fresh = [
+        ...new Set(wanted.filter((end) => end > nowMs).map((end) => roundedEnd(end, nowMs))),
+      ];
+      if (!fresh.length) return;
       const row = await readRow(ownerId, { includeMetadata: true });
       const current = liveEnds(row?.data?.ends, nowMs);
-      if (current.includes(end)) return;
-      const ends = [...current, end].sort((left, right) => left - right);
+      const added = fresh.filter((end) => !current.includes(end));
+      if (!added.length) return;
+      const ends = [...current, ...added].sort((left, right) => left - right);
       try {
         await db().set(
           GMAIL_EXPOSURE_COLLECTION,
@@ -139,11 +146,14 @@ export function createGmailExposureService({
   }
 
   // Runs one connector call. Before it: when the person's mail may still be
-  // with that app, what the call saves is marked to end with it; when that
-  // cannot be read, the call saves nothing (gmailRetentionService.js). After
-  // it: when the call showed mail, or a saved reply made from it, its end is
-  // kept. When that cannot be kept, the call fails, so the app never gets
-  // mail this record does not know of. Must run inside a Gmail scope.
+  // with one of their apps, what the call saves is marked to end with the
+  // earliest such end; when that cannot be read, the call saves nothing
+  // (gmailRetentionService.js). After it: when the call used Gmail (a read, a
+  // draft, sending, the bin) or showed saved replies made from the mail, the
+  // end of each is kept. When that cannot be kept, the call fails, so the app
+  // never gets mail this record does not know of; an action in the mail may
+  // already have been done (the error says so).
+  // Must run inside a Gmail scope.
   async function guardCall(ownerId, call) {
     if (!hasOwner(ownerId)) return call();
     try {
@@ -154,14 +164,14 @@ export function createGmailExposureService({
       markGmailCarryUnknown();
     }
     const result = await call();
-    const shownEnd = gmailShownEndThisTurn(now());
-    if (shownEnd !== null) {
+    const shownEnds = gmailShownEndsThisTurn(now());
+    if (shownEnds.length) {
       try {
-        await record(ownerId, shownEnd);
+        await record(ownerId, shownEnds);
       } catch (error) {
         logSafeError("[Gmail retention] connector read not recorded; answer withheld", error);
         throw new GmailExposureError(
-          "NovariumAI не можа да запише кога е показана пощата ти, затова отговорът не е изпратен. Опитай пак след малко.",
+          "NovariumAI не можа да запише кога е използвана пощата ти, затова отговорът е спрян. Ако си поискал действие (например изпращане на писмо), провери дали вече е направено, преди да го повториш.",
         );
       }
     }

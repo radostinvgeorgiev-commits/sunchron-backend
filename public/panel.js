@@ -6,12 +6,14 @@
 // the quiz is played on the site) or POST /api/task-runs (the chat makes a
 // run together with its steps; one made here has none, waits forever and
 // cannot be deleted). Each sample uses the field names its route reads.
-// The text a request is about, and every text that paid AI would work on,
-// is empty for the person to write, so a sample sent as loaded is refused
-// and costs nothing. Only the day plan's note may stay empty: as loaded it
-// makes the plan, one paid AI request, after the yes every write asks
-// (tests/controlPanelSamples.test.js checks every sample: its field names,
-// the filled ones at their routes and the refused ones).
+// A sample that would use paid AI or store the person's words leaves that
+// text (a reminder its time) empty for the person to fill in, so sent as
+// loaded it is refused and costs nothing. Only a new todo or task keeps its
+// sample title („Нова задача“), which costs nothing, and the day plan's note
+// may stay empty: as loaded it makes the plan, one paid AI request, after
+// the yes every write asks (tests/controlPanelSamples.test.js checks every
+// sample: its field names, the filled ones at their routes and the refused
+// ones).
 const ENDPOINT_GROUPS = [
   {
     title: "Auth и вход",
@@ -139,9 +141,10 @@ const ENDPOINT_GROUPS = [
 
 const state = {
   lastResponse: null,
-  // The last file answer (its link, name and request). Its link stays under
-  // every later answer, so a made video can still be saved; it is freed
-  // only when another file comes or „Изчисти“ is pressed.
+  // The last file answer (its link, name, request and time). Its link stays
+  // under every later answer, so a made video can still be saved; it is
+  // freed when another file comes, „Изчисти“ is pressed, or the panel
+  // signs in or out (the file is the previous person's).
   file: null,
   // Requests sent and not yet answered; „Изпълни“ waits for all of them.
   running: 0,
@@ -322,7 +325,7 @@ function setResponse(response, isError = false) {
     state.file = {
       url: URL.createObjectURL(response.file.blob),
       name: response.file.name,
-      from: `${response.method} ${response.path}`,
+      from: `${response.method} ${response.path}, ${response.timestamp}`,
     };
   }
   let moved = "";
@@ -338,7 +341,7 @@ function setResponse(response, isError = false) {
     link.href = state.file.url;
     link.download = state.file.name;
     link.textContent = `Свали ${state.file.name}`;
-    els.responseOutput.append(`\n\nФайлът от ${state.file.from}: `, link);
+    els.responseOutput.append(`\n\nПоследният файл (${state.file.from}): `, link);
   }
   els.responseOutput.classList.toggle("error", isError);
 }
@@ -385,7 +388,13 @@ function setSending(on) {
   });
 }
 
+// A sign-in or sign-out can change whose page this is, so the kept file of
+// the person before goes first. A GitHub disconnect is a sign-out for a
+// person signed in only with GitHub.
+const SIGN_IN_OR_OUT = new Set(["/api/auth/login", "/api/auth/logout", "/api/github/disconnect"]);
+
 async function sendRequest(request) {
+  if (SIGN_IN_OR_OUT.has(routeKey(request.path))) dropFileLink();
   state.running += 1;
   setSending(true);
   setResponse(consoleNote(request.method, request.path, "SENDING", "Изпраща се…"));
@@ -400,6 +409,24 @@ async function sendRequest(request) {
     state.running -= 1;
     setSending(state.running > 0);
   }
+}
+
+// Leaving the page loses the kept file (its link lives only in this page)
+// and the answer of a request still on its way, such as a video being made
+// (its units are spent all the same). A phone asks nothing of its own when
+// a page is left, so the panel asks first.
+function leavePage(path) {
+  if (state.running > 0 || state.file) {
+    const lost =
+      state.running > 0
+        ? "Заявка още чака отговор (например видео, което се прави). Ако излезеш от страницата, отговорът ще се загуби."
+        : `Връзката за сваляне на ${state.file.name} е само на тази страница. Ако излезеш, ще се загуби.`;
+    if (!window.confirm(`${lost} Да изляза ли?`)) {
+      setResponse(consoleNote("GET", path, "NOT_SENT", "Остана на страницата."));
+      return;
+    }
+  }
+  window.location.assign(path);
 }
 
 // Disconnect and Revoke: the site's question first, then the request, and
@@ -453,11 +480,12 @@ function renderEndpointGroups() {
       btn.className = "endpoint-button";
       btn.innerHTML = `<span class="endpoint-method">${item.method}</span>${item.path}`;
       // A click loads the request; „Изпълни“ sends it. Only the sign-in
-      // and connect buttons go on at once, as the site's own buttons do.
+      // and connect buttons go on at once, as the site's own buttons do
+      // (they ask first when leaving would lose a file or an answer).
       btn.addEventListener("click", () => {
         loadIntoConsole(item);
         if (item.navigate) {
-          window.location.assign(item.path);
+          leavePage(item.path);
           return;
         }
         const waiting = hasPathPlaceholder(item.path);
@@ -569,9 +597,7 @@ function bindConnectorButtons() {
   els.googleStatusBtn.addEventListener("click", async () => {
     await refreshGoogleStatus();
   });
-  els.googleConnectBtn.addEventListener("click", () => {
-    window.location.assign("/api/google/connect");
-  });
+  els.googleConnectBtn.addEventListener("click", () => leavePage("/api/google/connect"));
   els.googleDisconnectBtn.addEventListener("click", () =>
     stopConnection(
       { method: "POST", path: "/api/google/disconnect", body: {} },
@@ -583,9 +609,7 @@ function bindConnectorButtons() {
   els.githubStatusBtn.addEventListener("click", async () => {
     await refreshGithubStatus();
   });
-  els.githubConnectBtn.addEventListener("click", () => {
-    window.location.assign("/api/github/connect");
-  });
+  els.githubConnectBtn.addEventListener("click", () => leavePage("/api/github/connect"));
   els.githubDisconnectBtn.addEventListener("click", () =>
     stopConnection(
       { method: "POST", path: "/api/github/disconnect", body: {} },

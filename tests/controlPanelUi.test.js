@@ -44,11 +44,20 @@ test("the panel lives at /panel; the home page and Поверителност st
 // The panel (public/panel.js) in jsdom. fetch answers at once with "{}",
 // or with what respond(url, window) gives, except a request that hold(url)
 // matches, which waits for its release(). confirm answers with `yes`.
+// jsdom cannot leave a page: each try to is counted in `left`.
 async function openPanel(t, { yes = true, hold = () => false, respond = () => null } = {}) {
-  const { JSDOM } = await import("jsdom");
+  const { JSDOM, VirtualConsole } = await import("jsdom");
+  const left = [];
+  const virtualConsole = new VirtualConsole();
+  virtualConsole.forwardTo(console, { jsdomErrors: "none" });
+  virtualConsole.on("jsdomError", (error) => {
+    if (/navigation to another Document/u.test(error.message)) left.push(error.message);
+    else console.error(error);
+  });
   const { window } = new JSDOM(readPublic("panel.html"), {
     runScripts: "outside-only",
     url: "https://novariumai.com/panel",
+    virtualConsole,
   });
   t.after(() => window.close());
   const sent = [];
@@ -74,6 +83,7 @@ async function openPanel(t, { yes = true, hold = () => false, respond = () => nu
     window,
     sent,
     asked,
+    left,
     settle,
     release: () => held.splice(0).forEach((go) => go()),
     requests: () => sent.map(({ method, url }) => `${method} ${url}`),
@@ -94,6 +104,33 @@ async function openPanel(t, { yes = true, hold = () => false, respond = () => nu
 function headersOf(values) {
   const lower = Object.fromEntries(Object.entries(values).map(([name, value]) => [name.toLowerCase(), value]));
   return { get: (name) => lower[name.toLowerCase()] ?? null };
+}
+
+// A made video and a person's data copy, as the server answers them.
+function videoAnswer(window) {
+  const blob = new window.Blob(["\u0000\u0000\u0000 ftypisom"], { type: "video/mp4" });
+  return {
+    ok: true,
+    status: 200,
+    statusText: "OK",
+    headers: headersOf({ "Content-Type": "video/mp4" }),
+    blob: async () => blob,
+    text: async () => assert.fail("a video is not read as text"),
+  };
+}
+
+function dataCopyAnswer(window) {
+  const blob = new window.Blob(['{"memories":[]}'], { type: "application/json" });
+  return {
+    ok: true,
+    status: 200,
+    statusText: "OK",
+    headers: headersOf({
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Disposition": 'attachment; filename="novarium-data-2026-12-04.json"',
+    }),
+    blob: async () => blob,
+  };
 }
 
 const GENERIC = (method, path) =>
@@ -178,14 +215,20 @@ test("a click keeps the page where it is and opens no keyboard", async (t) => {
   assert.deepEqual(focused, [["run", true]]);
 });
 
-test("the panel offers no request that would erase or use up the person's own things", () => {
-  const app = readPublic("panel.js");
-  assert.doesNotMatch(app, /method: "PUT", path: "\/api\/library"/u);
-  assert.doesNotMatch(app, /method: "PUT", path: "\/api\/avatar-profile"/u);
-  // An empty answer would use up the day's quiz; a run without steps waits
-  // forever and cannot be deleted.
-  assert.doesNotMatch(app, /method: "POST", path: "\/api\/quiz\/submit"/u);
-  assert.doesNotMatch(app, /method: "POST", path: "\/api\/task-runs"/u);
+test("the panel offers no request that would erase or use up the person's own things", async (t) => {
+  const panel = await openPanel(t);
+  const offered = [...panel.window.document.querySelectorAll(".endpoint-button")].map((button) => {
+    const method = button.querySelector(".endpoint-method").textContent;
+    const path = button.textContent.slice(method.length);
+    return `${method.toUpperCase()} ${path.toLowerCase().replace(/\/+$/u, "")}`;
+  });
+  assert.ok(offered.includes("GET /api/quiz/today"), "the buttons are read");
+  // PUT replaces the whole library or avatar profile; an empty answer would
+  // use up the day's quiz; a run without steps waits forever and cannot be
+  // deleted.
+  for (const gone of ["PUT /api/library", "PUT /api/avatar-profile", "POST /api/quiz/submit", "POST /api/task-runs"]) {
+    assert.ok(!offered.includes(gone), gone);
+  }
 });
 
 test("Disconnect asks the site's question and reads the card only after the server answered", async (t) => {
@@ -330,17 +373,7 @@ test("a file answer is offered as a file to save; a redirect says where it led",
   const docxBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x08, 0x08, 0xff, 0xfe, 0x00, 0x9c, 0xc3, 0x28]);
   const panel = await openPanel(t, {
     respond: (url, window) => {
-      if (url === "/api/videos") {
-        const blob = new window.Blob(["\u0000\u0000\u0000 ftypisom"], { type: "video/mp4" });
-        return {
-          ok: true,
-          status: 200,
-          statusText: "OK",
-          headers: headersOf({ "Content-Type": "video/mp4" }),
-          blob: async () => blob,
-          text: async () => assert.fail("a video is not read as text"),
-        };
-      }
+      if (url === "/api/videos") return videoAnswer(window);
       if (url === "/api/books/b1/export?format=docx") {
         const type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
         const blob = new window.Blob([docxBytes], { type });
@@ -356,19 +389,7 @@ test("a file answer is offered as a file to save; a redirect says where it led",
           text: async () => assert.fail("a Word file is not read as text"),
         };
       }
-      if (url === "/api/account/export") {
-        const blob = new window.Blob(['{"memories":[]}'], { type: "application/json" });
-        return {
-          ok: true,
-          status: 200,
-          statusText: "OK",
-          headers: headersOf({
-            "Content-Type": "application/json; charset=utf-8",
-            "Content-Disposition": 'attachment; filename="novarium-data-2026-12-04.json"',
-          }),
-          blob: async () => blob,
-        };
-      }
+      if (url === "/api/account/export") return dataCopyAnswer(window);
       if (url === "/api/early-access") {
         // The address a browser reports after a redirect has no #part.
         return {
@@ -394,7 +415,8 @@ test("a file answer is offered as a file to save; a redirect says where it led",
 
   await panel.run("POST", "/api/videos", '{ "prompt": "кафе на плажа" }');
   assert.match(panel.output(), /200 OK[\s\S]*Файл \(video\/mp4, 12 байта\)/u);
-  assert.match(panel.output(), /Файлът от POST \/api\/videos: Свали novarium-file\.mp4$/u);
+  // The kept file says which request made it and when.
+  assert.match(panel.output(), /Последният файл \(POST \/api\/videos, \d{4}-\d\d-\d\dT[\d:.]+Z\): Свали novarium-file\.mp4$/u);
   assert.equal(link().getAttribute("download"), "novarium-file.mp4");
   assert.equal(link().getAttribute("href"), "blob:https://novariumai.com/1");
 
@@ -432,6 +454,76 @@ test("a file answer is offered as a file to save; a redirect says where it led",
   doc.getElementById("clearResponseBtn").click();
   assert.equal(link(), null);
   assert.deepEqual(freed, ["blob:https://novariumai.com/1", "blob:https://novariumai.com/2", "blob:https://novariumai.com/3"]);
+  // A freed link does not come back under the next answer.
+  await panel.run("GET", "/api/todos");
+  assert.equal(link(), null);
+  assert.doesNotMatch(panel.output(), /Последният файл/u);
+  assert.equal(freed.length, 3);
+});
+
+test("signing in or out in the console frees the file of the person before", async (t) => {
+  for (const path of ["/api/auth/logout", "/api/auth/login", "/API/Auth/Logout/", "/api/github/disconnect"]) {
+    const freed = [];
+    const panel = await openPanel(t, {
+      respond: (url, window) => (url === "/api/account/export" ? dataCopyAnswer(window) : null),
+    });
+    panel.window.URL.createObjectURL = () => "blob:https://novariumai.com/1";
+    panel.window.URL.revokeObjectURL = (url) => freed.push(url);
+    const link = () => panel.window.document.querySelector("#responseOutput a");
+    await panel.run("GET", "/api/account/export");
+    assert.equal(link().getAttribute("download"), "novarium-data-2026-12-04.json", path);
+    await panel.run("POST", path, "{}");
+    // A disconnect then reads its card again.
+    assert.deepEqual(panel.requests().slice(0, 2), ["GET /api/account/export", `POST ${path}`]);
+    assert.equal(link(), null, path);
+    assert.deepEqual(freed, ["blob:https://novariumai.com/1"], path);
+  }
+});
+
+test("leaving the page asks first while a file or an answer would be lost", async (t) => {
+  const leaves = (doc) => [
+    doc.getElementById("googleConnectBtn"),
+    doc.getElementById("githubConnectBtn"),
+    ...[...doc.querySelectorAll(".endpoint-button")].filter((button) => NAVIGATES.test(button.textContent)),
+  ];
+  // With nothing to lose, the sign-in and connect buttons go on at once.
+  const plain = await openPanel(t);
+  assert.equal(leaves(plain.window.document).length, 6);
+  plain.window.document.getElementById("googleConnectBtn").click();
+  assert.equal(plain.left.length, 1);
+  assert.deepEqual(plain.asked, []);
+
+  // A made video waits to be saved: a no stays on the page, a yes leaves.
+  const kept = await openPanel(t, { respond: (url, window) => (url === "/api/videos" ? videoAnswer(window) : null) });
+  kept.window.URL.createObjectURL = () => "blob:https://novariumai.com/1";
+  kept.window.URL.revokeObjectURL = () => assert.fail("the video's link is kept");
+  await kept.run("POST", "/api/videos", '{ "prompt": "кафе на плажа" }');
+  kept.asked.length = 0;
+  kept.window.confirm = (question) => {
+    kept.asked.push(question);
+    return false;
+  };
+  for (const button of leaves(kept.window.document)) button.click();
+  assert.equal(kept.left.length, 0, "a no stays on the page");
+  assert.equal(kept.asked.length, 6);
+  assert.match(kept.asked[0], /Връзката за сваляне на novarium-file\.mp4 е само на тази страница\. Ако излезеш, ще се загуби\. Да изляза ли\?$/u);
+  assert.match(kept.output(), /NOT_SENT[\s\S]*Остана на страницата\.[\s\S]*Свали novarium-file\.mp4$/u);
+  kept.window.confirm = () => true;
+  kept.window.document.getElementById("githubConnectBtn").click();
+  assert.equal(kept.left.length, 1, "a yes leaves");
+
+  // A video still being made: leaving asks too.
+  const making = await openPanel(t, { hold: (url) => url === "/api/videos" });
+  await making.run("POST", "/api/videos", '{ "prompt": "кафе на плажа" }');
+  making.window.confirm = (question) => {
+    making.asked.push(question);
+    return false;
+  };
+  making.window.document.getElementById("googleConnectBtn").click();
+  assert.equal(making.left.length, 0);
+  assert.match(making.asked.at(-1), /^Заявка още чака отговор \(например видео, което се прави\)\./u);
+  making.release();
+  await making.settle();
 });
 
 test("only text answers are read as text", async (t) => {

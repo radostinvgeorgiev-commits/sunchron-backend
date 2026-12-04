@@ -8,6 +8,15 @@ process.env.NODE_ENV = "test";
 process.env.GITHUB_REPOSITORY = "radostinvgeorgiev-commits/sunchron-backend";
 process.env.GITHUB_SESSION_ENCRYPTION_KEY = "control-panel-samples-test-key";
 
+// Nothing here may leave the machine. A service keeps the fetch it was made
+// with, so the guard is in place before the server loads, and each test
+// that sends to the server checks at its end that nothing tried to go out.
+const outside = [];
+globalThis.fetch = async (url) => {
+  outside.push(String(url));
+  throw new Error("no network in this test");
+};
+
 const { default: app } = await import("../server.js");
 const { createGitHubSession } = await import("../src/services/githubOAuthService.js");
 const { resetLocalDocumentStoreForTests } = await import("../src/services/localDocumentStore.js");
@@ -86,12 +95,15 @@ const SAMPLE_FIELDS = {
   "POST /api/code-workspace/confirm": ["confirmationId"], // src/routes/codeWorkspaceRouter.js
 };
 
-// The panel's write samples that only store the person's own data, with
-// the empty values filled in as a person would, and what the answer shows.
-// Each is sent to the real route: a wrong name for a needed field is
+// The panel's write samples that change only the person's own things (their
+// lists, posts, causes, avatar card, tool switches and memory), with the
+// empty values filled in as a person would, and what each answer must show.
+// Each is sent to its real route: a wrong name for a needed field is
 // refused, and a wrong name for an optional one, which a route drops for its
-// default, is caught by what the answer shows. So the values sent differ
-// from the routes' defaults (a post's category "idea", a tool that is on).
+// default, is caught by what the answer shows. So each value sent differs
+// from its route's default: a post's category is "tip" (the default is
+// "idea"), a tool is switched off (each starts on), and a shared fact is
+// also taken back with shared: false (the default shares it).
 const FILLED = {
   "POST /api/todos": {
     fill: {},
@@ -140,11 +152,14 @@ const FILLED = {
   },
 };
 
-// Samples whose text is left for the person to write. Sent exactly as
-// loaded, each is refused before any AI or outside service is used, so
-// pressing „Изпълни“ and the yes without writing costs nothing and stores
-// nothing. The day plan is not here: its note may stay empty, and as loaded
-// it makes the plan (one paid AI request, after the yes it asks).
+// Samples whose words, time, recording, amount or id are left for the
+// person to fill in. Sent exactly as loaded, each is refused (400, or 413
+// for an empty recording) before any AI or outside service is used and
+// before anything is stored, so pressing „Изпълни“ and the yes without
+// filling it in costs nothing and changes nothing. The day plan is not
+// here: its note may stay empty, and as loaded it makes the plan (one paid
+// AI request, after the yes it asks). A new todo or task is not here
+// either: as loaded it stores its sample title „Нова задача“.
 const REFUSED_AS_LOADED = [
   "POST /chat/chat",
   "POST /chat/search",
@@ -156,6 +171,8 @@ const REFUSED_AS_LOADED = [
   "POST /search/ai",
   "POST /api/knowledge-files",
   "POST /api/todos/from-note",
+  "POST /api/routines",
+  "POST /api/reminders",
   "POST /api/books/{bookId}/suggest",
   "POST /api/books/{bookId}/check",
   "POST /memory/profile",
@@ -170,24 +187,15 @@ const REFUSED_AS_LOADED = [
   "POST /api/code-workspace/confirm",
 ];
 
-async function signedIn(t) {
+async function signedIn() {
   resetLocalDocumentStoreForTests();
   resetConfirmationsForTests();
+  outside.length = 0;
   const session = await createGitHubSession(
     { access_token: "panel-samples-owner-token" },
     async () => new Response(JSON.stringify({ login: "radostinvgeorgiev-commits" }), { status: 200 }),
   );
-  // Nothing here may leave the machine.
-  const realFetch = globalThis.fetch;
-  const outside = [];
-  globalThis.fetch = async (url) => {
-    outside.push(String(url));
-    throw new Error("no network in this test");
-  };
-  t.after(() => {
-    globalThis.fetch = realFetch;
-  });
-  return { cookie: `synchron_github_session=${session.id}`, outside };
+  return `synchron_github_session=${session.id}`;
 }
 
 function send(key, cookie, body, ids = {}) {
@@ -205,7 +213,7 @@ test("every sample on the panel carries exactly the field names its route reads"
 });
 
 test("the panel's write samples reach their routes with the fields the routes read", async (t) => {
-  const { cookie, outside } = await signedIn(t);
+  const cookie = await signedIn();
   const samples = await panelSamples(t);
   const tools = await request(app).get("/api/tools/switches").set("Cookie", cookie).expect(200);
   const ids = { toolId: tools.body.tools[0].id };
@@ -228,11 +236,16 @@ test("the panel's write samples reach their routes with the fields the routes re
   const reminder = answers["POST /api/reminders"];
   const again = await send("POST /api/reminders", cookie, reminder.body, ids);
   assert.equal(again.body.item?.id, reminder.response.body.item.id, again.text);
+  // shared: false takes the fact back, so the name "shared" is read too.
+  const shared = answers["POST /api/avatar-link/share"];
+  const back = await send("POST /api/avatar-link/share", cookie, { ...shared.body, shared: false }, ids);
+  assert.equal(back.status, 200, back.text);
+  assert.ok(!back.body.card.knowledge.includes("Обичам планините."), back.text.slice(0, 400));
   assert.deepEqual(outside, []);
 });
 
-test("a sample sent as loaded, before the person writes its text, is refused and uses nothing", async (t) => {
-  const { cookie, outside } = await signedIn(t);
+test("a sample sent as loaded, before the person fills it in, is refused and uses nothing", async (t) => {
+  const cookie = await signedIn();
   const samples = await panelSamples(t);
   const book = await request(app).post("/api/books").set("Cookie", cookie).send({ title: "Проба" }).expect(201);
   const ids = { bookId: book.body.book.id };
@@ -240,8 +253,8 @@ test("a sample sent as loaded, before the person writes its text, is refused and
   for (const key of REFUSED_AS_LOADED) {
     assert.ok(samples.has(key), `${key} is on the panel`);
     const response = await send(key, cookie, samples.get(key), ids);
-    // Refused for its empty text (an empty recording is "too short or too
-    // long", 413), not for a missing sign-in, route or limit.
+    // Refused for what is left empty (an empty recording is "too short or
+    // too long", 413), not for a missing sign-in, route or limit.
     assert.ok([400, 413].includes(response.status), `${key}: ${response.status} ${response.text}`);
   }
   assert.deepEqual(outside, []);

@@ -14,6 +14,7 @@ import {
   createFirestoreMcpOAuthStore,
   isFirestoreAlreadyExists,
 } from "./firestoreMcpOAuthStore.js";
+import { logSafeError } from "../utils/safeLogging.js";
 
 export const DEFAULT_MCP_RESOURCE_URL = "https://novariumai.com/mcp";
 // The same MCP server under the new name. Sign-in still happens at the
@@ -69,9 +70,23 @@ const CONSENT_TOKEN_TTL_SECONDS = 10 * 60;
 const MAX_CONSUMED_TOKEN_RECORDS = 10_000;
 const REPLAY_CLEANUP_INTERVAL_SECONDS = 6 * 60 * 60;
 const MCP_GRANT_REVOKE_MAX_ATTEMPTS = 3;
+// An ended grant (revoked, deleted or run out) is kept for one refresh-token
+// lifetime, so no token of it can still be shown; then the cleanup deletes it.
+const ENDED_GRANT_RETENTION_MS = REFRESH_TOKEN_TTL_SECONDS * 1_000;
+const ENDED_GRANT_CLEANUP_BATCH_SIZE = 50;
+const ENDED_GRANT_CLEANUP_MAX_BATCHES = 20;
+// When an account's grants are deleted, sign-in codes issued before that, or
+// up to 10 minutes after (the rest of the deletion request, which Cloud Run
+// ends within 300 s), are refused. The marker stays until every code it
+// refuses has expired, plus a minute for clocks.
+const DELETED_OWNER_CODE_WINDOW_SECONDS = 10 * 60;
+const DELETED_OWNER_MARKER_TTL_SECONDS =
+  DELETED_OWNER_CODE_WINDOW_SECONDS + AUTHORIZATION_CODE_TTL_SECONDS + 60;
 const consumedAuthorizationCodes = new Map();
 const consumedRefreshTokens = new Map();
 const localMcpGrants = new Map();
+// This server's copy of the deletion markers, by marker id.
+const deletedMcpOwners = new Map();
 let lastReplayCleanupAt = 0;
 let activeReplayCleanup = null;
 let firestoreMcpStore = null;
@@ -1451,6 +1466,319 @@ export async function revokeMcpGrants({
   return localRevoked;
 }
 
+function cleanGrantOwner({ subject, memoryOwnerId } = {}) {
+  const cleanSubject = String(subject || "").trim();
+  if (!cleanSubject) {
+    throw new McpOAuthError("Липсва собственик на MCP OAuth разрешенията.");
+  }
+  return {
+    subject: cleanSubject,
+    memoryOwnerId: String(memoryOwnerId || "").trim(),
+  };
+}
+
+// A grant record of the person: same sign-in id, or same data owner id.
+function isOwnersLocalGrant(record, owner) {
+  return Boolean(
+    record &&
+    !record.deleted &&
+    (record.subject === owner.subject ||
+      (owner.memoryOwnerId && record.memoryOwnerId === owner.memoryOwnerId)),
+  );
+}
+
+// What memory keeps of a deleted grant: its id and when it went, so this
+// server keeps refusing its tokens. No personal data.
+function deletedMcpGrantMarker(grantId, deletedAt) {
+  return { grantId, revokedAt: deletedAt, deleted: true };
+}
+
+// Deletion marker ids: one-way hashes of the sign-in id and of the data
+// owner id, so a marker names nobody.
+function deletedOwnerMarkerIds({ subject, memoryOwnerId } = {}) {
+  const cleanSubject = String(subject || "").trim();
+  const cleanOwner = String(memoryOwnerId || "").trim();
+  return [
+    ...(cleanSubject ? [replayRecordId("deleted-subject", cleanSubject)] : []),
+    ...(cleanOwner ? [replayRecordId("deleted-owner", cleanOwner)] : []),
+  ];
+}
+
+function deletedOwnerMarker(nowMs) {
+  const deletedAtEpoch = Math.floor(Number(nowMs) / 1_000);
+  const expiresAtEpoch = deletedAtEpoch + DELETED_OWNER_MARKER_TTL_SECONDS;
+  return {
+    kind: "deleted-owner",
+    refusesCodesIssuedUntil: deletedAtEpoch + DELETED_OWNER_CODE_WINDOW_SECONDS,
+    expiresAt: new Date(expiresAtEpoch * 1_000).toISOString(),
+    expiresAtEpoch,
+  };
+}
+
+// An expired marker refuses nothing more: every code it covers has expired.
+function pruneDeletedMcpOwners(nowEpoch = Math.floor(Date.now() / 1_000)) {
+  for (const [id, marker] of deletedMcpOwners) {
+    if (!(Number(marker.expiresAtEpoch) > nowEpoch)) {
+      deletedMcpOwners.delete(id);
+    }
+  }
+}
+
+// True when the code's sign-in id or data owner id has a deletion marker
+// that covers the moment the code was issued. Production fails closed when
+// the markers cannot be read.
+async function isMcpCodeOwnerDeleted(payload, { env, firestoreStore }) {
+  const issuedAt = Number(payload.iat);
+  const refuses = (marker) =>
+    Boolean(marker) && !(issuedAt > Number(marker.refusesCodesIssuedUntil));
+  const ids = deletedOwnerMarkerIds(payload);
+  pruneDeletedMcpOwners();
+  if (ids.some((id) => refuses(deletedMcpOwners.get(id)))) return true;
+  if (resolvePersistenceBackend(env) !== "firestore") return false;
+  try {
+    const store = getFirestoreMcpStore(env, firestoreStore);
+    const markers = await Promise.all(
+      ids.map((id) => store.getOwnerDeletion(id)),
+    );
+    return markers.some((document) => refuses(document?.data));
+  } catch {
+    if (requiresPersistentMcpGrantStore(env)) throw mcpGrantUnavailable();
+    return false;
+  }
+}
+
+// Removes the grant a refused code made, if any. No token of it was issued.
+async function discardMcpGrant(grantId, { env, firestoreStore }) {
+  const id = String(grantId || "");
+  if (!id) return;
+  localMcpGrants.set(id, deletedMcpGrantMarker(id, new Date().toISOString()));
+  if (resolvePersistenceBackend(env) !== "firestore") return;
+  try {
+    await getFirestoreMcpStore(env, firestoreStore).deleteGrant(id);
+  } catch {
+    // Without a token it connects nothing; the retention cleanup removes it.
+  }
+}
+
+// A sign-in code issued before its account's grants were deleted, or while
+// that deletion ran, connects nothing, and a grant it made goes too.
+async function refuseCodeOfDeletedOwner(payload, { env, firestoreStore }) {
+  if (!(await isMcpCodeOwnerDeleted(payload, { env, firestoreStore }))) return;
+  await discardMcpGrant(payload.grantId, { env, firestoreStore });
+  throw new McpOAuthError(
+    "Невалиден или изтекъл authorization code.",
+    400,
+    "invalid_grant",
+  );
+}
+
+// Account deletion: every grant record of the person goes, by sign-in id and
+// by data owner id (exact values only). Stored documents are deleted; this
+// server's copies become markers without personal data. In production a
+// token whose grant document is gone is refused. A deletion marker written
+// first refuses sign-in codes issued before (see refuseCodeOfDeletedOwner).
+// Returns how many went.
+export async function deleteMcpGrants({
+  subject,
+  memoryOwnerId,
+  env = process.env,
+  firestoreStore = null,
+  now = Date.now(),
+} = {}) {
+  const owner = cleanGrantOwner({ subject, memoryOwnerId });
+  const deletedAt = new Date(now).toISOString();
+  const marker = deletedOwnerMarker(now);
+  const markerIds = deletedOwnerMarkerIds(owner);
+  pruneDeletedMcpOwners();
+  for (const id of markerIds) deletedMcpOwners.set(id, marker);
+  let localDeleted = 0;
+  for (const [id, record] of localMcpGrants) {
+    if (!isOwnersLocalGrant(record, owner)) continue;
+    localMcpGrants.set(id, deletedMcpGrantMarker(id, deletedAt));
+    localDeleted += 1;
+  }
+
+  const backend = resolvePersistenceBackend(env);
+  if (backend === "firestore") {
+    try {
+      const store = getFirestoreMcpStore(env, firestoreStore);
+      // The marker goes first: a code exchanged at the same moment then
+      // either sees it or has already made a grant the listing below finds.
+      await Promise.all(
+        markerIds.map((id) => store.markOwnerDeleted(id, marker)),
+      );
+      return await store.deleteGrantsByOwner(owner);
+    } catch {
+      if (requiresPersistentMcpGrantStore(env)) {
+        throw mcpGrantUnavailable(
+          "MCP OAuth разрешенията не можаха да бъдат изтрити.",
+        );
+      }
+      return localDeleted;
+    }
+  }
+  if (requiresPersistentMcpGrantStore(env)) {
+    throw mcpGrantUnavailable(
+      "MCP OAuth хранилището за разрешения не е конфигурирано.",
+    );
+  }
+  return localDeleted;
+}
+
+// The name this server's own client list gives a client; null otherwise.
+function knownMcpClientName(clientId, env = process.env) {
+  if (isClaudeClientId(clientId)) return "Claude";
+  if (GOOGLE_AGENT_CLIENT_IDS.includes(clientId)) {
+    return registeredGoogleAgentClient(clientId, env)?.client_name || null;
+  }
+  return isAllowedOpenAiClientId(clientId) ? "ChatGPT" : null;
+}
+
+function exportTime(value) {
+  const time = Date.parse(String(value || ""));
+  return value && Number.isFinite(time) ? new Date(time).toISOString() : null;
+}
+
+// One grant as the person reads it in the data copy: what was connected,
+// which rights, when, and whether it still works. No ids, tokens or keys.
+function exportedMcpGrant(source, fallbackId, env, now) {
+  const data = source && typeof source === "object" ? source : {};
+  const record = normalizeGrantRecord(data, fallbackId);
+  const clientId =
+    typeof data.clientId === "string" ? data.clientId.slice(0, 2_048) : "";
+  return {
+    clientId: clientId || null,
+    clientName: knownMcpClientName(clientId, env),
+    scopes: Array.isArray(data.scopes)
+      ? [
+          ...new Set(
+            data.scopes
+              .filter((scope) => typeof scope === "string")
+              .map((scope) => scope.slice(0, 128)),
+          ),
+        ]
+      : [],
+    issuedAt: exportTime(data.issuedAt),
+    expiresAt: record?.expiresAt || exportTime(data.expiresAt),
+    lastUsedAt: exportTime(data.lastUsedAt),
+    revokedAt: exportTime(data.revokedAt),
+    status: data.revokedAt
+      ? "revoked"
+      : record && Date.parse(record.expiresAt) > now
+        ? "active"
+        : "expired",
+  };
+}
+
+// The data copy: every grant of the person (active, revoked and expired),
+// newest first, without ids, tokens, token hashes or keys.
+export async function listMcpGrantsForExport({
+  subject,
+  memoryOwnerId,
+  env = process.env,
+  firestoreStore = null,
+  now = Date.now(),
+} = {}) {
+  const owner = cleanGrantOwner({ subject, memoryOwnerId });
+  let sources = null;
+  const backend = resolvePersistenceBackend(env);
+  if (backend === "firestore") {
+    try {
+      const documents = await getFirestoreMcpStore(
+        env,
+        firestoreStore,
+      ).listGrantsByOwner(owner);
+      sources = documents.map((document) => ({
+        data: document.data,
+        id: document.id,
+      }));
+    } catch {
+      if (requiresPersistentMcpGrantStore(env)) {
+        throw mcpGrantUnavailable();
+      }
+    }
+  } else if (requiresPersistentMcpGrantStore(env)) {
+    throw mcpGrantUnavailable(
+      "MCP OAuth хранилището за разрешения не е конфигурирано.",
+    );
+  }
+  sources ??= [...localMcpGrants.values()]
+    .filter((record) => isOwnersLocalGrant(record, owner))
+    .map((record) => ({ data: record, id: record.grantId }));
+  return sources
+    .map(({ data, id }) => exportedMcpGrant(data, id, env, now))
+    .sort((left, right) =>
+      String(right.issuedAt || "").localeCompare(String(left.issuedAt || "")),
+    );
+}
+
+function endedBefore(record, cutoff) {
+  return ["revokedAt", "expiresAt"].some((field) => {
+    const time = Date.parse(String(record?.[field] || ""));
+    return Number.isFinite(time) && time <= cutoff;
+  });
+}
+
+// Site-wide cleanup for the server's timer: grants that ended (revoked,
+// deleted or run out) over 30 days ago are deleted; by then every token of
+// them has run out too. Up to 20 batches of 50 per run. Then the expired
+// one-time markers (used codes and refresh tokens, deletion markers), up to
+// 500. Never throws: a failure is logged in one line and the rest goes at
+// the next run. Returns how many stored grants went (this server's copies
+// outside Firestore).
+export async function removeEndedMcpGrants({
+  env = process.env,
+  firestoreStore = null,
+  now = Date.now(),
+  batchSize = ENDED_GRANT_CLEANUP_BATCH_SIZE,
+  maxBatches = ENDED_GRANT_CLEANUP_MAX_BATCHES,
+} = {}) {
+  let removed = 0;
+  try {
+    const cutoff = Number(now) - ENDED_GRANT_RETENTION_MS;
+    const nowEpoch = Math.floor(Number(now) / 1_000);
+    pruneDeletedMcpOwners(nowEpoch);
+    let localRemoved = 0;
+    for (const [id, record] of localMcpGrants) {
+      if (!endedBefore(record, cutoff)) continue;
+      localMcpGrants.delete(id);
+      localRemoved += 1;
+    }
+    if (resolvePersistenceBackend(env) !== "firestore") return localRemoved;
+
+    const store = getFirestoreMcpStore(env, firestoreStore);
+    const before = new Date(cutoff).toISOString();
+    const size = Math.min(Math.max(Math.floor(Number(batchSize)) || 1, 1), 500);
+    let batchesLeft = Math.min(
+      Math.max(Math.floor(Number(maxBatches)) || 1, 1),
+      100,
+    );
+    for (const field of ["revokedAt", "expiresAt"]) {
+      while (batchesLeft > 0) {
+        batchesLeft -= 1;
+        const { found, deleted } = await store.deleteGrantsEndedBefore(
+          field,
+          before,
+          size,
+        );
+        removed += deleted;
+        if (found < size || deleted === 0) break;
+      }
+    }
+    // Not only after token exchanges: a deletion marker goes within one
+    // timer run after it expires. This logs its own failure and never throws.
+    await cleanupExpiredMcpReplayRecords({
+      env,
+      firestoreStore: store,
+      now: nowEpoch,
+      force: true,
+    });
+  } catch (error) {
+    logSafeError("[MCP OAuth] Ended-grant cleanup failure", error);
+  }
+  return removed;
+}
+
 export function requiresPersistentMcpReplayGuard(env = process.env) {
   return env.NODE_ENV === "production";
 }
@@ -1646,12 +1974,17 @@ export async function exchangeMcpAuthorizationCode(
   }
 
   const grantPayload = withMcpGrantId(payload);
+  // A code of an account whose grants were deleted after it was issued is
+  // refused. Checked again once the grant exists: a deletion running at the
+  // same moment then either finds that grant or is seen here.
+  await refuseCodeOfDeletedOwner(grantPayload, { env, firestoreStore });
   await persistMcpGrant(grantPayload, {
     env,
     firestoreStore,
     issuedAt: payload.iat,
     expiresAt: now + REFRESH_TOKEN_TTL_SECONDS,
   });
+  await refuseCodeOfDeletedOwner(grantPayload, { env, firestoreStore });
   const consumed = await consumeGrant({
     grantType: "authorization_code",
     tokenId: payload.jti,
@@ -1879,6 +2212,7 @@ export function resetMcpOAuthStateForTests() {
   consumedAuthorizationCodes.clear();
   consumedRefreshTokens.clear();
   localMcpGrants.clear();
+  deletedMcpOwners.clear();
   setFirestoreMcpOAuthStoreForTests(null);
   lastReplayCleanupAt = 0;
   activeReplayCleanup = null;

@@ -72,6 +72,8 @@ export function createPersonalTodoService({
   let runtimeStore = store;
   const db = () => (runtimeStore ||= createFirestoreDocumentStore({ env }));
 
+  // Every item, open and done, as stored. The data copy
+  // (accountDataService.js) reads the list through this too.
   async function list(ownerId) {
     const row = await db().get(PERSONAL_TODO_COLLECTION, documentId(ownerId));
     return Array.isArray(row?.data?.items) ? row.data.items : [];

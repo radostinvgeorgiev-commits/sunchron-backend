@@ -1,6 +1,9 @@
 import {
-  gmailDataReadThisTurn,
-  gmailRetentionFields,
+  carryGmailData,
+  connectorHeldGmailThisTurn,
+  gmailCarryUnknownThisTurn,
+  gmailFieldsForThisTurn,
+  isGmailRecord,
 } from "./gmailRetentionService.js";
 import { createHash, randomUUID } from "node:crypto";
 import { resolveMemoryBackend } from "../config/memoryBackend.js";
@@ -2263,33 +2266,49 @@ export async function clearProfileMemories(
   return total;
 }
 
+// A reply made from Gmail keeps its mark and its end (gmailRetentionService):
+// whoever reads it back knows it, and by default the request reading it
+// carries the end on to whatever it saves (`carryGmail: false` only for a
+// reader that leaves such replies out).
 export async function listConversationMessages(
   sessionId,
   limit = MAX_CONVERSATION_MESSAGES,
   ownerId = OWNER_ID,
+  { carryGmail = true } = {},
 ) {
   const safeLimit = Math.min(Math.max(limit, 1), MAX_CONVERSATION_MESSAGES);
-  const documents =
+  const documents = (
     await getFirestoreStoreOrThrow().listConversationSessionDocuments(
       ownerId,
       sessionId,
       safeLimit,
-    );
-  return documents
+    )
+  )
     .sort((a, b) =>
       String(a.data?.createdAt || "").localeCompare(
         String(b.data?.createdAt || ""),
       ),
     )
-    .slice(-safeLimit)
-    .map((document) =>
-      publicCognitiveMemoryRecord(
-        conversationMessageToCognitiveRecord({
-          id: document.id,
-          ...document.data,
-        }),
-      ),
+    .slice(-safeLimit);
+  if (carryGmail) carryGmailData(documents.map((document) => document.data));
+  return documents.map((document) => {
+    const record = publicCognitiveMemoryRecord(
+      conversationMessageToCognitiveRecord({
+        id: document.id,
+        ...document.data,
+      }),
     );
+    if (!record) return record;
+    const started = mediaStartedOf(document.data);
+    if (!isGmailRecord(document.data)) return Object.keys(started).length ? { ...record, ...started } : record;
+    const expiresAt = document.data.gmailExpiresAt;
+    return {
+      ...record,
+      ...started,
+      gmailDerived: true,
+      gmailExpiresAt: expiresAt instanceof Date ? expiresAt.toISOString() : expiresAt ?? null,
+    };
+  });
 }
 
 export async function listAllConversationMessages(ownerId = OWNER_ID) {
@@ -2298,14 +2317,57 @@ export async function listAllConversationMessages(ownerId = OWNER_ID) {
     typeof store.listAllConversationDocuments === "function"
       ? await store.listAllConversationDocuments(ownerId)
       : await store.listConversationDocuments(ownerId);
-  return documents.map((document) =>
-    publicCognitiveMemoryRecord(
+  // The copy of the data holds the started descriptions too.
+  return documents.map((document) => {
+    const record = publicCognitiveMemoryRecord(
       conversationMessageToCognitiveRecord({
         id: document.id,
         ...document.data,
       }),
-    ),
-  );
+    );
+    const started = mediaStartedOf(document.data);
+    return record && Object.keys(started).length ? { ...record, ...started } : record;
+  });
+}
+
+// Which of these chat numbers another account has also saved messages under
+// (two accounts that signed in one after the other in one browser shared a
+// number before 2026-12-03). The action log of such a number cannot be told
+// apart between the two, so neither one's copy or deletion takes it.
+export async function listConversationSessionsSharedWithOthers(
+  ownerId = OWNER_ID,
+  sessionIds = [],
+) {
+  const store = getFirestoreStoreOrThrow();
+  if (typeof store.conversationSessionHasOtherOwner !== "function") return [];
+  const ids = [...new Set(sessionIds.filter((id) => typeof id === "string" && id))];
+  const shared = [];
+  for (let start = 0; start < ids.length; start += 10) {
+    const slice = ids.slice(start, start + 10);
+    const found = await Promise.all(
+      slice.map((id) => store.conversationSessionHasOtherOwner(id, ownerId)),
+    );
+    slice.forEach((id, index) => {
+      if (found[index]) shared.push(id);
+    });
+  }
+  return shared;
+}
+
+// The id of every conversation the person has. Deleting the account stops
+// the read-only links to them first (shareService.js).
+export async function listConversationSessionIds(ownerId = OWNER_ID) {
+  const store = getFirestoreStoreOrThrow();
+  const documents =
+    typeof store.listAllConversationDocuments === "function"
+      ? await store.listAllConversationDocuments(ownerId)
+      : await store.listConversationDocuments(ownerId);
+  const ids = new Set();
+  for (const document of documents) {
+    const sessionId = document.data?.sessionId;
+    if (typeof sessionId === "string" && sessionId) ids.add(sessionId);
+  }
+  return [...ids];
 }
 
 export async function deleteAllConversations(ownerId = OWNER_ID) {
@@ -2360,14 +2422,55 @@ export async function listConversationSummaries(
     .slice(0, Math.min(Math.max(limit, 1), MAX_CONVERSATIONS));
 }
 
+// The descriptions of the pictures and clips a reply started itself from the
+// person's words („нарисувай ми котка“), as the page's lines carry them (at
+// most 10 of at most 200 characters): kept with that reply, so the page's
+// lines for them count while the reply is kept (chat.js
+// pageTurnsKnownToServer) and go with it.
+function cleanMediaStarted(value) {
+  return (Array.isArray(value) ? value : [])
+    .filter((item) => typeof item === "string" && item.trim())
+    .slice(0, 10)
+    .map((item) => Array.from(item.trim()).slice(0, 200).join(""));
+}
+
+function mediaStartedOf(data) {
+  const started = cleanMediaStarted(data?.mediaStarted);
+  return started.length ? { mediaStarted: started } : {};
+}
+
+// A chat reads its messages back by their time. Two turns saved in the same
+// millisecond would come back in no fixed order, so a turn saved right after
+// another one on this server starts at least 2 ms after it (the message, its
+// reply 1 ms later, then the next turn). A clock that went back is followed.
+let lastTurnTimestamp = Number.NEGATIVE_INFINITY;
+
+function nextTurnTimestamp() {
+  let timestamp = Date.now();
+  if (timestamp >= lastTurnTimestamp && timestamp <= lastTurnTimestamp + 1) {
+    timestamp = lastTurnTimestamp + 2;
+  }
+  lastTurnTimestamp = timestamp;
+  return timestamp;
+}
+
 export async function saveConversationTurn(
   sessionId,
   userText,
   replyText,
   ownerId = OWNER_ID,
-  { replySource } = {},
+  { replySource, mediaStarted } = {},
 ) {
-  const timestamp = Date.now();
+  // Made with turns whose Gmail end could not be checked: not kept at all.
+  if (gmailCarryUnknownThisTurn()) {
+    const error = new Error(
+      "The conversation could not be read, so this turn is not saved.",
+    );
+    error.code = "CONVERSATION_HISTORY_UNREAD";
+    throw error;
+  }
+  const timestamp = nextTurnTimestamp();
+  const gmail = gmailFieldsForThisTurn(timestamp);
   const documents = [
     {
       id: randomUUID(),
@@ -2376,6 +2479,9 @@ export async function saveConversationTurn(
         sessionId,
         role: "user",
         content: userText,
+        // Sent by another app that may still hold the person's mail
+        // (gmailExposureService.js): it ends with that mail too.
+        ...(connectorHeldGmailThisTurn() && gmail ? gmail : {}),
         createdAt: new Date(timestamp).toISOString(),
         ...buildCognitiveMemoryMetadata({
           recordType: "conversation",
@@ -2392,8 +2498,11 @@ export async function saveConversationTurn(
         role: "assistant",
         content: replyText,
         ...(replySource ? { source: replySource } : {}),
-        // The reply was made from the person's Gmail: kept 30 days at most.
-        ...(gmailDataReadThisTurn() ? gmailRetentionFields(timestamp) : {}),
+        ...mediaStartedOf({ mediaStarted }),
+        // The reply was made from the person's Gmail, or with an earlier
+        // reply made from it: kept 30 days at most, and never longer than
+        // what it was made with.
+        ...(gmail || {}),
         createdAt: new Date(timestamp + 1).toISOString(),
         ...buildCognitiveMemoryMetadata({
           recordType: "conversation",
@@ -2494,8 +2603,20 @@ export async function saveImportedConversation(
     }
     return { role, content };
   });
+  // Saved by an app whose earlier read could not be checked: not kept.
+  if (gmailCarryUnknownThisTurn()) {
+    const error = new Error(
+      "The record of mail shown to this app could not be read, so the conversation is not saved.",
+    );
+    error.code = "CONVERSATION_HISTORY_UNREAD";
+    error.status = 503;
+    throw error;
+  }
   const targetSessionId = sessionId || `${source}-${randomUUID()}`;
   const timestamp = now();
+  // The app may still hold the person's mail from an earlier call
+  // (gmailExposureService.js): every message it saves ends with that mail.
+  const gmail = gmailFieldsForThisTurn(timestamp);
   const documents = cleaned.map((message, index) => ({
     id: randomUUID(),
     data: {
@@ -2504,6 +2625,7 @@ export async function saveImportedConversation(
       role: message.role,
       content: message.content,
       source,
+      ...(gmail || {}),
       createdAt: new Date(timestamp + index).toISOString(),
       ...buildCognitiveMemoryMetadata({
         recordType: "conversation",
@@ -2519,6 +2641,7 @@ export async function saveImportedConversation(
     source,
     saved: documents.length,
     appended: Boolean(sessionId),
+    ...(gmail ? { keptUntil: gmail.gmailExpiresAt.toISOString() } : {}),
   };
 }
 

@@ -98,8 +98,9 @@ import {
 } from "../services/memoryService.js";
 import {
   createGmailSweeper,
-  gmailDataReadThisTurn,
+  gmailDataInThisTurn,
   gmailTurnScope,
+  markGmailCarryUnknown,
 } from "../services/gmailRetentionService.js";
 import { confirmPlainMemoryFacts } from "../services/memoryFactCheck.js";
 import {
@@ -135,6 +136,9 @@ import {
   mediaYesAnswer,
   mediaYesKinds,
   mediaYesReply,
+  offeredPageDescriptions,
+  pageLineBrief,
+  pageLineDescription,
   previousExchange,
   shortYesTurns,
   withoutDescriptionLines,
@@ -925,6 +929,51 @@ function newestCleaned(messages, { maxMessages, maxLength }) {
   return newest
     .reverse()
     .filter((message) => typeof message?.content !== "string" || message.content);
+}
+
+// The page's turns the server can vouch for. The page sends the turns it
+// shows, and some of them may come from mail that is gone: deleted when the
+// person disconnected Google, over its 30 days, or never saved. Sent on, they
+// would make the next answer from the mail with no Gmail mark, so that answer
+// would outlive the 30 days and could become a lasting note.
+// - An answer of the page is kept only when the chat's saved turns read for
+//   this request (expired Gmail replies already left out) hold the same text;
+//   reading them back is also what carries a Gmail reply's end on to this
+//   request.
+// - A picture or clip line of the page (`page: true`, isPageMediaLine) made
+//   from a description the server gave (an answer's card, a short yes to
+//   it, or a picture the server started from the person's words) is kept
+//   only when one of those saved answers still offers that description, or
+//   is the reply that started it (offeredPageDescriptions): the description
+//   is the model's text. Only the saved messages read for this request count
+//   (the newest 20, about 10 answers): a line from a card on an older answer
+//   is left out. A line marked as the page's that does not have a page
+//   line's shape is left out too.
+// - The person's own words stay: their messages, and the page's lines for a
+//   description they typed in the box (the page marks those `typed`).
+// With no saved turn read (a memory command reads none, or the read failed,
+// see markGmailCarryUnknown) only the person's own words stay.
+export function pageTurnsKnownToServer(recent, saved) {
+  if (!Array.isArray(recent)) return [];
+  const savedAnswers = (Array.isArray(saved) ? saved : []).filter(
+    (message) =>
+      message?.role === "assistant" && typeof message.content === "string",
+  );
+  const answers = new Set(savedAnswers.map((message) => message.content.trim()));
+  let offered = null;
+  return recent.filter((message) => {
+    if (message?.page === true && message.typed !== true) {
+      if (!isPageMediaLine(message)) return false;
+      offered ||= offeredPageDescriptions(savedAnswers);
+      return offered.has(pageLineDescription(message));
+    }
+    if (isPageMediaLine(message)) return true;
+    return (
+      message?.role !== "assistant" ||
+      (typeof message.content === "string" &&
+        answers.has(message.content.trim()))
+    );
+  });
 }
 
 // The history the model sees. "Следва:"/"Next:" lines are stripped from whole
@@ -1803,7 +1852,19 @@ export function formatSentEmailReply(output, mail = {}, english = false) {
 
 // Why it did not go, in the words of the Google step when it has them
 // („Gmail няма дадено разрешение …“), never a made-up reason.
+// A write whose result could not be written down after it ran
+// (permissionService.js AUDIT_OUTCOME_UNCERTAIN, taskConfirmationService.js
+// TASK_WRITE_UNCERTAIN) may have been done: it is never reported as not done.
+function writeMayBeDone(error) {
+  return error?.code === "TASK_WRITE_UNCERTAIN" || error?.code === "AUDIT_OUTCOME_UNCERTAIN";
+}
+
 export function sentEmailFailureReply(error, english = false) {
+  if (writeMayBeDone(error)) {
+    return english
+      ? "The email may have been sent, but its result could not be recorded. Check your Sent mail before you send it again."
+      : "Имейлът може да е изпратен, но резултатът не можа да се запише. Провери „Изпратени“, преди да го пратиш пак.";
+  }
   const step = Array.isArray(error?.results)
     ? error.results.find((item) => item?.error)?.error
     : error;
@@ -1904,7 +1965,8 @@ export function formatOwnWriteReply(capability, output, request = {}, english = 
 }
 
 // Why an own command did not run, in the words of the Google step when it
-// has them, never a made-up reason.
+// has them, never a made-up reason; or that it may have run, when its result
+// could not be written down.
 export function ownWriteFailureReply(capability, error, english = false) {
   if (capability === "mail.send") return sentEmailFailureReply(error, english);
   const step = Array.isArray(error?.results) ? error.results.find((item) => item?.error)?.error : error;
@@ -1915,6 +1977,16 @@ export function ownWriteFailureReply(capability, error, english = false) {
       ? step.message.trim()
       : "";
   const event = capability === "calendar.write";
+  if (writeMayBeDone(error)) {
+    if (english) {
+      return event
+        ? "The event may already be in your calendar, but the result could not be recorded. Check before you try again."
+        : "The contact may already be added, but the result could not be recorded. Check before you try again.";
+    }
+    return event
+      ? "Събитието може вече да е в календара ти, но резултатът не можа да се запише. Провери, преди да опиташ пак."
+      : "Контактът може вече да е добавен, но резултатът не можа да се запише. Провери, преди да опиташ пак.";
+  }
   const what = english
     ? event ? "The event was not saved" : "The contact was not saved"
     : event ? "Събитието не е записано" : "Контактът не е записан";
@@ -2480,19 +2552,26 @@ export async function loadChatMemoryContext({
       ...(typeof listKnowledge === "function" ? { knowledge: [] } : {}),
     };
   }
-  const [memories, history, knowledge] = await Promise.all([
+  // The reads settle apart: when only profile memory fails, the chat's turns
+  // that were read (and the Gmail ends their read carried) still count, and
+  // the failure is returned as `profileError`. A failed read of the turns
+  // fails the whole load, as the turns are then not known.
+  const [memories, history, knowledge] = await Promise.allSettled([
     listMemories({ ownerId }),
     listMessages(sessionId, undefined, ownerId),
     typeof listKnowledge === "function"
       ? listKnowledge({ ownerId })
       : Promise.resolve(undefined),
   ]);
+  if (history.status === "rejected") throw history.reason;
+  if (knowledge.status === "rejected") throw knowledge.reason;
   return {
-    memories,
-    history,
+    memories: memories.status === "fulfilled" ? memories.value : [],
+    history: history.value,
     ...(typeof listKnowledge === "function"
-      ? { knowledge: knowledge || [] }
+      ? { knowledge: knowledge.value || [] }
       : {}),
+    ...(memories.status === "rejected" ? { profileError: memories.reason } : {}),
   };
 }
 
@@ -2855,21 +2934,27 @@ async function answerShortYesToMedia(
   { sessionId, message, ownerId, recentHistory, rewrite, mediaCard, available, member, language },
 ) {
   let saved = [];
-  // The saved turns only when the page's own hold no answer to read.
-  if (!rewrite && !previousExchange(recentHistory).answer) {
-    try {
-      saved = await listConversationMessages(sessionId, undefined, ownerId);
-    } catch (error) {
-      logSafeError("[Chat] Short yes history", error);
-    }
+  let savedRead = false;
+  // The saved turns are read every time: an answer of the page counts only
+  // when they hold it (pageTurnsKnownToServer), and reading them carries a
+  // Gmail reply's end on to this yes and its reply. When they cannot be
+  // read, only the person's own words of the page count and the turn is not
+  // saved.
+  try {
+    saved = await listConversationMessages(sessionId, undefined, ownerId);
+    savedRead = true;
+  } catch (error) {
+    logSafeError("[Chat] Short yes history", error);
   }
-  const reply = mediaYesAnswer(message, shortYesTurns(saved, recentHistory, { rewrite }), {
+  const pageTurns = pageTurnsKnownToServer(recentHistory, saved);
+  const reply = mediaYesAnswer(message, shortYesTurns(saved, pageTurns, { rewrite }), {
     mediaCard,
     available,
     member,
     english: useEnglishReplyFallback(language),
   });
   if (!reply) return false;
+  if (!savedRead) markGmailCarryUnknown();
   const conversationPersisted = await saveConversationTurnBestEffort(
     sessionId,
     message,
@@ -3375,15 +3460,26 @@ router.post("/chat", async (req, res) => {
         }
       }
     }
+    let profileError;
     ({
       memories,
       history,
       knowledge = [],
+      profileError,
     } = await loadChatMemoryContext({
       explicitMemoryIntent,
       sessionId: cleanSessionId,
       ownerId,
-      ...(storedAvatarHistory ? { listMessages: () => storedAvatarHistory } : {}),
+      ...(storedAvatarHistory
+        ? { listMessages: () => storedAvatarHistory }
+        : councilRequested
+          ? {
+              // „Съвет“ is never given this chat's turns, so its answer is
+              // not made with a Gmail reply above and carries no end.
+              listMessages: (id, limit, owner) =>
+                listConversationMessages(id, limit, owner, { carryGmail: false }),
+            }
+          : {}),
       // Approved archive knowledge is an additive context layer. A missing
       // knowledge collection must never make the verified conversation or
       // profile memory path look unavailable to the user.
@@ -3396,6 +3492,12 @@ router.post("/chat", async (req, res) => {
         }
       },
     }));
+    if (profileError) {
+      // Only profile memory could not be read: the chat goes on without it,
+      // with its saved turns, and the turn is saved as usual.
+      logSafeError("[Memory] Profile memory read failure", profileError);
+      memoryAvailable = false;
+    }
   } catch (error) {
     logSafeError("[Memory] Chat request failure", error);
     if (
@@ -3445,6 +3547,11 @@ router.post("/chat", async (req, res) => {
     history = [];
     knowledge = [];
     memoryAvailable = false;
+    // The chat's saved turns are not known: only the person's own words of
+    // the page are used (pageTurnsKnownToServer), and nothing this turn makes
+    // is saved or becomes a note (a Gmail reply's end could not be carried).
+    // „Съвет“ never gets the chat's turns.
+    if (!councilRequested) markGmailCarryUnknown();
   }
 
   let projectConversationContext = null;
@@ -3459,9 +3566,12 @@ router.post("/chat", async (req, res) => {
       logSafeError("[Project context] Workspace load failed", error);
     }
   }
+  // Only the page's turns the saved turns vouch for (pageTurnsKnownToServer);
+  // only the person's own words when they could not be read (marked above).
+  const knownRecentHistory = pageTurnsKnownToServer(recentHistory, history);
   // Next lines are stripped once, from whole messages: stripping the cut text
   // again would take the code before a lone closing fence for text.
-  const effectiveHistory = effectiveConversationHistory(history, recentHistory, {
+  const effectiveHistory = effectiveConversationHistory(history, knownRecentHistory, {
     rewrite: rewrite === true,
   });
   const activeProjectId =
@@ -3546,7 +3656,7 @@ router.post("/chat", async (req, res) => {
   // lines stripped.
   const yesTurns =
     !avatarTurn.resolved && (isShortYes(cleanMessage) || yesWithAddition(cleanMessage) || mediaYesKinds(cleanMessage) !== null)
-      ? shortYesTurns(history, recentHistory, { rewrite: rewrite === true })
+      ? shortYesTurns(history, knownRecentHistory, { rewrite: rewrite === true })
       : [];
   const projectReference = buildProjectConversationReference(projectConversationContext);
   const proposedStep = buildProposedStepNote(cleanMessage, yesTurns, {
@@ -4085,8 +4195,10 @@ router.post("/chat", async (req, res) => {
       });
       sendEvent("error", {
         status: error?.status || 500,
+        // An audit error says whether the task was started, or that it may
+        // already be done (AUDIT_OUTCOME_UNCERTAIN): never „not done“ then.
         message:
-          error instanceof CodeTaskError || error instanceof GitHubOAuthError
+          error instanceof CodeTaskError || error instanceof GitHubOAuthError || isAuditSafetyError(error)
             ? error.message
             : "NovariumAI кодовата задача не можа да бъде изпълнена.",
       });
@@ -4143,7 +4255,8 @@ router.post("/chat", async (req, res) => {
             : error?.status || 500,
         message:
           error instanceof GitHubActionError ||
-          error instanceof GitHubOAuthError
+          error instanceof GitHubOAuthError ||
+          isAuditSafetyError(error)
             ? error.message
             : "Потвърдената GitHub промяна не можа да бъде изпълнена.",
         code: error?.code || "GITHUB_CHANGE_FAILED",
@@ -4424,11 +4537,14 @@ router.post("/chat", async (req, res) => {
     );
     const video = plainMedia[0].kind === "video";
     const fullReply = started.text;
+    // The descriptions go with this reply, so the page's lines for what it
+    // started count while the reply is kept (pageTurnsKnownToServer).
     const conversationPersisted = await saveConversationTurnBestEffort(
       cleanSessionId,
       cleanMessage,
       fullReply,
       ownerId,
+      { mediaStarted: (started.media?.items || []).map((item) => pageLineBrief(item.prompt)) },
     );
     sendEvent("token", { token: fullReply });
     sendDone({
@@ -4989,9 +5105,10 @@ router.post("/chat", async (req, res) => {
       ownerId,
       avatarIsPrimary ? { replySource: AVATAR_FINAL } : undefined,
     );
-    // A reply made from Gmail never becomes a lasting note (Google's 30-day
-    // rule): the saved turn itself expires, a note would not.
-    const gmailTurn = gmailDataReadThisTurn();
+    // A reply made from Gmail, or with an earlier reply made from it, never
+    // becomes a lasting note (Google's 30-day rule): the saved turn itself
+    // expires, a note would not.
+    const gmailTurn = gmailDataInThisTurn();
     if (!identityReply && !gmailTurn && driveMemory && memoryReplyParts?.note && !aiResponse.truncated) {
       try {
         driveMemoryStatus = (await driveMemory.save(memoryReplyParts.note, cleanSessionId))

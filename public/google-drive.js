@@ -59,7 +59,7 @@
       if (!status.connected) {
         body.innerHTML = `
           <section class="drawer-section">
-            <div class="permission-default">${text("Свържи своя Google профил. NovariumAI ще вижда календара и контактите ти, а събития, контакти и имейли ще създава само след твоето „Потвърди“. Файловете ти в Drive не вижда, освен тези, които сам запазиш от NovariumAI.")}</div>
+            <div class="permission-default">${text("Свържи своя Google профил. NovariumAI ще вижда календара и контактите ти. Нови събития и контакти и писма до теб или до адрес, който сам си написал, прави веднага по твоя команда; промени, изтривания и писма до други адреси чакат твоето „Потвърди“. Файловете ти в Drive не вижда, освен тези, които сам запазиш от NovariumAI.")}</div>
             <button type="button" class="new-chat" id="connectGoogleDrive">
               <i class="fa-brands fa-google"></i><span>${text("Свържи Google")}</span>
             </button>

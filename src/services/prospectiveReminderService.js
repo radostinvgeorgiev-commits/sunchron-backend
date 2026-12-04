@@ -5,6 +5,10 @@ import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
 export const PROSPECTIVE_REMINDERS_COLLECTION =
   "synchron-prospective-reminders-v1";
 
+// One page of a person's reminders. A query returns up to 1000 documents and
+// a commit takes up to 500 writes, so a page is deleted in one commit.
+const REMINDER_PAGE_SIZE = 500;
+
 export class ProspectiveReminderError extends Error {
   constructor(message, status = 400, code = "REMINDER_INVALID") {
     super(message);
@@ -47,6 +51,20 @@ function safeReminder(id, data) {
     updatedAt: data.updatedAt,
     deliveredAt: data.deliveredAt || null,
   });
+}
+
+// One reminder in the person's data download: what they asked for and when,
+// without the internal owner and duplicate-check keys.
+function exportedReminder(id, data = {}) {
+  return {
+    id,
+    title: data.title ?? null,
+    dueAt: data.dueAt ?? null,
+    status: data.status ?? null,
+    createdAt: data.createdAt ?? null,
+    updatedAt: data.updatedAt ?? null,
+    deliveredAt: data.deliveredAt ?? null,
+  };
 }
 
 function zonedParts(date, timeZone) {
@@ -292,7 +310,60 @@ export function createProspectiveReminderService({
     return safeReminder(row.id, updated);
   }
 
-  return Object.freeze({ create, list, markDelivered });
+  // The person's data download: every reminder, delivered or not. `list`
+  // stops at 500, so this reads page after page in id order.
+  async function exportAll(ownerId) {
+    const hash = ownerHash(ownerId);
+    const items = [];
+    let startAfterId;
+    for (;;) {
+      const page = await db().queryEqual(
+        PROSPECTIVE_REMINDERS_COLLECTION,
+        "ownerHash",
+        hash,
+        REMINDER_PAGE_SIZE,
+        { orderBy: { field: "__name__", direction: "ASCENDING" }, startAfterId },
+      );
+      items.push(...page.map(({ id, data }) => exportedReminder(id, data)));
+      if (page.length < REMINDER_PAGE_SIZE) break;
+      const nextCursor = page.at(-1).id;
+      if (nextCursor === startAfterId) {
+        throw new Error("Reminder pagination did not advance.");
+      }
+      startAfterId = nextCursor;
+    }
+    return items.sort((left, right) =>
+      String(left.dueAt || "").localeCompare(String(right.dueAt || "")),
+    );
+  }
+
+  // Account deletion: every reminder of the person, delivered or not. Each
+  // round deletes what one query finds, until a query finds less than a page.
+  async function clear(ownerId) {
+    const hash = ownerHash(ownerId);
+    let deleted = 0;
+    for (;;) {
+      const page = await db().queryEqual(
+        PROSPECTIVE_REMINDERS_COLLECTION,
+        "ownerHash",
+        hash,
+        REMINDER_PAGE_SIZE,
+      );
+      if (page.length) {
+        await db().commitOperations(
+          page.map(({ id }) => ({
+            type: "delete",
+            collection: PROSPECTIVE_REMINDERS_COLLECTION,
+            id,
+          })),
+        );
+      }
+      deleted += page.length;
+      if (page.length < REMINDER_PAGE_SIZE) return deleted;
+    }
+  }
+
+  return Object.freeze({ create, list, markDelivered, exportAll, clear });
 }
 
 let defaultService;

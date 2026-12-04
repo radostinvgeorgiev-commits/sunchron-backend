@@ -122,5 +122,32 @@ export function createFirestoreOAuthSessionStore({
         )
         .slice(0, safeLimit);
     },
+    // Every stored session of this provider, read a page at a time in id
+    // order, for work that must see them all (a person's disconnect, never a
+    // normal request). `visit` gets each one before the next page is read.
+    // An equality ordered by id needs only the automatic single-field index.
+    async forEachSession(visit) {
+      let startAfterId;
+      for (;;) {
+        const documents = await store.query(collection, {
+          filters: [{ field: "firestoreProvider", value: provider }],
+          orderBy: { field: "__name__", direction: "ASCENDING" },
+          startAfterId,
+          limit: MAX_SESSION_SCAN_DOCUMENTS,
+        });
+        for (const document of documents) {
+          const session = unwrapSession(document, provider);
+          if (session) await visit(session);
+        }
+        if (documents.length < MAX_SESSION_SCAN_DOCUMENTS) return;
+        const nextCursor = documents.at(-1)?.id;
+        if (!nextCursor || nextCursor === startAfterId) {
+          throw configurationError(
+            "Firestore OAuth сесиите не се прочетоха докрай.",
+          );
+        }
+        startAfterId = nextCursor;
+      }
+    },
   });
 }

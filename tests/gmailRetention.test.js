@@ -202,6 +202,22 @@ test("the sweep removes anyone's Gmail data whose 30 days are over", async () =>
   assert.ok(documents.queries[0].filters[0].value instanceof Date);
 });
 
+test("the sweep goes on round after round until no expired Gmail reply is left, with a bound per run", async () => {
+  const rows = [];
+  for (let index = 0; index < 450; index += 1) {
+    rows.push(conversation(`old-${String(index).padStart(3, "0")}`, `owner-${index % 3}`, gmailRetentionFields(NOW - 31 * DAY)));
+  }
+  rows.push(conversation("fresh", "owner-1", gmailRetentionFields(NOW - DAY)));
+  const documents = fakeDocumentStore(rows);
+  const store = createFirestoreMemoryStore({ documentStore: documents, now: () => NOW });
+
+  const bounded = await store.deleteExpiredGmailConversationDocuments(NOW, 200, 2);
+  assert.deepEqual(bounded, { deleted: 400, complete: false }, "two rounds at most when asked");
+  const rest = await store.deleteExpiredGmailConversationDocuments(NOW);
+  assert.deepEqual(rest, { deleted: 50, complete: true });
+  assert.deepEqual([...documents.rows.keys()], ["fresh"]);
+});
+
 test("the sweep runs at most once an hour and never makes the request wait for an error", async () => {
   let clock = NOW;
   const runs = [];

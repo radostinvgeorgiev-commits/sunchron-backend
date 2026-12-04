@@ -1,4 +1,4 @@
-import { markGmailDataRead } from "./gmailRetentionService.js";
+import { beforeGmailUse, markGmailDataRead } from "./gmailRetentionService.js";
 import crypto from "node:crypto";
 import {
   resolveFirestoreDatabaseId,
@@ -494,7 +494,7 @@ export async function linkSaveSession(mainId, linkedId, kind = "save") {
   return true;
 }
 
-// Every stored session (or, without storage, every session of this
+// The newest stored sessions (or, without storage, every session of this
 // instance), for finding which connection links a step token.
 async function knownSessions(limit = 100) {
   return (await storedSessions(limit)).list;
@@ -516,6 +516,33 @@ async function storedSessions(limit) {
     }
   }
   return { list, complete: stored.length < limit };
+}
+
+// Every stored session, page by page, for a disconnect that must find each
+// of the person's connections however old: every reconnect stores a new one.
+// Only a disconnect reads them all; other requests read the newest. `visit`
+// sees each session that can be decrypted; one that cannot names no person,
+// so it is left as it is. The answer says whether that was all of them.
+async function visitEveryStoredSession(visit) {
+  const store =
+    resolvePersistenceBackend(process.env) === "firestore" ? getFirestoreSessionStore() : null;
+  if (typeof store?.forEachSession !== "function") {
+    // Without storage this instance's memory holds them all. A store that
+    // can only list the newest (a test double) answers as before.
+    const { list, complete } = await storedSessions(1000);
+    for (const [id, session] of list) visit(id, session);
+    return complete;
+  }
+  await store.forEachSession(({ id, payload }) => {
+    let session;
+    try {
+      session = decryptGoogleSession(payload);
+    } catch {
+      return;
+    }
+    visit(id, session);
+  });
+  return true;
 }
 
 // A step token is deleted only when no other connection still uses it
@@ -858,11 +885,10 @@ export async function disconnectGoogleAccount(id, owner) {
   const otherAccounts = new Set();
   const check = { storedConnections: 0, listComplete: false, unknownElsewhere: false };
   if (owner?.memoryOwnerId) {
-    const stored = await storedSessions(1000);
-    check.storedConnections = stored.list.length;
-    // A list cut at its limit may have left out someone else's connection.
-    check.listComplete = stored.complete;
-    for (const [sessionId, session] of stored.list) {
+    // Every stored connection, however old. A list that is not complete may
+    // have left out someone else's connection.
+    check.listComplete = await visitEveryStoredSession((sessionId, session) => {
+      check.storedConnections += 1;
       if (sessionOwnedBy(session, owner)) {
         own.set(sessionId, session);
       } else if (sessionId !== id) {
@@ -872,7 +898,7 @@ export async function disconnectGoogleAccount(id, owner) {
         if (!account && sessionToken(session)) check.unknownElsewhere = true;
         otherAccounts.add(account);
       }
-    }
+    });
     // This instance's memory only adds the person's own connections: with
     // storage, someone else's connection here may be a copy that another
     // server instance has already removed.
@@ -1039,14 +1065,19 @@ export async function googleFetch(
   serviceName = "Google",
 ) {
   const token = await refreshSession(id, fetchImpl);
+  const gmailRequest = String(url).startsWith(GMAIL_API_URL);
+  // On a connector call the end of this use of the mail is kept first; when
+  // it cannot be, the request is not made (gmailExposureService.js).
+  if (gmailRequest) await beforeGmailUse();
   const response = await fetchImpl(url, {
     ...options,
     headers: { ...(options.headers || {}), Authorization: `Bearer ${token}` },
   });
   if (response.ok) {
-    // Anything that came from Gmail makes this turn's saved reply Gmail data
-    // (kept 30 days at most, deleted on disconnect).
-    if (String(url).startsWith(GMAIL_API_URL)) markGmailDataRead();
+    // Any call to Gmail (a read, or a draft, sending, the bin) makes this
+    // turn's saved reply Gmail data (kept 30 days at most, deleted on
+    // disconnect).
+    if (gmailRequest) markGmailDataRead();
     return response;
   }
 
@@ -1762,6 +1793,9 @@ export async function analyzeDriveFile({
     },
     body: JSON.stringify({
       model: documentModel,
+      // The person's Drive file and the answer are not kept at OpenAI
+      // (Поверителност: no copies of Google files).
+      store: false,
       input: [
         {
           role: "user",

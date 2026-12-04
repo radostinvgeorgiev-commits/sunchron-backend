@@ -121,13 +121,14 @@ const elements = {
   logoutBtn: document.getElementById("logoutBtn"),
 };
 
+// A chat number comes from the browser's secure random source only:
+// randomUUID where the page is served over HTTPS, otherwise 16 random bytes.
 function createSessionId() {
   if (globalThis.crypto?.randomUUID) {
     return "sess-" + globalThis.crypto.randomUUID();
   }
-  return (
-    "sess-" + Math.random().toString(36).slice(2) + Date.now().toString(36)
-  );
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  return "sess-" + Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function getOrCreateSessionId() {
@@ -307,8 +308,17 @@ async function handleForgotPassword() {
   }
 }
 
+// A chat number belongs to one account: whoever signs in next in this
+// browser starts with a new one, so two accounts never write under the same
+// number (their action log could not be told apart).
+function startFreshSessionId() {
+  state.sessionId = createSessionId();
+  writeLocalStorage("synchronSessionId", state.sessionId);
+}
+
 async function handleLogout() {
   elements.logoutBtn.disabled = true;
+  startFreshSessionId();
   try {
     await fetch("/api/auth/logout", { method: "POST" });
   } finally {
@@ -362,6 +372,7 @@ async function init() {
       await startApplication(session.user);
       return;
     }
+    startFreshSessionId();
     elements.authGate.hidden = false;
     elements.appShell.hidden = true;
     if (!session.configured) {
@@ -1855,6 +1866,7 @@ function openMyDataDrawer() {
     <section class="drawer-section my-data-danger">
       <h3>${localizedMarkup("Изтрий профила")}</h3>
       <p>${localizedMarkup("Изтрива окончателно паметта, разговорите, проектите, предложенията и профила за вход и прекъсва свързаните AI асистенти. Счетоводните документи за плащания се пазят, както изисква законът.")}</p>
+      <p>${localizedMarkup("Публикациите и коментарите в общността, каузите, обявите и личните ти съобщения не се изтриват заедно с профила.")} <a href="/data-deletion">${localizedMarkup("Изтриване на данни")}</a></p>
       <form class="my-data-delete" data-account-delete>
         <label for="accountDeletePassword">${localizedMarkup("Парола (само ако влизаш с имейл и парола)")}</label>
         <input id="accountDeletePassword" type="password" autocomplete="current-password" />
@@ -3218,8 +3230,10 @@ globalThis.SynchronChat = {
   renderMarkdown: (element, text) => renderAgentText(element, text),
   append: (role, text, options) => appendMessage(role, text, null, options),
   // The page's own picture and clip lines (daily-plan.js): marked, so the
-  // server and retry tell them apart from what the person and the model wrote.
-  remember: (role, text) => rememberConversationMessage(role, text, { page: true }),
+  // server and retry tell them apart from what the person and the model wrote;
+  // `typed` when the person typed the description in the box.
+  remember: (role, text, options) =>
+    rememberConversationMessage(role, text, { page: true, typed: options?.typed === true }),
   setBusy: (busy) => setChatBusy(busy),
   language: () => chatLocale?.language || "bg",
 };
@@ -5441,8 +5455,9 @@ function conversationWindow(history) {
 }
 
 // Adds a turn to the history and returns its entry (null when there is
-// nothing to add). options.page marks the page's own picture and clip lines.
-function rememberConversationMessage(role, text, { page = false } = {}) {
+// nothing to add). options.page marks the page's own picture and clip lines,
+// options.typed those of a description the person typed in the box.
+function rememberConversationMessage(role, text, { page = false, typed = false } = {}) {
   const normalizedRole = role === "agent" ? "assistant" : role;
   const content = typeof text === "string" ? text.trim() : "";
   if (
@@ -5451,7 +5466,9 @@ function rememberConversationMessage(role, text, { page = false } = {}) {
   ) {
     return null;
   }
-  const entry = page ? { role: normalizedRole, content, page: true } : { role: normalizedRole, content };
+  const entry = page
+    ? { role: normalizedRole, content, page: true, ...(typed ? { typed: true } : {}) }
+    : { role: normalizedRole, content };
   state.recentConversationMessages.push(entry);
   state.recentConversationMessages = conversationWindow(state.recentConversationMessages);
   return entry;

@@ -47,6 +47,22 @@ export const COUNCIL_REQUEST_CREDITS = 6;
 export const MAX_RESERVE_CREDITS = 100;
 export const ACCOUNT_COLLECTION = "synchron-product-accounts-v1";
 const LEDGER_COLLECTION = "synchron-product-events-v1";
+// One account's ledger is read a page at a time: a query returns at most
+// 1000 documents and a commit takes at most 500 writes.
+const LEDGER_PAGE_SIZE = 500;
+// Per-person daily counters are `<name>-<YYYY-MM-DD>-<account>` and hold no
+// account field, so account deletion and the data copy find them by exact
+// id. A new per-person counter must be named here (countToday refuses
+// others); the value is its name in the data copy.
+const PERSON_DAILY_COUNTERS = Object.freeze({
+  free: "freeChats",
+  check: "memoryChecks",
+});
+// The first UTC day a per-person counter was written (free chat, #506).
+const PERSON_COUNTERS_SINCE = Date.UTC(2026, 10, 26);
+const DAY_MS = 86_400_000;
+// Counter ids are read this many at a time.
+const COUNTER_READ_BATCH = 25;
 export class ProductError extends Error {
   constructor(message, code = "PRODUCT_UNAVAILABLE", status = 503) {
     super(message);
@@ -273,6 +289,8 @@ export function createProductPlansService({
   // Counts one more use of a free daily allowance, for the person and for
   // everybody together. Returns false when either is used up today.
   async function countToday(identity, prefix, perPerson, total) {
+    if (!Object.hasOwn(PERSON_DAILY_COUNTERS, prefix))
+      throw new ProductError("Невалиден дневен брояч.");
     const id = productAccountId(identity);
     const day = new Date(now()).toISOString().slice(0, 10);
     const personId = `${prefix}-${day}-${id}`;
@@ -399,9 +417,175 @@ export function createProductPlansService({
     }
     throw new ProductError("Плащането чака обработка.", "PAYMENT_RETRY", 503);
   }
-  return { usage, reserve, refund, useFreeChat, useMemoryCheck, fulfill };
+  // Every ledger entry of one account (AI usage ai_… and receipts cs_…),
+  // page by page in id order. One exact match on the account field, served
+  // by its automatic single-field index.
+  async function forEachLedgerPage(database, id, visit) {
+    let startAfterId;
+    for (;;) {
+      const page = await database.query(LEDGER_COLLECTION, {
+        filters: [{ field: "account", op: "EQUAL", value: id }],
+        orderBy: { field: "__name__", direction: "ASCENDING" },
+        limit: LEDGER_PAGE_SIZE,
+        ...(startAfterId ? { startAfterId } : {}),
+      });
+      await visit(page.filter((entry) => entry?.data?.account === id));
+      if (page.length < LEDGER_PAGE_SIZE) return;
+      const next = page.at(-1)?.id;
+      if (!next || next === startAfterId)
+        throw new ProductError("Записите за плана временно не са достъпни.");
+      startAfterId = next;
+    }
+  }
+  // The person's daily counters that exist. They have no account field, so
+  // they are read by exact id for every UTC day one can exist: from the
+  // first counter ever written (or yesterday, if earlier) through tomorrow.
+  async function personCounters(database, id) {
+    const today = Math.floor(now() / DAY_MS) * DAY_MS;
+    const wanted = [];
+    for (
+      let time = Math.min(PERSON_COUNTERS_SINCE, today - DAY_MS);
+      time <= today + DAY_MS;
+      time += DAY_MS
+    ) {
+      const day = new Date(time).toISOString().slice(0, 10);
+      for (const name of Object.keys(PERSON_DAILY_COUNTERS))
+        wanted.push({ name, day, id: `${name}-${day}-${id}` });
+    }
+    const found = [];
+    for (let start = 0; start < wanted.length; start += COUNTER_READ_BATCH) {
+      const batch = wanted.slice(start, start + COUNTER_READ_BATCH);
+      const rows = await Promise.all(
+        batch.map((counter) => database.get(LEDGER_COLLECTION, counter.id)),
+      );
+      rows.forEach((row, index) => {
+        if (row) found.push({ ...batch[index], used: Number(row.data?.used) || 0 });
+      });
+    }
+    return found;
+  }
+  // Account deletion: the plan, every AI usage record and every daily
+  // counter of this person go. Payment receipts (cs_…) stay, because
+  // accounting law keeps them; site-wide totals are not touched.
+  async function deletePlanData(identity) {
+    const id = productAccountId(identity);
+    const database = db();
+    let reservations = 0;
+    let receiptsKept = 0;
+    await forEachLedgerPage(database, id, async (entries) => {
+      const usageEntries = entries.filter((entry) => entry.id.startsWith("ai_"));
+      receiptsKept += entries.filter((entry) => entry.id.startsWith("cs_")).length;
+      if (usageEntries.length)
+        await database.commitOperations(
+          usageEntries.map((entry) => ({
+            type: "delete",
+            collection: LEDGER_COLLECTION,
+            id: entry.id,
+          })),
+        );
+      reservations += usageEntries.length;
+    });
+    const counters = await personCounters(database, id);
+    for (let start = 0; start < counters.length; start += LEDGER_PAGE_SIZE)
+      await database.commitOperations(
+        counters.slice(start, start + LEDGER_PAGE_SIZE).map((counter) => ({
+          type: "delete",
+          collection: LEDGER_COLLECTION,
+          id: counter.id,
+        })),
+      );
+    const stored = await database.get(ACCOUNT_COLLECTION, id);
+    // Deleted even when the read found nothing, in case a request of the
+    // person wrote it in between.
+    await database.commitOperations([
+      { type: "delete", collection: ACCOUNT_COLLECTION, id },
+    ]);
+    return {
+      account: stored ? 1 : 0,
+      reservations,
+      counters: counters.length,
+      receiptsKept,
+    };
+  }
+  // The data copy: the plan as the site shows it, the stored dates, every
+  // receipt, every AI usage record and the daily free counts. Plain values
+  // only: the account code, record ids and payment ids are left out.
+  async function exportPlanData(identity) {
+    const id = productAccountId(identity);
+    const database = db();
+    const row = await database.get(ACCOUNT_COLLECTION, id);
+    const stored = row?.data || null;
+    const data = stored ? withStarterCredits(stored) : initial();
+    const owner = identity.role === "owner";
+    const number = (value) =>
+      typeof value === "number" && Number.isFinite(value) ? value : null;
+    const text = (value) => (typeof value === "string" ? value : null);
+    const receipts = [];
+    const usageEntries = [];
+    await forEachLedgerPage(database, id, (entries) => {
+      for (const { id: entryId, data: entry } of entries) {
+        if (entryId.startsWith("cs_"))
+          receipts.push({
+            plan: text(entry.plan),
+            amountCents: number(entry.amountCents),
+            credits: number(entry.credits),
+            createdAt: number(entry.createdAt),
+          });
+        else if (entryId.startsWith("ai_"))
+          usageEntries.push({
+            createdAt: number(entry.createdAt),
+            credits: number(entry.credits),
+            provider: text(entry.provider),
+            model: text(entry.model),
+            refundedAt: number(entry.refundedAt),
+          });
+      }
+    });
+    const days = new Map();
+    for (const counter of await personCounters(database, id)) {
+      const day = days.get(counter.day) || {
+        day: counter.day,
+        freeChats: 0,
+        memoryChecks: 0,
+      };
+      day[PERSON_DAILY_COUNTERS[counter.name]] = counter.used;
+      days.set(counter.day, day);
+    }
+    const byTime = (a, b) => (a.createdAt || 0) - (b.createdAt || 0);
+    return {
+      plan: owner ? "owner" : text(data.plan),
+      remaining: owner ? null : balance(data),
+      expiresAt: owner ? null : number(data.expiresAt),
+      starterCredits: stored ? number(data.starterCredits) : null,
+      createdAt: stored ? number(stored.createdAt) : null,
+      updatedAt: stored ? number(stored.updatedAt) : null,
+      receipts: receipts.sort(byTime),
+      usage: usageEntries.sort(byTime),
+      dailyCounts: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)),
+    };
+  }
+  return {
+    usage,
+    reserve,
+    refund,
+    useFreeChat,
+    useMemoryCheck,
+    fulfill,
+    deletePlanData,
+    exportPlanData,
+  };
 }
 let runtimeService;
 export function getProductPlansService() {
   return (runtimeService ||= createProductPlansService());
+}
+// Account deletion: the person's plan, AI usage records and daily counters
+// go; payment receipts stay. Returns { account, reservations, counters,
+// receiptsKept }.
+export function deletePlanData(identity) {
+  return getProductPlansService().deletePlanData(identity);
+}
+// The data copy of the person's plan, receipts, AI usage and daily counts.
+export function exportPlanData(identity) {
+  return getProductPlansService().exportPlanData(identity);
 }

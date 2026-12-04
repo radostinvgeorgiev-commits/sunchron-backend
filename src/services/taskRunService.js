@@ -455,6 +455,27 @@ export async function listTaskRuns(
   return Object.freeze(runs);
 }
 
+// The two calls below take the store as configured instead of requiring
+// Firestore: local development keeps no runs, so the data download and
+// account deletion still work there.
+
+// The person's data download: every run with its title, steps and
+// checkpoints, also past the 100 that listTaskRuns shows. Newest change first.
+export async function exportTaskRuns(ownerId, { env = process.env } = {}) {
+  const documents = await getStore(env).listAllByOwner(ownerHash(ownerId));
+  return documents
+    .map(({ id, data }) => taskRunFromData(id, data))
+    .sort((left, right) =>
+      String(right.updatedAt || "").localeCompare(String(left.updatedAt || "")),
+    );
+}
+
+// Account deletion: every run of the person goes, with the chat text in its
+// title and steps. Returns how many runs were deleted.
+export async function clearTaskRuns(ownerId, { env = process.env } = {}) {
+  return getStore(env).deleteByOwner(ownerHash(ownerId));
+}
+
 export async function getTaskRun(
   { ownerId, runId } = {},
   { env = process.env } = {},

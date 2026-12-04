@@ -22,7 +22,7 @@ test("sent messages can be edited and resent", () => {
 test("retry and edit trim the history and ask the server not to bring the old turns back", async () => {
   assert.match(app, /function resendFrom\(userTurn, request, modelOverride = ""\)/);
   assert.match(app, /\.\.\.\(resend \? \{ rewrite: true \} : \{\}\)/);
-  assert.match(chat, /effectiveConversationHistory\(history, recentHistory, \{\s*rewrite: rewrite === true,\s*\}\)/);
+  assert.match(chat, /effectiveConversationHistory\(history, knownRecentHistory, \{\s*rewrite: rewrite === true,\s*\}\)/);
   // The saved turns that the page's turns continue are merged back, except
   // when the page asks for a rewrite.
   const { effectiveConversationHistory } = await import("../src/routes/chat.js");

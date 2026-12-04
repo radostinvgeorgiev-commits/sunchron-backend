@@ -7,6 +7,8 @@ import { createLocalDocumentStore } from "../src/services/localDocumentStore.js"
 import { createFirestoreMemoryStore } from "../src/services/firestoreMemoryStore.js";
 import {
   listAllConversationMessages,
+  listConversationSessionIds,
+  listConversationSessionsSharedWithOthers,
   saveConversationTurn,
   setFirestoreMemoryStoreForTests,
 } from "../src/services/memoryService.js";
@@ -31,8 +33,54 @@ const member = {
   memoryOwnerId: "owner-1",
 };
 
+// Every reader of the copy, each returning nothing, so a test sets only the
+// parts it checks and no real database is reached.
+function emptyExportDeps() {
+  return {
+    listMemories: async () => [],
+    listMessages: async () => [],
+    loadWorkspace: async () => null,
+    listSuggestions: async () => [],
+    listGrants: async () => [],
+    readPlan: async () => null,
+    listProjects: async () => [],
+    loadAvatarProfile: async () => ({}),
+    listReminders: async () => [],
+    listTasks: async () => [],
+    listTaskRuns: async () => [],
+    listKnowledgeFiles: async () => [],
+    readLibrary: async () => null,
+    listRoutines: async () => [],
+    readDailyQuiz: async () => null,
+    listCouncilRequests: async () => [],
+    listArchiveKnowledge: async () => [],
+    listTodos: async () => [],
+    listAddons: async () => ({ addons: [], submitted: [] }),
+    readAvatarLink: async () => null,
+    listClaudeWorkFiles: async () => [],
+    readToolSwitches: async () => ({ off: [], updatedAt: null }),
+    readDriveFolder: async () => null,
+    listMedia: async () => null,
+    readEarlyAccess: async () => null,
+    listContactMessages: async () => [],
+    readSignInAccess: async () => null,
+    listActiveDays: async () => [],
+    listActionLog: async () => [],
+    listSharedSessions: async () => [],
+    listDirectMessages: async () => ({ handle: null, person: null, messages: [] }),
+  };
+}
+
+// The readers whose failure fails the whole copy, so it is never silently
+// missing a part. Workspace and suggestions are allowed to be missing.
+const REQUIRED_EXPORT_READERS = Object.keys(emptyExportDeps()).filter(
+  (name) => !["loadWorkspace", "listSuggestions", "listSharedSessions"].includes(name),
+);
+
 test("export contains the member's own data and no system records", async () => {
+  const seen = {};
   const data = await exportAccountData(member, {
+    ...emptyExportDeps(),
     listMemories: async ({ ownerId, includeAutomatic, includeHistory }) => {
       assert.equal(ownerId, "owner-1");
       assert.equal(includeAutomatic, true);
@@ -56,15 +104,27 @@ test("export contains the member's own data and no system records", async () => 
       };
     },
     listSuggestions: async () => [{ id: "x", fact: "f" }],
-    listGrants: async ({ subject }) => {
+    listGrants: async ({ subject, memoryOwnerId }) => {
       assert.equal(subject, "uid-1");
+      assert.equal(memoryOwnerId, "owner-1");
       return [{ clientId: "synchron-claude", issuedAt: "2026-11-24", refreshTokenHash: "secret" }];
     },
-    usage: async () => ({ plan: "free", remaining: 30, expiresAt: 1 }),
+    readPlan: async (owner) => {
+      assert.equal(owner, member);
+      return { plan: "free", remaining: 30, expiresAt: 1, receipts: [], usage: [], dailyCounts: [] };
+    },
     listProjects: async (ownerId) => {
       assert.equal(ownerId, "owner-1");
       return [{ id: "p1", specialist: "doctor", title: "Дневник", facts: [{ id: "f1", kind: "place", text: "Алергия към пеницилин." }], parts: [{ number: 1, title: "", text: "Днес…" }] }];
     },
+    listTodos: async (ownerId) => ((seen.todos = ownerId), [{ id: "t1", text: "Купи мляко", done: false }]),
+    listMedia: async (owner) => ((seen.media = owner), { videos: [{ id: "v1", title: "Моето видео" }] }),
+    readEarlyAccess: async (email) => ((seen.earlyAccess = email), null),
+    listContactMessages: async (email) => ((seen.contact = email), [{ ticket: "N-1", message: "Здравейте" }]),
+    readSignInAccess: async (owner) => ((seen.signIn = owner), { signIn: [], emailApproval: null }),
+    listActiveDays: async (userId) => ((seen.activeDays = userId), ["2026-11-25"]),
+    listActionLog: async (ids) => ((seen.actionLog = ids), [{ action: "memory.write", timestamp: "2026-11-25T10:00:00Z" }]),
+    listDirectMessages: async (owner) => ((seen.directMessages = owner), { handle: "u_1", person: { name: "Член" }, messages: [{ id: "d1", sentByMe: true, body: "Здрасти" }] }),
     now: () => new Date("2026-11-25T12:00:00Z"),
   });
   assert.deepEqual(data.memories.map((item) => item.id), ["m1"]);
@@ -78,6 +138,39 @@ test("export contains the member's own data and no system records", async () => 
   assert.deepEqual(data.conversations[0].messages.map((item) => item.role), ["user", "assistant"]);
   assert.equal(data.account.email, "member@example.test");
   assert.doesNotMatch(JSON.stringify(data), /secret/u);
+  assert.deepEqual(data.connections, [
+    {
+      clientId: "synchron-claude",
+      clientName: null,
+      scopes: [],
+      issuedAt: "2026-11-24",
+      expiresAt: null,
+      lastUsedAt: null,
+      revokedAt: null,
+      status: null,
+    },
+  ]);
+  // The plan comes with its receipts, usage records and daily counts.
+  assert.deepEqual(Object.keys(data.plan), ["plan", "remaining", "expiresAt", "receipts", "usage", "dailyCounts"]);
+  assert.equal(data.todos[0].text, "Купи мляко");
+  assert.equal(data.media.videos[0].title, "Моето видео");
+  assert.equal(data.contactMessages[0].ticket, "N-1");
+  assert.deepEqual(data.activeDays, ["2026-11-25"]);
+  assert.equal(data.actionLog[0].action, "memory.write");
+  assert.equal(data.directMessages.messages[0].body, "Здрасти");
+  assert.equal(seen.directMessages, member);
+  // Readers get the owner id, the identity or the account's own email.
+  assert.equal(seen.todos, "owner-1");
+  assert.equal(seen.media, member);
+  assert.equal(seen.earlyAccess, "member@example.test");
+  assert.equal(seen.contact, "member@example.test");
+  assert.equal(seen.signIn, member);
+  assert.equal(seen.activeDays, "uid-1");
+  // The action log is read under the person's ids and saved chats.
+  assert.deepEqual(seen.actionLog.ownerIds, ["owner-1"]);
+  assert.deepEqual(seen.actionLog.actors, ["uid-1"]);
+  assert.ok(seen.actionLog.sessionIds.includes("s1"));
+  assert.ok(seen.actionLog.sessionIds.includes("owner-1"));
   await assert.rejects(exportAccountData({ ...member, role: "owner" }), {
     code: "OWNER_ACCOUNT_PROTECTED",
   });
@@ -86,12 +179,7 @@ test("export contains the member's own data and no system records", async () => 
 test("a copy whose projects could not be read fails, so it is never silently without them", async () => {
   await assert.rejects(
     exportAccountData(member, {
-      listMemories: async () => [],
-      listMessages: async () => [],
-      loadWorkspace: async () => null,
-      listSuggestions: async () => [],
-      listGrants: async () => [],
-      usage: async () => null,
+      ...emptyExportDeps(),
       listProjects: async () => {
         throw new Error("Firestore timeout on chapter 137");
       },
@@ -103,19 +191,40 @@ test("a copy whose projects could not be read fails, so it is never silently wit
 test("a copy fails if the avatar profile cannot be read", async () => {
   await assert.rejects(
     exportAccountData(member, {
-      listMemories: async () => [],
-      listMessages: async () => [],
-      loadWorkspace: async () => null,
-      listSuggestions: async () => [],
-      listGrants: async () => [],
-      usage: async () => null,
-      listProjects: async () => [],
+      ...emptyExportDeps(),
       loadAvatarProfile: async () => {
         throw new Error("Firestore avatar profile read failed");
       },
     }),
     /avatar profile read failed/u,
   );
+});
+
+test("a copy fails when any of its required parts cannot be read", async () => {
+  for (const name of REQUIRED_EXPORT_READERS) {
+    await assert.rejects(
+      exportAccountData(member, {
+        ...emptyExportDeps(),
+        [name]: async () => {
+          throw new Error(`read failed: ${name}`);
+        },
+      }),
+      new RegExp(`read failed: ${name}`, "u"),
+      name,
+    );
+  }
+  // Workspace and suggestions may be missing; the copy still comes.
+  const data = await exportAccountData(member, {
+    ...emptyExportDeps(),
+    loadWorkspace: async () => {
+      throw new Error("workspace");
+    },
+    listSuggestions: async () => {
+      throw new Error("suggestions");
+    },
+  });
+  assert.equal(data.workspace, null);
+  assert.deepEqual(data.memorySuggestions, []);
 });
 
 function deletionDeps(calls, { signIn } = {}) {
@@ -132,8 +241,10 @@ function deletionDeps(calls, { signIn } = {}) {
       },
     }),
     revokeGrants: async (input) => calls.push(["revoke", input]),
-    listSuggestions: async () => [{ id: "s1" }],
-    dismissSuggestion: async (input) => calls.push(["dismiss", input]),
+    deleteGrants: async (input) => calls.push(["grants", input]),
+    deleteSuggestions: async (ownerId) => calls.push(["suggestions", ownerId]),
+    listSessionIds: async (ownerId) => (calls.push(["session-ids", ownerId]), ["chat-1", "chat-2"]),
+    listSharedSessions: async (ownerId, sessionIds) => (calls.push(["shared-chats", ownerId, sessionIds]), []),
     clearMemories: async (scope, ownerId) => (calls.push(["memories", scope, ownerId]), 3),
     deleteConversations: async (ownerId) => (calls.push(["conversations", ownerId]), 5),
     deleteWorkspace: async (ownerId) => calls.push(["workspace", ownerId]),
@@ -143,8 +254,29 @@ function deletionDeps(calls, { signIn } = {}) {
     clearAddons: async (ownerId) => calls.push(["addons", ownerId]),
     clearClaudeWork: async (ownerId) => calls.push(["claude-work", ownerId]),
     forgetAvatarProfile: async (ownerId) => calls.push(["avatar-profile", ownerId]),
+    forgetDriveFolder: async (ownerId) => calls.push(["drive-folder", ownerId]),
     forgetToolSwitches: async (ownerId) => calls.push(["tool-switches", ownerId]),
-    audit: async (event) => calls.push(["audit", event.action]),
+    disconnectGoogle: async (owner) => calls.push(["google", owner.memoryOwnerId, owner.role]),
+    removeShares: async (ownerId, sessionIds) => calls.push(["shares", ownerId, sessionIds]),
+    clearReminders: async (ownerId) => calls.push(["reminders", ownerId]),
+    clearTaskList: async (ownerId) => calls.push(["tasks", ownerId]),
+    clearTaskRunList: async (ownerId) => calls.push(["task-runs", ownerId]),
+    clearKnowledgeFiles: async (ownerId) => calls.push(["knowledge-files", ownerId]),
+    clearLibrary: async (ownerId) => calls.push(["library", ownerId]),
+    clearRoutines: async (ownerId) => calls.push(["routines", ownerId]),
+    clearDailyQuiz: async (ownerId) => calls.push(["daily-quiz", ownerId]),
+    clearCouncilRequests: async (ownerId) => calls.push(["council", ownerId]),
+    clearPushTokens: async (owner) => calls.push(["push-tokens", owner.email]),
+    forgetChatPerson: async (owner) => calls.push(["people-list", owner.email]),
+    clearArchiveKnowledge: async (ownerId) => calls.push(["archive-knowledge", ownerId]),
+    purgeMedia: async (owner) => calls.push(["media", owner.id]),
+    deleteEarlyAccess: async (email) => calls.push(["early-access", email]),
+    deleteContactMessages: async (email) => calls.push(["contact", email]),
+    forgetActiveDays: async (userId) => calls.push(["active-days", userId]),
+    clearPlanData: async (owner) => calls.push(["plan", owner.memoryOwnerId]),
+    deleteActionLog: async (ids) => calls.push(["action-log", ids]),
+    forgetSignInAccess: async (owner) => calls.push(["sign-in-access", owner.id]),
+    audit: async (event) => calls.push(["audit", event]),
   };
 }
 
@@ -177,8 +309,21 @@ test("deletion requires the phrase and a fresh password check, then removes ever
   assert.deepEqual(calls, [
     ["signIn", { email: "member@example.test", password: "right" }],
     ["revoke", { subject: "uid-1" }],
-    ["dismiss", { ownerId: "owner-1", id: "s1" }],
+    ["grants", { subject: "uid-1", memoryOwnerId: "owner-1" }],
+    ["google", "owner-1", "member"],
+    ["suggestions", "owner-1"],
+    ["session-ids", "owner-1"],
+    ["shared-chats", "owner-1", ["chat-1", "chat-2"]],
+    [
+      "action-log",
+      {
+        ownerIds: ["owner-1"],
+        sessionIds: ["owner-1", "gmail-panel:owner-1", "uid-1", "chat-1", "chat-2"],
+        actors: ["uid-1"],
+      },
+    ],
     ["memories", undefined, "owner-1"],
+    ["shares", "owner-1", ["chat-1", "chat-2"]],
     ["conversations", "owner-1"],
     ["workspace", "owner-1"],
     ["avatar-link", "owner-1"],
@@ -187,14 +332,187 @@ test("deletion requires the phrase and a fresh password check, then removes ever
     ["addons", "owner-1"],
     ["claude-work", "owner-1"],
     ["avatar-profile", "owner-1"],
+    ["drive-folder", "owner-1"],
     ["tool-switches", "owner-1"],
+    ["reminders", "owner-1"],
+    ["tasks", "owner-1"],
+    ["task-runs", "owner-1"],
+    ["knowledge-files", "owner-1"],
+    ["library", "owner-1"],
+    ["routines", "owner-1"],
+    ["daily-quiz", "owner-1"],
+    ["council", "owner-1"],
+    ["push-tokens", "member@example.test"],
+    ["people-list", "member@example.test"],
+    ["archive-knowledge", "owner-1"],
+    ["media", "uid-1"],
+    ["early-access", "member@example.test"],
+    ["contact", "member@example.test"],
+    ["active-days", "uid-1"],
+    ["plan", "owner-1"],
+    [
+      "action-log",
+      {
+        ownerIds: ["owner-1"],
+        sessionIds: ["owner-1", "gmail-panel:owner-1", "uid-1", "chat-1", "chat-2"],
+        actors: ["uid-1"],
+      },
+    ],
+    ["sign-in-access", "uid-1"],
     ["deleteAccount", "fresh"],
-    ["audit", "account.delete"],
+    [
+      "audit",
+      {
+        actor: "novarium-account",
+        action: "account.delete",
+        capability: "account.manage",
+        decision: "confirmed",
+        outcome: "succeeded",
+        resource: "account",
+        details: "self_service",
+      },
+    ],
   ]);
+  // The record of the deletion holds no id or email of the person.
+  assert.doesNotMatch(JSON.stringify(calls.at(-1)), /uid-1|owner-1|member@/u);
   await assert.rejects(
     deleteAccount({ ...member, role: "owner" }, { password: "x", confirm: ACCOUNT_DELETE_PHRASE }, deletionDeps([])),
     { code: "OWNER_ACCOUNT_PROTECTED" },
   );
+});
+
+test("a data step that fails stops the deletion before the sign-in goes, so it can be retried", async () => {
+  for (const step of ["purgeMedia", "forgetChatPerson", "clearPlanData", "deleteActionLog", "forgetSignInAccess", "deleteContactMessages"]) {
+    const calls = [];
+    const deps = deletionDeps(calls);
+    deps[step] = async () => {
+      throw new Error(`store down: ${step}`);
+    };
+    await assert.rejects(
+      deleteAccount(member, { password: "right", confirm: ACCOUNT_DELETE_PHRASE }, deps),
+      new RegExp(`store down: ${step}`, "u"),
+    );
+    assert.equal(calls.some(([name]) => name === "deleteAccount"), false, step);
+    assert.equal(calls.some(([name]) => name === "audit"), false, step);
+  }
+});
+
+test("a sign-in profile that cannot be removed gives the person's sign-in access back, so they can try again", async () => {
+  for (const failure of ["answer", "throw", "restore fails"]) {
+    const calls = [];
+    const deps = deletionDeps(calls);
+    const client = deps.authClient();
+    client.auth.deleteAccount =
+      failure === "throw"
+        ? async () => {
+            throw new Error("identity toolkit down");
+          }
+        : async () => ({ data: null, error: new Error("identity toolkit down") });
+    deps.authClient = () => client;
+    deps.restoreSignInAccess = async (owner) => {
+      calls.push(["restore-access", owner.id]);
+      if (failure === "restore fails") throw new Error("store down for member@example.test");
+    };
+    const original = console.error;
+    const lines = [];
+    console.error = (...args) => lines.push(args.map((value) => String(value)).join(" "));
+    try {
+      await assert.rejects(
+        deleteAccount(member, { password: "right", confirm: ACCOUNT_DELETE_PHRASE }, deps),
+        { code: "ACCOUNT_DELETE_INCOMPLETE", status: 503 },
+      );
+    } finally {
+      console.error = original;
+    }
+    const names = calls.map(([name]) => name);
+    assert.ok(names.indexOf("sign-in-access") < names.indexOf("restore-access"), failure);
+    assert.deepEqual(calls.find(([name]) => name === "restore-access"), ["restore-access", "uid-1"]);
+    assert.equal(names.includes("audit"), false, failure);
+    assert.equal(lines.join("\n").includes("member@example.test"), false, failure);
+  }
+
+  // A removed sign-in profile never gets its access back.
+  const calls = [];
+  const deps = deletionDeps(calls);
+  deps.restoreSignInAccess = async () => calls.push(["restore-access"]);
+  await deleteAccount(member, { password: "right", confirm: ACCOUNT_DELETE_PHRASE }, deps);
+  assert.equal(calls.some(([name]) => name === "restore-access"), false);
+});
+
+test("a sign-in profile already gone counts as removed, and gets no access back", async () => {
+  // Two tries at once: the other one removed the profile first.
+  const calls = [];
+  const deps = deletionDeps(calls);
+  const client = deps.authClient();
+  const gone = Object.assign(new Error("Identity Platform request failed."), { upstreamCode: "USER_NOT_FOUND" });
+  client.auth.deleteAccount = async () => ({ data: null, error: gone });
+  deps.authClient = () => client;
+  deps.restoreSignInAccess = async () => calls.push(["restore-access"]);
+  const result = await deleteAccount(member, { password: "right", confirm: ACCOUNT_DELETE_PHRASE }, deps);
+  assert.equal(result.deleted, true);
+  assert.equal(calls.some(([name]) => name === "restore-access"), false);
+  assert.ok(calls.some(([name]) => name === "audit"));
+});
+
+test("access records that could be removed only in part are given back before the error", async () => {
+  const calls = [];
+  const deps = deletionDeps(calls);
+  let profileRemoved = false;
+  const client = deps.authClient();
+  client.auth.deleteAccount = async () => {
+    profileRemoved = true;
+    return { data: { deleted: true }, error: null };
+  };
+  deps.authClient = () => client;
+  deps.forgetSignInAccess = async () => {
+    calls.push(["sign-in-access"]);
+    throw Object.assign(new Error("store down"), { code: "TESTER_ACCESS_PERSISTENCE_FAILED", status: 503 });
+  };
+  deps.restoreSignInAccess = async (owner) => calls.push(["restore-access", owner.id]);
+  await assert.rejects(
+    deleteAccount(member, { password: "right", confirm: ACCOUNT_DELETE_PHRASE }, deps),
+    { code: "TESTER_ACCESS_PERSISTENCE_FAILED" },
+  );
+  assert.deepEqual(calls.slice(-2), [["sign-in-access"], ["restore-access", "uid-1"]]);
+  assert.equal(profileRemoved, false, "the sign-in profile stays for the next try");
+});
+
+test("a chat another account also saved messages under keeps its log entries", async () => {
+  // Deletion: the shared chat's entries are neither deleted early nor at the end.
+  const calls = [];
+  const deps = deletionDeps(calls);
+  deps.listSharedSessions = async (ownerId, sessionIds) => {
+    calls.push(["shared-chats", ownerId, sessionIds]);
+    return ["chat-2"];
+  };
+  await deleteAccount(member, { password: "right", confirm: ACCOUNT_DELETE_PHRASE }, deps);
+  const logCalls = calls.filter(([name]) => name === "action-log");
+  assert.equal(logCalls.length, 2);
+  for (const [, ids] of logCalls) {
+    assert.deepEqual(ids.sessionIds, ["owner-1", "gmail-panel:owner-1", "uid-1", "chat-1"]);
+  }
+  // The first one runs before the chats are deleted, so a retry still finds them.
+  const names = calls.map(([name]) => name);
+  assert.ok(names.indexOf("action-log") < names.indexOf("conversations"));
+  // The share links of both chats still stop: they are the person's own.
+  assert.deepEqual(calls.find(([name]) => name === "shares")[2], ["chat-1", "chat-2"]);
+
+  // Copy: the shared chat's entries are not in it either.
+  const seen = {};
+  await exportAccountData(member, {
+    ...emptyExportDeps(),
+    listMessages: async () => [
+      { sessionId: "chat-1", role: "user", content: "a", createdAt: "2026-11-25T10:00:00Z" },
+      { sessionId: "chat-2", role: "user", content: "b", createdAt: "2026-11-25T10:00:01Z" },
+    ],
+    listSharedSessions: async (ownerId, sessionIds) => {
+      seen.shared = [ownerId, sessionIds];
+      return ["chat-2"];
+    },
+    listActionLog: async (ids) => ((seen.ids = ids), []),
+  });
+  assert.deepEqual(seen.shared, ["owner-1", ["chat-1", "chat-2"]]);
+  assert.deepEqual(seen.ids.sessionIds, ["owner-1", "gmail-panel:owner-1", "uid-1", "chat-1"]);
 });
 
 test("a password for a different account cannot delete this one", async () => {
@@ -287,13 +605,10 @@ test("account export downloads every old and new conversation while automatic me
     createAccountRouter({
       exportData: (identity) =>
         exportAccountData(identity, {
+          ...emptyExportDeps(),
           listMessages: listAllConversationMessages,
-          listMemories: async () => [],
-          listSuggestions: async () => [],
-          listGrants: async () => [],
-          usage: async () => ({ plan: "free", remaining: 30 }),
-          listProjects: async () => [],
-          loadAvatarProfile: async () => ({}),
+          loadWorkspace: undefined,
+          readPlan: async () => ({ plan: "free", remaining: 30 }),
           now: () => new Date("2026-12-02T13:00:00.000Z"),
         }),
     }),
@@ -342,6 +657,49 @@ test("legal pages are published and linked from registration", async () => {
   assert.match(terms, /чл\. 57, т\. 13/u);
   assert.match(server, /app\.get\("\/privacy"/u);
   assert.match(server, /app\.get\("\/terms"/u);
+});
+
+test("deletion finds every conversation of the person, to stop its shared links", async (t) => {
+  const documents = createLocalDocumentStore();
+  const memoryStore = createFirestoreMemoryStore({ documentStore: documents });
+  setFirestoreMemoryStoreForTests(memoryStore);
+  t.after(() => setFirestoreMemoryStoreForTests(null));
+  const ownerId = member.memoryOwnerId;
+  await saveConversationTurn("first", "Въпрос", "Отговор", ownerId);
+  await saveConversationTurn("first", "Още", "Още отговор", ownerId);
+  await saveConversationTurn("second", "Друг въпрос", "Друг отговор", ownerId);
+  await saveConversationTurn("someone-else", "Чужд", "Чужд отговор", "owner-2");
+
+  assert.deepEqual((await listConversationSessionIds(ownerId)).sort(), ["first", "second"]);
+  assert.deepEqual(await listConversationSessionIds("owner-3"), []);
+});
+
+test("a chat number that another account also saved messages under is found", async (t) => {
+  const documents = createLocalDocumentStore();
+  const memoryStore = createFirestoreMemoryStore({ documentStore: documents });
+  setFirestoreMemoryStoreForTests(memoryStore);
+  t.after(() => setFirestoreMemoryStoreForTests(null));
+  const ownerId = member.memoryOwnerId;
+  await saveConversationTurn("mine", "Въпрос", "Отговор", ownerId);
+  // More than a page of the person's messages, and the other account's one
+  // last in id order, so it is found only on the second page.
+  for (let index = 0; index < 130; index += 1) {
+    await saveConversationTurn("one-browser", `Въпрос ${index}`, "Отговор", ownerId);
+  }
+  await documents.set("synchron-conversation-memory-v1", "zzzzzzzz-other-account", {
+    ownerId: "owner-2",
+    sessionId: "one-browser",
+    role: "user",
+    content: "Чужд въпрос",
+    createdAt: "2026-12-01T10:00:00.000Z",
+  });
+
+  assert.deepEqual(
+    await listConversationSessionsSharedWithOthers(ownerId, ["mine", "one-browser", "mine", ""]),
+    ["one-browser"],
+  );
+  assert.deepEqual(await listConversationSessionsSharedWithOthers("owner-2", ["one-browser"]), ["one-browser"]);
+  assert.deepEqual(await listConversationSessionsSharedWithOthers(ownerId, []), []);
 });
 
 function fakeIdToken(authTimeSeconds) {

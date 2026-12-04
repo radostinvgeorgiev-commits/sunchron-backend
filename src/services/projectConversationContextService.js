@@ -25,11 +25,17 @@ export async function loadProjectConversationContext({
     .slice(0, MAX_LINKED_CHATS);
   const results = await Promise.allSettled(
     linkedIds.map(async (id) => {
-      const messages = await listMessages(id, MAX_MESSAGES_PER_CHAT, ownerId);
+      // Replies made from Gmail stay in their own conversation: they are
+      // left out here, so they reach neither the project's other chats nor
+      // „Съвет“, and nothing from them is carried into this request.
+      const messages = await listMessages(id, MAX_MESSAGES_PER_CHAT, ownerId, {
+        carryGmail: false,
+      });
       return messages
         .filter(
-          ({ role, content }) =>
+          ({ role, content, gmailDerived }) =>
             (role === "user" || role === "assistant") &&
+            gmailDerived !== true &&
             typeof content === "string" &&
             content.trim(),
         )

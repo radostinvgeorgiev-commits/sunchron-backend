@@ -10,7 +10,10 @@ import {
   SHARE_COLLECTION,
 } from "../src/services/shareService.js";
 import { createShareRouter, createSharedReadRouter } from "../src/routes/shareRouter.js";
+import { createLocalDocumentStore } from "../src/services/localDocumentStore.js";
 
+// Keeps the document store's limits: a query needs a filter and returns at
+// most 1000 documents, a commit takes at most 500 writes.
 function memoryStore() {
   const docs = new Map();
   return {
@@ -19,12 +22,52 @@ function memoryStore() {
       const data = docs.get(`${collection}/${id}`);
       return data ? { data: structuredClone(data) } : null;
     },
+    async query(collection, { filters = [], limit = 200 } = {}) {
+      assert.ok(filters.length > 0, "a query needs a filter");
+      return [...docs]
+        .filter(([path, data]) =>
+          path.startsWith(`${collection}/`) && filters.every(({ field, value }) => data[field] === value),
+        )
+        .slice(0, Math.min(Math.max(Number(limit) || 1, 1), 1000))
+        .map(([path, data]) => ({ id: path.slice(collection.length + 1), data: structuredClone(data) }));
+    },
     async commitOperations(operations) {
+      assert.ok(operations.length <= 500, "a commit takes at most 500 writes");
       for (const op of operations) {
         const key = `${op.collection}/${op.id}`;
         if (op.type === "delete") docs.delete(key);
         else docs.set(key, structuredClone(op.data));
       }
+    },
+  };
+}
+
+// Holds the first `count` writes until all of them have arrived, as when
+// overlapping requests (a fast double click) all read before any writes.
+function overlapping(store, count) {
+  const held = [];
+  return {
+    ...store,
+    commitOperations(operations) {
+      if (held.length >= count) return store.commitOperations(operations);
+      return new Promise((resolve, reject) => {
+        held.push(() => store.commitOperations(operations).then(resolve, reject));
+        if (held.length === count) held.forEach((write) => write());
+      });
+    },
+  };
+}
+
+// The local store, with a step that runs just before each write of „Спри“
+// (a write that only deletes), as when another tab makes a new link right
+// after „Спри“ has looked.
+function beforeStopWrites(step) {
+  const local = createLocalDocumentStore();
+  return {
+    ...local,
+    async commitOperations(operations) {
+      if (operations.every((operation) => operation.type === "delete")) await step();
+      return local.commitOperations(operations);
     },
   };
 }
@@ -37,7 +80,7 @@ const conversations = {
   ],
 };
 let counter = 0;
-const tokens = () => `${String(++counter).padStart(2, "0")}${"a".repeat(30)}`;
+const tokens = () => `${String(++counter).padStart(6, "0")}${"a".repeat(26)}`;
 
 function service(store = memoryStore()) {
   return createShareService({
@@ -62,6 +105,37 @@ test("a link holds a copy of only user and assistant text", async () => {
   assert.doesNotMatch(JSON.stringify([...store.docs.values()]), /ownerId|alice|скрито/u);
 });
 
+test("deleting the account stops every link of that person and no one else's", async (t) => {
+  conversations["alice:s2"] = [{ role: "user", content: "Втори разговор" }];
+  conversations["bob:s1"] = [{ role: "user", content: "Разговор на Боб" }];
+  t.after(() => {
+    delete conversations["alice:s2"];
+    delete conversations["bob:s1"];
+  });
+  const store = memoryStore();
+  const shares = service(store);
+  const first = await shares.create({ ownerId: "alice", sessionId: "s1" });
+  const second = await shares.create({ ownerId: "alice", sessionId: "s2" });
+  const bobs = await shares.create({ ownerId: "bob", sessionId: "s1" });
+
+  const result = await shares.removeAll({
+    ownerId: "alice",
+    sessionIds: ["s1", "s2", "s3", "s1", "", null, "x".repeat(201)],
+  });
+
+  assert.deepEqual(result, { removed: 2 });
+  assert.equal(await shares.read(first.token), null);
+  assert.equal(await shares.read(second.token), null);
+  assert.deepEqual(await shares.status({ ownerId: "alice", sessionId: "s1" }), { shared: false });
+  assert.ok(await shares.read(bobs.token));
+  assert.deepEqual(await shares.status({ ownerId: "bob", sessionId: "s1" }), {
+    shared: true,
+    token: bobs.token,
+  });
+  assert.equal(store.docs.size, 2);
+  assert.deepEqual(await shares.removeAll({ ownerId: "alice", sessionIds: [] }), { removed: 0 });
+});
+
 test("a new link replaces the old one and stopping removes the copy", async () => {
   const store = memoryStore();
   const shares = service(store);
@@ -76,6 +150,144 @@ test("a new link replaces the old one and stopping removes the copy", async () =
   await shares.remove({ ownerId: "alice", sessionId: "s1" });
   assert.equal(await shares.read(second.token), null);
   assert.equal([...store.docs.keys()].filter((key) => key.startsWith(SHARE_COLLECTION)).length, 0);
+});
+
+for (const [after, stop] of [
+  ["„Спри“", (shares) => shares.remove({ ownerId: "alice", sessionId: "s1" })],
+  ["deleting the account", (shares) => shares.removeAll({ ownerId: "alice", sessionIds: ["s1"] })],
+]) {
+  test(`two overlapping „Създай линк“ requests leave no copy after ${after}`, async (t) => {
+    conversations["bob:s1"] = [{ role: "user", content: "Разговор на Боб" }];
+    t.after(() => delete conversations["bob:s1"]);
+    const store = memoryStore();
+    const shares = service(overlapping(store, 3));
+    // Alice's two requests both read before either writes; Bob shares his
+    // own conversation with the same id at the same moment.
+    const [first, second, bobs] = await Promise.all([
+      shares.create({ ownerId: "alice", sessionId: "s1" }),
+      shares.create({ ownerId: "alice", sessionId: "s1" }),
+      shares.create({ ownerId: "bob", sessionId: "s1" }),
+    ]);
+    assert.ok(await shares.read(first.token));
+    assert.ok(await shares.read(second.token));
+
+    await stop(shares);
+
+    assert.equal(await shares.read(first.token), null);
+    assert.equal(await shares.read(second.token), null);
+    assert.deepEqual(await shares.status({ ownerId: "alice", sessionId: "s1" }), { shared: false });
+    assert.ok(await shares.read(bobs.token));
+    assert.deepEqual(await shares.status({ ownerId: "bob", sessionId: "s1" }), {
+      shared: true,
+      token: bobs.token,
+    });
+    assert.equal(store.docs.size, 2);
+  });
+}
+
+test("deleting the account removes more copies than one lookup returns", async (t) => {
+  conversations["alice:s2"] = [{ role: "user", content: "Втори разговор" }];
+  conversations["bob:s1"] = [{ role: "user", content: "Разговор на Боб" }];
+  t.after(() => {
+    delete conversations["alice:s2"];
+    delete conversations["bob:s1"];
+  });
+  const store = memoryStore();
+  const shares = service(overlapping(store, 46));
+  const made = await Promise.all([
+    ...Array.from({ length: 45 }, () => shares.create({ ownerId: "alice", sessionId: "s1" })),
+    shares.create({ ownerId: "bob", sessionId: "s1" }),
+  ]);
+  const bobs = made.pop();
+  made.push(await shares.create({ ownerId: "alice", sessionId: "s2" }));
+  for (const { token } of made) assert.ok(await shares.read(token));
+  assert.equal(store.docs.size, 46 + 2 + 2);
+
+  assert.deepEqual(await shares.removeAll({ ownerId: "alice", sessionIds: ["s1", "s2"] }), {
+    removed: 2,
+  });
+
+  for (const { token } of made) assert.equal(await shares.read(token), null);
+  assert.ok(await shares.read(bobs.token));
+  assert.equal(store.docs.size, 2);
+});
+
+test("a new link also replaces a copy left by overlapping requests", async () => {
+  const store = memoryStore();
+  const shares = service(overlapping(store, 2));
+  const earlier = await Promise.all([
+    shares.create({ ownerId: "alice", sessionId: "s1" }),
+    shares.create({ ownerId: "alice", sessionId: "s1" }),
+  ]);
+  const latest = await shares.create({ ownerId: "alice", sessionId: "s1" });
+  for (const { token } of earlier) assert.equal(await shares.read(token), null);
+  assert.ok(await shares.read(latest.token));
+  assert.equal(store.docs.size, 2);
+});
+
+test("a link made while „Спри“ runs is stopped too", async () => {
+  let shares;
+  const meanwhile = [];
+  const store = beforeStopWrites(async () => {
+    if (!meanwhile.length) meanwhile.push(await shares.create({ ownerId: "alice", sessionId: "s1" }));
+  });
+  shares = service(store);
+  const first = await shares.create({ ownerId: "alice", sessionId: "s1" });
+
+  await shares.remove({ ownerId: "alice", sessionId: "s1" });
+
+  assert.equal(meanwhile.length, 1);
+  for (const { token } of [first, ...meanwhile]) assert.equal(await shares.read(token), null);
+  assert.deepEqual(await shares.status({ ownerId: "alice", sessionId: "s1" }), { shared: false });
+});
+
+test("„Спри“ gives up after new links keep coming and hides none of them", async () => {
+  let shares;
+  const meanwhile = [];
+  const store = beforeStopWrites(async () => {
+    meanwhile.push(await shares.create({ ownerId: "alice", sessionId: "s1" }));
+  });
+  shares = service(store);
+  const first = await shares.create({ ownerId: "alice", sessionId: "s1" });
+
+  await assert.rejects(shares.remove({ ownerId: "alice", sessionId: "s1" }), {
+    upstreamErrorStatus: "FAILED_PRECONDITION",
+  });
+
+  // Only the newest link is left, and the dialog shows it, so it can be
+  // stopped again.
+  assert.equal(meanwhile.length, 4);
+  for (const { token } of [first, ...meanwhile.slice(0, -1)]) {
+    assert.equal(await shares.read(token), null);
+  }
+  assert.ok(await shares.read(meanwhile.at(-1).token));
+  assert.deepEqual(await shares.status({ ownerId: "alice", sessionId: "s1" }), {
+    shared: true,
+    token: meanwhile.at(-1).token,
+  });
+});
+
+test("a link made before copies carried the key still opens and stops", async () => {
+  const store = memoryStore();
+  const shares = service(store);
+  const toOldFormat = (token) => {
+    const path = `${SHARE_COLLECTION}/${token}`;
+    const { sessionKey, ...old } = store.docs.get(path);
+    assert.ok(sessionKey);
+    store.docs.set(path, old);
+  };
+  const old = await shares.create({ ownerId: "alice", sessionId: "s1" });
+  toOldFormat(old.token);
+  assert.ok(await shares.read(old.token));
+
+  const next = await shares.create({ ownerId: "alice", sessionId: "s1" });
+  assert.equal(await shares.read(old.token), null);
+  toOldFormat(next.token);
+  assert.ok(await shares.read(next.token));
+
+  await shares.remove({ ownerId: "alice", sessionId: "s1" });
+  assert.equal(await shares.read(next.token), null);
+  assert.equal(store.docs.size, 0);
 });
 
 test("someone else's conversation or an empty one cannot be shared", async () => {

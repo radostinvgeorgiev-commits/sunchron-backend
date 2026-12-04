@@ -32,6 +32,8 @@ import {
   MCP_CAPABILITY_TOOLS,
 } from "./mcpCapabilityService.js";
 import { getToolSwitchService, toolOfGoogleAction, toolOfMcpName } from "./toolSwitchService.js";
+import { getGmailExposureService } from "./gmailExposureService.js";
+import { withGmailTurnScope } from "./gmailRetentionService.js";
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
 
@@ -54,8 +56,16 @@ const CONVERSATION_ANNOTATIONS = Object.freeze({
   idempotentHint: false,
 });
 const SAFE_MCP_ERROR_NAMES = new Set([
+  // The audit around a write (permissionService.js): its fixed messages say
+  // whether the action was started, and when its result could not be written
+  // down, that it may already be done.
+  "AuditSafetyError",
   "GitHubActionError",
   "GitHubServiceError",
+  // The record of mail shown to the person's apps could not be kept
+  // (gmailExposureService.js): its fixed message says an action asked for
+  // may already be done, so the app does not simply repeat it.
+  "GmailExposureError",
   "GoogleActionError",
   "GoogleCloudActionError",
   "GoogleDriveError",
@@ -75,8 +85,9 @@ const SAFE_CONFIRMATION_ERROR_CODES = new Set([
   "TOOL_SWITCHED_OFF",
 ]);
 // A confirmed task whose steps did not all run says so, with each step's
-// own reason when that reason is one of the safe ones above.
-const TASK_WRITE_ERROR_CODES = new Set(["TASK_WRITE_FAILED", "TASK_WRITE_PARTIAL"]);
+// own reason when that reason is one of the safe ones above. A step that may
+// be done (AUDIT_OUTCOME_UNCERTAIN) is already named in the task's own text.
+const TASK_WRITE_ERROR_CODES = new Set(["TASK_WRITE_FAILED", "TASK_WRITE_PARTIAL", "TASK_WRITE_UNCERTAIN"]);
 
 export const MCP_TOOLS = Object.freeze([
   {
@@ -259,7 +270,12 @@ export function safeMcpError(error) {
     const reasons = [
       ...new Set(
         (Array.isArray(error.results) ? error.results : [])
-          .filter((item) => item?.error && isSafeError(item.error))
+          .filter(
+            (item) =>
+              item?.error &&
+              item.error.code !== "AUDIT_OUTCOME_UNCERTAIN" &&
+              isSafeError(item.error),
+          )
           .map((item) => String(item.error.message || "").trim())
           .filter(Boolean),
       ),
@@ -311,6 +327,9 @@ export function createMcpRequestHandler({
   // A tool's switch in „Инструменти“ for this person: "on", "off" (turned
   // off with „Разкачи“) or "unavailable" (the switches cannot be read now).
   toolState = (ownerId, toolId) => getToolSwitchService().stateOf(ownerId, toolId),
+  // What an app read here of the person's mail stays in its own conversation
+  // (gmailExposureService.js).
+  gmailExposure = () => getGmailExposureService(),
 } = {}) {
   const callCapabilityTool = createMcpCapabilityHandler({ audit });
 
@@ -515,11 +534,17 @@ export function createMcpRequestHandler({
         };
       }
       if (message.method === "tools/call") {
-        const result = await callTool(
-          message.params?.name,
-          message.params?.arguments,
-          ownerId,
-          identity,
+        // One Gmail scope per call: what it saves while the app may still
+        // hold the person's mail is marked, and mail it shows is recorded.
+        const result = await withGmailTurnScope(() =>
+          gmailExposure().guardCall(ownerId, () =>
+            callTool(
+              message.params?.name,
+              message.params?.arguments,
+              ownerId,
+              identity,
+            ),
+          ),
         );
         return { jsonrpc: "2.0", id: message.id, result };
       }

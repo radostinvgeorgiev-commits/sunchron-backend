@@ -295,3 +295,88 @@ test("each step runs under the session it was prepared in, the task under its ow
     (error) => error.code === "SESSION_MISMATCH",
   );
 });
+
+test("a step whose result could not be written down is told as maybe done, never as not done", async () => {
+  const uncertain = () =>
+    Object.assign(new Error("Действието може да е извършено, но крайният журнал не можа да бъде записан."), {
+      name: "AuditSafetyError",
+      code: "AUDIT_OUTCOME_UNCERTAIN",
+    });
+  const refused = () => Object.assign(new Error("Gmail отказа."), { code: "GOOGLE_PERMISSION_DENIED" });
+  const run = async (outcomes, language) => {
+    const group = await createTaskConfirmation({
+      ownerId: "owner-1",
+      sessionId: "session-1",
+      taskId: "task-1",
+      items: outcomes.map((_, index) => ({
+        confirmationId: `step-${index}-${outcomes.join("-")}-${language || "bg"}`,
+        capability: "mail.send",
+        toolId: "google-write",
+      })),
+      createConfirmation,
+    });
+    let step = 0;
+    return confirmTaskWrite({
+      ownerId: "owner-1",
+      sessionId: "session-1",
+      taskConfirmationId: group.confirmationId,
+      taskId: "task-1",
+      ...(language ? { language } : {}),
+      executeCapability: async () => {
+        const outcome = outcomes[step++];
+        if (outcome === "uncertain") throw uncertain();
+        if (outcome === "refused") throw refused();
+        return { output: "ok" };
+      },
+    }).then(
+      () => assert.fail("a step failed"),
+      (error) => error,
+    );
+  };
+
+  const one = await run(["uncertain"]);
+  assert.equal(one.code, "TASK_WRITE_UNCERTAIN");
+  assert.equal(one.status, 207);
+  assert.equal(
+    one.message,
+    "Подготвената промяна може да е изпълнена, но резултатът ѝ не можа да се запише. Провери я, преди да я повториш.",
+  );
+  assert.doesNotMatch(one.message, /Нито една/u);
+
+  const mixed = await run(["ok", "uncertain", "refused"]);
+  assert.equal(mixed.code, "TASK_WRITE_UNCERTAIN");
+  assert.equal(
+    mixed.message,
+    "Изпълнението завърши частично: 1 от 3 операции са успешни. 1 от 3 операции може да е изпълнена, но резултатът ѝ не можа да се запише. Провери я, преди да я повториш. 1 от 3 операции не е изпълнена.",
+  );
+  assert.equal(mixed.results.length, 3);
+
+  const two = await run(["uncertain", "uncertain", "refused", "refused"]);
+  assert.equal(
+    two.message,
+    "2 от 4 операции може да са изпълнени, но резултатът им не можа да се запише. Провери ги, преди да ги повториш. 2 от 4 операции не са изпълнени.",
+  );
+
+  const all = await run(["uncertain", "uncertain"]);
+  assert.match(all.message, /^Подготвените промени може да са изпълнени/u);
+
+  // Without such a step the texts stay as they were.
+  const none = await run(["refused"]);
+  assert.equal(none.code, "TASK_WRITE_FAILED");
+  assert.equal(none.message, "Нито една подготвена промяна не беше изпълнена.");
+  const partial = await run(["ok", "refused"]);
+  assert.equal(partial.code, "TASK_WRITE_PARTIAL");
+  assert.equal(partial.message, "Изпълнението завърши частично: 1 от 2 операции са успешни.");
+
+  // A page in another language gets the same in English.
+  const english = await run(["uncertain"], "en");
+  assert.equal(
+    english.message,
+    "The prepared change may have been carried out, but its result could not be recorded. Check it before you repeat it.",
+  );
+  const englishMixed = await run(["ok", "uncertain", "refused"], "de");
+  assert.equal(
+    englishMixed.message,
+    "The task finished in part: 1 of 3 steps succeeded. 1 of 3 steps may have been carried out, but its result could not be recorded. Check it before you repeat it. 1 of 3 steps was not carried out.",
+  );
+});

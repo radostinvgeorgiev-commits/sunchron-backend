@@ -285,7 +285,10 @@ test("authorization consent issues a code bound to the browser profile", async (
   const consent = await request(app).get("/oauth/authorize").expect(200);
   assert.equal(consent.headers["cross-origin-opener-policy"], "unsafe-none");
   assert.match(consent.text, /Свързване на ChatGPT със NovariumAI/u);
-  assert.match(consent.text, /Четене на разрешените данни/u);
+  assert.match(
+    consent.text,
+    /Четене на разрешените данни, включително запазените ти разговори, и системни статуси/u,
+  );
   assert.match(consent.text, /отделно точно потвърждение/u);
   assert.match(consent.text, /NovariumAI → Разрешения/u);
   const consentToken = consent.text.match(
@@ -641,7 +644,10 @@ test("authorization consent names the NovariumAI conversation permission", async
     }),
   );
   const consent = await request(app).get("/oauth/authorize").expect(200);
-  assert.match(consent.text, /Разговор с NovariumAI в собствения профил/u);
+  assert.match(
+    consent.text,
+    /Разговор с NovariumAI в собствения профил, включително данни от свързания Google акаунт/u,
+  );
   if (previous === undefined) delete process.env.MCP_ACCESS_TOKEN;
   else process.env.MCP_ACCESS_TOKEN = previous;
 });

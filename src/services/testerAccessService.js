@@ -391,3 +391,158 @@ export async function assertTesterAccess(
     "TESTER_ACCESS_NOT_APPROVED",
   );
 }
+
+// Account deletion and the data copy. Today a sign-in record is kept as
+// `${provider}:${userId}`: every sign-in (email and password, Google, GitHub,
+// Facebook, Microsoft) goes through Identity Platform, whose users carry the
+// provider "identity-platform". The retired Supabase sign-in kept its record
+// under the bare user id instead, with no provider in it ({ userId, status,
+// approvedAt }). Supabase ids are UUIDs, and the move to Identity Platform
+// kept each one as the account id, so such an old record has the person's
+// own id. Sign-in no longer writes or reads that form.
+const ACCESS_PROVIDER_PATTERN = /^[a-z][a-z0-9.-]{0,63}$/u;
+// Ids of other kinds start with these, so they are never a provider name.
+const RESERVED_ACCESS_PREFIXES = new Set(["email", "primary-owner"]);
+// The old form is looked up only for a UUID. A UUID has no ":", so it is
+// never the id of a record of another kind ("email:…", "primary-owner:…" or
+// "<provider>:…").
+const RETIRED_ACCESS_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const RETIRED_ACCESS_PROVIDER = "supabase";
+
+// Every record id this person's sign-in can have, with its provider. Exact
+// ids only, each made from the person's own user id, so no other person's
+// record matches. `retired` marks the old bare-id form.
+function personAccessRecords(identity, env = process.env) {
+  const userId = typeof identity?.id === "string" ? identity.id.trim() : "";
+  if (!userId || userId.includes("/")) {
+    throw new TesterAccessError(
+      "Липсва валиден профил за записите за достъп.",
+      400,
+      "TESTER_ACCESS_INVALID_USER",
+    );
+  }
+  const providers = new Set(
+    [
+      authProvider(identity, env),
+      resolveAuthBackend(env),
+      "identity-platform",
+    ].filter(
+      (provider) =>
+        typeof provider === "string" &&
+        ACCESS_PROVIDER_PATTERN.test(provider) &&
+        !RESERVED_ACCESS_PREFIXES.has(provider),
+    ),
+  );
+  const records = [...providers].map((provider) => ({
+    id: `${provider}:${userId}`,
+    provider,
+  }));
+  if (RETIRED_ACCESS_ID_PATTERN.test(userId)) {
+    records.push({
+      id: userId,
+      provider: RETIRED_ACCESS_PROVIDER,
+      retired: true,
+    });
+  }
+  return { userId, records };
+}
+
+// The id of the pre-approval for this address, or "" without an address or
+// without the approval key (then no pre-approval can be found either).
+function emailApprovalIdFor(email, env = process.env) {
+  try {
+    const emailHash = cleanEmailHash(email, env);
+    return emailHash ? emailApprovalId(emailHash) : "";
+  } catch (error) {
+    if (error instanceof TesterAccessError) return "";
+    throw error;
+  }
+}
+
+async function readAccessRecord(store, id) {
+  try {
+    return (await store.get(id))?.data || null;
+  } catch (error) {
+    if (Number(statusCode(error)) === 404) return null;
+    throw error;
+  }
+}
+
+// Reads one record of personAccessRecords. The old bare-id form counts only
+// when it holds this same user id, so a document of any other shape stays.
+async function readOwnAccessRecord(store, record, userId) {
+  const data = await readAccessRecord(store, record.id);
+  if (record.retired && data?.userId !== userId) return null;
+  return data;
+}
+
+// Account deletion: removes the person's sign-in records (every form above)
+// and the email pre-approval for their address, and returns how many there
+// were. Only these exact ids are deleted and nothing is written, so no other
+// person's access changes and a later registration with the same email
+// starts fresh, as for anyone new. The owner link ("primary-owner:…") is not
+// touched, and the owner's records are never removed here.
+export async function forgetTesterAccess(
+  identity,
+  { client, env = process.env } = {},
+) {
+  if (identity?.role === "owner" || isConfiguredPrimaryUser(identity, env)) {
+    throw new TesterAccessError(
+      "Записите за достъп на собственика не се изтриват от тук.",
+      403,
+      "OWNER_ACCOUNT_PROTECTED",
+    );
+  }
+  const { userId, records } = personAccessRecords(identity, env);
+  const approvalId = emailApprovalIdFor(identity?.email, env);
+  if (approvalId) records.push({ id: approvalId });
+  const store = accessStore({ client, env });
+  let removed = 0;
+  try {
+    for (const record of records) {
+      const data = await readOwnAccessRecord(store, record, userId);
+      if (data) removed += 1;
+      // A current id is deleted even when the read found nothing, so a
+      // record written a moment ago goes too. Nothing writes the old form
+      // any more, so it is deleted only when the read found this person's.
+      if (data || !record.retired) await store.delete(record.id);
+    }
+  } catch (error) {
+    logSafeError("[Tester access] Forget failure", error);
+    throw new TesterAccessError(
+      "Записите за достъп до профила не можаха да бъдат изтрити.",
+      503,
+      "TESTER_ACCESS_PERSISTENCE_FAILED",
+    );
+  }
+  return removed;
+}
+
+// The data copy: the person's sign-in records and their email
+// pre-approval, without the keyed hash of the address.
+export async function exportTesterAccess(
+  identity,
+  { client, env = process.env } = {},
+) {
+  const { userId, records } = personAccessRecords(identity, env);
+  const approvalId = emailApprovalIdFor(identity?.email, env);
+  const store = accessStore({ client, env });
+  const signIn = [];
+  for (const record of records) {
+    const data = await readOwnAccessRecord(store, record, userId);
+    if (!data) continue;
+    signIn.push({
+      authProvider: data.authProvider ?? record.provider,
+      status: data.status ?? null,
+      approvedAt: data.approvedAt ?? null,
+    });
+  }
+  const approval = approvalId ? await readAccessRecord(store, approvalId) : null;
+  return {
+    signIn,
+    emailApproval: approval
+      ? { status: approval.status ?? null, approvedAt: approval.approvedAt ?? null }
+      : null,
+  };
+}

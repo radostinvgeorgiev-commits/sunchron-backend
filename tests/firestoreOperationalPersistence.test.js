@@ -3,7 +3,9 @@ import test from "node:test";
 
 import {
   createDurableConfirmation,
+  denyConfirmation,
   markDurableConfirmationUsed,
+  removeStaleConfirmations,
   resetConfirmationsForTests,
   setFirestoreConfirmationStoreForTests,
   validateDurableConfirmation,
@@ -98,6 +100,146 @@ test("Firestore keeps confirmations encrypted, durable and one-time", async () =
     () => validateDurableConfirmation(created.id, "session-a"),
     (error) => error.code === "CONFIRMATION_NOT_FOUND",
   );
+});
+
+test("pending actions never used are removed 15 minutes later, at most every 10 minutes", async (t) => {
+  const store = createOperationalStoreDouble();
+  const cleanups = [];
+  store.removeStaleConfirmations = async (before) => {
+    cleanups.push(before);
+    return 0;
+  };
+  setFirestoreConfirmationStoreForTests(store);
+  const start = Date.parse("2026-12-03T10:00:00.000Z");
+  let now = start;
+  t.mock.method(Date, "now", () => now);
+
+  await createDurableConfirmation({
+    sessionId: "session-a",
+    action: "memory.delete:profile",
+    resource: { ownerId: "owner-a", fact: "първи" },
+  });
+  now += 5 * 60 * 1000;
+  await createDurableConfirmation({
+    sessionId: "session-a",
+    action: "memory.delete:profile",
+    resource: { ownerId: "owner-a", fact: "втори" },
+  });
+  assert.deepEqual(cleanups, ["2026-12-03T09:45:00.000Z"]);
+
+  now = start + 11 * 60 * 1000;
+  store.removeStaleConfirmations = async () => {
+    throw new Error("store down");
+  };
+  const quiet = t.mock.method(console, "error", () => {});
+  const third = await createDurableConfirmation({
+    sessionId: "session-a",
+    action: "memory.delete:profile",
+    resource: { ownerId: "owner-a", fact: "трети" },
+  });
+  assert.equal(quiet.mock.callCount(), 1);
+  assert.ok(store.confirmations.has(third.id), "a failed cleanup keeps the new action");
+});
+
+test("a cancelled or expired pending action loses its stored copy at once", async (t) => {
+  const store = createOperationalStoreDouble();
+  setFirestoreConfirmationStoreForTests(store);
+  let now = Date.parse("2026-12-03T10:00:00.000Z");
+  t.mock.method(Date, "now", () => now);
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  const cancelled = await createDurableConfirmation({
+    sessionId: "session-a",
+    action: "memory.delete:profile",
+    resource: { ownerId: "owner-a", fact: "отказано" },
+  });
+  assert.ok(store.confirmations.has(cancelled.id));
+  denyConfirmation(cancelled.id, "session-a");
+  await settle();
+  assert.equal(store.confirmations.has(cancelled.id), false);
+
+  const expired = await createDurableConfirmation({
+    sessionId: "session-a",
+    action: "memory.delete:profile",
+    resource: { ownerId: "owner-a", fact: "изтекло" },
+  });
+  const kept = await createDurableConfirmation({
+    sessionId: "session-a",
+    action: "memory.delete:profile",
+    resource: { ownerId: "owner-a", fact: "още важи" },
+  });
+  now += 11 * 60 * 1000;
+  await assert.rejects(validateDurableConfirmation(expired.id, "session-a"), {
+    code: "CONFIRMATION_EXPIRED",
+  });
+  await settle();
+  assert.equal(store.confirmations.has(expired.id), false);
+  assert.ok(store.confirmations.has(kept.id), "only the action found expired goes");
+});
+
+test("the cleanup at start and on the timer clears an old backlog in batches and never throws", async (t) => {
+  const store = createOperationalStoreDouble();
+  const batches = [];
+  let left = 120;
+  store.removeStaleConfirmations = async (before, limit) => {
+    batches.push([before, limit]);
+    const count = Math.min(limit, left);
+    left -= count;
+    return count;
+  };
+  setFirestoreConfirmationStoreForTests(store);
+  t.mock.method(Date, "now", () => Date.parse("2026-12-03T10:00:00.000Z"));
+
+  assert.equal(await removeStaleConfirmations(), 120);
+  assert.deepEqual(batches, [
+    ["2026-12-03T09:45:00.000Z", 50],
+    ["2026-12-03T09:45:00.000Z", 50],
+    ["2026-12-03T09:45:00.000Z", 50],
+  ]);
+  // The start and the timer do not wait for the 10 minutes between saves.
+  assert.equal(await removeStaleConfirmations(), 0);
+  assert.equal(batches.length, 4);
+
+  // A backlog bigger than one cleanup stops at 20 batches; the rest goes next time.
+  left = Number.POSITIVE_INFINITY;
+  batches.length = 0;
+  assert.equal(await removeStaleConfirmations(), 1000);
+  assert.equal(batches.length, 20);
+
+  store.removeStaleConfirmations = async () => {
+    throw new Error("store down");
+  };
+  const quiet = t.mock.method(console, "error", () => {});
+  assert.equal(await removeStaleConfirmations(), 0);
+  assert.equal(quiet.mock.callCount(), 1);
+});
+
+test("the stale cleanup reads only the saved time and removes what it finds", async () => {
+  const calls = [];
+  const operational = createFirestoreOperationalStore({
+    documentStore: {
+      async query(collection, options) {
+        calls.push(["query", collection, options]);
+        return [{ id: "old-1" }, { id: "old-2" }];
+      },
+      async delete(collection, id) {
+        calls.push(["delete", collection, id]);
+      },
+    },
+  });
+  assert.equal(await operational.removeStaleConfirmations("2026-12-03T09:00:00.000Z"), 2);
+  assert.deepEqual(calls, [
+    [
+      "query",
+      "synchron-confirmations-v1",
+      {
+        filters: [{ field: "updatedAt", op: "LESS_THAN", value: "2026-12-03T09:00:00.000Z" }],
+        limit: 50,
+      },
+    ],
+    ["delete", "synchron-confirmations-v1", "old-1"],
+    ["delete", "synchron-confirmations-v1", "old-2"],
+  ]);
 });
 
 test("Firestore stores the durable audit without raw confirmation ids", async () => {

@@ -163,14 +163,13 @@ test("normal AI chat continues when persistent memory is unavailable", async () 
       .expect(200);
 
     assert.match(response.text, /Работя нормално\./u);
+    // The saved turns could not be read, so of the page's turns only the
+    // person's own words go to the model: an answer the page sends could be
+    // a Gmail reply that was deleted or has ended (gmailRetentionService.js).
     assert.deepEqual(
-      aiRequest.input.slice(-3).map(({ role, content }) => ({ role, content })),
+      aiRequest.input.slice(1).map(({ role, content }) => ({ role, content })),
       [
         { role: "user", content: "Предложи една проверка." },
-        {
-          role: "assistant",
-          content: "Предлагам проверка на чата. Да я изпълня ли?",
-        },
         { role: "user", content: "Да." },
       ],
     );

@@ -11,6 +11,57 @@ function confirmationError(message, code, status = 400) {
   return error;
 }
 
+// What a task whose steps did not all succeed says. A step whose result
+// could not be written down after it ran (permissionService.js
+// AUDIT_OUTCOME_UNCERTAIN) may have been done: it is counted neither as done
+// nor as not done, and the person is told to check it before trying again.
+function taskWriteError(total, failed, english = false) {
+  const uncertain = failed.filter((item) => item.code === "AUDIT_OUTCOME_UNCERTAIN").length;
+  const done = total - failed.length;
+  const notDone = failed.length - uncertain;
+  const partly = english
+    ? `The task finished in part: ${done} of ${total} steps succeeded.`
+    : `Изпълнението завърши частично: ${done} от ${total} операции са успешни.`;
+  if (!uncertain) {
+    return notDone === total
+      ? confirmationError(
+          english ? "None of the prepared changes was carried out." : "Нито една подготвена промяна не беше изпълнена.",
+          "TASK_WRITE_FAILED",
+          502,
+        )
+      : confirmationError(partly, "TASK_WRITE_PARTIAL", 207);
+  }
+  let parts;
+  if (uncertain === total) {
+    parts = [
+      total === 1
+        ? english
+          ? "The prepared change may have been carried out, but its result could not be recorded. Check it before you repeat it."
+          : "Подготвената промяна може да е изпълнена, но резултатът ѝ не можа да се запише. Провери я, преди да я повториш."
+        : english
+          ? "The prepared changes may have been carried out, but their result could not be recorded. Check them before you repeat them."
+          : "Подготвените промени може да са изпълнени, но резултатът им не можа да се запише. Провери ги, преди да ги повториш.",
+    ];
+  } else {
+    const maybe = english
+      ? uncertain === 1
+        ? `1 of ${total} steps may have been carried out, but its result could not be recorded. Check it before you repeat it.`
+        : `${uncertain} of ${total} steps may have been carried out, but their result could not be recorded. Check them before you repeat them.`
+      : uncertain === 1
+        ? `1 от ${total} операции може да е изпълнена, но резултатът ѝ не можа да се запише. Провери я, преди да я повториш.`
+        : `${uncertain} от ${total} операции може да са изпълнени, но резултатът им не можа да се запише. Провери ги, преди да ги повториш.`;
+    const not = english
+      ? notDone === 1
+        ? `1 of ${total} steps was not carried out.`
+        : `${notDone} of ${total} steps were not carried out.`
+      : notDone === 1
+        ? `1 от ${total} операции не е изпълнена.`
+        : `${notDone} от ${total} операции не са изпълнени.`;
+    parts = [done ? partly : "", maybe, notDone ? not : ""];
+  }
+  return confirmationError(parts.filter(Boolean).join(" "), "TASK_WRITE_UNCERTAIN", 207);
+}
+
 /**
  * Executes the exact prepared operations grouped by one task confirmation.
  * The group is consumed before the first write, so a retry cannot duplicate
@@ -133,15 +184,7 @@ export async function confirmTaskWrite({
 
   const failed = results.filter((item) => item.error);
   if (failed.length) {
-    const error = confirmationError(
-      failed.length === results.length
-        ? "Нито една подготвена промяна не беше изпълнена."
-        : `Изпълнението завърши частично: ${results.length - failed.length} от ${results.length} операции са успешни.`,
-      failed.length === results.length
-        ? "TASK_WRITE_FAILED"
-        : "TASK_WRITE_PARTIAL",
-      failed.length === results.length ? 502 : 207,
-    );
+    const error = taskWriteError(results.length, failed, useEnglishReplyFallback(language));
     error.results = results;
     throw error;
   }

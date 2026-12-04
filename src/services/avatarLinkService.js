@@ -19,6 +19,11 @@ export const AVATAR_LINK_LIMITS = Object.freeze({
   perDay: 30,
 });
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{24,64}$/u;
+// The person's own record sits in the same collection as the links, under an
+// id with this prefix. A link id never has it, so a record (the text kept
+// after „Спри“, or lines shared from memory with no link at all) can never be
+// opened or asked as a link.
+const OWNER_PREFIX = "owner-";
 
 export class AvatarLinkError extends Error {
   constructor(message, status = 400, code = "AVATAR_LINK_INVALID") {
@@ -35,14 +40,14 @@ const clean = (value, max, { lines = false } = {}) => {
 };
 
 export function isAvatarLinkToken(value) {
-  return typeof value === "string" && TOKEN_PATTERN.test(value);
+  return typeof value === "string" && TOKEN_PATTERN.test(value) && !value.startsWith(OWNER_PREFIX);
 }
 
 function ownerKey(ownerId) {
   if (typeof ownerId !== "string" || !ownerId.trim()) {
     throw new AvatarLinkError("Липсва профил.", 401, "AVATAR_LINK_OWNER_REQUIRED");
   }
-  return `owner-${createHash("sha256").update(ownerId).digest("hex").slice(0, 40)}`;
+  return `${OWNER_PREFIX}${createHash("sha256").update(ownerId).digest("hex").slice(0, 40)}`;
 }
 
 // A remembered fact the person shares with their avatar: one line of the
@@ -314,6 +319,32 @@ export function createAvatarLinkService({
     return { answer: clean(String(answer || ""), AVATAR_LINK_LIMITS.answer, { lines: true }) };
   }
 
+  // The data copy (accountDataService.js): the card, the lines „Сподели“ put
+  // in, whether the link runs, and the visitors' questions counted on the
+  // link's last day. Never the token: it is the key of the public link and of
+  // its counter. Null when the person has no card.
+  async function exportAll(ownerId) {
+    const row = await db().get(AVATAR_LINK_COLLECTION, ownerKey(ownerId));
+    if (!row?.data) return null;
+    const { data } = row;
+    const token = isAvatarLinkToken(data.token) ? data.token : "";
+    const link = token ? await db().get(AVATAR_LINK_COLLECTION, token) : null;
+    const text = (value) => (typeof value === "string" ? value : "");
+    // Questions are counted on the link. A count on the person's own record
+    // can only be left from before records were refused as links; the copy
+    // holds it too until the record is next written.
+    const counted = (doc) => (doc?.day ? { day: String(doc.day), count: Number(doc.count) || 0 } : null);
+    return {
+      name: text(data.name),
+      intro: text(data.intro),
+      knowledge: text(data.knowledge),
+      sharedLines: (Array.isArray(data.sharedLines) ? data.sharedLines : []).filter((line) => typeof line === "string"),
+      active: Boolean(token),
+      createdAt: data.createdAt || null,
+      visitorQuestions: counted(link?.data) || counted(data),
+    };
+  }
+
   // Account deletion: the link and the text are both removed.
   async function forget(ownerId) {
     const key = ownerKey(ownerId);
@@ -325,7 +356,7 @@ export function createAvatarLinkService({
     await db().commitOperations(operations);
   }
 
-  return { status, save, share, followMemory, stop, card, ask, forget };
+  return { status, save, share, followMemory, stop, card, ask, exportAll, forget };
 }
 
 let defaultService;

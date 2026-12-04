@@ -370,6 +370,16 @@ test("the answer after the email says what went, and a failure says why in Googl
     "Имейлът не тръгна. Нищо не е изпратено; опитай пак след минута.",
   );
   assert.equal(sentEmailFailureReply(null, true), "The email was not sent. Nothing went out; try again in a minute.");
+  // A send whose result could not be written down may have gone out: it is
+  // never told as not sent.
+  const mayBeSent = Object.assign(new Error("task"), { code: "TASK_WRITE_UNCERTAIN" });
+  assert.equal(
+    sentEmailFailureReply(mayBeSent),
+    "Имейлът може да е изпратен, но резултатът не можа да се запише. Провери „Изпратени“, преди да го пратиш пак.",
+  );
+  assert.match(sentEmailFailureReply(mayBeSent, true), /^The email may have been sent/u);
+  assert.match(ownWriteFailureReply("calendar.write", mayBeSent), /^Събитието може вече да е в календара ти/u);
+  assert.match(ownWriteFailureReply("contacts.create", mayBeSent, true), /^The contact may already be added/u);
 });
 
 // The connector reads the same words; there an email is still only prepared

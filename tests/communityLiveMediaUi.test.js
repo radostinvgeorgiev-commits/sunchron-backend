@@ -112,3 +112,54 @@ test("radio keeps direct allowlisted audio; switching categories stops TV and au
   find(".share-close").click();
   assert.equal(find(".tv-player-frame"), null);
 });
+test("a video upload the server takes shows the done line and the new list, and empties the picker", async (t) => {
+  const { window, find } = await openMedia(t);
+  const pageFetch = window.fetch;
+  const sent = [];
+  const mediaUrl = "https://storage.googleapis.com/novariumai-media-eu/videos/1764460000000-a1b2c3d4e5f6.mp4";
+  window.fetch = async (url, options) => {
+    if (url !== "/api/media/upload") return pageFetch(url, options);
+    sent.push(options);
+    return {
+      ok: true,
+      status: 201,
+      json: async () => ({
+        mediaUrl,
+        videos: [{ id: "v1", kind: "upload", mediaUrl, title: "Моят клип", channelId: "me", channelName: "Аз", createdAt: "2026-12-04T00:00:00.000Z", likesCount: 0 }],
+      }),
+    };
+  };
+  window.prompt = () => "Моят клип";
+  const input = find(".media-upload-input");
+  let cleared = false;
+  Object.defineProperty(input, "files", { configurable: true, get: () => (cleared ? [] : [new window.File(["video"], "clip.mp4", { type: "video/mp4" })]) });
+  Object.defineProperty(input, "value", { configurable: true, get: () => (cleared ? "" : "C:\\fakepath\\clip.mp4"), set: (next) => { if (next === "") cleared = true; } });
+  input.dispatchEvent(new window.Event("change"));
+  for (let tick = 0; tick < 20 && !/качено|грешка|Cannot/iu.test(find(".media-status").textContent); tick += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].headers["X-Video-Title"], encodeURIComponent("Моят клип"));
+  assert.match(find(".media-status").textContent, /Видеото е качено/u);
+  assert.equal(find(".media-list video")?.getAttribute("src"), mediaUrl);
+  assert.equal(cleared, true);
+});
+test("a refused video upload shows the server's words and empties the picker for another try", async (t) => {
+  const { window, find } = await openMedia(t);
+  const pageFetch = window.fetch;
+  window.fetch = async (url, options) => {
+    if (url !== "/api/media/upload") return pageFetch(url, options);
+    return { ok: false, status: 409, json: async () => ({ error: "„Медия“ е пълна: 200 записа на всички хора заедно. Ще можеш да публикуваш, когато някой махне свой запис." }) };
+  };
+  window.prompt = () => "Моят клип";
+  const input = find(".media-upload-input");
+  let cleared = false;
+  Object.defineProperty(input, "files", { configurable: true, get: () => (cleared ? [] : [new window.File(["video"], "clip.mp4", { type: "video/mp4" })]) });
+  Object.defineProperty(input, "value", { configurable: true, get: () => (cleared ? "" : "C:\\fakepath\\clip.mp4"), set: (next) => { if (next === "") cleared = true; } });
+  input.dispatchEvent(new window.Event("change"));
+  for (let tick = 0; tick < 20 && !/пълна|Cannot/iu.test(find(".media-status").textContent); tick += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  assert.match(find(".media-status").textContent, /„Медия“ е пълна/u);
+  assert.equal(cleared, true);
+});

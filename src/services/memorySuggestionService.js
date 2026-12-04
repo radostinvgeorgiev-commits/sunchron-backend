@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { resolvePersistenceBackend } from "../config/memoryBackend.js";
+import { logSafeError } from "../utils/safeLogging.js";
 import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
 import {
   buildCognitiveMemoryMetadata,
@@ -15,11 +16,14 @@ import { loadWorkspaceState } from "./workspaceStateService.js";
 
 // Memory inbox: AI assistants (Claude, ChatGPT, the NovariumAI chat) suggest
 // facts; nothing reaches permanent memory until the owner approves it on the
-// site. Suggestions wait up to 30 days.
+// site. Suggestions wait up to 30 days, then they are deleted.
 
 export const MEMORY_SUGGESTION_COLLECTION = "synchron-memory-suggestions-v1";
 export const MEMORY_SUGGESTION_TTL_MS = 30 * 86_400_000;
 export const MAX_PENDING_SUGGESTIONS = 100;
+// A query returns up to 1000 documents and a commit takes up to 500 writes,
+// so deletions go one page of 500 at a time.
+const DELETE_PAGE_SIZE = 500;
 const SOURCES = new Set(["claude", "chatgpt", "gemini", "novarium", "other"]);
 
 export class MemorySuggestionError extends Error {
@@ -106,6 +110,25 @@ function publicSuggestion(document) {
   };
 }
 
+// Deletes for the suggestions whose 30 days were over before `time`.
+// suggestMemory always writes expiresAt with toISOString, so the text order
+// the database compares is the time order; the parse here keeps anything
+// else. Each delete names the version that was read, so the same fact
+// suggested again meanwhile (same id, new 30 days) stays: the commit fails.
+function expiredDeletes(documents, time) {
+  return documents
+    .filter(
+      (document) =>
+        document.updateTime && Date.parse(document.data?.expiresAt) < time,
+    )
+    .map(({ id, updateTime }) => ({
+      type: "delete",
+      collection: MEMORY_SUGGESTION_COLLECTION,
+      id,
+      updateTime,
+    }));
+}
+
 export async function listMemorySuggestions(
   ownerId,
   { env = process.env, now = Date.now, projectId } = {},
@@ -113,13 +136,27 @@ export async function listMemorySuggestions(
   const owner = cleanOwner(ownerId);
   const projectFiltered = projectId !== undefined && projectId !== null;
   const cleanProjectId = String(projectId || "").trim().slice(0, 160);
-  const documents = await store(env).queryEqual(
+  const db = store(env);
+  const documents = await db.queryEqual(
     MEMORY_SUGGESTION_COLLECTION,
     "ownerId",
     owner,
     MAX_PENDING_SUGGESTIONS * 2,
+    { includeMetadata: true },
   );
   const current = now();
+  // Best effort, in the background: the expired suggestions this list hides
+  // are deleted. A failure never reaches the list; the site-wide cleanup
+  // (removeExpiredMemorySuggestions) removes whatever is left.
+  const expired = expiredDeletes(
+    documents.filter((document) => document.data?.ownerId === owner),
+    current,
+  );
+  if (expired.length) {
+    Promise.resolve()
+      .then(() => db.commitOperations(expired))
+      .catch(() => {});
+  }
   return documents
     .filter(
       (document) =>
@@ -354,4 +391,69 @@ export async function dismissMemorySuggestion(
   const suggestion = await ownedSuggestion(owner, id, env);
   await store(env).delete(MEMORY_SUGGESTION_COLLECTION, suggestion.id);
   return { dismissed: true };
+}
+
+// Account deletion: every suggestion of the person, expired or not; returns
+// how many went. Each round deletes what one query finds in one commit,
+// until a query finds less than a page.
+export async function deleteAllMemorySuggestions(
+  ownerId,
+  { env = process.env } = {},
+) {
+  const owner = cleanOwner(ownerId);
+  const db = store(env);
+  let deleted = 0;
+  for (;;) {
+    const page = await db.queryEqual(
+      MEMORY_SUGGESTION_COLLECTION,
+      "ownerId",
+      owner,
+      DELETE_PAGE_SIZE,
+    );
+    if (page.length) {
+      await db.commitOperations(
+        page.map(({ id }) => ({
+          type: "delete",
+          collection: MEMORY_SUGGESTION_COLLECTION,
+          id,
+        })),
+      );
+    }
+    deleted += page.length;
+    if (page.length < DELETE_PAGE_SIZE) return deleted;
+  }
+}
+
+// Site-wide cleanup for the server to run from time to time: deletes up to
+// `limit` suggestions whose 30 days were over before `now` and returns how
+// many went; while it returns `limit`, more may be waiting. Never throws: a
+// failure is logged and the rest goes at the next run.
+export async function removeExpiredMemorySuggestions({
+  env = process.env,
+  now = Date.now(),
+  limit = 50,
+} = {}) {
+  try {
+    const db = store(env);
+    const cutoff = new Date(now);
+    const found = await db.query(MEMORY_SUGGESTION_COLLECTION, {
+      filters: [
+        { field: "expiresAt", op: "LESS_THAN", value: cutoff.toISOString() },
+      ],
+      limit: Math.min(
+        Math.max(Math.floor(Number(limit)) || 1, 1),
+        DELETE_PAGE_SIZE,
+      ),
+      includeMetadata: true,
+    });
+    const deletes = expiredDeletes(found, cutoff.getTime());
+    if (deletes.length) await db.commitOperations(deletes);
+    return deletes.length;
+  } catch (error) {
+    // Without the suggestion database (local development) nothing is stored.
+    if (error?.code !== "MEMORY_SUGGESTIONS_UNAVAILABLE") {
+      logSafeError("[Memory inbox] Expired cleanup failure", error);
+    }
+    return 0;
+  }
 }

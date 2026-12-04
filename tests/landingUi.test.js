@@ -23,7 +23,7 @@ test("the start page leads with NovariumAI, a short description and two entry ac
   assert.match(html, /class="landing-info-cards"[\s\S]*?<article>[\s\S]*?<article>[\s\S]*?<article>/u);
   const footer = html.match(/<footer class="landing-footer">[\s\S]*?<\/footer>/u)?.[0];
   assert.deepEqual([...footer.matchAll(/href="([^"]+)"/gu)].map((match) => match[1]), [
-    "/privacy", "/terms", "/help#contact", "/help#merchant", "/transparency", "/plans",
+    "/privacy", "/terms", "/help#contact", "/help#merchant", "/transparency", "/plans", "/partners.html",
   ]);
   assert.doesNotMatch(await read("pr6-split-screen.css"), /\.landing-(?:panels|nav|kicker)\s*\{[\s\S]*?display:\s*none/u);
   assert.match(html, /href="\/landing\.css\?v=/u);

@@ -312,3 +312,13 @@ button:disabled {
   font-size: 0.9rem;
   color: #5b5875;
 }
+.doc-footer {
+  margin-top: 2.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.3);
+}
+.doc-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}

@@ -20,7 +20,7 @@ test("the public page has one message, two entry actions, three cards and the re
   }
   assert.match(html, /class="landing-info-cards"[\s\S]*?<article>[\s\S]*?<article>[\s\S]*?<article>/u);
   assert.deepEqual([...footer.matchAll(/href="([^"]+)"/gu)].map((match) => match[1]), [
-    "/privacy", "/terms", "/help#contact", "/help#merchant", "/transparency", "/plans",
+    "/privacy", "/terms", "/help#contact", "/help#merchant", "/transparency", "/plans", "/partners.html",
   ]);
   assert.doesNotMatch(splitCss, /\.landing-(?:panels|nav|kicker)\s*\{[\s\S]*?display:\s*none/u);
 });

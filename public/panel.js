@@ -1,3 +1,7 @@
+// A button only loads its request into the console; nothing is sent before
+// „Изпълни“. There is no button for PUT /api/library or PUT
+// /api/avatar-profile: those replace the whole library or avatar profile,
+// so a sample body would erase the person's own data.
 const ENDPOINT_GROUPS = [
   {
     title: "Auth и вход",
@@ -8,8 +12,7 @@ const ENDPOINT_GROUPS = [
       { method: "POST", path: "/api/auth/password-reset", body: { email: "" } },
       { method: "GET", path: "/api/auth/google/start", navigate: true },
       { method: "GET", path: "/api/auth/github/start", navigate: true },
-      { method: "GET", path: "/api/early-access" },
-      { method: "POST", path: "/api/early-access", body: { email: "", code: "" } },
+      { method: "POST", path: "/api/early-access", body: { email: "", consent: "" } },
     ],
   },
   {
@@ -52,7 +55,7 @@ const ENDPOINT_GROUPS = [
       { method: "POST", path: "/api/videos", body: { prompt: "AI control panel walkthrough" } },
       { method: "POST", path: "/api/voice/transcribe", body: { audioBase64: "" } },
       { method: "POST", path: "/api/claude-work", body: { task: "Създай кратък отчет" } },
-      { method: "GET", path: "/search/ai" },
+      { method: "POST", path: "/search/ai", body: { query: "" } },
     ],
   },
   {
@@ -65,7 +68,6 @@ const ENDPOINT_GROUPS = [
       { method: "GET", path: "/api/knowledge-files" },
       { method: "POST", path: "/api/knowledge-files", body: { content: "Тест", title: "Бележка" } },
       { method: "GET", path: "/api/library" },
-      { method: "PUT", path: "/api/library", body: { items: [] } },
       { method: "GET", path: "/api/share/{sessionId}" },
       { method: "POST", path: "/api/share", body: { sessionId: "sess-control-panel" } },
       { method: "GET", path: "/api/shared/{token}" },
@@ -89,7 +91,8 @@ const ENDPOINT_GROUPS = [
       { method: "POST", path: "/api/daily-plan", body: { goal: "План за деня" } },
       { method: "GET", path: "/api/quiz/today" },
       { method: "POST", path: "/api/quiz/submit", body: { answers: {} } },
-      { method: "GET", path: "/api/books/{bookId}" },
+      { method: "GET", path: "/api/books" },
+      { method: "GET", path: "/api/books/{bookId}/export" },
       { method: "POST", path: "/api/books/{bookId}/suggest", body: { chapter: "" } },
       { method: "POST", path: "/api/books/{bookId}/check", body: { chapter: "" } },
     ],
@@ -100,14 +103,13 @@ const ENDPOINT_GROUPS = [
       { method: "GET", path: "/api/community" },
       { method: "POST", path: "/api/community", body: { text: "Публикация" } },
       { method: "GET", path: "/api/causes" },
-      { method: "POST", path: "/api/causes", body: { title: "Нова кауза", text: "" } },
+      { method: "POST", path: "/api/causes", body: { title: "", description: "" } },
       { method: "GET", path: "/api/media" },
       { method: "POST", path: "/api/media", body: { text: "Нов пост" } },
       { method: "GET", path: "/api/market" },
       { method: "GET", path: "/api/dm" },
       { method: "POST", path: "/api/dm", body: { peer: "", text: "" } },
       { method: "GET", path: "/api/avatar-profile" },
-      { method: "PUT", path: "/api/avatar-profile", body: { displayName: "Avatar" } },
       { method: "GET", path: "/api/avatar-link" },
       { method: "POST", path: "/api/avatar-link/share", body: {} },
     ],
@@ -120,7 +122,7 @@ const ENDPOINT_GROUPS = [
       { method: "GET", path: "/api/tools/switches" },
       { method: "PUT", path: "/api/tools/switches/{toolId}", body: { enabled: true } },
       { method: "GET", path: "/api/ai-spend" },
-      { method: "PUT", path: "/api/ai-spend/limit", body: { dailyLimitUsd: 1 } },
+      { method: "PUT", path: "/api/ai-spend/limit", body: { limitUsd: 1 } },
       { method: "GET", path: "/api/code-workspace/repository" },
       { method: "POST", path: "/api/code-workspace/prepare", body: { prompt: "Промяна в код" } },
       { method: "POST", path: "/api/code-workspace/confirm", body: { runId: "" } },
@@ -169,6 +171,29 @@ function hasPathPlaceholder(path) {
   return /\{[^/}]+\}/u.test(path);
 }
 
+// The site's own questions before it stops a connection (public/app.js,
+// public/google-drive.js). Google keeps one permission per account, so
+// stopping it stops Google on every device of the person.
+const QUESTIONS_BY_PATH = {
+  "/api/google/disconnect":
+    "Да спра ли достъпа на NovariumAI до Google? Това спира Google на всички твои устройства. После пощата и Drive се разрешават отново.",
+  "/api/github/disconnect": "Да спра ли достъпа на NovariumAI до GitHub?",
+  "/api/connections/revoke": "Да прекъсна ли тази връзка? AI асистентът вече няма да вижда паметта ти.",
+};
+
+// A request that can change the person's data is sent only after a yes.
+function confirmChange(method, path) {
+  if (["GET", "HEAD"].includes(method)) return true;
+  const question =
+    QUESTIONS_BY_PATH[path.split("?")[0]] ||
+    `Да изпратя ли ${method} ${path}? Тази заявка може да промени твоите данни.`;
+  return window.confirm(question);
+}
+
+function consoleNote(method, path, statusText, message) {
+  return { timestamp: nowLabel(), method, path, status: 0, statusText, body: message };
+}
+
 async function runApiRequest({ method, path, body }) {
   const headers = { Accept: "application/json, text/plain;q=0.9, */*;q=0.8" };
   const options = { method, headers, credentials: "same-origin" };
@@ -214,7 +239,8 @@ function loadIntoConsole(item) {
   els.requestBody.value = item.body ? JSON.stringify(item.body, null, 2) : "";
 }
 
-async function executeFromConsole() {
+// The request in the console, checked before anything is sent.
+function readConsole() {
   const method = els.requestMethod.value.trim().toUpperCase();
   const path = els.requestPath.value.trim();
   if (!path) {
@@ -232,7 +258,33 @@ async function executeFromConsole() {
     }
     body = els.requestBody.value;
   }
-  return runApiRequest({ method, path, body });
+  return { method, path, body };
+}
+
+async function sendRequest(request) {
+  els.runBtn.disabled = true;
+  try {
+    const response = await runApiRequest(request);
+    setResponse(response, !response.ok);
+    return response;
+  } catch (error) {
+    setResponse(consoleNote(request.method, request.path, "CLIENT_ERROR", error.message), true);
+    return null;
+  } finally {
+    els.runBtn.disabled = false;
+  }
+}
+
+// Disconnect and Revoke: the site's question first, then the request, and
+// the card is read again only after the server has answered.
+async function stopConnection(request, refresh) {
+  loadIntoConsole(request);
+  if (!confirmChange(request.method, request.path)) {
+    setResponse(consoleNote(request.method, request.path, "NOT_SENT", "Заявката не е изпратена."));
+    return;
+  }
+  await sendRequest({ ...request, body: JSON.stringify(request.body ?? {}) });
+  await refresh();
 }
 
 function renderEndpointGroups() {
@@ -252,42 +304,27 @@ function renderEndpointGroups() {
       btn.type = "button";
       btn.className = "endpoint-button";
       btn.innerHTML = `<span class="endpoint-method">${item.method}</span>${item.path}`;
-      btn.addEventListener("click", async () => {
+      // A click loads the request; „Изпълни“ sends it. Only the sign-in
+      // and connect buttons go on at once, as the site's own buttons do.
+      btn.addEventListener("click", () => {
         loadIntoConsole(item);
         if (item.navigate) {
           window.location.assign(item.path);
           return;
         }
-        if (hasPathPlaceholder(item.path)) {
-          setResponse(
-            {
-              timestamp: nowLabel(),
-              method: item.method,
-              path: item.path,
-              status: 0,
-              statusText: "WAITING_FOR_PARAMS",
-              body: "Замени placeholder стойностите в URL и натисни Изпълни.",
-            },
-            true,
-          );
-          return;
-        }
-        try {
-          const response = await executeFromConsole();
-          setResponse(response, !response.ok);
-        } catch (error) {
-          setResponse(
-            {
-              timestamp: nowLabel(),
-              method: item.method,
-              path: item.path,
-              status: 0,
-              statusText: "CLIENT_ERROR",
-              body: error.message,
-            },
-            true,
-          );
-        }
+        const waiting = hasPathPlaceholder(item.path);
+        setResponse(
+          consoleNote(
+            item.method,
+            item.path,
+            waiting ? "WAITING_FOR_PARAMS" : "LOADED",
+            waiting
+              ? "Замени placeholder стойностите в URL и натисни Изпълни."
+              : "Заявката е в конзолата. Провери я и натисни Изпълни.",
+          ),
+          waiting,
+        );
+        els.requestPath.focus();
       });
       list.appendChild(btn);
     });
@@ -339,25 +376,18 @@ async function refreshServerStatus() {
 function bindForm() {
   els.requestForm.addEventListener("submit", async (event) => {
     event.preventDefault();
-    els.runBtn.disabled = true;
+    let request;
     try {
-      const response = await executeFromConsole();
-      setResponse(response, !response.ok);
+      request = readConsole();
     } catch (error) {
-      setResponse(
-        {
-          timestamp: nowLabel(),
-          method: els.requestMethod.value,
-          path: els.requestPath.value,
-          status: 0,
-          statusText: "CLIENT_ERROR",
-          body: error.message,
-        },
-        true,
-      );
-    } finally {
-      els.runBtn.disabled = false;
+      setResponse(consoleNote(els.requestMethod.value, els.requestPath.value, "CLIENT_ERROR", error.message), true);
+      return;
     }
+    if (!confirmChange(request.method, request.path)) {
+      setResponse(consoleNote(request.method, request.path, "NOT_SENT", "Заявката не е изпратена."));
+      return;
+    }
+    await sendRequest(request);
   });
 
   els.clearResponseBtn.addEventListener("click", () => {
@@ -386,11 +416,9 @@ function bindConnectorButtons() {
   els.googleConnectBtn.addEventListener("click", () => {
     window.location.assign("/api/google/connect");
   });
-  els.googleDisconnectBtn.addEventListener("click", async () => {
-    loadIntoConsole({ method: "POST", path: "/api/google/disconnect", body: {} });
-    els.requestForm.requestSubmit();
-    await refreshGoogleStatus();
-  });
+  els.googleDisconnectBtn.addEventListener("click", () =>
+    stopConnection({ method: "POST", path: "/api/google/disconnect", body: {} }, refreshGoogleStatus),
+  );
 
   els.githubStatusBtn.addEventListener("click", async () => {
     await refreshGithubStatus();
@@ -398,24 +426,22 @@ function bindConnectorButtons() {
   els.githubConnectBtn.addEventListener("click", () => {
     window.location.assign("/api/github/connect");
   });
-  els.githubDisconnectBtn.addEventListener("click", async () => {
-    loadIntoConsole({ method: "POST", path: "/api/github/disconnect", body: {} });
-    els.requestForm.requestSubmit();
-    await refreshGithubStatus();
-  });
+  els.githubDisconnectBtn.addEventListener("click", () =>
+    stopConnection({ method: "POST", path: "/api/github/disconnect", body: {} }, refreshGithubStatus),
+  );
 
   els.connectionsStatusBtn.addEventListener("click", async () => {
     await refreshConnectionsStatus();
   });
-  els.revokeConnectionBtn.addEventListener("click", async () => {
+  els.revokeConnectionBtn.addEventListener("click", () => {
     const grantId = els.grantIdInput.value.trim();
-    loadIntoConsole({
-      method: "POST",
-      path: "/api/connections/revoke",
-      body: { grantId },
-    });
-    els.requestForm.requestSubmit();
-    await refreshConnectionsStatus();
+    const request = { method: "POST", path: "/api/connections/revoke", body: { grantId } };
+    if (!grantId) {
+      loadIntoConsole(request);
+      setResponse(consoleNote(request.method, request.path, "CLIENT_ERROR", "Впиши grantId на връзката."), true);
+      return undefined;
+    }
+    return stopConnection(request, refreshConnectionsStatus);
   });
 }
 

@@ -39,6 +39,11 @@ import permissionsRouter from "./src/routes/permissionsRouter.js";
 import connectionsRouter from "./src/routes/connectionsRouter.js";
 import memoryInboxRouter from "./src/routes/memoryInboxRouter.js";
 import accountRouter from "./src/routes/accountRouter.js";
+import {
+  createSearchRouter,
+  createTrustCenterRouter,
+  createUndoRouter,
+} from "./src/routes/trustToolsRouter.js";
 import googleDriveRouter from "./src/routes/googleDriveRouter.js";
 import githubOAuthRouter from "./src/routes/githubOAuthRouter.js";
 import webSearchRouter from "./src/routes/webSearchRouter.js";
@@ -589,6 +594,16 @@ app.use(
   requireOwnerSession,
   privateApiRateLimiter,
   accountRouter,
+);
+// One search over the person's own data, their recent actions to undo and
+// what they have stored (src/routes/trustToolsRouter.js).
+app.use("/api/search", requireOwnerSession, privateApiRateLimiter, createSearchRouter());
+app.use("/api/undo", requireOwnerSession, privateApiRateLimiter, createUndoRouter());
+app.use(
+  "/api/trust-center",
+  requireOwnerSession,
+  privateApiRateLimiter,
+  createTrustCenterRouter(),
 );
 app.use(
   "/api/memory-inbox",

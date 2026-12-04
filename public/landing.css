@@ -1040,10 +1040,34 @@
   background: rgba(123, 92, 255, 0.2);
 }
 
-/* Tablet and phone */
+/* Tablet and phone: the links move to their own row under the logo and
+   scroll sideways, so "Как помни", "Провери глава" and the rest stay reachable
+   without the desktop header. */
 @media (max-width: 1100px) {
+  .landing-header {
+    flex-wrap: wrap;
+  }
+
   .landing-nav {
+    order: 3;
+    flex: 1 0 100%;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 2px 0 6px;
+    scrollbar-width: none;
+  }
+
+  .landing-nav::-webkit-scrollbar {
     display: none;
+  }
+
+  .landing-nav a {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    padding: 0 14px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    border-radius: 999px;
   }
 }
 

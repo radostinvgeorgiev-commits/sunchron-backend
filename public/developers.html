@@ -61,11 +61,12 @@ curl --fail https://novariumai.com/health/ready</code></pre>
           домейни не е включен.
         </p>
         <p>
-          <code>POST /api/auth/register</code> приема <code>email</code>,
-          <code>password</code> и <code>displayName</code>. При публичен режим
-          не е нужен <code>inviteCode</code>. Входът е
-          <code>POST /api/auth/login</code>. Използвай интерфейса, за да
-          избегнеш записване на пароли в shell история.
+          Нов профил се създава при първия вход с Google
+          (<code>GET /api/auth/google/start</code>) или с GitHub
+          (<code>GET /api/auth/github/start</code>) от бутоните на сайта.
+          Регистрация с имейл и парола вече няма:
+          <code>POST /api/auth/register</code> отговаря с <code>410</code>.
+          Профили, които вече имат парола, влизат през интерфейса.
         </p>
         <p>
           Потребителските идентификатори и правата се определят на сървъра. Нов

@@ -1,9 +1,17 @@
 // A button only loads its request into the console; nothing is sent before
 // „Изпълни“. There is no button for PUT /api/library or PUT
 // /api/avatar-profile: those replace the whole library or avatar profile,
-// so a sample body would erase the person's own data. Each sample uses the
-// field names its route reads; an empty value is for the person to fill in
-// (tests/controlPanelSamples.test.js sends the filled samples to the routes).
+// so a sample body would erase the person's own data. There is none for
+// POST /api/quiz/submit either (an empty answer uses up the day's quiz;
+// the quiz is played on the site) or POST /api/task-runs (the chat makes a
+// run together with its steps; one made here has none, waits forever and
+// cannot be deleted). Each sample uses the field names its route reads.
+// The text a request is about, and every text that paid AI would work on,
+// is empty for the person to write, so a sample sent as loaded is refused
+// and costs nothing. Only the day plan's note may stay empty: as loaded it
+// makes the plan, one paid AI request, after the yes every write asks
+// (tests/controlPanelSamples.test.js checks every sample: its field names,
+// the filled ones at their routes and the refused ones).
 const ENDPOINT_GROUPS = [
   {
     title: "Auth и вход",
@@ -47,15 +55,15 @@ const ENDPOINT_GROUPS = [
   {
     title: "Чат и AI",
     items: [
-      { method: "POST", path: "/chat/chat", body: { message: "Тест", sessionId: "sess-control-panel" } },
+      { method: "POST", path: "/chat/chat", body: { message: "", sessionId: "sess-control-panel" } },
       { method: "GET", path: "/chat/models" },
       { method: "GET", path: "/chat/assistants" },
-      { method: "POST", path: "/chat/search", body: { message: "тест", sessionId: "sess-control-panel" } },
-      { method: "POST", path: "/chat/compare", body: { message: "тест" } },
-      { method: "POST", path: "/api/images", body: { prompt: "dark neon control panel" } },
-      { method: "POST", path: "/api/videos", body: { prompt: "AI control panel walkthrough" } },
+      { method: "POST", path: "/chat/search", body: { message: "", sessionId: "sess-control-panel" } },
+      { method: "POST", path: "/chat/compare", body: { message: "" } },
+      { method: "POST", path: "/api/images", body: { prompt: "" } },
+      { method: "POST", path: "/api/videos", body: { prompt: "" } },
       { method: "POST", path: "/api/voice/transcribe", body: { audio: "", mimeType: "audio/webm", language: "bg" } },
-      { method: "POST", path: "/api/claude-work", body: { task: "Създай кратък отчет" } },
+      { method: "POST", path: "/api/claude-work", body: { task: "" } },
       { method: "POST", path: "/search/ai", body: { query: "" } },
     ],
   },
@@ -80,18 +88,16 @@ const ENDPOINT_GROUPS = [
     items: [
       { method: "GET", path: "/api/todos" },
       { method: "POST", path: "/api/todos", body: { text: "Нова задача" } },
-      { method: "POST", path: "/api/todos/from-note", body: { note: "Списък със задачи от бележка" } },
+      { method: "POST", path: "/api/todos/from-note", body: { note: "" } },
       { method: "GET", path: "/api/routines" },
       { method: "POST", path: "/api/routines", body: { title: "Сутрешна рутина", prompt: "" } },
       { method: "GET", path: "/api/tasks" },
       { method: "POST", path: "/api/tasks", body: { title: "Нова задача", note: "" } },
       { method: "GET", path: "/api/task-runs" },
-      { method: "POST", path: "/api/task-runs", body: { title: "Нова AI задача", steps: [] } },
       { method: "GET", path: "/api/reminders" },
       { method: "POST", path: "/api/reminders", body: { title: "Напомняне", dueAt: "", idempotencyKey: "" } },
       { method: "POST", path: "/api/daily-plan", body: { note: "", period: "day" } },
       { method: "GET", path: "/api/quiz/today" },
-      { method: "POST", path: "/api/quiz/submit", body: { answers: {} } },
       { method: "GET", path: "/api/books" },
       { method: "GET", path: "/api/books/{bookId}/export?format=docx" },
       { method: "POST", path: "/api/books/{bookId}/suggest", body: { text: "", chapter: 1 } },
@@ -133,8 +139,10 @@ const ENDPOINT_GROUPS = [
 
 const state = {
   lastResponse: null,
-  // The link of a file answer shown in the console, freed when replaced.
-  fileUrl: "",
+  // The last file answer (its link, name and request). Its link stays under
+  // every later answer, so a made video can still be saved; it is freed
+  // only when another file comes or „Изчисти“ is pressed.
+  file: null,
   // Requests sent and not yet answered; „Изпълни“ waits for all of them.
   running: 0,
 };
@@ -186,14 +194,27 @@ const QUESTIONS_BY_PATH = {
   "/api/connections/revoke": "Да прекъсна ли тази връзка? AI асистентът вече няма да вижда паметта ти.",
 };
 
-// The route a path reaches. The server's routes ignore letter case and a
-// trailing slash, so "/API/Google/Disconnect/" is the same Disconnect.
+// The route a typed path reaches, read the way the browser sends it:
+// "api/google/disconnect", the full address and "/api/google/./disconnect"
+// all reach the same Disconnect. The server's routes ignore letter case and
+// one trailing slash ("/API/Google/Disconnect/" is the same Disconnect, two
+// slashes are no route). Another site's address is no route of this server.
 function routeKey(path) {
-  return path.split(/[?#]/u)[0].replace(/\/+$/u, "").toLowerCase() || "/";
+  let url;
+  try {
+    url = new URL(path, window.location.href);
+  } catch {
+    return "";
+  }
+  if (url.origin !== window.location.origin) return "";
+  const route = url.pathname.toLowerCase();
+  return route.length > 1 && route.endsWith("/") ? route.slice(0, -1) : route;
 }
 
-// A request that can change the person's data, or use paid AI, is sent
-// only after a yes.
+// Every request other than a read is sent only after a yes: it can change
+// the person's data or use paid AI. A read is sent at once; a few reads
+// (/health/status, /api/tools/check) ask each AI once in 10 minutes
+// whether it answers, which costs next to nothing.
 function confirmChange(method, path) {
   if (["GET", "HEAD"].includes(method)) return true;
   const question =
@@ -207,11 +228,17 @@ function consoleNote(method, path, statusText, message) {
 }
 
 // An answer that is a file (a book export, a made video, a data copy) is
-// kept as a file the person can save, not printed as text.
-const TEXT_TYPE = /^text\/|json|xml|javascript|x-www-form-urlencoded/u;
+// kept as a file the person can save, not printed as text. Text is text/*,
+// JSON, XML (also as a "+json" or "+xml" ending), JavaScript and form data.
+// A Word, Excel or PowerPoint file has "xml" inside its type name
+// ("openxmlformats") and is a file.
+const TEXT_TYPE =
+  /^(?:text\/[\w.+-]+|application\/(?:json|xml|javascript|x-www-form-urlencoded|[\w.-]+\+(?:json|xml)))$/u;
 const FILE_EXTENSIONS = {
   "application/epub+zip": "epub",
   "application/pdf": "pdf",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
   "application/zip": "zip",
   "audio/mpeg": "mp3",
@@ -283,29 +310,35 @@ async function runApiRequest({ method, path, body }) {
 }
 
 function dropFileLink() {
-  if (!state.fileUrl) return;
-  URL.revokeObjectURL?.(state.fileUrl);
-  state.fileUrl = "";
+  if (!state.file) return;
+  URL.revokeObjectURL?.(state.file.url);
+  state.file = null;
 }
 
 function setResponse(response, isError = false) {
   state.lastResponse = response;
-  dropFileLink();
+  if (response.file && typeof URL.createObjectURL === "function") {
+    dropFileLink();
+    state.file = {
+      url: URL.createObjectURL(response.file.blob),
+      name: response.file.name,
+      from: `${response.method} ${response.path}`,
+    };
+  }
   let moved = "";
   if (response.redirectedTo) {
+    // A browser never reports the #part of the address it was sent to.
     const to = new URL(response.redirectedTo, window.location.href);
-    moved = ` (пренасочено към ${to.pathname}${to.search}${to.hash})`;
+    moved = ` (пренасочено към ${to.pathname}${to.search})`;
   }
   const head = `[${response.timestamp}] ${response.method} ${response.path} -> ${response.status} ${response.statusText || ""}${moved}`;
-  const text = `${head}\n\n${formatData(response.body)}`;
-  els.responseOutput.textContent = text;
-  if (response.file && typeof URL.createObjectURL === "function") {
-    state.fileUrl = URL.createObjectURL(response.file.blob);
+  els.responseOutput.textContent = `${head}\n\n${formatData(response.body)}`;
+  if (state.file) {
     const link = document.createElement("a");
-    link.href = state.fileUrl;
-    link.download = response.file.name;
-    link.textContent = `Свали ${response.file.name}`;
-    els.responseOutput.append("\n\n", link);
+    link.href = state.file.url;
+    link.download = state.file.name;
+    link.textContent = `Свали ${state.file.name}`;
+    els.responseOutput.append(`\n\nФайлът от ${state.file.from}: `, link);
   }
   els.responseOutput.classList.toggle("error", isError);
 }
@@ -343,11 +376,18 @@ function readConsole() {
   return { method, path, body };
 }
 
-// „Изпълни“ stays off while any request is on its way, so the same request
-// is not sent twice.
+// „Изпълни“ and the quick checks stay off while any request is on its way,
+// so the same request is not sent twice.
+function setSending(on) {
+  els.runBtn.disabled = on;
+  document.querySelectorAll(".api-action").forEach((button) => {
+    button.disabled = on;
+  });
+}
+
 async function sendRequest(request) {
   state.running += 1;
-  els.runBtn.disabled = true;
+  setSending(true);
   setResponse(consoleNote(request.method, request.path, "SENDING", "Изпраща се…"));
   try {
     const response = await runApiRequest(request);
@@ -358,7 +398,7 @@ async function sendRequest(request) {
     return null;
   } finally {
     state.running -= 1;
-    els.runBtn.disabled = state.running > 0;
+    setSending(state.running > 0);
   }
 }
 
@@ -432,8 +472,10 @@ function renderEndpointGroups() {
           ),
           waiting,
         );
-        // The page stays at the clicked button, also on a phone.
-        els.requestPath.focus({ preventScroll: true });
+        // The next step is „Изпълни“. Focusing it keeps the page at the
+        // clicked button, and on a phone it opens no keyboard (a text
+        // field would).
+        els.runBtn.focus({ preventScroll: true });
       });
       list.appendChild(btn);
     });
@@ -485,6 +527,8 @@ async function refreshServerStatus() {
 function bindForm() {
   els.requestForm.addEventListener("submit", async (event) => {
     event.preventDefault();
+    // One request at a time, also for Enter in a field of the form.
+    if (state.running > 0) return;
     let request;
     try {
       request = readConsole();

@@ -85,7 +85,10 @@
     <link rel="stylesheet" href="/community.css?v=20261201-world-tv" />
     <link rel="stylesheet" href="/web-panel.css?v=20261130a" />
     <link rel="stylesheet" href="/ui-refresh.css?v=20261201-compact-header" />
+    <link rel="stylesheet" href="/themes-and-senior-mode.css?v=20261204-wire" />
+    <link rel="stylesheet" href="/theme-switcher.css?v=20261204-wire" />
     <link rel="stylesheet" href="/pr6-split-screen.css?v=20261202-pr6" />
+    <script src="/themes-and-senior-mode.js?v=20261204-wire"></script>
     <script src="/locale-en.js?v=20261130-web-panel-avatar-preview"></script>
     <script src="/locale.js?v=20261201-menu-cleanup"></script>
     <script src="/landing.js?v=20261128c" defer></script>
@@ -323,6 +326,7 @@
             <a href="/help#merchant">Фирмени данни</a>
             <a href="/transparency">Прозрачност</a>
             <a href="/plans">Планове</a>
+            <a href="/partners.html">За партньори</a>
           </nav>
         </footer>
       </div>
@@ -590,6 +594,16 @@
           <button id="profileStatusBtn" type="button"><i class="fa-solid fa-user" aria-hidden="true"></i><span>Профил</span></button>
           <a class="profile-menu-link" href="/plans"><i class="fa-solid fa-wallet" aria-hidden="true"></i><span>Планове</span></a>
           <a class="profile-menu-link" href="/privacy"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>Поверителност</span></a>
+          <fieldset id="themeSwitcher" class="theme-switcher">
+            <legend class="theme-switcher-title">Изглед</legend>
+            <span class="theme-switcher-options">
+              <button type="button" data-theme-choice="cosmos" aria-pressed="true">Нощен Космос</button>
+              <button type="button" data-theme-choice="day" aria-pressed="false">Светъл Ден</button>
+              <button type="button" data-theme-choice="gold" aria-pressed="false">Златен Премиум</button>
+              <button type="button" data-theme-choice="minimal" aria-pressed="false">Минимал</button>
+            </span>
+            <button id="seniorModeBtn" class="senior-mode-btn" type="button" aria-pressed="false"><i class="fa-solid fa-text-height" aria-hidden="true"></i><span>Режим за възрастни</span></button>
+          </fieldset>
           <button id="sidebarLogoutBtn" class="profile-action-logout" type="button"><i class="fa-solid fa-arrow-right-from-bracket" aria-hidden="true"></i><span>Изход</span></button>
         </div>
       </aside>
@@ -998,5 +1012,6 @@
     <script src="/google-apps.js?v=20261127-one-grant"></script>
     <script src="/assets/20260806-green-chat-v1/synchron-vision.js"></script>
     <script src="/split-screen.js?v=20261202-pr6"></script>
+    <script src="/theme-switcher.js?v=20261204-wire"></script>
   </body>
 </html>

@@ -574,6 +574,20 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect(await menu.locator("#profileActions:not([hidden]) .profile-menu-link[href='/plans']").isVisible(), "няма „Планове“ в менюто");
     expect(await menu.locator("#profileActions:not([hidden]) .profile-menu-link[href='/privacy']").isVisible(), "няма „Поверителност“ в менюто");
     expect(await menu.locator("#profileActions:not([hidden]) #sidebarLogoutBtn").isVisible(), "няма „Изход“ в менюто");
+    // Изглед: the four looks and the large-text mode change the page at once.
+    const look = () => page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.seniorMode || ""]);
+    expect((await menu.locator("#themeSwitcher [data-theme-choice]").count()) === 4, "няма 4-те теми в менюто");
+    await menu.locator('#themeSwitcher [data-theme-choice="gold"]').click();
+    expect((await look())[0] === "gold", `„Златен Премиум“ не смени вида: ${await look()}`);
+    const goldBackground = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    expect(goldBackground === "rgb(13, 10, 4)", `фонът не стана златен: ${goldBackground}`);
+    await menu.locator("#seniorModeBtn").click();
+    expect((await look())[1] === "true", "„Режим за възрастни“ не се включи");
+    expect(await menu.locator("#seniorModeBtn").getAttribute("aria-pressed") === "true", "бутонът не показва, че режимът е включен");
+    await menu.locator("#seniorModeBtn").click();
+    await menu.locator('#themeSwitcher [data-theme-choice="cosmos"]').click();
+    expect(JSON.stringify(await look()) === JSON.stringify(["cosmos", ""]), `видът не се върна: ${await look()}`);
+    expect(await menu.locator("#profileActions").isVisible(), "менюто се затвори при избор на тема");
     await page.click("#toggleStatusBtn");
     const chatOptions = page.locator("#chatOptions");
     expect(await chatOptions.isVisible(), "липсват действията за разговор");

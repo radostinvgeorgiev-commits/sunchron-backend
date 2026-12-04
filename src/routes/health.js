@@ -47,6 +47,7 @@ const router = express.Router();
 const DEFAULT_READINESS_TIMEOUT_MS = 2_000;
 const DEFAULT_BACKUP_ROUTE_TIMEOUT_MS = 10_000;
 const FAILED_BACKUP_CACHE_TTL_MS = 15_000;
+const VERIFIED_BACKUP_CACHE_TTL_MS = 10 * 60_000;
 const loadStorageDependencies = createSingleFlightCache(
   inspectStorageDependencies,
   { ttlMs: 30_000 },
@@ -76,7 +77,11 @@ function hasAllEnvironmentVariables(env, ...names) {
   return names.every((name) => Boolean(env[name]));
 }
 
-export function resolveStorageBackupCacheTtlMs(_report) {
+export function resolveStorageBackupCacheTtlMs(report) {
+  // A confirmed or scheduled backup is read again after ten minutes;
+  // anything else soon.
+  if (HEALTHY_BACKUP_STATES.has(report?.status))
+    return VERIFIED_BACKUP_CACHE_TTL_MS;
   return FAILED_BACKUP_CACHE_TTL_MS;
 }
 
@@ -183,19 +188,56 @@ export function createStorageDependenciesHandler({
   };
 }
 
+// "verified": a recent backup exists. "scheduled": the schedule is on and its
+// first backup is still to come. Both answer 200; anything else 503. A state
+// the top and the Firestore check do not agree on counts as unverified.
+const HEALTHY_BACKUP_STATES = new Set(["verified", "scheduled"]);
+
 function publicBackupStatus(report) {
+  const firestore = report.checks?.firestore || {};
+  const healthy =
+    HEALTHY_BACKUP_STATES.has(report.status) &&
+    firestore.status === report.status;
+  const status = healthy
+    ? report.status
+    : HEALTHY_BACKUP_STATES.has(report.status)
+      ? "unverified"
+      : report.status;
   return {
-    status: report.status,
+    status,
     checkedAt: report.checkedAt,
     checks: {
       firestore: {
-        status: report.checks?.firestore?.status || "unverified",
-        errorCode:
-          report.checks?.firestore?.errorCode ||
-          "FIRESTORE_BACKUP_STATUS_NOT_VISIBLE_TO_RUNTIME",
+        status: healthy
+          ? firestore.status
+          : HEALTHY_BACKUP_STATES.has(firestore.status)
+            ? "unverified"
+            : firestore.status || "unverified",
+        errorCode: healthy
+          ? null
+          : firestore.errorCode ||
+            "FIRESTORE_BACKUP_STATUS_NOT_VISIBLE_TO_RUNTIME",
         readOnlyCheck: true,
         restoreTested: false,
         provesRestore: false,
+        scheduleCount: Number.isInteger(firestore.scheduleCount)
+          ? firestore.scheduleCount
+          : null,
+        recurrence: ["daily", "weekly"].includes(firestore.recurrence)
+          ? firestore.recurrence
+          : null,
+        latestBackupAt:
+          typeof firestore.latestBackupAt === "string"
+            ? firestore.latestBackupAt
+            : null,
+        firstBackupPending: healthy && firestore.firstBackupPending === true,
+        retentionDays: Number.isInteger(firestore.retentionDays)
+          ? firestore.retentionDays
+          : null,
+        pointInTimeRecovery:
+          typeof firestore.pointInTimeRecovery === "boolean"
+            ? firestore.pointInTimeRecovery
+            : null,
       },
     },
   };
@@ -218,7 +260,9 @@ export function createStorageBackupsHandler({
       report = unavailableBackupReport();
     }
     const result = publicBackupStatus(report);
-    res.status(result.status === "verified" ? 200 : 503).json(result);
+    res
+      .status(HEALTHY_BACKUP_STATES.has(result.status) ? 200 : 503)
+      .json(result);
   };
 }
 
@@ -620,9 +664,7 @@ export function createPublicStatusHandler({
     const models = [
       ...mandatoryModels,
       ...probeModels.filter(
-        (model) =>
-          model.id !== "openai" &&
-          model.id !== "claude",
+        (model) => model.id !== "openai" && model.id !== "claude",
       ),
     ].map(({ name, working, state }) => ({
       name,

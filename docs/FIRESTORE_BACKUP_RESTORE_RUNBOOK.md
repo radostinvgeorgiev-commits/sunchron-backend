@@ -13,6 +13,24 @@ npm run gcp:verify:backups:readonly
 Очакване: `readOnlyCheck=true`, `restoreTested=false`, `provesRestore=false`.
 Това доказва само read-only статус, не реално възстановяване.
 
+Сървърът чете само графика на архивите (`backupSchedules`) и списъка с
+архиви (`locations/-/backups`) на Firestore Admin API. `status=verified` и
+HTTP 200 значат: има дневен или седмичен график и готов архив на базата,
+по-нов от 36 часа (дневен) или 8 дни (седмичен); `latestBackupAt` казва
+кога е. `status=scheduled` и HTTP 200 значат: графикът е включен до 36 часа
+(дневен) или 8 дни (седмичен) и първият архив още предстои
+(`firstBackupPending=true`). `retentionDays` е колко дни се пазят архивите, а
+`pointInTimeRecovery` дали е включено възстановяване към минал момент (PITR).
+Иначе HTTP 503 с `errorCode`:
+
+- `FIRESTORE_BACKUP_SCHEDULE_MISSING` — няма график за архиви;
+- `FIRESTORE_BACKUP_NOT_FOUND` — графикът е по-стар от 36 часа / 8 дни и
+  още няма готов архив;
+- `FIRESTORE_BACKUP_STALE` — последният архив е по-стар от позволеното;
+- `FIRESTORE_BACKUP_PERMISSION_DENIED` — профилът на Cloud Run няма
+  `datastore.backupSchedules.list` и `datastore.backups.list` (промяна на
+  права само след „да“ от собственика).
+
 ## 1) Подготовка на изолиран restore тест
 
 1. Избери отделна test база/проект (никога production `(default)` база).

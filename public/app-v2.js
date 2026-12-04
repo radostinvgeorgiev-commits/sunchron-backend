@@ -5,14 +5,17 @@
 // check. "?ui=v2" turns it on in this browser, "?ui=classic" turns it off
 // again (also from "Още"). Without it this file does nothing else.
 //
-// The tabs only fire the events the app already listens to
-// (novarium:daily-plan, novarium:dm …), so sign-in, chat and every module keep
-// working as they are. "Още" and anything heavier are loaded only when first
-// opened, through NovariumV2.load(name).
+// "Моят ден", "Хора" and "Още" are sheets (public/v2/*.mjs) loaded only when
+// their tab is first pressed, through NovariumV2.load(name); "Хора" in turn
+// loads public/modules/{messages,calls,feed,channels}.js per section. Every
+// entry opens the module that already does the work, so sign-in, chat and the
+// classic windows keep working as they are.
 (() => {
   const STORAGE_KEY = "novariumUi";
-  const VERSION = "20261204-v2";
+  const VERSION = "20261205-v2";
   const MODULES = Object.freeze({
+    day: () => import(`/v2/day.mjs?v=${VERSION}`),
+    people: () => import(`/v2/people.mjs?v=${VERSION}`),
     more: () => import(`/v2/more.mjs?v=${VERSION}`),
   });
 
@@ -93,39 +96,27 @@
     },
   };
 
+  // A sheet module loads on the first press of its tab and is reused after.
+  const openSheet = (name) => async (button) => {
+    closeMobileMenu();
+    button.setAttribute("aria-busy", "true");
+    try {
+      await (await load(name)).open(context);
+    } finally {
+      button.removeAttribute("aria-busy");
+    }
+  };
+
   const TABS = [
     { id: "chat", label: "Чат", icon: "fa-comments", run: showChat },
-    {
-      id: "day",
-      label: "Моят ден",
-      icon: "fa-sun",
-      run() {
-        closeMobileMenu();
-        dispatch("novarium:daily-plan");
-      },
-    },
+    { id: "day", label: "Моят ден", icon: "fa-sun", run: openSheet("day") },
     {
       id: "people",
       label: "Хора",
       icon: "fa-user-group",
-      run() {
-        closeMobileMenu();
-        dispatch("novarium:dm");
-      },
+      run: openSheet("people"),
     },
-    {
-      id: "more",
-      label: "Още",
-      icon: "fa-ellipsis",
-      async run(button) {
-        button.setAttribute("aria-busy", "true");
-        try {
-          (await load("more")).open(context);
-        } finally {
-          button.removeAttribute("aria-busy");
-        }
-      },
-    },
+    { id: "more", label: "Още", icon: "fa-ellipsis", run: openSheet("more") },
   ];
 
   function buildBar() {

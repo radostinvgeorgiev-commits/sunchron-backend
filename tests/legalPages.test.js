@@ -28,8 +28,10 @@ test("every visible sentence on the new legal pages is translated", async () => 
       .filter((line) => line.includes("|"))
       .map((line) => line.split("|")),
   );
+  // The legal pages in every language of the manifesto that the site offers
+  // (zh, tr, hi, ur, ar and uk since 04.12).
   const catalogs = await Promise.all(
-    ["de", "es", "fr", "it", "ro"].map(async (language) =>
+    ["de", "es", "fr", "it", "ro", "zh", "tr", "hi", "ur", "ar", "uk"].map(async (language) =>
       JSON.parse(await readPublic(`locales/${language}.json`)),
     ),
   );

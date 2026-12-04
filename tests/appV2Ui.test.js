@@ -125,7 +125,10 @@ test("?ui=v2 adds the stylesheet and the four tabs, and is remembered", () => {
 
 test("Моят ден, Хора и Още are sheets loaded only when their tab is pressed", () => {
   const window = run("https://novariumai.com/?ui=v2");
-  assert.deepEqual([...window.NovariumV2.modules], ["day", "people", "more"]);
+  assert.deepEqual(
+    [...window.NovariumV2.modules],
+    ["day", "people", "more", "workspace"],
+  );
   for (const name of ["day", "people", "more"]) {
     assert.match(
       script,
@@ -196,6 +199,8 @@ test("„Още“ only fires existing events and is a module of its own", () =>
     "public/v2/day.mjs",
     "public/v2/people.mjs",
     "public/v2/sheet.mjs",
+    "public/v2/workspace.mjs",
+    "public/web-panel.js",
     "public/app-v2.js",
   ]) {
     const check = spawnSync(process.execPath, ["--check", file], {

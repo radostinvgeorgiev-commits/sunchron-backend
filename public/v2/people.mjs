@@ -15,7 +15,7 @@ import {
   show,
 } from "./sheet.mjs";
 
-const VERSION = "20261205-v2";
+const VERSION = "20261205-desktop";
 const SECTIONS = [
   { id: "chats", label: "Разговори" },
   { id: "wall", label: "Стена" },

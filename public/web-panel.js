@@ -312,4 +312,21 @@
     if (action === "plugins") document.getElementById("toolsBtn")?.click();
     if (action === "tasks" || action === "uploads") void loadData(action);
   });
+
+  // For the v2 shell: open a link from the chat in this panel. Only public
+  // HTTPS addresses pass (the same check as the address bar); a new tab is
+  // used when one is already showing a page.
+  function openUrl(raw) {
+    const url = parseAddress(String(raw || ""));
+    if (!url || shell.hidden) return false;
+    if (panel.hidden) open();
+    if (activeTab && tabs.length < maxTabs) newTab();
+    navigate(url);
+    return true;
+  }
+  globalThis.NovariumWebPanel = Object.freeze({
+    canOpen: (raw) => Boolean(parseAddress(String(raw || ""))),
+    openUrl,
+    isOpen: () => !panel.hidden,
+  });
 })();

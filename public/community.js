@@ -709,9 +709,11 @@
       if (ev.target === modal) modal.remove();
     });
     modal.querySelector(".nv-ss-copy")?.addEventListener("click", async (ev) => {
+      // Kept before the await, like the upload input below.
+      const copyButton = ev.currentTarget;
       try {
         await navigator.clipboard.writeText(shareText);
-        ev.currentTarget.textContent = `✓ ${text("Копирано! Постави в Instagram / TikTok")}`;
+        copyButton.textContent = `✓ ${text("Копирано! Постави в Instagram / TikTok")}`;
       } catch {}
     });
     document.body.appendChild(modal);
@@ -950,7 +952,10 @@
   };
 
   $(".media-upload-input")?.addEventListener("change", async (e) => {
-    const file = e.currentTarget.files?.[0];
+    // Kept before the first await: after it the event no longer names the
+    // input (currentTarget is null).
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
     if (file.size > 50 * 1024 * 1024) {
       mediaStatus(text("Видеото трябва да е до 50 MB."));
@@ -970,7 +975,7 @@
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || text("Грешка при качване."));
-      e.currentTarget.value = "";
+      input.value = "";
       mediaStatus(text("✓ Видеото е качено и готово за гледане!"));
       renderMedia(d.videos || []);
     } catch (err) {

@@ -39,9 +39,12 @@ function ownerKey(ownerId) {
 // exactly `size`. `cuts` holds the index of every chunk that the same
 // paragraph runs on from into the next chunk, so joinChunks puts every
 // paragraph back whole, in its place. A piece's own spaces stay, also at the
-// start of the rest. What does not come back as it was: Windows line ends
-// become plain ones, the spaces at a paragraph's start and end are dropped,
-// and paragraphs come back one blank line apart.
+// start of the rest. Only spaces and line breaks around paragraphs do not
+// come back as they were: Windows line ends become plain ones, the spaces at
+// a paragraph's start and end (also the indent of its first line) are
+// dropped, and paragraphs come back one blank line apart. A line of only
+// spaces between paragraphs comes back empty inside a chunk and is lost
+// between two chunks.
 export function chunkText(text, size = KNOWLEDGE_LIMITS.chunkChars) {
   const paragraphs = String(text || "").replace(/\r\n/gu, "\n").split(/\n{2,}/u);
   const chunks = [];
@@ -76,7 +79,9 @@ export function splitIntoChunks(text, size = KNOWLEDGE_LIMITS.chunkChars) {
 // paragraph apart. A file saved before them has none: a chunk of exactly
 // `size` characters with no blank line inside is taken for a cut piece, so
 // there a paragraph that ended at exactly `size` characters runs on into the
-// next.
+// next. Such a file also lost, when it was saved, the spaces or line break at
+// the start of the rest of a cut paragraph, so its copy joins the two sides
+// of that cut.
 export function joinChunks(chunks, size = KNOWLEDGE_LIMITS.chunkChars, cuts = null) {
   const exact = Array.isArray(cuts) ? new Set(cuts) : null;
   let text = "";

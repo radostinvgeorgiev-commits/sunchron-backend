@@ -546,10 +546,32 @@ export class MediaChannelsService {
     return this._serialize(state, owner);
   }
 
-  // The upload's file when its video did not reach the list.
+  // The upload's file when its video did not reach the list. A file that an
+  // entry shows stays: the write went through after all. Otherwise the name
+  // waits in the pending list while the file is deleted, so a failed delete
+  // is retried by the cleanup timer like any other. When the list cannot be
+  // read or written, the file is deleted once without it.
   async discardUploadedFile(objectName) {
+    const name = String(objectName || "");
+    if (UPLOADED_VIDEO_OBJECT.test(name)) {
+      const bucket = this._storage.bucket();
+      let shown = false;
+      try {
+        await this._change((draft) => {
+          shown = draft.videos.some((video) => mediaObjectNameFromUrl(video.mediaUrl, bucket) === name);
+          if (shown || draft.pendingFileDeletes.includes(name)) return NO_CHANGE;
+          draft.pendingFileDeletes = [...draft.pendingFileDeletes, name].slice(-MAX_PENDING_FILE_DELETES);
+          return null;
+        });
+        if (shown) return false;
+        const { deleted } = await this._deleteFiles([name]);
+        return deleted === 1;
+      } catch (error) {
+        logSafeError("[Media] Unlisted upload queue failure", error);
+      }
+    }
     try {
-      await this._storage.deleteObject(objectName);
+      await this._storage.deleteObject(name);
       return true;
     } catch (error) {
       logSafeError("[Media] Unlisted upload delete failure", error);
@@ -618,9 +640,9 @@ export class MediaChannelsService {
   }
 
   // The channel's own person or the site owner takes a video off the list;
-  // an uploaded file goes from Cloud Storage with it. Besides these two, only
-  // a new post removes a video: on a full channel its own oldest entry, on a
-  // full list the oldest entry of the biggest channels (roomFor).
+  // an uploaded file goes from Cloud Storage with it. Besides these two, a
+  // new post removes only the poster's own oldest entry (roomFor), and
+  // account deletion removes all of a person's entries (purgeChannelVideos).
   async remove(owner, videoId) {
     const me = normalizeAuthor(owner).id;
     const isOwner = owner?.role === "owner";

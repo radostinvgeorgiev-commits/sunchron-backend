@@ -497,6 +497,87 @@ test("an upload that loses the last place meanwhile is refused and its file dele
   assert.deepEqual(downStorage.uploads, []);
 });
 
+test("a refused upload whose file does not delete waits in the pending list until the cleanup deletes it", async () => {
+  const store = createLocalDocumentStore();
+  // 199 entries: one place left, and Alice has none.
+  await store.set(COLLECTION, DOC_ID, {
+    videos: [...nineFullChannels(), ...entriesOf("dora-", userHandleFor("dora@example.com"), 19)],
+    subscriptions: {},
+  });
+  let broken = true;
+  const storage = fakeStorage({ fails: () => broken });
+  const other = new MediaChannelsService({ store, storage: fakeStorage() });
+  let raced = false;
+  const racing = new MediaChannelsService({
+    store: {
+      get: (...args) => store.get(...args),
+      commitOperations: async (operations) => {
+        if (!raced) {
+          raced = true;
+          // Bob takes the last place between the upload's read and its write.
+          await other.publish(bob, { title: "Последното място", videoUrl: YOUTUBE_LINK });
+        }
+        return store.commitOperations(operations);
+      },
+    },
+    storage,
+  });
+  const { value: response, lines } = await captureErrors(() =>
+    request(appFor(racing, storage))
+      .post("/api/media/upload")
+      .set("Content-Type", "video/mp4")
+      .send(Buffer.from("fake video bytes")),
+  );
+  assert.equal(response.status, 409);
+  const [{ name }] = storage.uploads;
+  assert.deepEqual(storage.attempts, [name]);
+  assert.deepEqual(storage.deleted, []);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0][0], "[Media] Video file delete failure");
+  assert.deepEqual((await storedDoc(store)).data.pendingFileDeletes, [name]);
+
+  broken = false;
+  assert.equal(await racing.retryPendingFileDeletes(), 1);
+  assert.deepEqual(storage.deleted, [name]);
+  assert.equal((await storedDoc(store)).data.pendingFileDeletes, undefined);
+});
+
+test("an upload whose write went through but answered with an error keeps its video and its file", async () => {
+  const store = createLocalDocumentStore();
+  const storage = fakeStorage();
+  let lost = false;
+  const media = new MediaChannelsService({
+    store: {
+      get: (...args) => store.get(...args),
+      commitOperations: async (operations) => {
+        const result = await store.commitOperations(operations);
+        if (!lost) {
+          lost = true;
+          // The write is saved, but its answer never comes back.
+          throw Object.assign(new Error("deadline"), { code: "FIRESTORE_UNAVAILABLE", status: 503 });
+        }
+        return result;
+      },
+    },
+    storage,
+  });
+  const { value: response } = await captureErrors(() =>
+    request(appFor(media, storage))
+      .post("/api/media/upload")
+      .set("Content-Type", "video/mp4")
+      .send(Buffer.from("fake video bytes")),
+  );
+  assert.equal(response.status, 503);
+  const [{ name }] = storage.uploads;
+  // The list shows the file, so it is neither deleted nor queued.
+  assert.deepEqual(storage.attempts, []);
+  const stored = (await storedDoc(store)).data;
+  assert.deepEqual(stored.videos.map((video) => mediaObjectNameFromUrl(video.mediaUrl, BUCKET)), [name]);
+  assert.equal(stored.pendingFileDeletes, undefined);
+  assert.equal(await media.discardUploadedFile(name), false);
+  assert.deepEqual(storage.attempts, []);
+});
+
 async function twoChannels() {
   const ctx = service();
   const { media } = ctx;

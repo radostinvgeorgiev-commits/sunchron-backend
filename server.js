@@ -63,6 +63,8 @@ import workspacesRouter from "./src/routes/workspacesRouter.js";
 import tasksRouter from "./src/routes/tasksRouter.js";
 import taskRunsRouter from "./src/routes/taskRunsRouter.js";
 import prospectiveRemindersRouter from "./src/routes/prospectiveRemindersRouter.js";
+import { createReminderDeliveryRouter } from "./src/routes/reminderDeliveryRouter.js";
+// Mounted for T.14 deliver-due (owner session or cron secret)
 import { createShareRouter, createSharedReadRouter } from "./src/routes/shareRouter.js";
 import { createShareService } from "./src/services/shareService.js";
 import createVoiceRouter from "./src/routes/voiceRouter.js";
@@ -612,6 +614,10 @@ app.use(
   requireOwnerSession,
   privateApiRateLimiter,
   prospectiveRemindersRouter,
+);
+app.use(
+  "/api/reminders",
+  createReminderDeliveryRouter({ rateLimiter: privateApiRateLimiter }),
 );
 app.use(
   "/api/tester-auth",

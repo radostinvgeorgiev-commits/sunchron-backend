@@ -1,6 +1,7 @@
 /**
  * Т. 14 — защитен маршрут за фонова доставка на напомняния.
  * Достъпен за логнатия собственик ИЛИ чрез валиден X-Reminder-Cron-Secret.
+ * Fail-closed: ownerId се взема само от сесията за потребители; cron може да подава явен ownerId.
  */
 import { Router } from 'express';
 import { createReminderDeliveryService } from '../services/reminderDeliveryService.js';
@@ -8,26 +9,35 @@ import { createReminderDeliveryService } from '../services/reminderDeliveryServi
 export function createReminderDeliveryRouter({
   deliveryService = createReminderDeliveryService(),
   cronSecret = process.env.REMINDER_CRON_SECRET || '',
-  requireOwner = true,
+  rateLimiter = null,
 } = {}) {
   const router = Router();
 
-  function isAuthorized(req) {
-    if (cronSecret && req.get('X-Reminder-Cron-Secret') === cronSecret) {
-      return true;
-    }
-    if (requireOwner && req.owner && req.owner.memoryOwnerId) {
-      return true;
-    }
-    return false;
+  if (typeof rateLimiter === 'function') {
+    router.use(rateLimiter);
+  }
+
+  function isCron(req) {
+    return Boolean(cronSecret && req.get('X-Reminder-Cron-Secret') === cronSecret);
+  }
+
+  function isOwner(req) {
+    return Boolean(req.owner && req.owner.memoryOwnerId);
   }
 
   router.post('/deliver-due', async (req, res) => {
-    if (!isAuthorized(req)) {
+    const cron = isCron(req);
+    const owner = isOwner(req);
+
+    if (!cron && !owner) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
 
-    const ownerId = req.body?.ownerId || req.owner?.memoryOwnerId;
+    // За потребителска сесия — само собственият ownerId. Cron може да подава явен.
+    const ownerId = cron
+      ? (req.body?.ownerId || null)
+      : req.owner.memoryOwnerId;
+
     if (!ownerId) {
       return res.status(400).json({ error: 'ownerId is required' });
     }
@@ -44,7 +54,7 @@ export function createReminderDeliveryRouter({
         maxBatch: req.body?.maxBatch,
       });
       res.json(result);
-    } catch (error) {
+    } catch {
       res.status(500).json({ error: 'Delivery failed' });
     }
   });

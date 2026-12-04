@@ -53,6 +53,8 @@ export function renderPost(post) {
     id: post?.id || "",
     title: escapeHtml(post?.title || ""),
     body: escapeHtml(post?.body || ""),
-    author: escapeHtml(post?.authorName || ""),
+    // The wall's API calls the author "author"; "authorName" is kept for
+    // older callers.
+    author: escapeHtml(post?.author || post?.authorName || ""),
   };
 }

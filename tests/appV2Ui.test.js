@@ -113,7 +113,6 @@ test("?ui=v2 adds the stylesheet and the four tabs, and is remembered", () => {
   );
   assert.deepEqual(tabs, ["Чат", "Моят ден", "Хора", "Още"]);
   assert.equal(window.localStorage.getItem("novariumUi"), "v2");
-  assert.deepEqual([...window.NovariumV2.modules], ["more"]);
 
   const again = run("https://novariumai.com/", { novariumUi: "v2" });
   assert.equal(again.document.querySelectorAll(".v2-tab").length, 4);
@@ -124,27 +123,54 @@ test("?ui=v2 adds the stylesheet and the four tabs, and is remembered", () => {
   assert.equal(classic.localStorage.getItem("novariumUi"), "classic");
 });
 
-test("the tabs fire the events the app already handles", () => {
+test("Моят ден, Хора и Още are sheets loaded only when their tab is pressed", () => {
   const window = run("https://novariumai.com/?ui=v2");
-  const fired = [];
-  for (const name of ["novarium:daily-plan", "novarium:dm"]) {
-    window.document.addEventListener(name, () => fired.push(name));
+  assert.deepEqual([...window.NovariumV2.modules], ["day", "people", "more"]);
+  for (const name of ["day", "people", "more"]) {
+    assert.match(
+      script,
+      new RegExp(`${name}: \\(\\) => import\\(\`/v2/${name}\\.mjs`, "u"),
+    );
   }
-  window.document.querySelector('[data-v2-tab="day"]').click();
-  window.document.querySelector('[data-v2-tab="people"]').click();
-  assert.deepEqual(fired, ["novarium:daily-plan", "novarium:dm"]);
-  assert.equal(
-    window.document
-      .querySelector('[data-v2-tab="people"]')
-      .getAttribute("aria-current"),
-    "page",
+  assert.doesNotMatch(
+    index,
+    /\/modules\//u,
+    "the community modules are not loaded with the page",
   );
-  assert.equal(
-    window.document
-      .querySelector('[data-v2-tab="chat"]')
-      .hasAttribute("aria-current"),
-    false,
+});
+
+test("Хора loads each community module only for its own section", () => {
+  const people = readFileSync(
+    new URL("../public/v2/people.mjs", import.meta.url),
+    "utf8",
   );
+  for (const name of ["messages", "calls", "feed", "channels"]) {
+    assert.match(people, new RegExp(`import\\(\`/modules/${name}\\.js`, "u"));
+  }
+  assert.doesNotMatch(
+    people,
+    /^import .*\/modules\//mu,
+    "no community module is imported up front",
+  );
+  assert.doesNotMatch(people, /innerHTML/u);
+});
+
+test("Моят ден gathers the day plan, tasks, reminders and routines", () => {
+  const day = readFileSync(
+    new URL("../public/v2/day.mjs", import.meta.url),
+    "utf8",
+  );
+  for (const piece of [
+    "novarium:daily-plan",
+    "novarium:todos",
+    "focusBtn",
+    "novarium:routines",
+    "/api/todos",
+    "/api/reminders",
+    "/api/routines",
+  ]) {
+    assert.ok(day.includes(piece), piece);
+  }
 });
 
 test("„Още“ only fires existing events and is a module of its own", () => {
@@ -165,7 +191,13 @@ test("„Още“ only fires existing events and is a module of its own", () =>
     );
     assert.ok(handled, `${event} has no listener`);
   }
-  for (const file of ["public/v2/more.mjs", "public/app-v2.js"]) {
+  for (const file of [
+    "public/v2/more.mjs",
+    "public/v2/day.mjs",
+    "public/v2/people.mjs",
+    "public/v2/sheet.mjs",
+    "public/app-v2.js",
+  ]) {
     const check = spawnSync(process.execPath, ["--check", file], {
       encoding: "utf8",
     });

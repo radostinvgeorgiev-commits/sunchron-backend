@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 
 // The v2 shell (public/app-v2.js): off by default, on with ?ui=v2, four tabs
-// on a phone that reach the existing app, "Още" loaded only when pressed, and
-// the way back to the classic look.
+// on a phone; "Моят ден", "Хора" and "Още" load only when pressed, "Хора"
+// loads public/modules/* per section; and the way back to the classic look.
 export async function appV2(browser, origin) {
   const page = await browser.newPage({
     viewport: { width: 390, height: 844 },
@@ -15,6 +15,42 @@ export async function appV2(browser, origin) {
     if (request.url().includes("/v2/more.mjs"))
       moreRequests.push(request.url());
   });
+  const moduleRequests = [];
+  page.on("request", (request) => {
+    if (/\/modules\/\w+\.js/u.test(request.url()))
+      moduleRequests.push(request.url());
+  });
+  const answers = {
+    "/api/dm": {
+      threads: [{ peer: "ana", peerName: "Ана", lastMessage: "Здравей <b>" }],
+    },
+    "/api/dm/ice-servers": {
+      iceServers: [
+        { urls: ["stun:stun.example.test"] },
+        { urls: ["turn:turn.example.test:443"] },
+      ],
+    },
+    "/api/community": {
+      posts: [{ id: "p1", title: "Първа публикация", author: "Мария" }],
+    },
+    "/api/media": {
+      videos: [{ id: "v1", title: "Видео", channelName: "Канал" }],
+    },
+    "/api/todos": { items: [{ done: false }, { done: false }, { done: true }] },
+    "/api/reminders": {
+      items: [{ status: "scheduled" }, { status: "delivered" }],
+    },
+    "/api/routines": { items: [] },
+  };
+  await page.route(
+    /\/api\/(dm|community|media|todos|reminders|routines)(\/ice-servers)?(\?.*)?$/u,
+    (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (route.request().method() !== "GET" || !answers[path])
+        return route.fallback();
+      return route.fulfill({ json: answers[path] });
+    },
+  );
   try {
     await page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
     await page
@@ -50,7 +86,59 @@ export async function appV2(browser, origin) {
       `the bar covers the composer: ${JSON.stringify({ composer, bar })}`,
     );
 
+    // Моят ден: the plan, tasks, reminders and routines with real counts.
+    await page.locator('[data-v2-tab="day"]').click();
+    const day = page.locator('.v2-sheet[open][aria-label="Моят ден"]');
+    await day.locator('[data-v2-day="routines"]').waitFor({ timeout: 10000 });
+    assert.ok(
+      (await day.locator('[data-v2-day="todos"]').innerText()).includes(
+        "2 отворени",
+      ),
+    );
+    assert.ok(
+      (await day.locator('[data-v2-day="reminders"]').innerText()).includes(
+        "1 предстоящо",
+      ),
+    );
+    assert.ok(
+      (await day.locator('[data-v2-day="routines"]').innerText()).includes(
+        "Нищо за момента",
+      ),
+    );
+    await day.locator(".v2-sheet-close").click();
+
+    // Хора: each section loads its own module from public/modules/ when shown.
+    assert.equal(
+      moduleRequests.length,
+      0,
+      "community modules loaded before „Хора“",
+    );
     await page.locator('[data-v2-tab="people"]').click();
+    const people = page.locator('.v2-sheet[open][aria-label="Хора"]');
+    await people.locator('[data-v2-thread="ana"]').waitFor({ timeout: 10000 });
+    assert.ok(
+      (await people.locator('[data-v2-thread="ana"]').innerText()).includes(
+        "Здравей <b>",
+      ),
+      "the message is not shown as plain text",
+    );
+    assert.equal(await people.locator('[data-v2-calls="relay"]').count(), 1);
+    assert.deepEqual(
+      moduleRequests.map((url) => url.match(/modules\/(\w+)\.js/u)[1]).sort(),
+      ["calls", "messages"],
+    );
+    await people.locator('[data-v2-people-tab="wall"]').click();
+    await people.locator('[data-v2-post="p1"]').waitFor({ timeout: 10000 });
+    assert.ok(
+      (await people.locator('[data-v2-post="p1"]').innerText()).includes(
+        "Мария",
+      ),
+    );
+    await people.locator('[data-v2-people-tab="channels"]').click();
+    await people.locator('[data-v2-video="v1"]').waitFor({ timeout: 10000 });
+    assert.equal(moduleRequests.length, 4);
+    await people.locator('[data-v2-people-tab="chats"]').click();
+    await people.locator('[data-v2-open="dm"]').click();
     await page
       .locator(".community-dialog")
       .waitFor({ state: "visible", timeout: 10000 });

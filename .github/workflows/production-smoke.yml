@@ -187,9 +187,15 @@ jobs:
               process.stdin.on("end", () => {
                 const report = JSON.parse(input).backups;
                 const firestore = report?.checks?.firestore;
+                // The daily backup schedule is on, so the server reports a
+                // ready backup ("verified") or, until the first one is made,
+                // "scheduled" (docs/FIRESTORE_BACKUP_RESTORE_RUNBOOK.md). Any
+                // other state is a real backup problem. The check only reads
+                // and never claims that a restore was tested.
+                console.log(`backups=${report?.status} firestore=${firestore?.status} error=${firestore?.errorCode ?? "none"}`);
                 if (
-                  report?.status !== "unverified" ||
-                  firestore?.status !== "unverified" ||
+                  !["verified", "scheduled"].includes(report?.status) ||
+                  firestore?.status !== report?.status ||
                   firestore?.readOnlyCheck !== true ||
                   firestore?.restoreTested !== false
                 ) process.exit(1);

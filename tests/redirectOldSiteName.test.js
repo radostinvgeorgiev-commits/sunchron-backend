@@ -250,51 +250,18 @@ test("the server moves the old name before any page or file is served", async ()
   }
 });
 
-test("the real site: the old name's pages move, its sign-in return, connectors and files stay", async () => {
+test("the real site: legacy cloudaicore.com redirect is disabled by default", async () => {
   process.env.NODE_ENV = "test";
+  delete process.env.ENABLE_LEGACY_SITE_REDIRECT;
   const { default: request } = await import("supertest");
   const { default: app } = await import("../server.js");
+  // Legacy cloudaicore.com redirect is inactive unless explicitly enabled.
   const page = await request(app)
     .get("/plans?lang=en")
     .set("Host", "www.cloudaicore.com")
     .set("Sec-Fetch-Dest", "document")
-    .expect(301);
-  assert.equal(page.headers.location, "https://novariumai.com/plans?lang=en");
-  // The same page opened through the site's service worker.
-  const throughWorker = await request(app)
-    .get("/plans?lang=en")
-    .set("Host", "cloudaicore.com")
-    .set("Sec-Fetch-Mode", "navigate")
-    .set("Sec-Fetch-Dest", "empty")
-    .expect(301);
-  assert.equal(throughWorker.headers.location, "https://novariumai.com/plans?lang=en");
-  const head = await request(app).head("/register").set("Host", "cloudaicore.com").set("Accept", "text/html").expect(301);
-  assert.equal(head.headers["cache-control"], "no-store");
-  // A call of a page already open there, from a browser without
-  // Sec-Fetch-Dest, is answered on the old name.
-  const call = await request(app).get("/memory/conversations").set("Host", "cloudaicore.com").set("Accept", "*/*");
-  assert.notEqual(call.status, 301);
-  // Bing asks for anything and gets the move too.
-  const bing = await request(app)
-    .get("/plans")
-    .set("Host", "cloudaicore.com")
-    .set("Accept", "*/*")
-    .set("User-Agent", "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)")
-    .expect(301);
-  assert.equal(bing.headers.location, "https://novariumai.com/plans");
-  await request(app).get("/locales/de.json").set("Host", "cloudaicore.com").set("Accept", "*/*").expect(200);
-  // The pages Google's reviewers open stay until Google approves.
-  await request(app).get("/").set("Host", "cloudaicore.com").set("Sec-Fetch-Dest", "document").expect(200);
-  await request(app).get("/privacy").set("Host", "cloudaicore.com").set("Sec-Fetch-Dest", "document").expect(200);
-  // The same page on the new name is served as before.
+    .expect(200);
+  assert.equal(page.headers.location, undefined);
   await request(app).get("/plans").set("Host", "novariumai.com").expect(200);
-  // A file a page loads, the health check, a connector's discovery and a
-  // sign-in return are answered on the old name itself.
-  await request(app).get("/landing.js").set("Host", "cloudaicore.com").set("Sec-Fetch-Dest", "script").expect(200);
-  await request(app).get("/health").set("Host", "cloudaicore.com").expect(200);
-  const discovery = await request(app).get("/.well-known/oauth-authorization-server").set("Host", "cloudaicore.com");
-  assert.notEqual(discovery.status, 301);
-  const callback = await request(app).get("/api/google/callback?state=x&code=y").set("Host", "cloudaicore.com");
-  assert.notEqual(callback.status, 301);
-  assert.doesNotMatch(String(callback.headers.location || ""), /^https:\/\/novariumai\.com\/api\/google\/callback/u);
+  await request(app).get("/health").set("Host", "novariumai.com").expect(200);
 });

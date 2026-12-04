@@ -662,7 +662,10 @@
         .replace(/<w:tab\/>/gu, "\t")
         .replace(/<w:br\/>/gu, "\n")
         .replace(/<\/w:p>/gu, "\n")
-        .replace(/<[^>]+>/gu, ""),
+        .replace(/<[^>]+>/gu, "")
+        // Word writes a „<“ of the text as „&lt;“, so a „<“ still here is
+        // part of a broken tag, not of the text.
+        .replace(/</gu, ""),
     );
   };
   $(".book-upload-file").addEventListener("change", (event) => {

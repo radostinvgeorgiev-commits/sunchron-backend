@@ -709,6 +709,11 @@ test("a yes to the agent's offer to tell what awaits the person reads only that 
 // V8 stops optimizing a pattern longer than 20 KB, and a test then takes
 // about 40 times longer: every pattern of the day questions stays below it,
 // and a long message of short lines stays quick (fifth review 04.12: 80 ms).
+// The first two reads are not timed: they compile the patterns and the code
+// (about 500 ms on a developer's machine). The bound is loose on purpose:
+// GitHub's machines, running several test files at once, take up to 6 times
+// longer (173 ms where a developer's took 30 ms), and a pattern over 20 KB
+// would still take seconds there.
 test("the day patterns stay small and a long message of short lines stays quick", () => {
   for (const pattern of DAY_PATTERNS) assert.ok(pattern.source.length < 20 * 1024, `${pattern.source.length}`);
   for (const [head, line] of [
@@ -719,11 +724,11 @@ test("the day patterns stay small and a long message of short lines stays quick"
   ]) {
     const message = head + line.repeat(Math.floor((5950 - head.length) / line.length));
     let best = Infinity;
-    for (let run = 0; run < 3; run += 1) {
+    for (let run = 0; run < 5; run += 1) {
       const started = performance.now();
       detectCapabilityRequests(` ${" ".repeat(run)}${message}`, { toolInventory: true });
-      best = Math.min(best, performance.now() - started);
+      if (run >= 2) best = Math.min(best, performance.now() - started);
     }
-    assert.ok(best < 100, `${JSON.stringify(head)}: ${Math.round(best)} ms`);
+    assert.ok(best < 400, `${JSON.stringify(head)}: ${Math.round(best)} ms`);
   }
 });

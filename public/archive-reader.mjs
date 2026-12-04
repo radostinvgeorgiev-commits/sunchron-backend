@@ -376,7 +376,8 @@ export function extractX(files) {
       const body = String(tweet?.full_text || tweet?.text || "");
       if (!body.trim() || /^RT @/u.test(body)) continue;
       const at = isoSeconds(tweet.created_at);
-      posts.push({ at, label: day(at), text: body.replace(/&amp;/gu, "&").replace(/&lt;/gu, "<").replace(/&gt;/gu, ">") });
+      // „&amp;“ is read last, so a post that says „&amp;lt;“ keeps „&lt;“.
+      posts.push({ at, label: day(at), text: body.replace(/&lt;/gu, "<").replace(/&gt;/gu, ">").replace(/&amp;/gu, "&") });
     }
   }
   return [{ name: "X: моите публикации", text: packLines(posts) }].filter(({ text }) => text.length >= 20);

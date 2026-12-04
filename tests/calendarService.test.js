@@ -8,6 +8,7 @@ import {
   isCalendarReadRequest,
   isCalendarWriteRequest,
   myDayAsked,
+  myDaysAsked,
   parseCalendarEventDraft,
   prepareCalendarEvent,
 } from "../src/services/calendarService.js";
@@ -48,6 +49,26 @@ test("the person's day in their own words reads the calendar; other things and g
     "деня ми за днес",
     "moyat den dnes molya",
     "kakvo mi e denya dnes",
+    // Second review 04.12: more bare words, a request word, a time of day.
+    "Направи ми преглед на деня ми",
+    "Подготви ме за деня ми",
+    "Искам деня ми за днес",
+    "к'во ми е деня днес",
+    "Моят ден 🙂",
+    "Добро утро ☀️ моят ден",
+    "Хайде моят ден",
+    "моят ден днес благодаря",
+    "деня ми днес ако обичаш",
+    "Моят ден: днес",
+    "моят ден днес накратко",
+    "моят ден утре сутринта",
+    "моят ден днес и утре",
+    // A week, a weekday or a date in English too (the calendar, not one day).
+    "What do I have this week?",
+    "what do I have on monday",
+    "What's my day like on Friday?",
+    "What's my day been like?",
+    "How is my day shaping up?",
   ]) {
     assert.equal(isCalendarReadRequest(words), true, words);
   }
@@ -71,6 +92,18 @@ test("the person's day in their own words reads the calendar; other things and g
     "Как ти е денят?",
     "Здравей! Как ти е денят?",
     "What's my day rate?",
+    // How the day goes, with no comma before the question (second review
+    // 04.12: these read the whole day with the mail).
+    "денят ми е тежък какво да правя",
+    "кажи ми нещо хубаво денят ми е тежък",
+    "денят ми беше тежък разкажи ми виц",
+    "моят ден започна зле как да се успокоя",
+    "днес ми е ден за почивка нали?",
+    "Моят ден беше дълъг а твоят?",
+    "Кога ми е денят за отпуск?",
+    "denyat mi beshe tezhak kakvo da pravya",
+    "моят ден мина добре как си",
+    "денят ми беше супер а твоят?",
     // Another of the person's things, also in Latin letters.
     "какво имам днес в Google Drive",
     "kakvo imam dnes v drive",
@@ -98,9 +131,55 @@ test("the day asked for, and the agent's offer of the day", () => {
     assert.notEqual(myDayAsked(offer, today, { offer: true }), "", offer);
   }
   assert.equal(myDayAsked("Искаш ли да видиш какво ти предстои утре?", today, { offer: true }), "2026-12-05");
+  // The agent's small talk offers nothing (second review 04.12: a „Добре“
+  // after it read the person's mail).
+  for (const talk of [
+    "Как ти е денят?",
+    "Как мина денят ти?",
+    "Какъв е твоят ден?",
+    "Как е твоят ден?",
+    "Какво ти предстои днес?",
+    "кажи ми как мина денят ти.",
+    "How's your day going?",
+    "What's your day like?",
+  ]) {
+    assert.equal(myDayAsked(talk, today, { offer: true }), "", talk);
+  }
+  assert.equal(myDayAsked("Want me to go over your day?", today, { offer: true }), today);
+  // Every day asked for: „днес и утре“ both, „другиден“ and „след утре“ the
+  // day after tomorrow; a date or a weekday is the calendar, not one day.
+  assert.deepEqual(myDaysAsked("какво имам днес и утре", today), [today, "2026-12-05"]);
+  assert.deepEqual(myDaysAsked("kakvo imam dnes i utre", today), [today, "2026-12-05"]);
+  assert.deepEqual(myDaysAsked("какво имам утре и вдругиден", today), ["2026-12-05", "2026-12-06"]);
+  assert.deepEqual(myDaysAsked("какво ми е деня другиден", today), ["2026-12-06"]);
+  assert.deepEqual(myDaysAsked("какво ми е деня след утре", today), ["2026-12-06"]);
+  assert.deepEqual(myDaysAsked("What's my day the day after tomorrow?", today), ["2026-12-06"]);
+  assert.deepEqual(myDaysAsked("Какъв ми е денят на 10 декември?", today), []);
+  assert.deepEqual(myDaysAsked("какво ми е деня в петък", today), []);
+  // „Сутрешен“ holds no „утре“; „утрешния“ and „днеска“ are whole day words.
+  assert.deepEqual(myDaysAsked("Сутрешен преглед: моят ден", today, { asked: true }), [today]);
+  assert.deepEqual(myDaysAsked("Сутрешен преглед: моят ден днес", today, { asked: true }), [today]);
+  assert.deepEqual(myDaysAsked("Моят ден утре сутринта", today), ["2026-12-05"]);
+  assert.deepEqual(myDaysAsked("Моят ден днеска", today), [today]);
+  // With the plain-words reader's request the day words need no question.
+  assert.equal(myDayAsked("моят ден днес 🙂", today), today);
+  assert.equal(myDayAsked("денят ми беше тежък", today, { asked: true }), "");
   // A question about the tools reads only the calendar's own words.
   assert.equal(isCalendarReadRequest("Кои инструменти можеш да ползваш за моя ден?", { day: false }), false);
   assert.equal(isCalendarReadRequest("Използвай инструментите за календара", { day: false }), true);
+});
+
+// Second review 04.12: the greeting words before „моят ден“ took 2^k tries
+// (a 4000-character message held the server for over a second).
+test("a long message of greetings and day words is read at once", () => {
+  const part = "окей".repeat(17) + " моят ден x";
+  let message = part;
+  while ((message + ", " + part).length <= 6000) message += ", " + part;
+  const started = performance.now();
+  myDayAsked(message, "2026-12-04");
+  isCalendarReadRequest(message);
+  myDayAsked(`${"окей ".repeat(1100)}моят ден x`, "2026-12-04");
+  assert.ok(performance.now() - started < 200, `${Math.round(performance.now() - started)} ms`);
 });
 
 test("recognizes a calendar write without also routing it as a read", () => {

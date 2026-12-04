@@ -8,6 +8,7 @@ import { webPanel } from "./web-panel.mjs";
 import { television } from "./television.mjs";
 import { makeZip } from "./make-zip.mjs";
 import { FULL_DESCRIPTIONS, MEDIA_DESCRIPTIONS, startStubServer } from "./stub-server.mjs";
+import { appV2 } from "./app-v2.mjs";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const publicIndex = process.argv.indexOf("--public");
@@ -1388,14 +1389,15 @@ async function openSignIn(page) {
 
 async function publicChecks(origin) {
   const { page, errors } = await openPage(origin, { width: 390, height: 844 });
-  await step("Жив сайт: началото е новото, с „Твоят AI. Твоят свят.“", async () => {
+  await step("Жив сайт: началото показва NovariumAI и какво прави", async () => {
     await page.waitForTimeout(1500);
     expect(await page.locator("#publicTitle").isVisible(), "няма заглавие");
-    expect((await page.textContent(".landing-kicker")).includes("Твоят AI. Твоят свят."), "няма слогана");
+    expect((await page.textContent(".landing-lead")).includes("Личен AI аватар"), "няма описанието");
     expect(!errors.length, errors[0]);
   });
   await step("Жив сайт: демото „Как помни“ се плъзга отстрани и отговаря без вход", async () => {
-    await page.click('.landing-dock a[href="#how"]');
+    // On a phone the site's links sit in a row under the logo.
+    await page.click('.landing-nav a[href="#how"]');
     await page.locator("#how.is-open").waitFor({ timeout: 5000 });
     await page.waitForTimeout(400);
     await page.click('[data-demo="1"]');
@@ -1406,7 +1408,7 @@ async function publicChecks(origin) {
     await page.waitForFunction(() => !document.querySelector("#how.is-open"), null, { timeout: 5000 });
   });
   await step("Жив сайт: безплатната проверка на глава е видима без вход", async () => {
-    await page.click('.landing-dock a[href="#free-check"]');
+    await page.click('.landing-nav a[href="#free-check"]');
     await page.locator("#free-check.is-open").waitFor({ timeout: 5000 });
     await page.waitForTimeout(400);
     expect(await page.locator('[data-free-check] textarea[name="facts"]').isVisible(), "няма поле за фактите");
@@ -1550,10 +1552,16 @@ async function liveSignedIn(origin) {
       await panel.locator('[data-web="browser"]').click();
       const preview = panel.frameLocator(".nv-web-browser iframe:not([hidden])").frameLocator("#nvWebContent");
       await preview.locator("#publicTitle").waitFor({ timeout: 10000 });
+      // On a phone the browser and the chat take turns on the screen, as in
+      // the local check (tests/ui/web-panel.mjs): switch to the chat first.
+      const chatSwitch = page.locator('.mobile-pane-switch [data-mobile-pane="chat"]');
+      if (await chatSwitch.isVisible()) await chatSwitch.click();
       await compose.fill("Проверка на разделения изглед");
       expect(await compose.inputValue() === "Проверка на разделения изглед", "чатът не приема чернова");
       await compose.clear();
     } finally {
+      const panelSwitch = page.locator('.mobile-pane-switch [data-mobile-pane="panel"]');
+      if (await panelSwitch.isVisible()) await panelSwitch.click();
       if (await panel.isVisible()) await panel.locator('[data-web="close"]').click();
     }
   });
@@ -1893,6 +1901,7 @@ if (publicOrigin) {
   await step("Моят аватар: уточнение и краен отговор на компютър", () => avatarConversationFlow(stub.origin, { width: 1280, height: 800 }));
   await step("Мрежа: браузър и чат едновременно на компютър", () => webPanel(browser, stub.origin, { width: 1280, height: 800 }));
   await step("Мрежа: браузър и чат едновременно на телефон", () => webPanel(browser, stub.origin, { width: 390, height: 844 }));
+  await step("Нов изглед v2: изключен по подразбиране, 4 раздела отдолу на телефон, „Още“ при нужда", () => appV2(browser, stub.origin));
   await communityChat(stub.origin, { width: 320, height: 740 });
   await communityChat(stub.origin, { width: 1280, height: 800 });
   await step("Чат с хора: входящо обаждане, видео и превод между двама", () => communityCalls(browser, stub.origin));

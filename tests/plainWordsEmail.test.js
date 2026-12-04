@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  detectCapabilityRequests,
   formatOwnWriteReply,
   formatSentEmailReply,
   isOwnCommandEmail,
@@ -337,6 +338,62 @@ test("„какво ми е деня днес“ reads the day's calendar, the o
   // A calendar question that is not about one day stays the calendar alone.
   const week = await readPlainWordsPlan({ message: "какво имам в календара тази седмица", read, apiKey: "k" });
   assert.deepEqual(week.requests.map(({ capability }) => capability), ["calendar.read"]);
+});
+
+// The live probe 04.12 (after #733): „какво ми е деня днес“ answered only the
+// date. The reader named no action, and the detector's bare calendar read
+// listed the coming events, with no tasks and no mail. The whole day now
+// runs whatever the reader answers, also in Latin letters.
+test("„какво ми е деня днес“ reads the whole day whatever the reader answers", async () => {
+  const today = sofiaNow().date;
+  const day = [
+    ["calendar.read", { date: today }],
+    ["todos.read", null],
+    ["mail.read", { query: "newer_than:1d", day: true }],
+  ];
+  const run = (plan, message) =>
+    withPlainWordsRequests(plan, detectCapabilityRequests(message, { toolInventory: true })).map(
+      ({ capability, input }) => [capability, input || null],
+    );
+  for (const message of ["какво ми е деня днес", "КАКВО МИ Е ДЕНЯ ДНЕС?", "kakvo mi e denya dnes", "моят ден", "как ми е денят"]) {
+    // No action from the reader, or no answer at all (it failed or timed out).
+    for (const answer of [mailIntent({ action: "none" }), null]) {
+      const plan = await readPlainWordsPlan({ message, read: async () => answer, apiKey: "k" });
+      assert.deepEqual(run(plan, message), day, `${message} / ${answer?.action || "no answer"}`);
+    }
+    // One part of the day only: the whole day still runs.
+    for (const action of ["calendar.read", "todos.read", "mail.read"]) {
+      const { read } = reader(mailIntent({ action }));
+      const plan = await readPlainWordsPlan({ message, read, apiKey: "k" });
+      assert.deepEqual(run(plan, message), day, `${message} / ${action}`);
+    }
+  }
+  // Tomorrow: its events and the tasks, with no reader too.
+  const tomorrow = run(
+    await readPlainWordsPlan({ message: "какво имам утре", read: async () => null, apiKey: "k" }),
+    "какво имам утре",
+  );
+  assert.deepEqual(tomorrow.map(([capability]) => capability), ["calendar.read", "todos.read"]);
+  assert.notEqual(tomorrow[0][1].date, today);
+  // A part another subtask already reads is not read twice.
+  assert.deepEqual(
+    detectCapabilityRequests("моите задачи. какво ми е деня днес", { toolInventory: true })
+      .map(({ capability }) => capability)
+      .filter((capability) => capability === "todos.read"),
+    ["todos.read"],
+  );
+});
+
+test("a sentence about how the day went reads nothing", () => {
+  for (const message of ["денят ми беше тежък", "моят ден мина добре", "днес ми е ден за почивка", "my day was long"]) {
+    assert.deepEqual(
+      detectCapabilityRequests(message, { toolInventory: true })
+        .map(({ capability }) => capability)
+        .filter((capability) => ["calendar.read", "todos.read", "mail.read"].includes(capability)),
+      [],
+      message,
+    );
+  }
 });
 
 test("an email is the person's own command only to themselves or to an address they typed", () => {

@@ -1395,13 +1395,25 @@ export function detectCapabilityRequests(message, { toolInventory = false } = {}
       });
     } else if (
       !integrationStatusOnlyRequest &&
-      isCalendarReadRequest(subtask)
+      (isCalendarReadRequest(subtask) || myDayRequests(subtask))
     ) {
-      requests.push({
-        capability: "calendar.read",
-        action: "calendar.read",
-        message: subtask,
-      });
+      // „Какво ми е деня днес“ (also in Latin letters): the whole day (its
+      // events, the open tasks and today's mail) also when the plain-words
+      // reader names no action (the live probe 04.12 got only the date: a
+      // bare calendar read listed the coming events, with no tasks and no
+      // mail). A part another subtask already reads is not read twice.
+      const day = myDayRequests(subtask);
+      for (const request of day || [
+        { capability: "calendar.read", action: "calendar.read", message: subtask },
+      ]) {
+        if (
+          request.capability !== "calendar.read" &&
+          requests.some(({ capability }) => capability === request.capability)
+        ) {
+          continue;
+        }
+        requests.push(request);
+      }
     }
     if (
       !integrationStatusOnlyRequest &&
@@ -1736,18 +1748,23 @@ function myDayRequests(message, now = sofiaNow()) {
   ];
 }
 
+// The reader's actions that read one part of the person's day.
+const MY_DAY_PARTS = Object.freeze(new Set(["calendar.read", "todos.read", "mail.read"]));
+
 // The reader's plan as tool requests: „Моите задачи“ run as their own tool.
 function plainWordsRequests(plan, intent, message) {
   const requests = (...list) => Object.freeze({ type: "requests", requests: Object.freeze(list) });
+  // A question about the person's day reads the whole day, whichever of its
+  // parts the reader named (its events, the tasks or the mail).
+  if (MY_DAY_PARTS.has(intent.action) && (plan.type === "requests" || plan.type === "todos.read")) {
+    const day = myDayRequests(message);
+    if (day) return requests(...day);
+  }
   if (plan.type === "todos.read") {
     return requests({ capability: "todos.read", action: "todos.read", message });
   }
   if (plan.type === "todos.add") {
     return requests({ capability: "todos.add", action: "todos.add", message, input: { text: plan.text, due: plan.due } });
-  }
-  if (plan.type === "requests" && intent.action === "calendar.read") {
-    const day = myDayRequests(message);
-    if (day) return requests(...day);
   }
   return plan;
 }

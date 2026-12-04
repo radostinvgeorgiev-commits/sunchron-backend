@@ -32,6 +32,9 @@ test("the person's day in their own words reads the calendar; other things and g
     "какво имам в петък",
     "what's my day",
     "What do I have today?",
+    "моят ден днес",
+    "покажи ми деня ми",
+    "денят ми е тежък, какво да правя",
   ]) {
     assert.equal(isCalendarReadRequest(words), true, words);
   }
@@ -43,6 +46,11 @@ test("the person's day in their own words reads the calendar; other things and g
     "добър ден",
     "Добър ден ми е днес",
     "денят беше дълъг",
+    // How the day goes, not a question about it (04.12).
+    "денят ми беше тежък",
+    "моят ден мина добре",
+    "днес ми е ден за почивка",
+    "my day was long",
     "какво имам да кажа",
     "запиши ми среща утре в 10 с иван в календара",
   ]) {

@@ -186,6 +186,19 @@ const ENGLISH_DAY_WORDS =
   /\b(?:what(?:'s|\s+is)\s+my\s+day|how(?:'s|\s+is)\s+my\s+day|what\s+do\s+i\s+have\s+(?:today|tomorrow|this\s+week|on\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)))\b/u;
 const OTHER_OWN_THINGS =
   /(?:ме[йи]л|маил|писм|пощ|пошт|gmail|джимейл|драйв|drive|файл|документ|контакт|задач|e-?mail|inbox|files?\b|contacts?\b|tasks?\b|to-?do)/u;
+// The day words ask about the day only in a question or a request: a
+// question word, a question mark or a word that asks to be shown, or only a
+// few words („моят ден“, „моят ден днес“). „Денят ми беше тежък“ or „днес
+// ми е ден за почивка“ tell how the day goes and read nothing.
+const DAY_ASK =
+  /(?:(?<!\p{L})(?:какво|кво|каво|що|как|какъв|каква|какви|кога)(?!\p{L})|\?|(?<!\p{L})(?:покажи|кажи|прочети|дай|виж|отвори|разкажи|обобщи)(?!\p{L}))/u;
+
+function dayQuestion(text) {
+  return (
+    ENGLISH_DAY_WORDS.test(text) ||
+    (DAY_WORDS.test(text) && (DAY_ASK.test(text) || text.trim().split(/\s+/u).length <= 3))
+  );
+}
 
 // The day a question about the person's own day asks for, as YYYY-MM-DD, or
 // "" when the message is no such question (`today` is Sofia's date): „какво
@@ -195,7 +208,7 @@ const OTHER_OWN_THINGS =
 export function myDayAsked(message, today) {
   const text = typeof message === "string" ? message.toLowerCase() : "";
   if (!/^\d{4}-\d{2}-\d{2}$/u.test(String(today || ""))) return "";
-  if (!(DAY_WORDS.test(text) || ENGLISH_DAY_WORDS.test(text)) || OTHER_OWN_THINGS.test(text)) return "";
+  if (!dayQuestion(text) || OTHER_OWN_THINGS.test(text)) return "";
   if (/(?:седмица|уикенд|понеделник|вторник|сряда|четвъртък|петък|събота|неделя|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)/u.test(text)) {
     return "";
   }
@@ -208,7 +221,7 @@ export function isCalendarReadRequest(message) {
   return (
     (/(?:календар|събития|ангажимент|срещи|програмата ми)/u.test(text) ||
       /\bmy\s+(?:google\s+)?(?:calendar|events|meetings|schedule|agenda)\b/u.test(text) ||
-      ((DAY_WORDS.test(text) || ENGLISH_DAY_WORDS.test(text)) && !OTHER_OWN_THINGS.test(text))) &&
+      (dayQuestion(text) && !OTHER_OWN_THINGS.test(text))) &&
     !isCalendarWriteRequest(message)
   );
 }

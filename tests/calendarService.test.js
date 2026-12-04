@@ -201,6 +201,105 @@ test("a long message of greetings and day words is read at once", () => {
   assert.ok(performance.now() - started < 200, `${Math.round(performance.now() - started)} ms`);
 });
 
+// Third review 04.12: day words anywhere with a question word anywhere read
+// the whole day and today's mail for a statement, a text or a question about
+// something else, while the usual short questions read nothing. A part now
+// asks about the day only in one of the usual ways, from its first word to
+// its last.
+test("only a question or a request about the day reads it; statements, texts and other questions do not", () => {
+  const today = "2026-12-04";
+  for (const words of [
+    "какво имам за днес",
+    "днес какво имам",
+    "какво ме чака днес",
+    "имам ли нещо днес",
+    "какво имам довечера",
+    "какво ми предстои",
+    "Какво имам днес да правя?",
+    "Какво трябва да свърша днес?",
+    "Какво е планирано за днес?",
+    "моят ден — какво имам?",
+    "Обобщи ми деня",
+    "Подготви ми деня",
+    "подреди деня ми",
+    "Брифинг за деня",
+    "Как ми изглежда денят?",
+    "Колко натоварен е денят ми днес?",
+    "Имам ли свободно време в деня ми днес?",
+    "Натоварен ли е денят ми днес?",
+    "денят ми днес пълен ли е",
+    "кфо ми е деня днес",
+    "kakvo imam za dnes",
+    "show me my day",
+    "whats my day like",
+    "my day",
+  ]) {
+    assert.deepEqual(myDaysAsked(words, today), [today], words);
+    assert.equal(isCalendarReadRequest(words), true, words);
+  }
+  for (const words of [
+    "Денят ми утре ще бъде ли натоварен?",
+    "Ще бъде ли натоварен денят ми утре?",
+    "Какво имам утре за работа?",
+    "Какво имам утре на работа?",
+  ]) {
+    assert.deepEqual(myDaysAsked(words, today), ["2026-12-05"], words);
+  }
+  for (const words of [
+    "Денят ми, честно казано, беше ужасен.",
+    "Денят ми... пълен провал.",
+    "Моят ден? Ужасен.",
+    "Моят ден, накратко: работа, работа, работа.",
+    "Лека нощ моят ден",
+    "Поправи ми съчинението:\n\nМоят ден\n\nСтавам в 7 часа. Закусвам и отивам на училище.",
+    "Поправи ми есето: Моят ден започва рано. Ставам в 6:30. Какво ми предстои днес? Училище, тренировка и домашни.",
+    "Кофти ми е денят какво да правя",
+    "Защо денят ми винаги е толкова тежък?",
+    "Как да направя деня ми по-продуктивен?",
+    "Какво да облека за деня ми днес?",
+    "Дай ми мотивационен цитат за деня ми",
+    "кажи ми как да започна деня ми",
+    "какво имам днес да облека",
+    "Можеш ли да ми напишеш съчинение на тема „Моят ден“?",
+    "Кое е правилно – „деня ми“ или „денят ми“?",
+    "Преведи на английски:\nкакво ми е деня днес",
+    "Translate 'what's my day like' into Bulgarian",
+    "What do I have today for dinner?",
+    "what do i have today for lunch",
+    "Какво имам днес в хладилника?",
+    // The person's mail in their own spellings is the mail's, not the day's.
+    "какво имам днес в майла",
+    "какво имам днес в мела",
+    "какво имам днес в ел. пощата",
+    "какво имам днес като съобщения",
+  ]) {
+    assert.deepEqual(myDaysAsked(words, today), [], words);
+    assert.equal(isCalendarReadRequest(words), false, words);
+  }
+  // The agent's offer of the day in its other words, and its offers of
+  // something else for the day, which offer nothing (a „да“ to them read the
+  // person's mail).
+  for (const [offer, day] of [
+    ["Искаш ли да ти кажа как изглежда денят ти днес?", today],
+    ["Да ти направя ли кратък преглед на деня ти днес?", today],
+    ["Искаш ли кратко резюме на деня ти?", today],
+    ["Искаш ли да видиш деня си?", today],
+    ["Следва: кратък преглед на деня ти днес.", today],
+    ["Да ти подготвя ли деня ти за утре?", "2026-12-05"],
+  ]) {
+    assert.equal(myDayAsked(offer, today, { offer: true }), day, offer);
+  }
+  for (const offer of [
+    "Искаш ли да видиш няколко идеи как да направиш деня ти по-лек?",
+    "Да ти покажа ли кратка дихателна техника за деня ти?",
+    "да ти покажа как да завършиш деня ти с почивка.",
+    "Искаш ли да видиш как мина моят ден?",
+    "Want me to read your day's horoscope?",
+  ]) {
+    assert.equal(myDayAsked(offer, today, { offer: true }), "", offer);
+  }
+});
+
 test("recognizes a calendar write without also routing it as a read", () => {
   const message =
     "Създай събитие: Среща с Иван | 2026-08-05 14:30 | 60 минути | Варна";

@@ -189,21 +189,7 @@ const DAY_WORDS_SOURCE = [
   "(?<!\\p{L})мо(?:я|ят|йт)\\s+ден(?!\\p{L})",
   `(?<!\\p{L})(?:какво|кво|к['’]во|каво|що)\\s+(?:имам|ми\\s+предстои)\\s+${DAY_TIMES}(?!\\p{L})`,
 ].join("|");
-const DAY_WORDS = new RegExp(DAY_WORDS_SOURCE, "u");
 const DAY_WORDS_ALL = new RegExp(DAY_WORDS_SOURCE, "gu");
-// The agent's words for the person's day, read only in its own offer or
-// step („Да ти покажа ли деня ти днес?“, „проверявам какво ти предстои
-// утре“). In the person's own message they are small talk („Как ти е
-// денят?“) and read nothing (04.12 review: it read the person's Gmail).
-const OFFER_DAY_WORDS_ALL = new RegExp(
-  [
-    "(?<!\\p{L})(?:деня|денят)\\s+ти(?!\\p{L})",
-    "(?<!\\p{L})ти\\s+е\\s+(?:деня|денят|ден)(?!\\p{L})",
-    "(?<!\\p{L})тво(?:я|ят|йт)\\s+ден(?!\\p{L})",
-    `(?<!\\p{L})(?:какво|кво)\\s+(?:имаш|ти\\s+предстои)\\s+${DAY_TIMES}(?!\\p{L})`,
-  ].join("|"),
-  "gu",
-);
 // How the day goes, said right after the day words („денят ми е тежък“,
 // „моят ден мина добре“, „денят ми беше супер а твоят?“), or a day for
 // something („днес ми е ден за почивка“, „кога ми е денят за отпуск“): such
@@ -230,54 +216,213 @@ const ENGLISH_DAY_WORDS = new RegExp(
   `\\b(?:(?:what(?:['’]s|\\s+is)|how(?:['’]s|\\s+is))\\s+my\\s+day${ENGLISH_DAY_END}|what\\s+do\\s+i\\s+have\\s+(?:today|tomorrow|tonight|this\\s+week|on\\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\\b)`,
   "u",
 );
-// The agent's offer in English: a verb that shows the day ("Want me to go
-// over your day?"), never small talk ("How's your day going?").
-const ENGLISH_OFFER_DAY_WORDS =
-  /\b(?:show|check|review|go\s+over|read|summari[sz]e|see|look\s+at)\s+(?:you\s+)?(?:your\s+day|what\s+you\s+have\s+(?:today|tomorrow))\b/u;
+// Another of the person's things in the same part: their mail in any
+// spelling („майла“, his own „мел“, „ел. пощата“, „съобщенията“, Latin
+// „pochta“), their files, contacts or tasks. Those have their own tools
+// (04.12 review: „какво имам днес в майла“ read the whole day).
 const OTHER_OWN_THINGS =
-  /(?:ме[йи]л|маил|писм|пощ|пошт|поша|gmail|джимейл|драйв|дрив|drive|файл|фаил|документ|контакт|задач|e-?mail|inbox|инбокс|files?\b|contacts?\b|tasks?\b|to-?do)/u;
-// The day words ask about the day only in a question or a request, in the
-// same part of the sentence: a question word or mark, a word that asks to be
-// shown („провери деня ми днес“, „подготви ме за деня ми“), „искам да
-// видя“, „план за“ or „преглед на“, or the bare words with a greeting, a
-// „моля“ or a time of day („моят ден“, „деня ми за днес“, „Добро утро, моят
-// ден“, „моят ден утре сутринта 🙂“).
-const DAY_ASK = new RegExp(
-  [
-    "(?<!\\p{L})(?:какво|кво|к['’]во|каво|що|как|какъв|каква|какви|кога)(?!\\p{L})",
-    "\\?",
-    "(?<!\\p{L})(?:покажи|кажи|прочети|дай|виж|отвори|разкажи|обобщи|провери|опиши|изброй|представи|прегледай|подготви)(?!\\p{L})",
-    "(?<!\\p{L})искам\\s+(?:да\\s+(?:видя|знам|чуя|прегледам)|(?=(?:деня|денят|моя|моят)(?!\\p{L})))",
-    "(?<!\\p{L})(?:план|програма(?:та)?|график(?:а|ът)?|резюме|обобщение|преглед)\\s+(?:на|за)(?!\\p{L})",
-  ].join("|"),
+  /(?:ме[йи]л|маил|майл|(?<!\p{L})мел(?:а|ът|ове|овете|ите)?(?!\p{L})|писм|пощ|пошт|поша|(?<!\p{L})почта(?:та)?(?!\p{L})|съобщени|gmail|джимейл|драйв|дрив|drive|файл|фаил|документ|контакт|задач|e-?mail|inbox|инбокс|files?\b|contacts?\b|tasks?\b|to-?do)/u;
+const DAY_GREETINGS =
+  /(?<!\p{L})(?:добро\s+утро|добър\s+ден|добър\s+вечер|ако\s+обичаш|ако\s+може|моля\s+те|good\s+(?:morning|afternoon|evening))(?!\p{L})/gu;
+
+// A part asks about the person's own day only in one of the usual ways, from
+// its first word to its last (04.12 review: day words anywhere and a question
+// word anywhere read the whole day and today's mail for „Как да направя деня
+// ми по-продуктивен?“, „Кофти ми е денят какво да правя“ or an essay on
+// „Моят ден“, while „какво имам за днес“ read nothing):
+// - a question: „какво ми е деня днес“, „как ми е денят“, „какво имам (за)
+//   днес“, „днес какво имам“, „какво ме чака утре“, „какво ми предстои“,
+//   „имам ли нещо днес“, „натоварен ли е денят ми днес“;
+// - a request: „покажи ми деня ми“, „подготви ме за деня ми“, „искам да
+//   видя деня ми“, „план за деня ми“, „Брифинг за деня ми“, „кажи ми какво
+//   имам днес“;
+// - in English: "what's my day like", "what do I have today", "show me my
+//   day".
+// Before it may come a greeting, „ок“, „хайде“, „а“ or „и“; after it only
+// days, times of day, „моля“, „накратко“ and the like. The bare words („Моят
+// ден 🙂“) ask only when the whole message holds nothing else (onlyDayWords).
+const anyOf = (list) => `(?:${list.join("|")})`;
+const LEAD_WORDS = [
+  "ами", "а", "и", "но", "да", "хей", "ей", "ок", "окей", "добре", "хайде", "айде", "давай", "сега", "та", "абе", "бе",
+  "слушай", "значи", "моля", "плс", "здравей", "здравейте", "здрасти", "здрасте", "привет",
+  "ok", "okay", "hi", "hey", "hello", "so", "well", "and", "please", "pls", "plz",
+];
+const TAIL_WORDS = [
+  "днеска", "днес", "утре", "вдругиден", "другиден", "след", "довечера", "тази", "вечер", "вечерта", "сутрин",
+  "сутринта", "следобед", "обед", "сега", "за", "през", "в", "от", "до", "часа", "ч", "и", "а", "или", "също",
+  "моля", "плс", "плиз", "плийз", "накратко", "кратко", "бързо", "набързо", "подробно", "пак", "отново", "още",
+  "като", "цяло", "общо", "изобщо", "ок", "окей", "добре", "мерси", "благодаря", "ти", "де", "бе",
+  // „какво имам днес за правене“, „какво имам утре за работа“, „какво имам
+  // днес да правя“ (04.12 review).
+  "за (?:правене|вършене|свършване|работа|работата|деня)", "на (?:работа|работата)", "да (?:правя|върша|свърша)",
+  "today", "tomorrow", "tonight", "the", "day", "after", "this", "morning", "afternoon", "evening", "now", "so",
+  "far", "like", "look", "looks", "looking", "going", "to", "be", "gonna", "shaping", "up", "ahead", "been",
+  "and", "also", "for", "please", "pls", "plz", "thanks", "thank", "you",
+];
+const LEAD = `(?:(?:${anyOf(LEAD_WORDS)}|\\d{1,2}) )*`;
+const TAIL = `(?: (?:${anyOf(TAIL_WORDS)}|\\d{1,2}))*`;
+const ASK_WORD = "(?:какво|кво|к['’]во|каво|кфо|ко|що)";
+const MY_DAY = "(?:(?:деня|денят) ми|мо(?:я|ят|йт) ден)";
+const ONE_DAY = "(?:днеска|днес|утре|вдругиден|другиден|след утре|довечера|тази вечер|тази сутрин|сега)";
+const BUSY = "(?:натоварен|пълен|зает|свободен|тежък|лек|спокоен|напрегнат|претоварен|празен)";
+// „кажи ми какво имам днес“, „можеш ли да ми кажеш какво ми предстои“.
+const ASK_LEAD =
+  "(?:(?:(?:кажи|покажи|провери|виж|прочети|прегледай|напомни|обобщи)(?: (?:ми|ме))?|искам да (?:знам|видя|чуя)|(?:можеш|може) ли да ми (?:кажеш|покажеш|провериш)|би ли ми (?:казал|казала|показал|показала)) )?";
+// „не помня какво имам днес“: only before what the person has on the day,
+// never before „как ми е денят“ (rhetorical: „знаеш ли как ми е денят“).
+const WONDER_LEAD = "(?:(?:не помня|не знам|забравих|чудя се|знаеш ли|интересно ми е) )?";
+// „направи ми“, „дай ми сутрешен“ before a summary of the day.
+const MAKE_LEAD =
+  "(?:(?:направи|дай|покажи|изготви|състави|пусни|прати)(?: ми)? )?(?:(?:сутрешен|сутрешния|сутрешният|дневен|дневния|вечерен|кратък|бърз) )?";
+const SUMMARY_NOUN =
+  "преглед|прегледа|прегледът|резюме|резюмето|обобщение|обобщението|брифинг|брифинга|брифингът";
+const DAY_CORES = [
+  `${ASK_LEAD}(?:${ASK_WORD}|как|какъв) (?:ми (?:е|ще е|ще бъде) (?:деня|денят|ден)|(?:е|ще е|ще бъде) (?:деня|денят) ми)`,
+  `${ASK_LEAD}как (?:ще )?изглежда (?:деня|денят) ми`,
+  `${ASK_LEAD}как ми (?:ще )?изглежда (?:деня|денят)`,
+  // „обобщи ми деня“, „подготви ми деня“
+  "(?:покажи|обобщи|прегледай|подготви|планирай|организирай|подреди)(?: ми)? деня",
+  // „моят ден — какво имам?“
+  `${MY_DAY} ${ASK_WORD} (?:имам|ме чака|ми предстои)`,
+  // „какво трябва да свърша днес“, „какво е планирано за днес“
+  `${ASK_WORD} трябва да (?:свърша|направя|правя|върша)(?: (?:за|през))? ${ONE_DAY}`,
+  `${ASK_WORD} (?:ми )?е (?:планирано|насрочено|запланувано)(?: (?:за|през))? ${ONE_DAY}`,
+  // „колко натоварен е денят ми днес“, „имам ли свободно време днес“
+  `колко (?:е )?${"(?:натоварен|пълен|зает|свободен|тежък|напрегнат)"} (?:е )?${MY_DAY}`,
+  `имам ли свободно време (?:(?:в|през) ${MY_DAY}(?: ${ONE_DAY})?|(?:(?:за|през) )?${ONE_DAY})`,
+  `(?:(?:покажи|кажи|прочети|дай|провери|обобщи|прегледай|разкажи|опиши|изброй|представи|подготви|планирай|организирай|подреди|виж|отвори)(?: (?:ми|ме|ни))?|искам(?: да (?:видя|знам|чуя|прегледам))?) (?:(?:за|на) )?${MY_DAY}`,
+  // „Брифинг за деня“, „преглед за утре“, „план за деня ми“. A plan or a
+  // schedule for a named day („Програмата ми за утре“, „графикът за днес“)
+  // stays the calendar's, as the tool list shows it.
+  `${MAKE_LEAD}(?:${SUMMARY_NOUN}) (?:(?:(?:на|за) )?${MY_DAY}|(?:на|за) (?:деня|днес|днеска|утре|вдругиден))`,
+  `${MAKE_LEAD}(?:план|плана|планът|програма|програмата|график|графика|графикът) (?:(?:(?:на|за) )?${MY_DAY}|(?:на|за) деня)`,
+  `${ASK_LEAD}${WONDER_LEAD}${ASK_WORD}(?: ли)? (?:ще )?имам(?: да (?:правя|върша|свърша))?(?: по (?:програма|график|план))?(?: (?:за|през))? ${ONE_DAY}`,
+  `${ASK_LEAD}${WONDER_LEAD}${ASK_WORD} (?:ще )?(?:ме чака|ми предстои)(?:(?: (?:за|през))? ${ONE_DAY})?`,
+  `${ONE_DAY} ${ASK_WORD} (?:имам|ме чака|ми предстои)`,
+  `имам ли нещо(?: (?:за|през))? ${ONE_DAY}`,
+  `${ONE_DAY} имам ли нещо`,
+  // „Натоварен ли е денят ми днес?“, „Денят ми утре ще бъде ли натоварен?“,
+  // „денят ми днес пълен ли е“, „имам ли пълен ден утре“ (04.12 review: read
+  // as telling).
+  `${BUSY} ли (?:е|ще е|ще бъде) ${MY_DAY}`,
+  `(?:ще )?(?:е|бъде) ли ${BUSY} ${MY_DAY}`,
+  `(?:${ONE_DAY} )?${MY_DAY}(?: ${ONE_DAY})? (?:ще )?(?:е|бъде) ли ${BUSY}`,
+  `(?:${ONE_DAY} )?${MY_DAY}(?: ${ONE_DAY})? ${BUSY} ли (?:е|ще е|ще бъде)`,
+  `(?:ще )?имам ли ${BUSY} ден(?: ${ONE_DAY})?`,
+  "(?:what['’]?s|whats|what is|how['’]?s|hows|how is|what does|how does|what will|how will) my day",
+  "what (?:do i have|have i got)(?: (?:going on|on|planned|scheduled|to do|lined up|coming up))?(?: (?:for|on))? (?:today|tomorrow|tonight|this (?:morning|afternoon|evening))",
+  "(?:(?:show|tell|give|walk) me(?: (?:about|through))?|check|review|summari[sz]e|plan|go over|brief me on|prep me for|prepare me for) my day",
+];
+const DAY_QUESTION = new RegExp(`^${LEAD}(?:${DAY_CORES.join("|")})${TAIL}$`, "u");
+const BARE_DAY = new RegExp(`^${LEAD}(?:${MY_DAY}|my day)${TAIL}$`, "u");
+
+// The agent's own offer or step that shows the person their day, from its
+// first word to its last: „Да ти покажа ли деня ти днес?“, „Искаш ли да видиш
+// какво ти предстои утре?“, „Искаш ли да ти кажа как изглежда денят ти
+// днес?“, „Следва: кратък преглед на деня ти днес.“, "Want me to go over your
+// day?". Its small talk („Как ти е денят?“, „Какво ти предстои днес?“) and
+// its offers of something else for the day („Искаш ли да видиш няколко идеи
+// как да направиш деня ти по-лек?“, "Want me to read your day's horoscope?")
+// offer nothing (04.12 review: a „да“ to them read the person's mail).
+const YOUR_DAY = "(?:(?:деня|денят) (?:ти|си)|тво(?:я|ят|йт) ден|своя ден|моят ден)";
+const OFFER_LEAD_WORDS = [
+  "предложена следваща стъпка", "следваща стъпка", "следва", "предложение", "кажи да и", "напиши да и", "ако искаш",
+  "искаш ли", "желаеш ли", "би ли искал", "би ли искала", "може ли", "мога ли", "мога", "нека", "сега", "ще", "да",
+  "и", "а", "ок", "добре", "хайде",
+];
+const OFFER_VERB =
+  "(?:покажа|кажа|прочета|проверя|прегледам|обобщя|подготвя|направя|дам|изброя|разкажа|представя|опиша|показвам|казвам|проверявам|прочитам|преглеждам|обобщавам|подготвям|правя)";
+const YOU_SEE = "(?:видиш|видим|прегледаш|прегледаме|чуеш|разгледаш|разгледаме|погледнеш|погледнем)";
+const DAY_SUMMARY = `(?:(?:кратък|кратко|кратка|бърз|бързо|бърза|сутрешен|сутрешния|дневен|дневния) )?(?:преглед|прегледа|резюме|обобщение|брифинг|план|плана|програмата|графика)(?: (?:на|за))? ${YOUR_DAY}`;
+const OFFER_TARGET = [
+  YOUR_DAY,
+  `(?:за|на) ${YOUR_DAY}`,
+  `(?:какво|кво) (?:ти предстои|те чака)(?:(?: (?:за|през))? ${ONE_DAY})?`,
+  `(?:какво|кво) имаш(?: (?:за|през))? ${ONE_DAY}`,
+  `как (?:ще )?изглежда (?:деня|денят) (?:ти|си)`,
+  DAY_SUMMARY,
+].join("|");
+const ENGLISH_OFFER =
+  "(?:(?:(?:do you )?want me to|should i|shall i|would you like me to|i can|can i|let me|next|i could) )?(?:go over|show you|show|check|review|read|summari[sz]e|walk you through|run through|look at|pull up) (?:your day|what you have(?: going on| on| planned)?(?: for)? (?:today|tomorrow|tonight)|your (?:schedule|agenda) (?:for )?(?:today|tomorrow))";
+const DAY_OFFER = new RegExp(
+  `^(?:${anyOf(OFFER_LEAD_WORDS)} )*(?:(?:(?:ти )?${OFFER_VERB}(?: ли)?(?: ти)?|${YOU_SEE}) (?:${OFFER_TARGET})|${DAY_SUMMARY}|${ENGLISH_OFFER})${TAIL}$`,
   "u",
 );
-// The agent's own verbs in an offer or a step („Да ти покажа ли …“,
-// „проверявам …“, „Искаш ли да видиш …“). Its small talk („Как ти е
-// денят?“, „Как мина денят ти?“) offers nothing.
-const OFFER_ASK =
-  /(?<!\p{L})(?:покажа|показвам|проверя|проверявам|прочета|прочитам|прегледам|прегледаме|обобщя|обобщавам|видиш|видим)(?!\p{L})/u;
-// The bare day words: what is left after the greetings, the „моля“, the
-// thanks and the times of day are taken away is „моят ден“ or „деня ми“,
-// with the days it names (word by word, so any length costs one pass).
-const DAY_GREETINGS =
-  /(?<!\p{L})(?:добро\s+утро|добър\s+ден|добър\s+вечер|лека\s+нощ|ако\s+обичаш|ако\s+може|моля\s+те)(?!\p{L})/gu;
-const DAY_FILLER_WORDS = new Set([
-  "ок", "окей", "добре", "давай", "хайде", "айде", "ами", "хей", "ей", "здравей", "здрасти", "здрасте",
-  "привет", "моля", "плс", "благодаря", "мерси", "накратко", "пак", "сега", "още",
-]);
-const BARE_DAY_TIMES = new Set(["за", "и", "днес", "днеска", "утре", "вдругиден", "другиден", "сутринта", "следобед", "вечерта"]);
-function isBareDay(part) {
-  const words = part.replace(DAY_GREETINGS, " ").match(/\p{L}+/gu) || [];
-  const left = words.filter((word) => !DAY_FILLER_WORDS.has(word));
-  if (left.length < 2 || left.length > 8) return false;
-  const [first, second, ...rest] = left;
-  const day = (/^мо(?:я|ят|йт)$/u.test(first) && second === "ден") || (/^(?:деня|денят)$/u.test(first) && second === "ми");
-  return day && rest.every((word) => BARE_DAY_TIMES.has(word));
+// What may stand next to the bare words in the message: greetings, thanks,
+// days and dates, „как си“.
+const HARMLESS_WORD = `(?:${anyOf([
+  ...LEAD_WORDS,
+  ...TAIL_WORDS,
+  "как си", "как сте", "how are you", "на", "този", "тази", "следващата", "следващия", "седмица", "седмицата",
+  "уикенд", "уикенда", "понеделник", "вторник", "сряда", "четвъртък", "петък", "събота", "неделя", "януари",
+  "февруари", "март", "април", "май", "юни", "юли", "август", "септември", "октомври", "ноември", "декември",
+  "ви", "ри", "ми", "on", "next", "week", "weekend", "monday", "tuesday", "wednesday", "thursday", "friday",
+  "saturday", "sunday",
+])}|\\d{1,4})`;
+const HARMLESS_PART = new RegExp(`^${HARMLESS_WORD}(?: ${HARMLESS_WORD})*$`, "u");
+// The words of a text the person works on (a translation, an essay, a poem,
+// a grammar question, the „Моят ден“ feature): its day words are the text,
+// not a question (04.12 review).
+const TEXT_WORK =
+  /(?<!\p{L})(?:преведи|преведете|превод|translat|съчинени|есе(?:то|та)?(?!\p{L})|essay|на\s+тема|стихотворени|poem|граматик|правопис|функцията|(?:поправи|коригирай|редактирай|провери)(?:\s+ми)?\s+(?:текста|есето|съчинението|правописа|грешките))/u;
+
+// The words of a part, in lower case and one space apart, without the
+// greetings („к'во“ and "what's" stay one word).
+function partWords(part) {
+  return (String(part).replace(DAY_GREETINGS, " ").match(/[\p{L}\p{N}]+(?:['’]\p{L}+)*/gu) || []).join(" ");
 }
-// The parts of a message: its sentences, lines and the parts between
-// commas („Добро утро, моят ден“, „денят ми е тежък, какво да правя“).
-const DAY_PARTS = /(?<=[.!?;])\s+|\n+|,\s*/u;
+
+// The parts of a message: its sentences, lines and the parts between commas
+// („Добро утро, моят ден“, „денят ми е тежък, какво да правя“), and a new
+// question after „и“ or „а“ („какво ми е деня днес и какво имам утре“).
+// „ел. пощата“ is one part.
+const DAY_PARTS = /(?<=[.!?;])(?<!(?<!\p{L})(?:ел|г|ч|напр|вкл|т\.е|др)\.)\s+|\n+|,\s*/u;
+const NEXT_QUESTION =
+  /\s+(?=(?:и|а|ами|но|i|a|ami|and|but)\s+(?:какво|кво|к['’]во|каво|що|как|какъв|каква|имам\s+ли|kakvo|kvo|k['’]vo|kavo|kak|kakav|kakva|imam\s+li|what|how)(?!\p{L}))/u;
+function splitDayParts(text) {
+  return text
+    .split(DAY_PARTS)
+    .flatMap((part) => part.split(NEXT_QUESTION))
+    .map((part) => part.trim());
+}
+// A part as it reads in Cyrillic too („kakvo mi e denya dnes“), without the
+// person's own „без поща“.
+function partForms(part) {
+  return (/[a-z]/u.test(part) ? [part, latinToCyrillic(part).trim()] : [part]).map(withoutExcludedThings);
+}
+
+// The whole message, read once for all its sentences (the tool detector asks
+// for each one; the 04.12 review timed 2000 short sentences).
+let wholeRead = { raw: null };
+function wholeMessage(whole) {
+  if (wholeRead.raw !== whole) {
+    const text = typeof whole === "string" ? whole.toLowerCase() : "";
+    wholeRead = { raw: whole, text, textWork: TEXT_WORK.test(text), bare: undefined };
+  }
+  return wholeRead;
+}
+
+// Whether the whole message is the bare day words with only greetings,
+// thanks, days and other questions about the day next to them („Добро утро!
+// Моят ден днес“): „Моят ден? Ужасен.“, „Денят ми, честно казано, беше
+// ужасен.“ or an essay titled „Моят ден“ ask nothing (04.12 review).
+function onlyDayWords(whole) {
+  let bare = false;
+  for (const part of splitDayParts(String(whole || "").toLowerCase())) {
+    if (!part) continue;
+    let fits = false;
+    for (const form of partForms(part)) {
+      const words = partWords(form);
+      if (words && BARE_DAY.test(words)) bare = true;
+      if (!words || BARE_DAY.test(words) || HARMLESS_PART.test(words) || DAY_QUESTION.test(words)) {
+        fits = true;
+        break;
+      }
+    }
+    if (!fits) return false;
+  }
+  return bare;
+}
 // A day before today („моят ден вчера“) is no question about today either:
 // the calendar reads it.
 const PAST_DAY = /(?<!\p{L})(?:вчера|завчера|онзи\s+ден|yesterday)(?!\p{L})/u;
@@ -290,18 +435,15 @@ const A_DATE =
 // `offer`: the text is the agent's own offer or step, whose „ти“ is the
 // person; it offers the day only with its own verbs. `asked`: the
 // plain-words reader already read a request for the calendar or the tasks,
-// so the day words need no question word („Моят ден 🙂“, „Подготви ме за
-// деня ми“).
-function asksAboutDay(part, { offer = false, asked = false } = {}) {
-  if (offer) {
-    return (
-      ENGLISH_OFFER_DAY_WORDS.test(part) ||
-      ((mentionsDay(part, OFFER_DAY_WORDS_ALL) || mentionsDay(part, DAY_WORDS_ALL)) && OFFER_ASK.test(part))
-    );
-  }
-  if (ENGLISH_DAY_WORDS.test(part)) return true;
-  if (!mentionsDay(part, DAY_WORDS_ALL)) return false;
-  return asked || DAY_ASK.test(part) || isBareDay(part);
+// so the day words need no question („Моят ден 🙂“, „Сутрешен преглед: моят
+// ден“). Otherwise the part is one of the usual questions, or the bare words
+// in a message with nothing else (`bare`).
+function asksAboutDay(part, { offer = false, asked = false, bare = () => false } = {}) {
+  const words = partWords(part);
+  if (offer) return DAY_OFFER.test(words);
+  if (DAY_QUESTION.test(words)) return true;
+  if (asked) return BARE_DAY.test(words) || ENGLISH_DAY_WORDS.test(part) || mentionsDay(part, DAY_WORDS_ALL);
+  return BARE_DAY.test(words) && bare();
 }
 
 // More days after the asked part, past a comma or a full stop: „какво имам
@@ -326,24 +468,30 @@ function dayTail(part) {
 // week, a weekday, a date or a past day (`otherDays`: „Какво имам днес, а в
 // петък?“). Latin letters are read as Bulgarian too („kakvo mi e denya
 // dnes“). Every such part counts: „какво имам днес. какво имам утре“ asks
-// for both days. The person's own „без поща“ names no other thing.
-function dayParts(message, options) {
+// for both days. The person's own „без поща“ names no other thing. `whole`
+// is the whole message when `message` is one of its parts (the tool
+// detector reads one sentence at a time): the bare words and a text the
+// person works on are judged on all of it.
+function dayParts(message, { offer = false, asked = false, whole = message } = {}) {
   const text = typeof message === "string" ? message.toLowerCase() : "";
-  const parts = text.split(DAY_PARTS).map((raw) => raw.trim());
   const found = [];
   let otherDays = false;
+  const read = offer || asked ? null : wholeMessage(whole);
+  if (read?.textWork) return { day: "", otherDays };
+  const bare = () => (read.bare ??= onlyDayWords(read.text));
+  const parts = splitDayParts(text);
   const calendarDays = (form) => WHOLE_WEEK.test(form) || A_DATE.test(form) || PAST_DAY.test(form);
   for (let index = 0; index < parts.length; index += 1) {
     const part = parts[index];
     if (!part) continue;
-    const forms = /[a-z]/u.test(part) ? [part, latinToCyrillic(part).trim()] : [part];
-    if (forms.some((form) => OTHER_OWN_THINGS.test(withoutExcludedThings(form)))) continue;
-    const asked = forms.find((form) => asksAboutDay(form, options));
-    if (!asked || calendarDays(asked)) {
+    const forms = partForms(part);
+    if (forms.some((form) => OTHER_OWN_THINGS.test(form))) continue;
+    const day = forms.find((form) => asksAboutDay(form, { offer, asked, bare }));
+    if (!day || calendarDays(day)) {
       if (forms.some(calendarDays)) otherDays = true;
       continue;
     }
-    found.push(asked);
+    found.push(day);
     for (let next = index + 1; next < parts.length; next += 1) {
       const tail = parts[next] && dayTail(parts[next]);
       if (!tail) break;
@@ -361,8 +509,8 @@ function dayPart(message, options) {
 // Whether a question about the person's day also names a week, a weekday,
 // a date or a past day in another part („Какво имам днес, а в петък?“): the
 // calendar reads those too.
-export function myDayAlsoAsksCalendar(message, { offer = false, asked = false } = {}) {
-  const { day, otherDays } = dayParts(message, { offer, asked });
+export function myDayAlsoAsksCalendar(message, { offer = false, asked = false, whole = message } = {}) {
+  const { day, otherDays } = dayParts(message, { offer, asked, whole });
   return Boolean(day) && otherDays;
 }
 
@@ -386,9 +534,10 @@ function dayShifts(part) {
 // „какво ми е деня днес“, „моят ден“ and „как ми е денят“ are today,
 // „какво имам утре“ is tomorrow, „вдругиден“ the day after, „днес и утре“
 // both. A week, a weekday or a date is a calendar question, not one day.
-export function myDaysAsked(message, today, { offer = false, asked = false } = {}) {
+// `whole`: see dayParts.
+export function myDaysAsked(message, today, { offer = false, asked = false, whole = message } = {}) {
   if (!/^\d{4}-\d{2}-\d{2}$/u.test(String(today || ""))) return [];
-  const part = dayPart(message, { offer, asked });
+  const part = dayPart(message, { offer, asked, whole });
   if (!part) return [];
   return dayShifts(part).map((shift) =>
     new Date(Date.parse(`${today}T12:00:00Z`) + shift * 86_400_000).toISOString().slice(0, 10),
@@ -402,12 +551,13 @@ export function myDayAsked(message, today, options = {}) {
 
 // `day`: false reads only the calendar's own words, not the day words (a
 // question about the tools, „Кои инструменти можеш да ползваш за моя ден?“).
-export function isCalendarReadRequest(message, { offer = false, day = true } = {}) {
+// `whole`: see dayParts.
+export function isCalendarReadRequest(message, { offer = false, day = true, whole = message } = {}) {
   const text = typeof message === "string" ? message.toLowerCase() : "";
   return (
     (/(?:календар|събития|ангажимент|срещи|програмата ми)/u.test(text) ||
       /\bmy\s+(?:google\s+)?(?:calendar|events|meetings|schedule|agenda)\b/u.test(text) ||
-      (day && Boolean(dayPart(text, { offer }))) ||
+      (day && Boolean(dayPart(text, { offer, whole }))) ||
       // A week, a weekday, a date or a past day of the person's own: the
       // calendar („какво имам в петък“, "What do I have this week?", „моят
       // ден вчера“).

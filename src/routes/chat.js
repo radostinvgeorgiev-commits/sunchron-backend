@@ -1310,6 +1310,12 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
   // offer, or the step a short yes runs („Предложена следваща стъпка: да ти
   // покажа деня ти днес“), where the person's own words are only the yes.
   const agentWords = offer || (typeof message === "string" && message.startsWith(SHORT_YES_CONTEXT));
+  // Sofia's date once for the whole message (the 04.12 review: once per
+  // sentence, 2000 short sentences took 100 ms), and the days the whole
+  // message asks for once, when one of its sentences asks about the day.
+  let dayNow;
+  const today = () => (dayNow ??= sofiaNow());
+  let wholeDayRead = false;
   for (const [index, subtask] of subtasks.entries()) {
     const toolQuestion = toolInventory && isToolInventoryQuestion(subtask);
     const githubWriteStatusRequest = isGitHubWriteStatusRequest(subtask);
@@ -1418,10 +1424,22 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
       // можеш да ползваш за моя ден?“), also in the connector, which asks
       // with no tool list; its calendar words still read it.
       const aboutTools = toolQuestion || isToolInventoryQuestion(subtask);
-      const day = aboutTools ? null : myDayRequests(subtask, { offer: agentWords });
+      // The whole message judges the bare day words („Моят ден? Ужасен.“
+      // asks nothing) and a text the person works on; its later sentences
+      // may add a day („какво имам днес? а утре?“).
+      const day = aboutTools ? null : myDayRequests(subtask, { offer: agentWords, whole: message, now: today() });
       if (day) {
         requests.push(...day);
-      } else if (isCalendarReadRequest(subtask, { offer: agentWords, day: !aboutTools })) {
+        if (!wholeDayRead && subtasks.length > 1) {
+          wholeDayRead = true;
+          const asked = new Set(day.map(dayRequestKey));
+          requests.push(
+            ...(myDayRequests(message, { offer: agentWords, now: today() }) || []).filter(
+              (request) => !asked.has(dayRequestKey(request)),
+            ),
+          );
+        }
+      } else if (isCalendarReadRequest(subtask, { offer: agentWords, day: !aboutTools, whole: message })) {
         requests.push({
           capability: "calendar.read",
           action: "calendar.read",
@@ -1625,6 +1643,12 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
   return withoutRepeatedDayParts(requests);
 }
 
+// One read of the day: one day's events, the coming events, the tasks or
+// the day's mail.
+function dayRequestKey(request) {
+  return `${request.capability}:${request.input?.date || ""}:${request.input?.day === true}`;
+}
+
 // A part of the day another sentence also reads is read once, whichever
 // sentence comes first („какво ми е деня днес. покажи пощата ми“, „моите
 // задачи. какво ми е деня днес“): the tasks once, one day's events once, and
@@ -1778,13 +1802,14 @@ const PLAIN_ACTION_CAPABILITY = Object.freeze({
 // „Днес и утре“ reads the events of both days; „Какво имам днес, а в
 // петък?“ also the coming events. The person's own „без поща“ or „без
 // задачите“ leaves that part out (Codex review 04.12). `offer` and `asked`:
-// see myDaysAsked (calendarService.js).
-function myDayRequests(message, { now = sofiaNow(), offer = false, asked = false } = {}) {
-  const days = myDaysAsked(message, now.date, { offer, asked });
+// see myDaysAsked (calendarService.js); `whole`, the whole message when
+// `message` is one of its sentences: see dayParts there.
+function myDayRequests(message, { now = sofiaNow(), offer = false, asked = false, whole = message } = {}) {
+  const days = myDaysAsked(message, now.date, { offer, asked, whole });
   if (!days.length) return null;
   return [
     ...days.map((date) => ({ capability: "calendar.read", action: "calendar.read", message, input: { date } })),
-    ...(myDayAlsoAsksCalendar(message, { offer, asked })
+    ...(myDayAlsoAsksCalendar(message, { offer, asked, whole })
       ? [{ capability: "calendar.read", action: "calendar.read", message }]
       : []),
     ...(excludesTodos(message) ? [] : [{ capability: "todos.read", action: "todos.read", message }]),

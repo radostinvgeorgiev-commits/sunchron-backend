@@ -133,7 +133,7 @@ export function latinToCyrillic(text) {
 // would catch other words.
 // Mail („ПРАТИ МЕЛ ДА МИЯ“, RADKO 28.11: „мел“ is his short spelling).
 const MAIL_WORD_LIST = [
-  "(?<!\\p{L})(?:и|е-?)?ме[йи]л", "(?<!\\p{L})мел(?!\\p{L})", "(?<!\\p{L})(?:и|е)ма[йи]л", "маил", "mail", "писм", "пощ", "пошт", "пошат", "джимейл", "джимеил", "inbox",
+  "(?<!\\p{L})(?:и|е-?)?ме[йи]л", "(?<!\\p{L})мел(?!\\p{L})", "(?<!\\p{L})(?:и|е)ма[йи]л", "маил", "(?<!\\p{L})майл", "mail", "писм", "пощ", "пошт", "пошат", "джимейл", "джимеил", "inbox",
 ];
 const MAIL_WORDS = new RegExp(MAIL_WORD_LIST.join("|"), "iu");
 
@@ -145,7 +145,17 @@ const ACTION_WORDS = new RegExp(
     "програмат", "schedule", "agenda", "appointment",
     "(?<!\\p{L})(?:деня|денят)\\s+(?:ми|ти)(?!\\p{L})", "ми\\s+е\\s+(?:деня|денят)(?!\\p{L})",
     "мо(?:я|ят)\\s+ден(?!\\p{L})",
-    "(?<!\\p{L})(?:какво|кво|каво)\\s+(?:имам|ми\\s+предстои)\\s+(?:днес|утре|вдругиден|тази|следващ|в\\s+(?:понеделник|вторник|сряда|четвъртък|петък|събота|неделя))",
+    "(?<!\\p{L})(?:какво|кво|каво|к['’]во|що)\\s+(?:ли\\s+)?(?:(?:ще\\s+)?имам|ме\\s+чака|ми\\s+предстои)\\s+(?:(?:да\\s+(?:правя|върша|свърша)|по\\s+(?:програма|график|план))\\s+)?(?:(?:за|през)\\s+)?(?:днес|утре|вдругиден|другиден|довечера|сега|тази|следващ|в\\s+(?:понеделник|вторник|сряда|четвъртък|петък|събота|неделя))",
+    // „какво ме чака“, „днес какво имам“, „имам ли нещо утре“, „какъв ми е
+    // графикът днес“, "whats my day like", "show me my day" (04.12 review:
+    // the reader was never asked for them).
+    "(?<!\\p{L})(?:какво|кво|каво|к['’]во|що)\\s+(?:ме\\s+чака|ми\\s+предстои)(?!\\p{L})",
+    "(?<!\\p{L})(?:днеска|днес|утре|довечера)\\s+(?:какво|кво|каво|к['’]во)\\s+(?:имам|ме\\s+чака|ми\\s+предстои)(?!\\p{L})",
+    "(?<!\\p{L})имам\\s+ли\\s+нещо(?!\\p{L})",
+    "(?<!\\p{L})график(?:а|ът)?\\s+ми(?!\\p{L})", "(?<!\\p{L})ми\\s+е\\s+график(?:а|ът)?(?!\\p{L})",
+    "\\b(?:what['’]?s|whats|what\\s+is|how['’]?s|hows|how\\s+is|what\\s+does|how\\s+does|what\\s+will|how\\s+will)\\s+my\\s+day\\b",
+    "\\bwhat\\s+(?:do\\s+i\\s+have|have\\s+i\\s+got)\\b",
+    "\\b(?:(?:show|tell|give|walk)\\s+me(?:\\s+(?:about|through))?|check|review|summari[sz]e|plan|go\\s+over|brief\\s+me\\s+on|prep(?:are)?\\s+me\\s+for)\\s+my\\s+day\\b",
     // Google Drive.
     "драйв", "драив", "(?<!\\p{L})drive", "файл", "фаил", "(?<!\\p{L})files?(?!\\p{L})", "документ", "папк",
     // Contacts.
@@ -184,10 +194,13 @@ export const hasMailWords = (text) => matchesWords(MAIL_WORDS, text);
 const WITHOUT_WORDS =
   "(?:без(?:\\s+да(?:\\s+(?:ми|ги|я))?\\s+\\p{L}+)?|освен|не\\s+и|не(?:\\s+ми)?\\s+(?:чети|четете|показвай|показвайте|гледай|отваряй|включвай|пипай|проверявай)|without(?:\\s+(?:reading|checking|showing))?|except|skip|no|don['’]?t\\s+(?:read|check|show|open))";
 const OWN_WORD = "(?:\\s+(?:моята|моите|ми|my|the|any))?";
-const MAIL_NOUN = "(?:пощ|пошт|писм|е-?ме[йи]л|име[йи]л|ме[йи]л|има[йи]л|ема[йи]л|маил|джимейл|джимеил|gmail|e-?mail|mail|inbox)\\p{L}*";
+const MAIL_NOUN =
+  "(?:(?:пощ|пошт|писм|е-?ме[йи]л|име[йи]л|ме[йи]л|има[йи]л|ема[йи]л|маил|майл|джимейл|джимеил|gmail|e-?mail|mail|inbox)\\p{L}*|мел(?:а|ът|ове|овете|ите)?(?!\\p{L}))";
 const TODO_NOUN = "(?:задач|to-?do|task)\\p{L}*";
-const NO_MAIL_SOURCE = `(?<!\\p{L})${WITHOUT_WORDS}${OWN_WORD}\\s+${MAIL_NOUN}`;
-const NO_TODOS_SOURCE = `(?<!\\p{L})${WITHOUT_WORDS}${OWN_WORD}\\s+${TODO_NOUN}`;
+// „без пощата ми“: the „ми“ after it goes too.
+const MINE_AFTER = "(?:\\s+ми(?!\\p{L}))?";
+const NO_MAIL_SOURCE = `(?<!\\p{L})${WITHOUT_WORDS}${OWN_WORD}\\s+${MAIL_NOUN}${MINE_AFTER}`;
+const NO_TODOS_SOURCE = `(?<!\\p{L})${WITHOUT_WORDS}${OWN_WORD}\\s+${TODO_NOUN}${MINE_AFTER}`;
 const NO_MAIL = new RegExp(NO_MAIL_SOURCE, "iu");
 const NO_TODOS = new RegExp(NO_TODOS_SOURCE, "iu");
 const NO_OWN_THINGS_ALL = new RegExp(`${NO_MAIL_SOURCE}|${NO_TODOS_SOURCE}`, "giu");

@@ -621,15 +621,86 @@ test("a sentence about how the day went reads nothing", () => {
     "моят ден започна зле как да се успокоя",
     "Моят ден беше дълъг а твоят?",
     "denyat mi beshe tezhak kakvo da pravya",
+    // Third review 04.12: a statement, a text or a question about something
+    // else, in the site chat and the connector.
+    "Денят ми, честно казано, беше ужасен.",
+    "Моят ден? Ужасен.",
+    "Кофти ми е денят какво да правя",
+    "Как да направя деня ми по-продуктивен?",
+    "Можеш ли да ми напишеш съчинение на тема „Моят ден“?",
+    "Преведи на английски:\nкакво ми е деня днес",
+    "What do I have today for dinner?",
   ]) {
+    for (const tools of [{ toolInventory: true }, {}]) {
+      assert.deepEqual(
+        detectCapabilityRequests(message, tools)
+          .map(({ capability }) => capability)
+          .filter((capability) => ["calendar.read", "todos.read", "mail.read"].includes(capability)),
+        [],
+        message,
+      );
+    }
+  }
+});
+
+// Third review 04.12.
+test("the usual short questions read the whole day; the person's mail in their own words reads only the mail", async () => {
+  const today = sofiaNow().date;
+  const tomorrow = new Date(Date.parse(`${today}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  const run = async (message, answer, tools = { toolInventory: true }) => {
+    const plan = await readPlainWordsPlan({ message, read: async () => answer, apiKey: "k" });
+    return withPlainWordsRequests(plan, detectCapabilityRequests(message, tools)).map(({ capability, input }) => [
+      capability,
+      input?.date || input?.query || null,
+    ]);
+  };
+  const day = [
+    ["calendar.read", today],
+    ["todos.read", null],
+    ["mail.read", "newer_than:1d"],
+  ];
+  for (const message of ["какво имам за днес", "днес какво имам", "какво ме чака днес", "имам ли нещо днес", "show me my day"]) {
+    for (const answer of [null, mailIntent({ action: "none" }), mailIntent({ action: "calendar.read" })]) {
+      for (const tools of [{ toolInventory: true }, {}]) {
+        assert.deepEqual(await run(message, answer, tools), day, `${message} / ${answer?.action || "no answer"}`);
+      }
+    }
+  }
+  // Two questions, two days: today's whole day and tomorrow's events.
+  for (const message of ["какво имам днес? а утре?", "моят ден днес. и утре"]) {
+    for (const answer of [null, mailIntent({ action: "calendar.read" })]) {
+      assert.deepEqual(
+        (await run(message, answer)).sort(),
+        [...day, ["calendar.read", tomorrow]].sort(),
+        `${message} / ${answer?.action || "no answer"}`,
+      );
+    }
+  }
+  // „майла“, „мела“, „ел. пощата“: the reader's search of today's mail alone.
+  for (const message of ["какво имам днес в майла", "какво имам днес в мела", "какво имам днес в ел. пощата"]) {
+    assert.deepEqual(await run(message, mailIntent({ action: "mail.read", query: "newer_than:1d" })), [["mail.read", "newer_than:1d"]], message);
     assert.deepEqual(
-      detectCapabilityRequests(message, { toolInventory: true })
-        .map(({ capability }) => capability)
-        .filter((capability) => ["calendar.read", "todos.read", "mail.read"].includes(capability)),
+      (await run(message, mailIntent({ action: "none" }))).filter(([capability]) => capability !== "mail.read"),
       [],
       message,
     );
   }
+});
+
+// Third review 04.12: every short sentence of a long message built the date
+// in Sofia again and read the whole message again (a 6000-character message
+// of short lines took about 150 ms).
+test("a message of many short sentences is read at once", () => {
+  const messages = [". ", "? ", "a\n", "12\n", "a;", "моят ден\n"].map((unit) => unit.repeat(Math.floor(6000 / unit.length)));
+  detectCapabilityRequests(messages[0]);
+  const started = performance.now();
+  for (const message of messages) {
+    detectCapabilityRequests(message, { toolInventory: true });
+    detectCapabilityRequests(message);
+  }
+  const took = performance.now() - started;
+  assert.ok(took < 800, `${Math.round(took)} ms`);
+  assert.equal(detectCapabilityRequests(messages.at(-1)).length, 3);
 });
 
 test("an email is the person's own command only to themselves or to an address they typed", () => {

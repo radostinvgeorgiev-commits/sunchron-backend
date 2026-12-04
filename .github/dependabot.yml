@@ -5,7 +5,7 @@ updates:
     directory: "/"
     target-branch: "main"
     schedule:
-      interval: "monthly"
+      interval: "weekly"
       day: "monday"
       time: "05:00"
       timezone: "Europe/Sofia"
@@ -14,7 +14,7 @@ updates:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
     groups:
-      safe-npm-updates:
+      all-npm-dependencies:
         applies-to: "version-updates"
         update-types:
           - "minor"
@@ -26,7 +26,7 @@ updates:
     directory: "/"
     target-branch: "main"
     schedule:
-      interval: "monthly"
+      interval: "weekly"
       day: "monday"
       time: "05:00"
       timezone: "Europe/Sofia"

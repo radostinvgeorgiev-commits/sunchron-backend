@@ -8,6 +8,7 @@ import {
   isCalendarReadRequest,
   isCalendarWriteRequest,
   myDayAsked,
+  myDayAlsoAsksCalendar,
   myDaysAsked,
   parseCalendarEventDraft,
   prepareCalendarEvent,
@@ -161,6 +162,18 @@ test("the day asked for, and the agent's offer of the day", () => {
   assert.deepEqual(myDaysAsked("Сутрешен преглед: моят ден днес", today, { asked: true }), [today]);
   assert.deepEqual(myDaysAsked("Моят ден утре сутринта", today), ["2026-12-05"]);
   assert.deepEqual(myDaysAsked("Моят ден днеска", today), [today]);
+  // Every part that asks, and a list of days after a comma (Codex review 04.12).
+  assert.deepEqual(myDaysAsked("какво имам днес, утре и вдругиден", today), [today, "2026-12-05", "2026-12-06"]);
+  assert.deepEqual(myDaysAsked("какво ми е деня днес? а утре?", today), [today, "2026-12-05"]);
+  assert.deepEqual(myDaysAsked("какво имам днес. какво имам утре", today), [today, "2026-12-05"]);
+  assert.deepEqual(myDaysAsked("what do I have today, tomorrow?", today), [today, "2026-12-05"]);
+  assert.deepEqual(myDaysAsked("какво имам днес, пощата и утре", today), [today]);
+  // „Без поща“ names no other thing: the day is still asked.
+  assert.deepEqual(myDaysAsked("какво ми е деня днес без поща", today), [today]);
+  assert.equal(myDayAlsoAsksCalendar("Какво имам днес, а в петък?"), true);
+  assert.equal(myDayAlsoAsksCalendar("моят ден днес, 4 декември"), true);
+  assert.equal(myDayAlsoAsksCalendar("какво имам днес, утре и вдругиден"), false);
+  assert.equal(myDayAlsoAsksCalendar("какво имам в петък"), false);
   // A past day is the calendar's, never today's whole day.
   assert.deepEqual(myDaysAsked("моят ден вчера", today, { asked: true }), []);
   assert.deepEqual(myDaysAsked("какво ми беше деня вчера?", today, { asked: true }), []);

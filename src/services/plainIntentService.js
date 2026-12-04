@@ -177,6 +177,27 @@ export const hasActionWords = (text) =>
 // Words of an email or of the mailbox only (item 3, fix 1).
 export const hasMailWords = (text) => matchesWords(MAIL_WORDS, text);
 
+// The person's own „no“ to a part of their day: „какво ми е деня днес, но
+// без поща“, „без задачите“, „не ми чети пощата“, "without email" (Codex
+// review 04.12: the mail was read anyway). Such words name the mail or the
+// tasks only to leave them out.
+const WITHOUT_WORDS =
+  "(?:без(?:\\s+да(?:\\s+(?:ми|ги|я))?\\s+\\p{L}+)?|освен|не\\s+и|не(?:\\s+ми)?\\s+(?:чети|четете|показвай|показвайте|гледай|отваряй|включвай|пипай|проверявай)|without(?:\\s+(?:reading|checking|showing))?|except|skip|no|don['’]?t\\s+(?:read|check|show|open))";
+const OWN_WORD = "(?:\\s+(?:моята|моите|ми|my|the|any))?";
+const MAIL_NOUN = "(?:пощ|пошт|писм|е-?ме[йи]л|име[йи]л|ме[йи]л|има[йи]л|ема[йи]л|маил|джимейл|джимеил|gmail|e-?mail|mail|inbox)\\p{L}*";
+const TODO_NOUN = "(?:задач|to-?do|task)\\p{L}*";
+const NO_MAIL_SOURCE = `(?<!\\p{L})${WITHOUT_WORDS}${OWN_WORD}\\s+${MAIL_NOUN}`;
+const NO_TODOS_SOURCE = `(?<!\\p{L})${WITHOUT_WORDS}${OWN_WORD}\\s+${TODO_NOUN}`;
+const NO_MAIL = new RegExp(NO_MAIL_SOURCE, "iu");
+const NO_TODOS = new RegExp(NO_TODOS_SOURCE, "iu");
+const NO_OWN_THINGS_ALL = new RegExp(`${NO_MAIL_SOURCE}|${NO_TODOS_SOURCE}`, "giu");
+
+export const excludesMail = (text) => matchesWords(NO_MAIL, text);
+export const excludesTodos = (text) => matchesWords(NO_TODOS, text);
+// The text without those words: „какво ми е деня днес без поща“ is still a
+// question about the day.
+export const withoutExcludedThings = (text) => String(text || "").replace(NO_OWN_THINGS_ALL, " ");
+
 // ── The questions for a missing detail ──────────────────────────────────
 
 // Each one starts with a fixed opening, so the next message is read as its

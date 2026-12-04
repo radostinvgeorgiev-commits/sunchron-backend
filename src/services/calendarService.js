@@ -14,7 +14,7 @@ import {
   isAuditSafetyError,
 } from "./permissionService.js";
 import { googleConnectUrl as siteGoogleConnectUrl } from "../config/publicOrigin.js";
-import { latinToCyrillic } from "./plainIntentService.js";
+import { latinToCyrillic, withoutExcludedThings } from "./plainIntentService.js";
 
 const CALENDAR_ACTION = "calendar.write:create_event";
 const CONFIRM_PREFIX = "Потвърждавам календарно събитие:";
@@ -304,20 +304,66 @@ function asksAboutDay(part, { offer = false, asked = false } = {}) {
   return asked || DAY_ASK.test(part) || isBareDay(part);
 }
 
-// The part of the message that asks about the person's own day, as it reads
-// in Cyrillic, or "" (Latin letters are read as Bulgarian too: „kakvo mi e
-// denya dnes“).
-function dayPart(message, options) {
-  const text = typeof message === "string" ? message.toLowerCase() : "";
-  for (const raw of text.split(DAY_PARTS)) {
-    const part = raw.trim();
-    if (!part) continue;
-    const forms = /[a-z]/u.test(part) ? [part, latinToCyrillic(part).trim()] : [part];
-    if (forms.some((form) => OTHER_OWN_THINGS.test(form))) continue;
-    const asked = forms.find((form) => asksAboutDay(form, options));
-    if (asked && !WHOLE_WEEK.test(asked) && !A_DATE.test(asked) && !PAST_DAY.test(asked)) return asked;
+// More days after the asked part, past a comma or a full stop: „какво имам
+// днес, утре и вдругиден“, „какво ми е деня днес? а утре?“ (Codex review
+// 04.12: the comma lost tomorrow and the day after). Only day words and
+// „и“, „а“, „или“.
+const DAY_TAIL_WORDS = new Set([
+  "и", "а", "или", "също", "днес", "днеска", "утре", "вдругиден", "другиден", "след", "сутринта", "следобед",
+  "вечерта", "and", "or", "also", "today", "tomorrow", "tonight", "the", "day", "after",
+]);
+const DAY_TAIL_TIME = /(?<!\p{L})(?:днес|утре|вдругиден|другиден|today|tomorrow|tonight)/u;
+function dayTail(part) {
+  for (const form of /[a-z]/u.test(part) ? [part, latinToCyrillic(part).trim()] : [part]) {
+    const words = form.match(/\p{L}+/gu) || [];
+    if (words.length <= 8 && words.every((word) => DAY_TAIL_WORDS.has(word)) && DAY_TAIL_TIME.test(form)) return form;
   }
   return "";
+}
+
+// The parts of the message that ask about the person's own day, as they
+// read in Cyrillic, joined (`day`, or ""), and whether another part names a
+// week, a weekday, a date or a past day (`otherDays`: „Какво имам днес, а в
+// петък?“). Latin letters are read as Bulgarian too („kakvo mi e denya
+// dnes“). Every such part counts: „какво имам днес. какво имам утре“ asks
+// for both days. The person's own „без поща“ names no other thing.
+function dayParts(message, options) {
+  const text = typeof message === "string" ? message.toLowerCase() : "";
+  const parts = text.split(DAY_PARTS).map((raw) => raw.trim());
+  const found = [];
+  let otherDays = false;
+  const calendarDays = (form) => WHOLE_WEEK.test(form) || A_DATE.test(form) || PAST_DAY.test(form);
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index];
+    if (!part) continue;
+    const forms = /[a-z]/u.test(part) ? [part, latinToCyrillic(part).trim()] : [part];
+    if (forms.some((form) => OTHER_OWN_THINGS.test(withoutExcludedThings(form)))) continue;
+    const asked = forms.find((form) => asksAboutDay(form, options));
+    if (!asked || calendarDays(asked)) {
+      if (forms.some(calendarDays)) otherDays = true;
+      continue;
+    }
+    found.push(asked);
+    for (let next = index + 1; next < parts.length; next += 1) {
+      const tail = parts[next] && dayTail(parts[next]);
+      if (!tail) break;
+      found.push(tail);
+      index = next;
+    }
+  }
+  return { day: found.join(" "), otherDays };
+}
+
+function dayPart(message, options) {
+  return dayParts(message, options).day;
+}
+
+// Whether a question about the person's day also names a week, a weekday,
+// a date or a past day in another part („Какво имам днес, а в петък?“): the
+// calendar reads those too.
+export function myDayAlsoAsksCalendar(message, { offer = false, asked = false } = {}) {
+  const { day, otherDays } = dayParts(message, { offer, asked });
+  return Boolean(day) && otherDays;
 }
 
 // The days a part names, as days after today: „днес и утре“ is [0, 1],

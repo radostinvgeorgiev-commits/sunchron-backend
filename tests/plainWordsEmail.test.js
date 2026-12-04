@@ -559,6 +559,52 @@ test("the day after the reader's request needs no question word, and reads every
   );
 });
 
+test("the day reads every day the person lists, and leaves out what they say no to", async () => {
+  const today = sofiaNow().date;
+  const shift = (days) => new Date(Date.parse(`${today}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+  const shape = (list) =>
+    list.map(({ capability, input }) => [capability, input?.date || (input?.day === true ? "day" : null)]);
+  const runs = async (message) => {
+    const detected = detectCapabilityRequests(message, { toolInventory: true });
+    const out = [shape(detected), shape(detectCapabilityRequests(message))];
+    for (const answer of [null, mailIntent({ action: "none" }), mailIntent({ action: "calendar.read" }), mailIntent({ action: "mail.read" })]) {
+      const plan = await readPlainWordsPlan({ message, read: async () => answer, apiKey: "k" });
+      out.push(shape(withPlainWordsRequests(plan, detected)));
+    }
+    return out;
+  };
+  // A list of days after a comma (Codex review 04.12: only today was read).
+  for (const message of ["какво имам днес, утре и вдругиден", "kakvo imam dnes, utre i vdrugiden"]) {
+    for (const got of await runs(message)) {
+      assert.deepEqual(
+        got,
+        [
+          ["calendar.read", today],
+          ["calendar.read", shift(1)],
+          ["calendar.read", shift(2)],
+          ["todos.read", null],
+          ["mail.read", "day"],
+        ],
+        message,
+      );
+    }
+  }
+  // „Без поща“ reads no mail at all, whatever the reader answers (Codex
+  // review 04.12: the latest letters were read).
+  for (const message of ["Какво ми е деня днес, но без поща", "какво ми е деня днес без пощата ми", "kakvo mi e denya dnes bez poshta"]) {
+    for (const got of await runs(message)) {
+      assert.deepEqual(got, [["calendar.read", today], ["todos.read", null]], message);
+    }
+  }
+  for (const got of await runs("какво ми е деня днес, без задачите")) {
+    assert.deepEqual(got, [["calendar.read", today], ["mail.read", "day"]]);
+  }
+  // A weekday in another part reads the coming events too.
+  for (const got of await runs("Какво имам днес, а в петък?")) {
+    assert.deepEqual(got, [["calendar.read", today], ["calendar.read", null], ["todos.read", null], ["mail.read", "day"]]);
+  }
+});
+
 test("a sentence about how the day went reads nothing", () => {
   for (const message of [
     "денят ми беше тежък",

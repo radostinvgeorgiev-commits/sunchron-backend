@@ -7,6 +7,10 @@ import {
   usableAvatarQuestions,
 } from "../services/avatarChatConversation.js";
 import { executeAvatarDriveCommand, parseAvatarDriveCommand } from "../services/avatarDriveCommands.js";
+import {
+  guardUnverifiedExecutionClaims,
+  hasRealWriteOrDeployExecution,
+} from "../services/executionClaimGuard.js";
 import { googleConnectPath, isGoogleScopeMissing } from "../services/googleDriveService.js";
 import { recordActiveUser, recordActivity } from "../services/activityService.js";
 import {
@@ -5078,9 +5082,17 @@ router.post("/chat", async (req, res) => {
     const topicReplyParts = topicMemoryEnabled ? splitAvatarTopicMemoryReply(aiResponse.text) : null;
     if (topicReplyParts) aiResponse = { ...aiResponse, text: topicReplyParts.text };
     if (memoryReplyParts) aiResponse = { ...aiResponse, text: memoryReplyParts.text };
-    const fullReply = identityReply
+    const rawReply = identityReply
       ? `Този отговор реално е обработен от ${aiResponse.provider} · ${aiResponse.model}.`
       : withGoogleAllowLinks(withTruncationNote(aiResponse, language), capabilityResults, language);
+    const executedRealWriteOrDeploy = hasRealWriteOrDeployExecution(capabilityResults);
+    const fullReply = identityReply
+      ? rawReply
+      : guardUnverifiedExecutionClaims(rawReply, {
+          executedWriteTool: executedRealWriteOrDeploy,
+          executedDeployTool: executedRealWriteOrDeploy,
+          language,
+        });
     sendEvent("token", { token: fullReply });
     if (!fullReply.trim()) {
       throw new Error("AI ядрото приключи без текстов отговор.");

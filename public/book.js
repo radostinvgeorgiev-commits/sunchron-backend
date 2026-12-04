@@ -649,6 +649,18 @@
       .replace(/&apos;/gu, "'")
       .replace(/&#(\d+);/gu, (_, code) => String.fromCodePoint(Number(code)))
       .replace(/&amp;/gu, "&");
+  // Tags are taken out until none is left. For Word's XML one pass does it
+  // (Word writes a „<“ of the text as „&lt;“); the loop keeps that true for
+  // any text (CodeQL: incomplete multi-character sanitization).
+  const withoutTags = (value) => {
+    let text = value;
+    let before;
+    do {
+      before = text;
+      text = text.replace(/<[^>]+>/gu, "");
+    } while (text !== before);
+    return text;
+  };
   const readDocx = async (file) => {
     const reader = globalThis.NovariumArchive;
     if (!reader?.listZipEntries || typeof DecompressionStream === "undefined") {
@@ -658,14 +670,12 @@
     if (!entry) throw new Error(text("Файлът не е документ на Word."));
     const xml = await reader.readZipText(file, entry);
     return decodeXml(
-      xml
-        .replace(/<w:tab\/>/gu, "\t")
-        .replace(/<w:br\/>/gu, "\n")
-        .replace(/<\/w:p>/gu, "\n")
-        .replace(/<[^>]+>/gu, "")
-        // Word writes a „<“ of the text as „&lt;“, so a „<“ still here is
-        // part of a broken tag, not of the text.
-        .replace(/</gu, ""),
+      withoutTags(
+        xml
+          .replace(/<w:tab\/>/gu, "\t")
+          .replace(/<w:br\/>/gu, "\n")
+          .replace(/<\/w:p>/gu, "\n"),
+      ),
     );
   };
   $(".book-upload-file").addEventListener("change", (event) => {

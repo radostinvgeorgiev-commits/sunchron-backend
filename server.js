@@ -183,9 +183,11 @@ app.use((req, res, next) => {
   res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
   next();
 });
-// A page opened on the old name, cloudaicore.com, moves for good to
-// novariumai.com (src/middleware/redirectOldSiteName.js).
-app.use(redirectOldSiteName());
+// Legacy cloudaicore.com redirect is disabled by default so the backend serves
+// only novariumai.com unless explicitly opted in.
+if (process.env.ENABLE_LEGACY_SITE_REDIRECT === "true") {
+  app.use(redirectOldSiteName());
+}
 app.post(
   "/api/product/webhook",
   express.raw({ type: "application/json", limit: "128kb" }),

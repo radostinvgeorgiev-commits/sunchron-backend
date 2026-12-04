@@ -18,7 +18,6 @@ import {
 const router = express.Router();
 const handleMcpRequest = createMcpRequestHandler();
 const DEFAULT_ALLOWED_MCP_ORIGINS = Object.freeze([
-  "https://cloudaicore.com",
   "https://novariumai.com",
   "https://chatgpt.com",
 ]);

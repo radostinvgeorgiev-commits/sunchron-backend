@@ -230,7 +230,7 @@ export function createChatGptMcpRouter({
               uri: params.uri,
               text: widgetHtml,
               _meta: {
-                ui: { csp: { resourceDomains: ["https://novariumai.com", "https://cloudaicore.com"] } },
+                ui: { csp: { resourceDomains: ["https://novariumai.com"] } },
               },
             },
           ],

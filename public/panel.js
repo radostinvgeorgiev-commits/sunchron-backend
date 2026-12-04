@@ -92,7 +92,7 @@ const ENDPOINT_GROUPS = [
       { method: "GET", path: "/api/quiz/today" },
       { method: "POST", path: "/api/quiz/submit", body: { answers: {} } },
       { method: "GET", path: "/api/books" },
-      { method: "GET", path: "/api/books/{bookId}/export" },
+      { method: "GET", path: "/api/books/{bookId}/export?format=docx" },
       { method: "POST", path: "/api/books/{bookId}/suggest", body: { chapter: "" } },
       { method: "POST", path: "/api/books/{bookId}/check", body: { chapter: "" } },
     ],
@@ -101,7 +101,7 @@ const ENDPOINT_GROUPS = [
     title: "Общност и медия",
     items: [
       { method: "GET", path: "/api/community" },
-      { method: "POST", path: "/api/community", body: { text: "Публикация" } },
+      { method: "POST", path: "/api/community", body: { category: "good", body: "" } },
       { method: "GET", path: "/api/causes" },
       { method: "POST", path: "/api/causes", body: { title: "", description: "" } },
       { method: "GET", path: "/api/media" },
@@ -122,7 +122,7 @@ const ENDPOINT_GROUPS = [
       { method: "GET", path: "/api/tools/switches" },
       { method: "PUT", path: "/api/tools/switches/{toolId}", body: { enabled: true } },
       { method: "GET", path: "/api/ai-spend" },
-      { method: "PUT", path: "/api/ai-spend/limit", body: { limitUsd: 1 } },
+      { method: "PUT", path: "/api/ai-spend/limit", body: { limitUsd: "" } },
       { method: "GET", path: "/api/code-workspace/repository" },
       { method: "POST", path: "/api/code-workspace/prepare", body: { prompt: "Промяна в код" } },
       { method: "POST", path: "/api/code-workspace/confirm", body: { runId: "" } },
@@ -181,12 +181,13 @@ const QUESTIONS_BY_PATH = {
   "/api/connections/revoke": "Да прекъсна ли тази връзка? AI асистентът вече няма да вижда паметта ти.",
 };
 
-// A request that can change the person's data is sent only after a yes.
+// A request that can change the person's data, or use paid AI, is sent
+// only after a yes.
 function confirmChange(method, path) {
   if (["GET", "HEAD"].includes(method)) return true;
   const question =
     QUESTIONS_BY_PATH[path.split("?")[0]] ||
-    `Да изпратя ли ${method} ${path}? Тази заявка може да промени твоите данни.`;
+    `Да изпратя ли ${method} ${path}? Заявката може да промени твои данни или да ползва платен AI.`;
   return window.confirm(question);
 }
 

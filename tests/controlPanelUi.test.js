@@ -95,7 +95,7 @@ test("a backend button only loads its request; „Изпълни“ sends it, an
   todo.click();
   doc.getElementById("requestForm").requestSubmit();
   await panel.settle();
-  assert.deepEqual(panel.asked, ["Да изпратя ли POST /api/todos? Тази заявка може да промени твоите данни."]);
+  assert.deepEqual(panel.asked, ["Да изпратя ли POST /api/todos? Заявката може да промени твои данни или да ползва платен AI."]);
   assert.deepEqual(panel.sent, [], "no means nothing is sent");
   assert.match(doc.getElementById("responseOutput").textContent, /NOT_SENT/u);
 

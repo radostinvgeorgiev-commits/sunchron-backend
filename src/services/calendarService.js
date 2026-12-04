@@ -278,6 +278,9 @@ function isBareDay(part) {
 // The parts of a message: its sentences, lines and the parts between
 // commas („Добро утро, моят ден“, „денят ми е тежък, какво да правя“).
 const DAY_PARTS = /(?<=[.!?;])\s+|\n+|,\s*/u;
+// A day before today („моят ден вчера“) is no question about today either:
+// the calendar reads it.
+const PAST_DAY = /(?<!\p{L})(?:вчера|завчера|онзи\s+ден|yesterday)(?!\p{L})/u;
 // A week, a weekday or a date is a calendar question, not one day.
 const WHOLE_WEEK =
   /(?:седмица|уикенд|понеделник|вторник|сряда|четвъртък|петък|събота|неделя|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)/u;
@@ -312,7 +315,7 @@ function dayPart(message, options) {
     const forms = /[a-z]/u.test(part) ? [part, latinToCyrillic(part).trim()] : [part];
     if (forms.some((form) => OTHER_OWN_THINGS.test(form))) continue;
     const asked = forms.find((form) => asksAboutDay(form, options));
-    if (asked && !WHOLE_WEEK.test(asked) && !A_DATE.test(asked)) return asked;
+    if (asked && !WHOLE_WEEK.test(asked) && !A_DATE.test(asked) && !PAST_DAY.test(asked)) return asked;
   }
   return "";
 }
@@ -359,10 +362,11 @@ export function isCalendarReadRequest(message, { offer = false, day = true } = {
     (/(?:календар|събития|ангажимент|срещи|програмата ми)/u.test(text) ||
       /\bmy\s+(?:google\s+)?(?:calendar|events|meetings|schedule|agenda)\b/u.test(text) ||
       (day && Boolean(dayPart(text, { offer }))) ||
-      // A week, a weekday or a date of the person's own: the calendar
-      // („какво имам в петък“, "What do I have this week?").
+      // A week, a weekday, a date or a past day of the person's own: the
+      // calendar („какво имам в петък“, "What do I have this week?", „моят
+      // ден вчера“).
       (day &&
-        (WHOLE_WEEK.test(text) || A_DATE.test(text)) &&
+        (WHOLE_WEEK.test(text) || A_DATE.test(text) || PAST_DAY.test(text)) &&
         (mentionsDay(text, DAY_WORDS_ALL) || ENGLISH_DAY_WORDS.test(text)) &&
         !OTHER_OWN_THINGS.test(text))) &&
     !isCalendarWriteRequest(message)

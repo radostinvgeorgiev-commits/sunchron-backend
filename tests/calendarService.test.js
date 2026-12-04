@@ -161,6 +161,12 @@ test("the day asked for, and the agent's offer of the day", () => {
   assert.deepEqual(myDaysAsked("Сутрешен преглед: моят ден днес", today, { asked: true }), [today]);
   assert.deepEqual(myDaysAsked("Моят ден утре сутринта", today), ["2026-12-05"]);
   assert.deepEqual(myDaysAsked("Моят ден днеска", today), [today]);
+  // A past day is the calendar's, never today's whole day.
+  assert.deepEqual(myDaysAsked("моят ден вчера", today, { asked: true }), []);
+  assert.deepEqual(myDaysAsked("какво ми беше деня вчера?", today, { asked: true }), []);
+  assert.deepEqual(myDaysAsked("What's my day yesterday?", today, { asked: true }), []);
+  assert.equal(isCalendarReadRequest("моят ден вчера"), true);
+  assert.equal(isCalendarReadRequest("денят ми вчера беше тежък"), false);
   // With the plain-words reader's request the day words need no question.
   assert.equal(myDayAsked("моят ден днес 🙂", today), today);
   assert.equal(myDayAsked("денят ми беше тежък", today, { asked: true }), "");

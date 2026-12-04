@@ -42,9 +42,9 @@ test("the panel lives at /panel; the home page and Поверителност st
 });
 
 // The panel (public/panel.js) in jsdom. fetch answers at once with "{}",
-// except a request that hold(url) matches, which waits for its release().
-// confirm answers with `yes`.
-async function openPanel(t, { yes = true, hold = () => false } = {}) {
+// or with what respond(url, window) gives, except a request that hold(url)
+// matches, which waits for its release(). confirm answers with `yes`.
+async function openPanel(t, { yes = true, hold = () => false, respond = () => null } = {}) {
   const { JSDOM } = await import("jsdom");
   const { window } = new JSDOM(readPublic("panel.html"), {
     runScripts: "outside-only",
@@ -54,11 +54,12 @@ async function openPanel(t, { yes = true, hold = () => false } = {}) {
   const sent = [];
   const asked = [];
   const held = [];
-  const answer = () => ({ ok: true, status: 200, statusText: "OK", text: async () => "{}" });
+  const answer = (url) =>
+    respond(url, window) || { ok: true, status: 200, statusText: "OK", text: async () => "{}" };
   window.fetch = (url, init = {}) => {
     sent.push({ url: String(url), method: init.method || "GET", body: init.body });
-    if (!hold(String(url))) return Promise.resolve(answer());
-    return new Promise((resolve) => held.push(() => resolve(answer())));
+    if (!hold(String(url))) return Promise.resolve(answer(String(url)));
+    return new Promise((resolve) => held.push(() => resolve(answer(String(url)))));
   };
   window.confirm = (question) => {
     asked.push(question);
@@ -68,8 +69,35 @@ async function openPanel(t, { yes = true, hold = () => false } = {}) {
   const settle = () => new Promise((done) => setTimeout(done, 0));
   await settle();
   sent.length = 0;
-  return { window, sent, asked, settle, release: () => held.splice(0).forEach((go) => go()) };
+  const doc = window.document;
+  return {
+    window,
+    sent,
+    asked,
+    settle,
+    release: () => held.splice(0).forEach((go) => go()),
+    requests: () => sent.map(({ method, url }) => `${method} ${url}`),
+    output: () => doc.getElementById("responseOutput").textContent,
+    // Types a request into the console and presses „Изпълни“.
+    run: async (method, path, body = "") => {
+      doc.getElementById("requestMethod").value = method;
+      doc.getElementById("requestPath").value = path;
+      doc.getElementById("requestBody").value = body;
+      doc.getElementById("requestForm").requestSubmit();
+      await settle();
+      await settle();
+    },
+  };
 }
+
+// Answer headers as fetch gives them.
+function headersOf(values) {
+  const lower = Object.fromEntries(Object.entries(values).map(([name, value]) => [name.toLowerCase(), value]));
+  return { get: (name) => lower[name.toLowerCase()] ?? null };
+}
+
+const GENERIC = (method, path) =>
+  `Да изпратя ли ${method} ${path}? Заявката може да промени твои данни или да ползва платен AI.`;
 
 // The sign-in and connect buttons go on at once, as the site's own do.
 const NAVIGATES = /\/(?:auth\/(?:google|github)\/start|(?:google|github)\/connect)$/u;
@@ -95,7 +123,7 @@ test("a backend button only loads its request; „Изпълни“ sends it, an
   todo.click();
   doc.getElementById("requestForm").requestSubmit();
   await panel.settle();
-  assert.deepEqual(panel.asked, ["Да изпратя ли POST /api/todos? Тази заявка може да промени твоите данни."]);
+  assert.deepEqual(panel.asked, ["Да изпратя ли POST /api/todos? Заявката може да промени твои данни или да ползва платен AI."]);
   assert.deepEqual(panel.sent, [], "no means nothing is sent");
   assert.match(doc.getElementById("responseOutput").textContent, /NOT_SENT/u);
 
@@ -106,10 +134,44 @@ test("a backend button only loads its request; „Изпълни“ sends it, an
 
   // A read needs no question.
   panel.sent.length = 0;
+  panel.asked.length = 0;
+  panel.window.confirm = (question) => {
+    panel.asked.push(question);
+    return true;
+  };
   buttons.find((button) => button.textContent === "GET/api/todos").click();
   doc.getElementById("requestForm").requestSubmit();
   await panel.settle();
   assert.deepEqual(panel.sent.map(({ method, url }) => `${method} ${url}`), ["GET /api/todos"]);
+  assert.deepEqual(panel.asked, [], "a read asks nothing");
+});
+
+test("PUT, PATCH, DELETE and POST typed into the console each ask once; no sends nothing", async (t) => {
+  const changes = [
+    ["PUT", "/api/ai-spend/limit", '{ "limitUsd": 7 }'],
+    ["PATCH", "/api/todos/x1", '{ "done": true }'],
+    ["DELETE", "/api/todos/x1", ""],
+    ["POST", "/api/todos", '{ "text": "Нова" }'],
+  ];
+  const kept = await openPanel(t, { yes: false });
+  for (const [method, path, body] of changes) await kept.run(method, path, body);
+  assert.deepEqual(kept.asked, changes.map(([method, path]) => GENERIC(method, path)));
+  assert.deepEqual(kept.sent, [], "no means nothing is sent");
+  assert.match(kept.output(), /NOT_SENT/u);
+
+  const sent = await openPanel(t);
+  for (const [method, path, body] of changes) await sent.run(method, path, body);
+  assert.equal(sent.asked.length, changes.length);
+  assert.deepEqual(sent.requests(), changes.map(([method, path]) => `${method} ${path}`));
+});
+
+test("a click keeps the page where it is", async (t) => {
+  const panel = await openPanel(t);
+  const doc = panel.window.document;
+  const focused = [];
+  doc.getElementById("requestPath").focus = (options) => focused.push(options);
+  doc.querySelector(".endpoint-button").click();
+  assert.deepEqual(focused.map((options) => options?.preventScroll), [true]);
 });
 
 test("the panel offers no request that would erase the library or the avatar profile", () => {
@@ -145,6 +207,161 @@ test("Disconnect asks the site's question and reads the card only after the serv
     "Да прекъсна ли тази връзка? AI асистентът вече няма да вижда паметта ти.",
   ]);
   assert.deepEqual(kept.sent, [], "no means the connection stays");
+});
+
+test("GitHub Disconnect and Revoke wait for the answer with their button off, then read the card", async (t) => {
+  const panel = await openPanel(t, {
+    hold: (url) => ["/api/github/disconnect", "/api/connections/revoke"].includes(url),
+  });
+  const doc = panel.window.document;
+  const runBtn = doc.getElementById("runBtn");
+  const github = doc.getElementById("githubDisconnectBtn");
+  github.click();
+  await panel.settle();
+  assert.deepEqual(panel.requests(), ["POST /api/github/disconnect"]);
+  assert.equal(github.disabled, true, "no second Disconnect while the first runs");
+  assert.equal(runBtn.disabled, true);
+  assert.match(panel.output(), /SENDING/u);
+  panel.release();
+  await panel.settle();
+  await panel.settle();
+  assert.deepEqual(panel.requests(), ["POST /api/github/disconnect", "GET /api/github/status"]);
+  assert.equal(github.disabled, false);
+  assert.equal(runBtn.disabled, false);
+
+  panel.sent.length = 0;
+  const revoke = doc.getElementById("revokeConnectionBtn");
+  doc.getElementById("grantIdInput").value = "grant-1";
+  revoke.click();
+  await panel.settle();
+  assert.deepEqual(panel.requests(), ["POST /api/connections/revoke"]);
+  assert.deepEqual(JSON.parse(panel.sent[0].body), { grantId: "grant-1" });
+  assert.equal(revoke.disabled, true);
+  panel.release();
+  await panel.settle();
+  await panel.settle();
+  assert.deepEqual(panel.requests(), ["POST /api/connections/revoke", "GET /api/connections"]);
+  assert.equal(revoke.disabled, false);
+});
+
+test("Revoke without a grantId asks nothing and sends nothing", async (t) => {
+  const panel = await openPanel(t);
+  const doc = panel.window.document;
+  doc.getElementById("grantIdInput").value = "   ";
+  doc.getElementById("revokeConnectionBtn").click();
+  await panel.settle();
+  assert.deepEqual(panel.asked, []);
+  assert.deepEqual(panel.sent, []);
+  assert.match(panel.output(), /CLIENT_ERROR[\s\S]*Впиши grantId/u);
+});
+
+test("a stop sent from the console asks the site's question and reads its card", async (t) => {
+  const panel = await openPanel(t);
+  await panel.run("POST", "/API/Google/Disconnect/", "{}");
+  assert.deepEqual(panel.asked, [
+    "Да спра ли достъпа на NovariumAI до Google? Това спира Google на всички твои устройства. После пощата и Drive се разрешават отново.",
+  ]);
+  assert.deepEqual(panel.requests(), ["POST /API/Google/Disconnect/", "GET /api/google/status"]);
+});
+
+test("„Изпълни“ stays off while any request is on its way", async (t) => {
+  const panel = await openPanel(t, { hold: (url) => url === "/api/todos" });
+  const doc = panel.window.document;
+  const runBtn = doc.getElementById("runBtn");
+  await panel.run("GET", "/api/todos");
+  assert.equal(runBtn.disabled, true);
+  doc.getElementById("googleDisconnectBtn").click();
+  await panel.settle();
+  await panel.settle();
+  assert.deepEqual(panel.requests(), ["GET /api/todos", "POST /api/google/disconnect", "GET /api/google/status"]);
+  assert.equal(runBtn.disabled, true, "the first request still runs");
+  panel.release();
+  await panel.settle();
+  assert.equal(runBtn.disabled, false);
+});
+
+test("a file answer is offered as a file to save; a redirect says where it led", async (t) => {
+  const made = [];
+  const freed = [];
+  const panel = await openPanel(t, {
+    respond: (url, window) => {
+      if (url === "/api/videos") {
+        const blob = new window.Blob(["\u0000\u0000\u0000 ftypisom"], { type: "video/mp4" });
+        return {
+          ok: true,
+          status: 200,
+          statusText: "OK",
+          headers: headersOf({ "Content-Type": "video/mp4" }),
+          blob: async () => blob,
+          text: async () => assert.fail("a video is not read as text"),
+        };
+      }
+      if (url === "/api/books/b1/export?format=docx") {
+        const type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        const blob = new window.Blob(["PK\u0003\u0004"], { type });
+        return {
+          ok: true,
+          status: 200,
+          statusText: "OK",
+          headers: headersOf({
+            "Content-Type": type,
+            "Content-Disposition": `attachment; filename="book.docx"; filename*=UTF-8''${encodeURIComponent("Моята книга.docx")}`,
+          }),
+          blob: async () => blob,
+        };
+      }
+      if (url === "/api/account/export") {
+        const blob = new window.Blob(['{"memories":[]}'], { type: "application/json" });
+        return {
+          ok: true,
+          status: 200,
+          statusText: "OK",
+          headers: headersOf({
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="novarium-data-2026-12-04.json"',
+          }),
+          blob: async () => blob,
+        };
+      }
+      if (url === "/api/early-access") {
+        return {
+          ok: true,
+          status: 200,
+          statusText: "OK",
+          redirected: true,
+          url: "https://novariumai.com/plans?request=invalid#early-access",
+          headers: headersOf({ "Content-Type": "text/html; charset=utf-8" }),
+          text: async () => "<!doctype html><title>Планове</title>",
+        };
+      }
+      return null;
+    },
+  });
+  panel.window.URL.createObjectURL = (blob) => {
+    made.push(blob);
+    return `blob:https://novariumai.com/${made.length}`;
+  };
+  panel.window.URL.revokeObjectURL = (url) => freed.push(url);
+  const doc = panel.window.document;
+  const link = () => doc.querySelector("#responseOutput a");
+
+  await panel.run("POST", "/api/videos", '{ "prompt": "кафе на плажа" }');
+  assert.match(panel.output(), /200 OK[\s\S]*Файл \(video\/mp4, 12 байта\)/u);
+  assert.equal(link().getAttribute("download"), "novarium-file.mp4");
+  assert.equal(link().getAttribute("href"), "blob:https://novariumai.com/1");
+
+  await panel.run("GET", "/api/books/b1/export?format=docx");
+  assert.equal(link().getAttribute("download"), "Моята книга.docx");
+  assert.deepEqual(freed, ["blob:https://novariumai.com/1"], "the old file link is freed");
+
+  await panel.run("GET", "/api/account/export");
+  assert.match(panel.output(), /"memories": \[\]/u, "a data copy is also shown");
+  assert.equal(link().getAttribute("download"), "novarium-data-2026-12-04.json");
+
+  await panel.run("POST", "/api/early-access", '{ "email": "", "consent": "" }');
+  assert.match(panel.output(), /-> 200 OK \(пренасочено към \/plans\?request=invalid#early-access\)/u);
+  assert.equal(link(), null);
+  assert.equal(freed.length, 3);
 });
 
 // Express's own router decides whether a method and path have a route,

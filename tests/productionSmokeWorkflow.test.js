@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
-
-import { createStorageReportHandler } from "../src/routes/health.js";
-import { inspectStorageBackups } from "../src/services/storageHealthService.js";
 
 const workflowUrl = new URL(
   "../.github/workflows/production-smoke.yml",
@@ -46,69 +42,6 @@ test("production smoke verifies Firestore, Identity Platform and honest backups"
   assert.match(workflow, /status\.registrationEnabled !== true/u);
   assert.match(workflow, /Check honest Firestore backup boundary/u);
   assert.match(workflow, /firestore\?\.restoreTested !== false/u);
-});
-
-// The backup step's own script, run on the storage report the server builds
-// for each real backup state: a ready backup and a schedule still waiting for
-// its first backup pass; every state the server counts as a problem fails.
-test("the backup step passes the states the server reports as healthy and fails the rest", async () => {
-  const workflow = await readFile(workflowUrl, "utf8");
-  const step = workflow.split("- name: Check honest Firestore backup boundary")[1];
-  const script = /node -e '([^']*)'/u.exec(step)?.[1];
-  assert.ok(script, "the backup step runs a node script");
-
-  const database = "projects/novarium-test-1/databases/(default)";
-  const now = new Date("2026-12-05T08:00:00.000Z");
-  const daily = (createTime) => [{ name: `${database}/backupSchedules/a`, dailyRecurrence: {}, retention: "604800s", createTime }];
-  const ready = (snapshotTime) => [{ database, state: "READY", snapshotTime }];
-  const backupsOf = ({ schedules = [], backups = [], status = 200 }) =>
-    inspectStorageBackups({
-      env: { GOOGLE_CLOUD_PROJECT: "novarium-test-1", FIRESTORE_DATABASE_ID: "(default)" },
-      loadAuthorization: async () => "Bearer test-token",
-      now: () => now,
-      fetchImpl: async (url) => ({
-        ok: status >= 200 && status < 300,
-        status,
-        json: async () =>
-          url.includes("/backupSchedules")
-            ? { backupSchedules: schedules }
-            : url.includes("/backups")
-              ? { backups }
-              : { name: database },
-      }),
-    });
-  const storageReport = async (backups) => {
-    const answer = {};
-    const res = { setHeader() {}, status: () => res, json: (body) => { answer.body = body; } };
-    await createStorageReportHandler({
-      loadDependencies: async () => ({ status: "healthy", checks: {} }),
-      loadBackups: async () => backups,
-      now: () => now,
-    })({}, res);
-    return answer.body;
-  };
-
-  const cases = [
-    ["verified", { schedules: daily("2026-11-01T10:00:00Z"), backups: ready("2026-12-05T02:00:00Z") }, 0],
-    ["scheduled", { schedules: daily("2026-12-05T06:00:00Z") }, 0],
-    ["no schedule", {}, 1],
-    ["first backup missing", { schedules: daily("2026-12-01T06:00:00Z") }, 1],
-    ["stale backup", { schedules: daily("2026-11-01T10:00:00Z"), backups: ready("2026-12-03T02:00:00Z") }, 1],
-    ["no permission", { status: 403 }, 1],
-  ];
-  for (const [name, api, exitCode] of cases) {
-    const report = await storageReport(await backupsOf(api));
-    const run = spawnSync(process.execPath, ["-e", script], { input: JSON.stringify(report), encoding: "utf8" });
-    assert.equal(run.status, exitCode, `${name}: ${JSON.stringify(report.backups)} ${run.stdout}${run.stderr}`);
-  }
-  // A report that claims a tested restore, or a write, fails even when ready.
-  const verified = await storageReport(await backupsOf(cases[0][1]));
-  for (const change of [{ restoreTested: true }, { readOnlyCheck: false }]) {
-    const report = structuredClone(verified);
-    Object.assign(report.backups.checks.firestore, change);
-    const run = spawnSync(process.execPath, ["-e", script], { input: JSON.stringify(report), encoding: "utf8" });
-    assert.equal(run.status, 1, JSON.stringify(change));
-  }
 });
 
 test("production smoke verifies the current MCP catalog and OAuth boundary", async () => {

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="bg">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0B0F17" />
+    <title>NovariumAI · Режим Собственик (Read-Only)</title>
+    <link rel="stylesheet" href="/owner.css" />
+  </head>
+  <body>
+    <main class="owner-shell">
+      <header class="owner-header">
+        <div>
+          <h1>Режим Собственик · Фаза 1 (Read-Only)</h1>
+          <p>Само преглед и диагностика. Без write/delete операции.</p>
+        </div>
+        <div class="owner-meta">
+          <span id="ownerIdentity">Проверка на сесията…</span>
+          <span id="ownerUpdated">—</span>
+        </div>
+      </header>
+
+      <section id="ownerDenied" class="owner-denied" hidden>
+        <h2>Само за собственика</h2>
+        <p id="ownerDeniedText">
+          Този екран е достъпен само за собственика с валидна owner сесия.
+        </p>
+      </section>
+
+      <section id="ownerCockpit" class="owner-cockpit" hidden>
+        <div class="owner-grid">
+          <article class="owner-card">
+            <header class="card-head">
+              <h2>Жив статус и AI модели</h2>
+              <span id="healthStatus" class="card-status">Чака…</span>
+            </header>
+            <div id="healthContent" class="card-content"></div>
+          </article>
+
+          <article class="owner-card">
+            <header class="card-head">
+              <h2>GitHub &amp; PR контрол (read-only)</h2>
+              <span id="githubStatus" class="card-status">Чака…</span>
+            </header>
+            <div id="githubContent" class="card-content"></div>
+          </article>
+
+          <article class="owner-card">
+            <header class="card-head">
+              <h2>Задачи, рутини и напомняния</h2>
+              <span id="workStatus" class="card-status">Чака…</span>
+            </header>
+            <div id="workContent" class="card-content"></div>
+          </article>
+
+          <article class="owner-card">
+            <header class="card-head">
+              <h2>Потребители и заявки (read-only)</h2>
+              <span id="peopleStatus" class="card-status">Чака…</span>
+            </header>
+            <div id="peopleContent" class="card-content"></div>
+          </article>
+
+          <article class="owner-card">
+            <header class="card-head">
+              <h2>Бързи проверки (Diagnostics)</h2>
+              <span id="diagStatus" class="card-status">Готово</span>
+            </header>
+            <div class="card-actions">
+              <button id="refreshAllBtn" type="button">Обнови всичко</button>
+              <button id="exportDiagBtn" type="button">Експорт JSON</button>
+              <a class="ghost-link" href="/panel">Към /panel (ръчни заявки)</a>
+            </div>
+            <div id="diagContent" class="card-content"></div>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <script src="/owner.js" defer></script>
+  </body>
+</html>

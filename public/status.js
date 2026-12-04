@@ -22,11 +22,15 @@
 
   const row = (name, state) => {
     const item = document.createElement("li");
-    item.className = state === "working" ? "ok" : state === "disabled" ? "neutral" : "bad";
+    item.className = state === "working" ? "ok" : state === "disabled" ? "neutral" : state === "unknown" ? "neutral" : "bad";
     const label = document.createElement("span");
     label.textContent = name;
     const stateLabel = document.createElement("strong");
-    stateLabel.textContent = state === "working" ? "Работи" : state === "disabled" ? "Не е конфигурирано" : "Не отговаря";
+    stateLabel.textContent =
+      state === "working" ? "Работи" :
+      state === "disabled" ? "Не е конфигурирано" :
+      state === "unknown" ? "Не е проверено" :
+      "Не отговаря";
     item.append(label, stateLabel);
     return item;
   };
@@ -42,7 +46,12 @@
 
       const items = COMPONENTS.map((c) => {
         const live = data.components?.[c.id];
-        const state = live?.enabled === false ? "disabled" : live?.working === false ? "error" : "working";
+        let state = "unknown";
+        if (live) {
+          if (live.enabled === false) state = "disabled";
+          else if (live.working === false) state = "error";
+          else if (live.working === true || live.enabled === true) state = "working";
+        }
         return row(c.label, state);
       });
       list.replaceChildren(...items);

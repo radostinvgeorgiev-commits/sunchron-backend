@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://novariumai.com/sitemap.xml

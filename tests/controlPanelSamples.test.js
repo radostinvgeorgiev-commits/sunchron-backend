@@ -10,7 +10,8 @@ process.env.GITHUB_SESSION_ENCRYPTION_KEY = "control-panel-samples-test-key";
 
 // Nothing here may leave the machine. A service keeps the fetch it was made
 // with, so the guard is in place before the server loads, and each test
-// that sends to the server checks at its end that nothing tried to go out.
+// that sends to the server checks at its start and at its end that nothing
+// tried to go out.
 const outside = [];
 globalThis.fetch = async (url) => {
   outside.push(String(url));
@@ -190,7 +191,8 @@ const REFUSED_AS_LOADED = [
 async function signedIn() {
   resetLocalDocumentStoreForTests();
   resetConfirmationsForTests();
-  outside.length = 0;
+  // Nothing went outside since the server loaded or the last test ended.
+  assert.deepEqual(outside, []);
   const session = await createGitHubSession(
     { access_token: "panel-samples-owner-token" },
     async () => new Response(JSON.stringify({ login: "radostinvgeorgiev-commits" }), { status: 200 }),

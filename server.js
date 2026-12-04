@@ -732,9 +732,12 @@ app.get("/help", (_req, res) =>
 );
 // The dark control panel (#746): the site's checks, the connectors and an
 // API console. Its calls go through the person's own session, as the site's do.
-app.get("/panel", (_req, res) =>
-  res.sendFile("public/panel.html", { root: process.cwd() }),
-);
+// Like the site's own pages it is not kept: Back after a sign-in as someone
+// else then loads it anew, without the answers of the person before.
+app.get("/panel", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store, max-age=0");
+  res.sendFile("public/panel.html", { root: process.cwd() });
+});
 app.get("/plans", (req, res) => {
   if (req.method === "GET" && !req.query.request) {
     logCampaignEvent("campaign_landing", readCampaignAttribution(req.query));

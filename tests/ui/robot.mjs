@@ -1901,7 +1901,7 @@ if (publicOrigin) {
   await step("Моят аватар: уточнение и краен отговор на компютър", () => avatarConversationFlow(stub.origin, { width: 1280, height: 800 }));
   await step("Мрежа: браузър и чат едновременно на компютър", () => webPanel(browser, stub.origin, { width: 1280, height: 800 }));
   await step("Мрежа: браузър и чат едновременно на телефон", () => webPanel(browser, stub.origin, { width: 390, height: 844 }));
-  await step("Нов изглед v2: изключен по подразбиране, 4 раздела отдолу на телефон, „Още“ при нужда", () => appV2(browser, stub.origin));
+  await step("Нов изглед v2: изключен по подразбиране, 4 раздела отдолу на телефон, три колони на компютър", () => appV2(browser, stub.origin));
   await communityChat(stub.origin, { width: 320, height: 740 });
   await communityChat(stub.origin, { width: 1280, height: 800 });
   await step("Чат с хора: входящо обаждане, видео и превод между двама", () => communityCalls(browser, stub.origin));

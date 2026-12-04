@@ -10,6 +10,8 @@
 - Google Cloud Run production runtime;
 - Firestore за памет, задачи, workspace, OAuth сесии, потвърждения и audit;
 - Google Identity Platform за вход и тестови профили;
+- Frontend: изцяло нов backend-first dark control panel (`public/index.html`,
+  `public/app.js`, `public/styles.css`) с бутони за endpoint-и и конектори;
 - Claude Haiku 5.5 за основния разговор по подразбиране (избран в кода);
 - OpenAI, Gemini и Grok като допълнителни AI двигатели при конфигурирани ключове;
 - Claude като водещ кодов изпълнител в owner-controlled branch/PR поток (Codex

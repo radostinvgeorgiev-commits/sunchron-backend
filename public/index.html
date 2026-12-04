@@ -1,1002 +1,109 @@
 <!doctype html>
-<html lang="bg" data-font-scale="standard">
+<html lang="bg">
   <head>
     <meta charset="UTF-8" />
-    <meta name="google-site-verification" content="xQyZU-cxCtMHhufE5GNsRo6Mj1lQS1pjMklnr8iF8RA" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover"
-    />
-    <meta name="theme-color" content="#05060f" />
-    <meta
-      name="description"
-      content="NovariumAI е твоят личен AI аватар: разговори, контролирана памет, задачи, Google, GitHub и видео под твой контрол. Безплатен старт без банкова карта. Продукт на NovariumAI."
-    />
-    <meta property="og:type" content="website" />
-    <meta property="og:locale" content="bg_BG" />
-    <meta property="og:site_name" content="NovariumAI" />
-    <meta property="og:title" content="NovariumAI · Твоят личен AI аватар" />
-    <meta
-      property="og:description"
-      content="Един AI център за разговори, памет и реална работа под твой контрол."
-    />
-    <meta property="og:image" content="https://novariumai.com/og-image.png" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="NovariumAI · Твоят личен AI аватар" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="NovariumAI · Твоят личен AI аватар" />
-    <meta name="twitter:description" content="Един AI център за разговори, памет и реална работа под твой контрол." />
-    <meta name="twitter:image" content="https://novariumai.com/og-image.png" />
-    <meta property="og:url" content="https://novariumai.com/" />
-    <link rel="canonical" href="https://novariumai.com/" />
-    <title>NovariumAI — твоят личен AI аватар</title>
-    <script type="application/ld+json">
-      {
-        "@context": "https://schema.org",
-        "@type": "SoftwareApplication",
-        "name": "NovariumAI",
-        "url": "https://novariumai.com/",
-        "image": "https://novariumai.com/og-image.png",
-        "applicationCategory": "BusinessApplication",
-        "operatingSystem": "Web",
-        "inLanguage": ["bg", "en"],
-        "description": "Личен AI аватар с контролирана памет, задачи и връзки с Google, GitHub и видео.",
-        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" },
-        "publisher": { "@type": "Organization", "name": "SINHRON H EOOD", "url": "https://novariumai.com/" }
-      }
-    </script>
-    <link rel="icon" type="image/png" href="/novariumai-mark.png" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="NovariumAI" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <link rel="stylesheet" href="/styles.css?v=20261127-chat-media" />
-    <link rel="stylesheet" href="/appshell.css?v=20261128-chats" />
-    <link rel="stylesheet" href="/accessibility.css?v=20260728-font-stepper" />
-    <link rel="stylesheet" href="/task-journal.css?v=20260728-task-journal" />
-    <link rel="stylesheet" href="/ai-spend.css?v=20261129-clean" />
-    <link rel="stylesheet" href="/auth.css?v=20260801-profile-actions" />
-    <link rel="stylesheet" href="/code-workspace.css" />
-    <link
-      rel="stylesheet"
-      href="/work-mode.css?v=20261124-no-pets"
-    />
-    <link
-      rel="stylesheet"
-      href="/assets/20260806-green-chat-v1/synchron-vision.css"
-    />
-    <link rel="stylesheet" href="/workspace-refresh.css?v=20261121" />
-    <link rel="stylesheet" href="/interface.css?v=20261125-my-data" />
-    <link
-      rel="stylesheet"
-      href="/vendor/fontawesome-6.7.2/css/all.min.css"
-    />
-    <script src="/vendor/marked-18.0.7/marked.umd.js"></script>
-    <script src="/vendor/dompurify-3.4.12/purify.min.js"></script>
-    <link rel="stylesheet" href="/locale.css" />
-    <link rel="stylesheet" href="/readability.css?v=20261125" />
-    <link rel="stylesheet" href="/addons.css?v=20261127d" />
-    <link rel="stylesheet" href="/landing.css?v=20261129a" />
-    <link rel="stylesheet" href="/app-neon.css?v=20261201-compact-header" />
-    <link rel="stylesheet" href="/book.css?v=20261128b" />
-    <link rel="stylesheet" href="/community.css?v=20261201-world-tv" />
-    <link rel="stylesheet" href="/web-panel.css?v=20261130a" />
-    <link rel="stylesheet" href="/ui-refresh.css?v=20261201-compact-header" />
-    <link rel="stylesheet" href="/pr6-split-screen.css?v=20261202-pr6" />
-    <script src="/locale-en.js?v=20261130-web-panel-avatar-preview"></script>
-    <script src="/locale.js?v=20261201-menu-cleanup"></script>
-    <script src="/landing.js?v=20261128c" defer></script>
-    <script src="/nv-rails.js?v=20261201-compact-header" defer></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#070b16" />
+    <title>NovariumAI Control Panel</title>
+    <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <section class="auth-gate landing" id="authGate" aria-labelledby="publicTitle">
-      <div class="landing-sky" aria-hidden="true">
-        <span class="landing-planet landing-planet-far"></span>
-        <span class="landing-planet landing-planet-small"></span>
-        <span class="landing-comet"></span>
-      </div>
-      <div class="landing-shell">
-        <header class="landing-header">
-          <a class="auth-wordmark landing-wordmark" href="/" aria-label="NovariumAI — начало">
-            <img src="/novariumai-mark.png" alt="" />
-            <strong>NovariumAI</strong>
-          </a>
-          <nav class="landing-nav" aria-label="Навигация на сайта">
-            <a href="#how">Как помни</a>
-            <a href="#free-check">Провери глава</a>
-            <a href="#prices">Цени</a>
-            <a href="#specialists">Специалисти</a>
-            <a href="#faq">Въпроси</a>
-          </nav>
-          <div class="landing-header-actions">
-            <div class="landing-language" data-language-switch></div>
-            <button class="landing-signin" type="button" data-open-auth="signin">Вход</button>
-          </div>
-        </header>
-
-        <div class="landing-hero">
-          <div class="landing-hero-copy">
-            <h1 id="publicTitle">
-              <span class="landing-title-line landing-title-glow">NovariumAI</span>
-            </h1>
-            <p class="landing-lead">
-              Личен AI аватар за разговори, задачи и памет — под твой контрол.
-            </p>
-            <div class="landing-cta-row">
-              <button class="landing-cta landing-cta-primary" type="button" data-open-auth="start">Започни безплатно</button>
-            </div>
-          </div>
-          <div class="landing-orb landing-world" aria-hidden="true">
-            <div class="landing-world-orbit landing-world-orbit-1"><span class="landing-moon"></span></div>
-            <div class="landing-world-orbit landing-world-orbit-2"><span class="landing-moon landing-moon-pink"></span></div>
-            <div class="landing-world-planet"></div>
-            <div class="landing-world-ring"></div>
-          </div>
+    <div class="app">
+      <header class="topbar">
+        <div>
+          <h1>NovariumAI · Control Panel</h1>
+          <p>Нов интерфейс за работа с целия backend и конекторите.</p>
         </div>
-
-        <section class="landing-info-cards" aria-label="За NovariumAI">
-          <article>
-            <i class="fa-solid fa-brain" aria-hidden="true"></i>
-            <h2>Памет под твой контрол</h2>
-            <p>Виж, поправяй и управлявай какво помни аватарът.</p>
-          </article>
-          <article>
-            <i class="fa-solid fa-list-check" aria-hidden="true"></i>
-            <h2>Разговори и задачи</h2>
-            <p>Събирай идеи, планирай деня и продължавай работата си.</p>
-          </article>
-          <article>
-            <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
-            <h2>Действия с одобрение</h2>
-            <p>Ти решаваш какво може да прави AI и кога.</p>
-          </article>
-        </section>
-
-        <div class="landing-panels">
-        <section class="landing-section landing-demo" id="how" aria-labelledby="demoTitle">
-          <a class="landing-panel-close" href="#" aria-label="Затвори"><i class="fa-solid fa-xmark" aria-hidden="true"></i></a>
-          <p class="landing-kicker">Как помни</p>
-          <h2 id="demoTitle">Ти казваш веднъж. Аватарът помни.</h2>
-          <p class="landing-section-lead">Избери молба и виж какво прави аватарът с това, което вече знае за теб.</p>
-          <div class="landing-demo-grid">
-            <aside class="landing-memory" aria-label="Паметта на аватара">
-              <p class="landing-memory-title"><i class="fa-solid fa-brain" aria-hidden="true"></i> Паметта, одобрена от теб</p>
-              <ul>
-                <li><span>Срещи</span><strong>Не преди 10:00</strong></li>
-                <li><span>Кафе</span><strong>Без захар</strong></li>
-                <li><span>Проект „Ремонт“</span><strong>Таван 4 000 €</strong></li>
-              </ul>
-            </aside>
-            <div class="landing-demo-pick">
-              <div class="landing-demo-options" role="radiogroup" aria-label="Молба към аватара">
-                <button type="button" role="radio" aria-checked="true" data-demo="0">„Запиши ми среща с Иван утре в 8.“</button>
-                <button type="button" role="radio" aria-checked="false" data-demo="1">„Поръчай кафе за срещата.“</button>
-                <button type="button" role="radio" aria-checked="false" data-demo="2">„Колко можем да дадем за плочките?“</button>
-              </div>
-              <div class="landing-demo-answer" aria-live="polite" data-demo-output></div>
-            </div>
-          </div>
-          <div class="landing-demo-answers" hidden>
-            <div data-demo-answer><strong>Спрях.</strong><span>Помниш, че не искаш срещи преди 10:00. Да я сложа утре в 10:00? Нищо не записвам без твоето „да“.</span></div>
-            <div data-demo-answer><strong>Готово за одобрение.</strong><span>Кафе без захар за теб, както винаги. Изпращам поръчката чак след твоето „да“.</span></div>
-            <div data-demo-answer><strong>От паметта на проекта.</strong><span>Таванът за ремонта е 4 000 €. Ще ти покажа колко остава след плочките, преди да решиш.</span></div>
-          </div>
-        </section>
-
-        <section class="landing-section" id="features" aria-labelledby="featuresTitle">
-          <a class="landing-panel-close" href="#" aria-label="Затвори"><i class="fa-solid fa-xmark" aria-hidden="true"></i></a>
-          <h2 id="featuresTitle" class="landing-visually-hidden">Какво предлага NovariumAI</h2>
-          <div class="landing-features" aria-label="Какво предлага NovariumAI">
-            <article>
-              <i class="fa-solid fa-brain" aria-hidden="true"></i>
-              <h3>Помни като човек</h3>
-              <p>Хора, проекти, решения и навици. Ти виждаш и поправяш всичко, което помни.</p>
-            </article>
-            <article>
-              <i class="fa-solid fa-layer-group" aria-hidden="true"></i>
-              <h3>Много модели, един отговор</h3>
-              <p>Пита няколко AI модела наведнъж и ти показва най-добрия отговор.</p>
-            </article>
-            <article>
-              <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i>
-              <h3>Одобрение на действия</h3>
-              <p>AI предлага, ти одобряваш, системата изпълнява.</p>
-            </article>
-          </div>
-        </section>
-
-        <section class="landing-section" id="specialists" aria-labelledby="specialistsTitle">
-          <a class="landing-panel-close" href="#" aria-label="Затвори"><i class="fa-solid fa-xmark" aria-hidden="true"></i></a>
-          <p class="landing-kicker">Специалисти</p>
-          <h2 id="specialistsTitle">Един аватар. Много умения.</h2>
-          <p class="landing-section-lead">Избери специалист за разговора. Паметта остава една и е твоя.</p>
-          <ul class="landing-specialists">
-            <li class="landing-new"><i class="fa-solid fa-feather-pointed" aria-hidden="true"></i><strong>Писател</strong><em>Ново</em><span>Пази героите, местата и правилата на книгата и показва противоречията в нова глава. <a href="#free-check">Пробвай безплатно</a></span></li>
-            <li><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i><strong>Юрист</strong><span>Обяснява закони и договори ясно.</span></li>
-            <li><i class="fa-solid fa-calculator" aria-hidden="true"></i><strong>Счетоводител</strong><span>Сметки, данъци и бюджети стъпка по стъпка.</span></li>
-            <li><i class="fa-solid fa-bullhorn" aria-hidden="true"></i><strong>Маркетинг</strong><span>Идеи, текстове и планове за реклама.</span></li>
-            <li><i class="fa-solid fa-graduation-cap" aria-hidden="true"></i><strong>Учител</strong><span>Обяснява всичко с прости думи.</span></li>
-            <li><i class="fa-solid fa-code" aria-hidden="true"></i><strong>Програмист</strong><span>Пише и проверява код с теб.</span></li>
-          </ul>
-        </section>
-
-        <section class="landing-section landing-free-check" id="free-check" aria-labelledby="freeCheckTitle">
-          <a class="landing-panel-close" href="#" aria-label="Затвори"><i class="fa-solid fa-xmark" aria-hidden="true"></i></a>
-          <p class="landing-kicker">Писател · безплатно</p>
-          <h2 id="freeCheckTitle">Провери глава. Без вход.</h2>
-          <p class="landing-section-lead">Напиши какво е вярно в книгата ти и постави новата глава. Ще видиш всяко място, което му противоречи, ред до ред. Нищо не се пази.</p>
-          <form class="landing-free-form" data-free-check>
-            <label class="landing-free-field">
-              <span>Какво е вярно в книгата (по един факт на ред)</span>
-              <textarea name="facts" rows="6" maxlength="3000" required placeholder="Например: Мила има зелени очи. Кулата е на хълма над града."></textarea>
-            </label>
-            <label class="landing-free-field">
-              <span>Новата глава</span>
-              <textarea name="text" rows="6" maxlength="15000" required placeholder="Постави текста на главата."></textarea>
-            </label>
-            <div class="landing-free-actions">
-              <button class="landing-cta" type="submit">Провери главата <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
-              <small>До 3 проверки на ден. Без имейл, без регистрация.</small>
-            </div>
-            <p class="landing-free-status" role="status" aria-live="polite"></p>
-          </form>
-          <div class="landing-free-result" data-free-result hidden>
-            <p class="landing-free-score"></p>
-            <ul class="landing-free-issues"></ul>
-            <p class="landing-free-more">Искаш паметта на книгата да се пази и да проверяваш всяка глава? <button type="button" class="landing-link-button" data-open-auth="free-check">Започни безплатно</button></p>
-          </div>
-        </section>
-
-        <section class="landing-section landing-trust" id="trust" aria-labelledby="trustTitle">
-          <a class="landing-panel-close" href="#" aria-label="Затвори"><i class="fa-solid fa-xmark" aria-hidden="true"></i></a>
-          <div>
-            <p class="landing-kicker">Твоите данни</p>
-            <h2 id="trustTitle">Твоят свят остава твой.</h2>
-          </div>
-          <ul class="landing-checks">
-            <li>Паметта е само твоя. Нищо не се споделя без бутона „Сподели“.</li>
-            <li>Виждаш, поправяш и триеш всичко, което аватарът помни.</li>
-            <li>Изтегляш копие на данните си или изтриваш профила с всичко в него, когато поискаш.</li>
-            <li>80% от печалбата отива за каузи. Всяко евро се вижда в <a href="/transparency">Прозрачност</a>.</li>
-          </ul>
-        </section>
-
-        <section class="landing-section" id="prices" aria-labelledby="pricesTitle">
-          <a class="landing-panel-close" href="#" aria-label="Затвори"><i class="fa-solid fa-xmark" aria-hidden="true"></i></a>
-          <p class="landing-kicker">Цени</p>
-          <h2 id="pricesTitle">Започваш безплатно. Плащаш само за повече.</h2>
-          <div class="landing-prices">
-            <article>
-              <h3>Старт</h3>
-              <p class="landing-price">0 €</p>
-              <p>Чат всеки ден и 100 AI единици на месец. Без карта.</p>
-            </article>
-            <article class="landing-price-featured">
-              <h3>Личен</h3>
-              <p class="landing-price">2,99 € / 30 дни</p>
-              <p>300 AI единици, проекти и памет.</p>
-            </article>
-            <article>
-              <h3>Професионален</h3>
-              <p class="landing-price">9,99 € / 30 дни</p>
-              <p>1100 AI единици за работа с няколко модела.</p>
-            </article>
-          </div>
-          <p class="landing-note">Без абонамент и без автоматично доплащане. <a href="/plans">Всички планове</a></p>
-        </section>
-
-        <section class="landing-section landing-faq" id="faq" aria-labelledby="faqTitle">
-          <a class="landing-panel-close" href="#" aria-label="Затвори"><i class="fa-solid fa-xmark" aria-hidden="true"></i></a>
-          <h2 id="faqTitle">Въпроси</h2>
-          <details>
-            <summary>Какво е NovariumAI?</summary>
-            <p>Личен AI аватар: разговаря, помни, планира и работи с твоите Google, GitHub и файлове, но само с твоето одобрение.</p>
-          </details>
-          <details>
-            <summary>Наистина ли е безплатно?</summary>
-            <p>Да. Обикновеният чат е безплатен всеки ден и получаваш 100 AI единици на месец. Не искаме банкова карта.</p>
-          </details>
-          <details>
-            <summary>Кой вижда моята памет?</summary>
-            <p>Само ти. Можеш да видиш, поправиш или изтриеш всичко, което аватарът помни.</p>
-          </details>
-          <details>
-            <summary>Кои AI модели ползва?</summary>
-            <p>Claude, GPT, Gemini и други. Избираш сам или оставяш аватара да сравни няколко.</p>
-          </details>
-          <details>
-            <summary>Къде отиват парите?</summary>
-            <p>След разходите и данъците 80% от печалбата отива за каузи, избрани с хората. Всичко се вижда публично.</p>
-          </details>
-        </section>
-        </div>
-
-        <footer class="landing-footer">
-          <span>NovariumAI</span>
-          <nav aria-label="Правна информация">
-            <a href="/privacy">Поверителност</a>
-            <a href="/terms">Общи условия</a>
-            <a href="/help#contact">Контакт</a>
-            <a href="/help#merchant">Фирмени данни</a>
-            <a href="/transparency">Прозрачност</a>
-            <a href="/plans">Планове</a>
-          </nav>
-        </footer>
-      </div>
-
-      <dialog class="landing-auth" id="authDialog" aria-labelledby="authTitle">
-        <button class="landing-auth-close" type="button" data-close-auth aria-label="Затвори">
-          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
-        </button>
-        <div class="auth-card" id="authCard">
-          <h2 id="authTitle">Вход в NovariumAI</h2>
-          <p class="auth-intro" id="authIntro">
-            Продължи към личното си работно пространство.
-          </p>
-
-          <a id="googleSignInBtn" class="auth-google" href="/api/auth/google/start" hidden>
-            <i class="fa-brands fa-google" aria-hidden="true"></i>
-            Продължи с Google
-          </a>
-          <a id="githubSignInBtn" class="auth-google" href="/api/auth/github/start" hidden>
-            <i class="fa-brands fa-github" aria-hidden="true"></i>
-            Продължи с GitHub
-          </a>
-          <a id="microsoftSignInBtn" class="auth-google" href="/api/auth/microsoft/start" data-provider="microsoft" hidden>
-            <i class="fa-brands fa-microsoft" aria-hidden="true"></i>
-            Продължи с Microsoft
-          </a>
-          <a id="facebookSignInBtn" class="auth-google" href="/api/auth/facebook/start" data-provider="facebook" hidden>
-            <i class="fa-brands fa-facebook" aria-hidden="true"></i>
-            Продължи с Facebook
-          </a>
-          <p class="auth-provider-note" id="authProviderNote">
-            <span>Без парола. Новият профил се създава сам при първия вход.</span>
-            С входа приемаш <a href="/terms">Общите условия</a> и
-            <a href="/privacy">Политиката за поверителност</a>.
-          </p>
-
-          <details class="auth-password" id="passwordSignIn">
-            <summary>Имаш профил с имейл и парола?</summary>
-            <p class="auth-field-help">
-              Най-лесно: натисни „Продължи с Google“ със същия имейл. Ако имейлът
-              ти не е в Google, влез тук както досега.
-            </p>
-            <form
-              id="loginForm"
-              class="auth-form"
-              method="post"
-              action="/api/auth/login"
-            >
-              <label for="loginEmail">Имейл</label>
-              <input
-                id="loginEmail"
-                name="email"
-                type="email"
-                autocomplete="username"
-                inputmode="email"
-                required
-              />
-              <label for="loginPassword">Парола</label>
-              <input
-                id="loginPassword"
-                name="password"
-                type="password"
-                autocomplete="current-password"
-                minlength="8"
-                maxlength="128"
-                required
-              />
-              <button id="loginBtn" class="auth-primary" type="submit">
-                Влез
-              </button>
-              <button id="forgotPasswordBtn" class="auth-link" type="button">
-                Забравена парола?
-              </button>
-            </form>
-          </details>
-
-          <p
-            id="authMessage"
-            class="auth-message"
-            role="alert"
-            aria-live="polite"
-          ></p>
-          <details class="auth-owner">
-            <summary>Вход за собственик</summary>
-            <a href="/api/github/connect">
-              <i class="fa-brands fa-github"></i>
-              Продължи с GitHub
-            </a>
-          </details>
-          <noscript>
-            <p class="auth-noscript">
-              За защитения вход и приложението е нужен JavaScript. Формите
-              никога не изпращат парола чрез адреса на страницата.
-            </p>
-          </noscript>
-        </div>
-      </dialog>
-    </section>
-
-    <main class="app-shell" id="appShell" hidden>
-      <aside class="sidebar" id="sidebar">
-        <div class="sidebar-brand">
-          <span class="brand-icon"><img src="/novariumai-mark.png" alt="" /></span>
-          <span>
-            <strong>NovariumAI</strong>
-            <small>Личен AI аватар</small>
-          </span>
-          <button id="sidebarRailBtn" class="nv-rail-toggle" type="button" aria-label="Свий менюто" title="Свий менюто" aria-expanded="true">
-            <i class="fa-solid fa-angles-left" aria-hidden="true"></i>
-          </button>
-        </div>
-        <button
-          id="toggleStatusBtn"
-          class="profile-button profile-button-visible"
-          type="button"
-          aria-expanded="false"
-          aria-controls="profileActions"
-        >
-          <span class="profile-avatar" id="profileAvatar" aria-hidden="true">AI</span>
-          <span
-            ><strong id="profileName">Профил</strong
-            ><small id="profileRole">Проверка на профила…</small></span
-          >
-          <i class="fa-solid fa-ellipsis"></i>
-        </button>
-        <button id="newChatBtn" class="new-chat" type="button">
-          <i class="fa-regular fa-pen-to-square"></i>
-          <span>Нов разговор</span>
-        </button>
-        <div class="tool-hooks" hidden aria-hidden="true">
-          <button id="permissionsBtn" type="button" data-owner-only>
-            <i class="fa-solid fa-shield-halved"></i><span>Разрешения</span>
-          </button>
-          <button id="voiceBtn" class="voice-btn" type="button" aria-label="Гласово въвеждане" title="Гласово въвеждане">
-            <i class="fa-solid fa-microphone" aria-hidden="true"></i>
-          </button>
-          <button id="talkBtn" class="voice-btn talk-btn" type="button" aria-label="Разговор с глас" aria-pressed="false" title="Разговор с глас">
-            <i class="fa-solid fa-headset" aria-hidden="true"></i>
-          </button>
-          <div class="interaction-mode-bar" id="interactionModeBar">
-            <div class="interaction-mode-switch" role="group" aria-label="Режим">
-              <button
-                id="chatModeBtn"
-                type="button"
-                data-interaction-mode="chat"
-                aria-pressed="true"
-              >
-                <i class="fa-regular fa-message"></i>
-                <span>Чат</span>
-              </button>
-              <button
-                id="codeWorkspaceBtn"
-                type="button"
-                aria-label="Код"
-                aria-haspopup="dialog"
-                data-owner-only
-                hidden
-              >
-                <i class="fa-solid fa-code" aria-hidden="true"></i>
-                <span>Код</span>
-              </button>
-            </div>
-            <div class="work-context-controls">
-              <button
-                id="workContextBtn"
-                class="work-context-button"
-                type="button"
-                aria-label="Проекти и работни режими"
-              >
-                <span class="work-context-copy">
-                  <strong id="workProjectLabel">Без активен проект</strong>
-                  <small id="workAgentLabel">NovariumAI</small>
-                </span>
-                <i class="fa-solid fa-sliders"></i>
-              </button>
-            </div>
-          </div>
-          <button id="googleDriveBtn" type="button">Google Drive</button>
-          <button id="gmailBtn" type="button">Gmail</button>
-          <button id="googleCalendarBtn" type="button">Google Calendar</button>
-          <button id="googleMapsBtn" type="button">Google Maps</button>
-          <button id="systemConfigurationBtn" type="button">
-            Системен контрол
-          </button>
-        </div>
-        <div class="sidebar-section">
-          <div class="conversation-heading">
-            <span>История</span>
-            <button id="searchChatsBtn" type="button" aria-label="Търси разговори" title="Търси разговори">
-              <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-            </button>
-          </div>
-          <input
-            id="conversationSearch"
-            class="conversation-search"
-            type="search"
-            placeholder="Търси разговори"
-            hidden
-          />
-          <div id="conversationList" class="conversation-list"></div>
-        </div>
-        <nav class="sidebar-nav" id="sidebarMore" aria-label="Основно меню">
-          <details class="sidebar-group" id="module-avatar-specialists">
-            <summary><i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>Аватар &amp; Специалисти</span></summary>
-            <button type="button" data-nav-event="novarium:avatar-profile"><i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>Моят аватар</span></button>
-            <button type="button" data-nav-event="novarium:pick-assistant"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span>Специалисти</span></button>
-            <button type="button" data-nav-event="novarium:routines"><i class="fa-solid fa-repeat" aria-hidden="true"></i><span>Рутини</span></button>
-            <button type="button" data-nav-event="novarium:avatar-link"><i class="fa-solid fa-link" aria-hidden="true"></i><span>Публичен линк</span></button>
-          </details>
-          <details class="sidebar-group" id="module-tasks-day">
-            <summary><i class="fa-solid fa-list-check" aria-hidden="true"></i><span>Задачи &amp; Ден</span></summary>
-            <button id="focusBtn" type="button"><i class="fa-solid fa-list-check" aria-hidden="true"></i><span>Задачи и напомняния</span></button>
-            <button type="button" data-nav-event="novarium:daily-plan"><i class="fa-solid fa-sun" aria-hidden="true"></i><span>Моят ден</span></button>
-            <button type="button" data-nav-event="novarium:weekly-plan"><i class="fa-solid fa-calendar-week" aria-hidden="true"></i><span>Моята седмица</span></button>
-            <button id="activityBtn" type="button" data-owner-only><i class="fa-solid fa-chart-column" aria-hidden="true"></i><span>Активност</span></button>
-          </details>
-          <details class="sidebar-group" id="module-memory-files">
-            <summary><i class="fa-solid fa-brain" aria-hidden="true"></i><span>Памет &amp; Файлове</span></summary>
-            <button id="memoryBtn" type="button"><i class="fa-solid fa-brain" aria-hidden="true"></i><span>Памет</span></button>
-            <button id="myDataBtn" type="button" data-member-only><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>Моите данни</span></button>
-            <button type="button" data-nav-event="novarium:knowledge-files"><i class="fa-solid fa-folder-open" aria-hidden="true"></i><span>Файлове</span></button>
-          </details>
-          <details class="sidebar-group" id="module-network-calls">
-            <summary><i class="fa-solid fa-phone" aria-hidden="true"></i><span>Мрежа &amp; Обаждания</span></summary>
-            <button type="button" data-nav-event="novarium:community"><i class="fa-solid fa-users" aria-hidden="true"></i><span>Социална мрежа</span></button>
-            <button type="button" data-nav-event="novarium:dm"><i class="fa-solid fa-comments" aria-hidden="true"></i><span>Съобщения и Видео</span></button>
-            <button id="connectionsBtn" type="button"><i class="fa-solid fa-plug" aria-hidden="true"></i><span>Свързани услуги</span></button>
-            <button id="inboxBtn" type="button"><i class="fa-solid fa-inbox" aria-hidden="true"></i><span>Входящи</span><span id="inboxCount" class="inbox-count" hidden></span></button>
-            <button type="button" data-nav-event="novarium:blind-compare"><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i><span>Сравни модели</span></button>
-            <button id="toolsBtn" type="button"><i class="fa-solid fa-toolbox" aria-hidden="true"></i><span>Инструменти</span></button>
-          </details>
-          <details class="sidebar-group" id="module-media">
-            <summary><i class="fa-solid fa-photo-film" aria-hidden="true"></i><span>Медия</span></summary>
-            <button id="televisionBtn" type="button"><i class="fa-solid fa-tv" aria-hidden="true"></i><span>Телевизия и Радио</span></button>
-            <button id="imagesBtn" type="button" data-nav-event="novarium:draw-image"><i class="fa-solid fa-image" aria-hidden="true"></i><span>Снимки</span></button>
-            <button type="button" data-nav-event="novarium:meeting"><i class="fa-solid fa-microphone-lines" aria-hidden="true"></i><span>Запис от среща</span></button>
-          </details>
-          <details class="sidebar-group" id="module-store-causes">
-            <summary><i class="fa-solid fa-store" aria-hidden="true"></i><span>Магазин &amp; Каузи</span></summary>
-            <button type="button" data-nav-event="novarium:market"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i><span>Пазар</span></button>
-            <button type="button" data-nav-event="novarium:services"><i class="fa-solid fa-screwdriver-wrench" aria-hidden="true"></i><span>Услуги</span></button>
-            <button id="sidebarPluginsBtn" type="button"><i class="fa-solid fa-puzzle-piece" aria-hidden="true"></i><span>Добавки</span></button>
-            <button type="button" data-nav-event="novarium:causes"><i class="fa-solid fa-hand-holding-heart" aria-hidden="true"></i><span>Каузи (80%)</span></button>
-            <button type="button" data-nav-event="novarium:daily-quiz"><i class="fa-solid fa-star" aria-hidden="true"></i><span>Дневна викторина</span></button>
-          </details>
-          <details class="sidebar-group" id="module-projects-code-terminal">
-            <summary><i class="fa-solid fa-code" aria-hidden="true"></i><span>Проекти &amp; Код &amp; Терминал</span></summary>
-            <button id="projectsMenuBtn" type="button" data-owner-only><i class="fa-solid fa-folder-tree" aria-hidden="true"></i><span>Проекти</span></button>
-            <button id="codeMenuBtn" type="button" data-owner-only><i class="fa-solid fa-code" aria-hidden="true"></i><span>Код</span></button>
-            <button id="workCenterBtn" type="button" data-owner-only><i class="fa-solid fa-table-cells-large" aria-hidden="true"></i><span>Работен център</span></button>
-            <button id="workModeToolbarBtn" type="button" data-interaction-mode="work" data-owner-only aria-label="Работа" title="Работа" aria-pressed="false">
-              <i class="fa-solid fa-briefcase" aria-hidden="true"></i><span>Работа</span>
-            </button>
-          </details>
-          <details class="sidebar-group" id="module-browser-links">
-            <summary><i class="fa-solid fa-globe" aria-hidden="true"></i><span>Браузър &amp; Връзки</span></summary>
-            <button id="webPanelBtn" class="nv-web-toggle" type="button" aria-controls="nvWebPanel" aria-expanded="false" title="Отвори вътрешния браузър" aria-label="Отвори вътрешния браузър">
-              <i class="fa-solid fa-globe" aria-hidden="true"></i><span>Браузър</span>
-            </button>
-            <button type="button" data-nav-event="novarium:web-search"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><span>Търси в интернет</span></button>
-            <a class="product-nav" href="/help"><i class="fa-solid fa-circle-question" aria-hidden="true"></i><span>Помощ и връзки</span></a>
-          </details>
-        </nav>
-        <div id="profileActions" class="profile-actions" hidden>
-          <button id="profileStatusBtn" type="button"><i class="fa-solid fa-user" aria-hidden="true"></i><span>Профил</span></button>
-          <a class="profile-menu-link" href="/plans"><i class="fa-solid fa-wallet" aria-hidden="true"></i><span>Планове</span></a>
-          <a class="profile-menu-link" href="/privacy"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span>Поверителност</span></a>
-          <button id="sidebarLogoutBtn" class="profile-action-logout" type="button"><i class="fa-solid fa-arrow-right-from-bracket" aria-hidden="true"></i><span>Изход</span></button>
-        </div>
-      </aside>
-
-      <section class="chatPanel" id="chat-container">
-        <header class="chat-toolbar">
-          <button
-            id="mobileMenuBtn"
-            class="mobile-menu"
-            type="button"
-            aria-label="Меню"
-          >
-            <i class="fa-solid fa-bars"></i>
-          </button>
-          <div class="model-title">
-            <button id="modelPickerBtn" class="model-picker-btn" type="button" aria-haspopup="menu" aria-expanded="false">
-              <i class="fa-solid fa-microchip model-picker-icon" aria-hidden="true"></i>
-              <strong id="modelPickerLabel">NovariumAI</strong>
-              <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
-            </button>
-            <div id="modelPickerMenu" class="model-picker-menu" role="menu" hidden></div>
-          </div>
-          <button
-            id="mobileNewChatBtn"
-            class="mobile-new-chat"
-            type="button"
-            aria-label="Нов разговор"
-            title="Нов разговор"
-          >
-            <i class="fa-regular fa-pen-to-square" aria-hidden="true"></i>
-          </button>
-          <details class="chat-options" id="chatOptions">
-            <summary aria-label="Действия за разговора" title="Действия за разговора">
-              <i class="fa-solid fa-ellipsis" aria-hidden="true"></i>
-            </summary>
-            <div class="chat-options-menu">
-              <button id="conversationFindBtn" type="button">
-                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-                Търси в чата
-              </button>
-              <button id="conversationShareBtn" type="button">
-                <i class="fa-solid fa-link" aria-hidden="true"></i>
-                Сподели разговора
-              </button>
-              <button id="conversationExportBtn" type="button">
-                <i class="fa-solid fa-download" aria-hidden="true"></i>
-                Изтегли разговора
-              </button>
-            </div>
-          </details>
-          <div class="status-indicator" aria-live="polite">
-            <span id="agentStatusDot" class="offline"></span>
-            <span id="agentStatusText">Свързване…</span>
-          </div>
-        </header>
-
-        <fieldset
-          id="councilProviderPicker"
-          class="council-provider-picker"
-          aria-label="Избор на AI двигатели"
-          hidden
-        >
-          <label
-            ><input
-              type="checkbox"
-              name="councilProvider"
-              value="vertex-gemini"
-              checked
-            />
-            Vertex Gemini · Google Cloud</label
-          >
-          <label>
-            <input type="checkbox" name="councilProvider" value="vertex-open" />
-            Vertex Gemma · Google Cloud
-          </label>
-        </fieldset>
-
-        <div class="conversation-find" id="conversationFind" hidden>
-          <label for="conversationQuery">Търси в текущия разговор</label>
-          <input
-            id="conversationQuery"
-            type="search"
-            maxlength="200"
-            placeholder="Дума или фраза"
-          />
-          <button id="conversationFindNext" type="button">Следващ</button>
-          <button
-            id="conversationFindClose"
-            type="button"
-            aria-label="Затвори търсенето"
-          >
-            Затвори
-          </button>
-          <span id="conversationFindCount" role="status"></span>
-        </div>
-        <div id="chatMessages" aria-live="polite"></div>
-        <section
-          id="quickStart"
-          class="quick-start"
-          aria-label="Бързо начало"
-          hidden
-        >
-          <h2 id="quickStartGreeting" class="quick-start-greeting">С какво да започнем?</h2>
-          <div>
-            <button type="button" data-start-action="day">
-              <i class="fa-solid fa-sun" aria-hidden="true"></i
-              ><strong>Моят ден</strong
-              ><span>Планът ти за днес от календара и пощата</span>
-            </button>
-            <button
-              type="button"
-              data-starter="Помогни ми да реша нещо важно. Първо ме попитай какъв е изборът и кое е важно за мен. После подреди вариантите по фактори с тежест и кажи кое изглежда по-добре и защо. Решението остава мое."
-            >
-              <i class="fa-solid fa-scale-balanced" aria-hidden="true"></i
-              ><strong>Помогни ми да реша</strong
-              ><span>Плюсове, минуси и тежест — решаваш ти</span>
-            </button>
-            <button
-              type="button"
-              data-starter="Кажи ми накратко какво знаеш за мен от профила, паметта и файловете ми и откъде го знаеш. После ме попитай какво да поправя или добавя."
-            >
-              <i class="fa-solid fa-user-check" aria-hidden="true"></i
-              ><strong>Какво знаеш за мен</strong
-              ><span>Виж и поправи какво помни аватарът</span>
-            </button>
-          </div>
-        </section>
-
-        <div id="attachmentPreview" class="attachment-preview" hidden>
-          <img id="attachmentImage" alt="Избрана снимка" />
-          <div>
-            <strong id="attachmentName"></strong>
-            <span>Готова за изпращане</span>
-          </div>
-          <button
-            id="removeAttachmentBtn"
-            type="button"
-            aria-label="Премахни снимката"
-          >
-            <i class="fa-solid fa-xmark"></i>
-          </button>
-        </div>
-
-        <div class="composer-wrap">
-          <label for="chatInput" class="avatar-composer-label">Пишеш на: Моят аватар</label>
-          <div class="chat-input-area">
-            <button
-              id="attachBtn"
-              class="attach-btn"
-              type="button"
-              aria-label="Добави файл"
-              title="Добави файл"
-            >
-              <i class="fa-solid fa-plus"></i>
-            </button>
-            <input
-              id="imageInput"
-              type="file"
-              accept="image/jpeg,image/png,image/webp,application/pdf"
-              hidden
-            />
-            <textarea
-              id="chatInput"
-              rows="1"
-              aria-label="Съобщение до моя аватар"
-              placeholder=""
-              autocomplete="off"
-              enterkeyhint="send"
-              autofocus
-            ></textarea>
-            <button id="liveVoiceMenuBtn" class="voice-btn" type="button"
-              aria-label="Гласов разговор с аватара (Live)" title="Гласов разговор с аватара (Live)">
-              <i class="fa-solid fa-microphone-lines" aria-hidden="true"></i>
-            </button>
-              <button
-                id="councilModeBtn"
-                class="council-mode-button"
-                type="button"
-                aria-label="Съвет: избери AI двигатели"
-                aria-pressed="false"
-                aria-controls="councilProviderPicker"
-                title="Съвет: избери AI двигатели и сравни отговорите"
-              >
-                <i class="fa-solid fa-people-group" aria-hidden="true"></i>
-                <span>Съвет</span>
-              </button>
-            <button id="sendBtn" type="button" aria-label="Изпрати">
-              <i class="fa-solid fa-arrow-up"></i><span>Изпрати</span>
-            </button>
-          </div>
-          <div class="composer-note">
-            <span class="member-usage-note"
-              >1 единица на AI опит; Council до 6.
-              <a href="/plans">Потребление</a></span
-            >
-          </div>
-        </div>
-      </section>
-
-      <div
-        class="workspace-divider"
-        id="workspaceDivider"
-        role="separator"
-        aria-label="Промени ширината на работния панел"
-        aria-orientation="vertical"
-        aria-valuemin="280"
-        aria-valuemax="760"
-        tabindex="0"
-      ></div>
-      <aside class="workspace-panel" id="workspacePanel" aria-label="Работен панел" hidden>
-        <section class="workspace-dashboard" id="workspaceDashboard">
-          <header>
-            <div>
-              <span>NovariumAI</span>
-              <h2>Работен панел</h2>
-            </div>
-            <button type="button" data-workspace-close aria-label="Затвори панела">
-              <i class="fa-solid fa-xmark" aria-hidden="true"></i>
-            </button>
-          </header>
-          <p>Отвори модул от навигацията. Разговорът остава запазен вляво.</p>
-        </section>
-        <aside class="data-drawer" id="dataDrawer" aria-label="Памет и разрешения" hidden>
-          <header class="data-drawer-header">
-            <div>
-              <span class="data-drawer-kicker">Твоите данни</span>
-              <h2 id="dataDrawerTitle">Памет</h2>
-            </div>
-            <button id="closeDataDrawerBtn" type="button" aria-label="Затвори">
-              <i class="fa-solid fa-xmark"></i>
-            </button>
-          </header>
-          <div class="data-drawer-body" id="dataDrawerBody"></div>
-        </aside>
-      </aside>
-      <div class="mobile-pane-switch" role="group" aria-label="Изглед">
-        <button type="button" data-mobile-pane="chat" aria-pressed="true">Чат</button>
-        <button type="button" data-mobile-pane="panel" aria-pressed="false">Панел</button>
-      </div>
-
-      <aside
-        class="statusPanel"
-        id="statusPanel"
-        role="dialog"
-        aria-hidden="true"
-        aria-modal="false"
-        aria-label="Състояние и данни"
-      >
-        <div class="panel-header status-header">
-          <span>Състояние</span>
-          <button
-            id="closeContextBtn"
-            class="close-btn"
-            type="button"
-            aria-label="Затвори"
-          >
-            <i class="fa-solid fa-xmark"></i>
-          </button>
-        </div>
-        <div class="panel-content">
-          <div class="context-box" data-owner-only>
-            <div class="context-label">Система</div>
-            <div class="context-value">Лична AI операционна система</div>
-          </div>
-          <div class="context-box" data-owner-only>
-            <div class="context-label">Сесия</div>
-            <div class="context-value" id="sessionIdDisplay">…</div>
-          </div>
-          <div class="context-box">
-            <div class="context-label">Сървър</div>
-            <div class="context-value" id="serverStatusDisplay">Проверка…</div>
-          </div>
-          <div class="context-box">
-            <div class="context-label">Активни интеграции</div>
-            <div class="context-value" id="activeIntegrationsDisplay">
-              Проверка…
-            </div>
-            <small class="status-evidence">
-              Показват се само реално конфигурираните и изпълними връзки.
-            </small>
-          </div>
-          <div class="context-label task-run-title">Изпълнения на задачи</div>
-          <ul class="log-list task-run-list" id="taskRunList">
-            <li>Проверка на изпълненията…</li>
-          </ul>
-          <div class="context-label activity-title">Последни действия</div>
-          <ul class="log-list" id="actionsLog">
-            <li>Няма скорошни действия</li>
-          </ul>
-          <button id="logoutBtn" class="logout-button" type="button">
-            <i class="fa-solid fa-arrow-right-from-bracket"></i>
-            Излез от профила
-          </button>
-        </div>
-      </aside>
-
-      <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
-      <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
-
-    </main>
-
-    <dialog
-      id="codeWorkspace"
-      class="code-workspace"
-      aria-labelledby="codeWorkspaceTitle"
-    >
-      <header class="code-workspace-header">
-        <h2 id="codeWorkspaceTitle">Код</h2>
-        <form method="dialog">
-          <button type="submit" class="code-workspace-secondary" autofocus>
-            Затвори
-          </button>
-        </form>
+        <div class="status-chip" id="serverStatusChip">Проверка…</div>
       </header>
-      <div class="code-workspace-body">
-        <form id="codeWorkspaceForm" class="code-workspace-form">
-          <label for="codeWorkspaceRepository">GitHub хранилище</label>
-          <select id="codeWorkspaceRepository" required disabled>
-            <option value="">Избери хранилище</option>
-          </select>
-          <div class="code-workspace-connections">
-            <a id="codeWorkspaceConnect" href="/api/github/connect" hidden
-              >Свържи GitHub</a
-            >
-            <button
-              id="codeWorkspaceReload"
-              type="button"
-              class="code-workspace-secondary"
-              hidden
-            >
-              Зареди отново
-            </button>
-          </div>
-          <label for="codeWorkspaceMessage">Задача</label>
-          <textarea
-            id="codeWorkspaceMessage"
-            rows="5"
-            required
-            maxlength="8000"
-            placeholder="Опиши промяната и посочи конкретни файлове, ако ги знаеш."
-          ></textarea>
-          <button id="codeWorkspaceStart" type="submit" disabled>
-            Подготви промени
-          </button>
-        </form>
-        <section class="code-workspace-output" aria-label="Преглед на задачата">
-          <p id="codeWorkspaceStatus" role="status"></p>
-          <div id="codeWorkspaceReview"></div>
-          <button id="codeWorkspaceConfirm" type="button" hidden>
-            Потвърди и създай PR
-          </button>
-          <div id="codeWorkspaceResult" hidden>
-            <p>
-              <a
-                id="codeWorkspacePr"
-                target="_blank"
-                rel="noopener noreferrer"
-              ></a>
-            </p>
-            <button
-              id="codeWorkspaceRefreshChecks"
-              type="button"
-              class="code-workspace-secondary"
-            >
-              Обнови GitHub проверките
-            </button>
-            <ul id="codeWorkspaceChecks" aria-live="polite"></ul>
+
+      <main class="layout">
+        <section class="panel stack">
+          <h2>Бързи проверки</h2>
+          <div class="button-grid">
+            <button type="button" class="api-action" data-method="GET" data-path="/health">/health</button>
+            <button type="button" class="api-action" data-method="GET" data-path="/health/ready">/health/ready</button>
+            <button type="button" class="api-action" data-method="GET" data-path="/health/status">/health/status</button>
+            <button type="button" class="api-action" data-method="GET" data-path="/status">/status (HTML)</button>
+            <button type="button" class="api-action" data-method="GET" data-path="/api/public-config">/api/public-config</button>
           </div>
         </section>
-      </div>
-    </dialog>
 
-    <script src="/workspace-refresh.js?v=20261121-menu" defer></script>
-    <script src="/markdown-renderer.js?v=20260728-xss"></script>
-    <script src="/work-mode.js?v=20261201-compact-header"></script>
-    <script src="/code-workspace.js"></script>
-    <script src="/assets/20261127-media-v4/app.js"></script>
-    <script src="/accessibility.js?v=20260728-font-stepper"></script>
-    <script src="/assets/20260730-connections-v1/work-center.js"></script>
-    <script src="/task-journal.js?v=20260728-task-journal"></script>
-    <script src="/web-panel.js?v=20261201-compact-header"></script>
-    <script src="/ai-spend.js?v=20261129-clean4"></script>
-    <script src="/pwa.js?v=20261201-compact-header"></script>
-    <script src="/ui-refresh.js?v=20261201-menu-cleanup"></script>
-    <script src="/prompt-tools.js?v=20261129-clean2-avatar-preview"></script>
-    <script src="/share.js?v=20261126"></script>
-    <script src="/compare.js?v=20261129a"></script>
-    <script src="/meeting-notes.js?v=20261126"></script>
-    <script src="/knowledge-files.js?v=20261126c"></script>
-    <script type="module" src="/archive-reader.mjs?v=20261128a"></script>
-    <script src="/avatar-profile.js?v=20261201-visitor-settings"></script>
-    <script src="/causes.js?v=20261129-ledger"></script>
-    <script src="/live-tv.js?v=20261201-bg-tv"></script>
-    <script src="/community.js?v=20261201-world-tv"></script>
-    <script src="/notifications-helper.js?v=20261129"></script>
-    <script src="/routines.js?v=20261129-gws"></script>
-    <script src="/live-voice.js?v=20261201-compact-header"></script>
-    <script src="/daily-quiz.js?v=20261129-share"></script>
-    <script src="/daily-plan.js?v=20261129-duration"></script>
-    <script src="/todos.js?v=20261128"></script>
-    <script src="/book.js?v=20261128d" defer></script>
-    <script src="/addons.js?v=20261127d"></script>
-    <script src="/avatar-link.js?v=20261126b"></script>
-    <script src="/doc-panel.js?v=20261126"></script>
-    <script src="/google-drive.js?v=20261127-one-grant"></script>
-    <script src="/google-apps.js?v=20261127-one-grant"></script>
-    <script src="/assets/20260806-green-chat-v1/synchron-vision.js"></script>
-    <script src="/split-screen.js?v=20261202-pr6"></script>
+        <section class="panel stack">
+          <h2>Конектори</h2>
+          <div class="connectors">
+            <article class="connector-card">
+              <h3>Google</h3>
+              <p class="muted" id="googleStatus">Проверка…</p>
+              <div class="button-row">
+                <button type="button" id="googleStatusBtn">Status</button>
+                <button type="button" id="googleConnectBtn">Connect</button>
+                <button type="button" id="googleDisconnectBtn">Disconnect</button>
+              </div>
+            </article>
+            <article class="connector-card">
+              <h3>GitHub</h3>
+              <p class="muted" id="githubStatus">Проверка…</p>
+              <div class="button-row">
+                <button type="button" id="githubStatusBtn">Status</button>
+                <button type="button" id="githubConnectBtn">Connect</button>
+                <button type="button" id="githubDisconnectBtn">Disconnect</button>
+              </div>
+            </article>
+            <article class="connector-card">
+              <h3>MCP връзки</h3>
+              <p class="muted" id="mcpStatus">Проверка…</p>
+              <div class="button-row">
+                <button type="button" id="connectionsStatusBtn">List</button>
+              </div>
+              <label class="inline-field">
+                <span>grantId за revoke</span>
+                <input id="grantIdInput" type="text" placeholder="grantId..." />
+              </label>
+              <div class="button-row">
+                <button type="button" id="revokeConnectionBtn">Revoke</button>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section class="panel stack">
+          <h2>Backend бутони</h2>
+          <p class="muted">Клик на бутон зарежда заявката в конзолата вдясно.</p>
+          <div id="endpointGroups" class="endpoint-groups"></div>
+        </section>
+
+        <section class="panel stack">
+          <h2>API конзола</h2>
+          <form id="requestForm" class="request-form">
+            <label>
+              <span>Method</span>
+              <select id="requestMethod">
+                <option>GET</option>
+                <option>POST</option>
+                <option>PUT</option>
+                <option>PATCH</option>
+                <option>DELETE</option>
+              </select>
+            </label>
+            <label>
+              <span>Path</span>
+              <input id="requestPath" type="text" value="/health" />
+            </label>
+            <label>
+              <span>JSON body (за POST/PUT/PATCH/DELETE)</span>
+              <textarea id="requestBody" rows="8" placeholder="{ }"></textarea>
+            </label>
+            <div class="button-row">
+              <button type="submit" id="runBtn">Изпълни</button>
+              <button type="button" id="clearResponseBtn">Изчисти</button>
+            </div>
+          </form>
+          <pre id="responseOutput" class="response-output">Няма изпълнена заявка.</pre>
+        </section>
+      </main>
+    </div>
+
+    <script src="/app.js" defer></script>
   </body>
 </html>

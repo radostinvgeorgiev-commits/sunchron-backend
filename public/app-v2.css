@@ -153,7 +153,9 @@ html[data-ui="v2"] .v2-tab[aria-busy="true"] {
 
   /* The app fills the screen above the bar, so the composer stays visible. */
   html[data-ui="v2"] {
-    --v2-screen: calc(100dvh - var(--v2-bar-height) - env(safe-area-inset-bottom, 0px));
+    --v2-screen: calc(
+      100dvh - var(--v2-bar-height) - env(safe-area-inset-bottom, 0px)
+    );
   }
 
   html[data-ui="v2"] #appShell:not([hidden]),
@@ -182,7 +184,8 @@ html[data-ui="v2"] .v2-sheet {
   max-width: 100%;
   max-height: 85dvh;
   margin: 0 auto;
-  padding: var(--v2-space-5) var(--v2-space-4) calc(var(--v2-space-5) + env(safe-area-inset-bottom, 0px));
+  padding: var(--v2-space-5) var(--v2-space-4)
+    calc(var(--v2-space-5) + env(safe-area-inset-bottom, 0px));
   overflow-y: auto;
   border: 1px solid var(--v2-border);
   border-bottom: 0;
@@ -364,4 +367,213 @@ html[data-ui="v2"] .v2-segment {
 html[data-ui="v2"] .v2-segment[aria-selected="true"] {
   background: var(--v2-surface);
   color: var(--v2-text);
+}
+
+/* ---------- Computer (wider than 900px): three columns ----------
+ * Left: the sidebar with the four sections on top and a folded "История".
+ * Middle: the chat with "Моят аватар" above it.
+ * Right: the work area (split-screen.js), where the sections, links and the
+ * internal browser open; its divider sets the width.
+ */
+@media (min-width: 901px) {
+  html[data-ui="v2"] #sidebar > .v2-tabbar {
+    position: static;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--v2-space-1);
+    height: auto;
+    margin: var(--v2-space-2) 0;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  html[data-ui="v2"] #sidebar > .v2-tabbar .v2-tab {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: var(--v2-space-3);
+    min-height: 44px;
+    padding: 0 var(--v2-space-3);
+    font-size: var(--v2-text-md);
+    font-weight: 500;
+    color: var(--v2-text);
+  }
+
+  html[data-ui="v2"] #sidebar > .v2-tabbar .v2-tab:hover,
+  html[data-ui="v2"] #sidebar > .v2-tabbar .v2-tab[aria-current="page"] {
+    background: var(--v2-surface-2);
+  }
+
+  html[data-ui="v2"] #sidebar > .v2-tabbar .v2-tab[aria-current="page"] i {
+    color: var(--v2-accent);
+  }
+
+  /* Folded sidebar («): icons only. */
+  html[data-ui="v2"] .nv-left-folded #sidebar > .v2-tabbar .v2-tab {
+    justify-content: center;
+    padding: 0;
+  }
+
+  html[data-ui="v2"] .nv-left-folded #sidebar > .v2-tabbar .v2-tab span,
+  html[data-ui="v2"] .nv-left-folded .v2-history-toggle span {
+    display: none;
+  }
+
+  /* "История": a folded button; open, the list scrolls inside its own space
+   * and the menus below stay where they are. */
+  html[data-ui="v2"]
+    .sidebar-section[data-v2-history]
+    .conversation-heading
+    > span {
+    display: none;
+  }
+
+  html[data-ui="v2"] .v2-history-toggle {
+    flex: 1;
+    align-items: center;
+    gap: var(--v2-space-3);
+    min-height: 44px;
+    padding: 0 var(--v2-space-3);
+    border: 0;
+    border-radius: var(--v2-radius-sm);
+    background: transparent;
+    color: var(--v2-text);
+    font: 500 var(--v2-text-md) / 1.2 var(--v2-font);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  html[data-ui="v2"] .v2-history-toggle:hover {
+    background: var(--v2-surface-2);
+  }
+
+  html[data-ui="v2"] .v2-history-toggle .fa-chevron-down {
+    margin-left: auto;
+    color: var(--v2-muted);
+    transition: transform var(--v2-speed) ease;
+  }
+
+  html[data-ui="v2"] .v2-history-toggle[aria-expanded="true"] .fa-chevron-down {
+    transform: rotate(180deg);
+  }
+
+  html[data-ui="v2"]
+    .sidebar-section[data-v2-history="folded"]
+    #conversationList,
+  html[data-ui="v2"]
+    .sidebar-section[data-v2-history="folded"]
+    #conversationSearch {
+    display: none !important;
+  }
+
+  html[data-ui="v2"]
+    .sidebar-section[data-v2-history="open"]
+    #conversationList {
+    max-height: min(40vh, 360px);
+    overflow-y: auto;
+  }
+
+  html[data-ui="v2"] .sidebar-section[data-v2-history] {
+    flex: 0 0 auto;
+    min-height: 0;
+  }
+
+  /* The sections open on the right, as a panel instead of a sheet. */
+  html[data-ui="v2"] #workspacePanel > .v2-panel.share-dialog {
+    position: relative !important;
+    display: block;
+    width: 100%;
+    max-width: none;
+    padding: var(--v2-space-5) var(--v2-space-4);
+    overflow-y: auto;
+    background: var(--v2-surface) !important;
+    backdrop-filter: none;
+    color: var(--v2-text);
+    font-family: var(--v2-font);
+  }
+
+  html[data-ui="v2"] #workspacePanel > .v2-panel.share-dialog[hidden] {
+    display: none !important;
+  }
+
+  /* "Моят аватар" above the chat. */
+  html[data-ui="v2"] .v2-avatar-chip {
+    align-items: center;
+    gap: var(--v2-space-2);
+    min-height: 40px;
+    padding: 0 var(--v2-space-3);
+    border: 1px solid var(--v2-border);
+    border-radius: 999px;
+    background: var(--v2-surface);
+    color: var(--v2-text);
+    font: 600 var(--v2-text-sm) / 1 var(--v2-font);
+    cursor: pointer;
+  }
+
+  html[data-ui="v2"] .v2-avatar-chip i {
+    color: var(--v2-accent);
+  }
+}
+
+html[data-ui="v2"] .v2-chat-head,
+html[data-ui="v2"] .v2-history-toggle {
+  display: none;
+}
+
+@media (min-width: 901px) {
+  html[data-ui="v2"] .v2-chat-head {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    padding: var(--v2-space-3) var(--v2-space-4) 0;
+  }
+
+  html[data-ui="v2"] .v2-avatar-chip {
+    display: inline-flex;
+  }
+
+  html[data-ui="v2"] .v2-history-toggle {
+    display: flex;
+  }
+}
+
+/* The agent asks to open something on the right; the person answers. */
+html[data-ui="v2"] .v2-propose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--v2-space-2);
+  margin: 0 var(--v2-space-3) var(--v2-space-2);
+  padding: var(--v2-space-3);
+  border: 1px solid var(--v2-accent);
+  border-radius: var(--v2-radius-md);
+  background: var(--v2-surface);
+  color: var(--v2-text);
+  font: 400 var(--v2-text-sm) / 1.4 var(--v2-font);
+}
+
+html[data-ui="v2"] .v2-propose-text {
+  flex: 1 1 220px;
+  margin: 0;
+}
+
+html[data-ui="v2"] .v2-propose-text small {
+  color: var(--v2-muted);
+}
+
+html[data-ui="v2"] .v2-propose button {
+  min-height: 40px;
+  padding: 0 var(--v2-space-4);
+  border: 1px solid var(--v2-border);
+  border-radius: var(--v2-radius-sm);
+  background: var(--v2-surface-2);
+  color: var(--v2-text);
+  font: 600 var(--v2-text-sm) / 1 var(--v2-font);
+  cursor: pointer;
+}
+
+html[data-ui="v2"] .v2-propose .v2-propose-yes {
+  border-color: var(--v2-accent);
+  background: var(--v2-accent);
+  color: var(--v2-on-accent);
 }

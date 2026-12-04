@@ -6,17 +6,20 @@
 // again (also from "Още"). Without it this file does nothing else.
 //
 // "Моят ден", "Хора" and "Още" are sheets (public/v2/*.mjs) loaded only when
-// their tab is first pressed, through NovariumV2.load(name); "Хора" in turn
+// their tab is first pressed, through NovariumV2.load(name). On a computer they
+// open in the right work area instead, beside the chat (public/v2/workspace.mjs
+// sets up that three-column layout); "Хора" in turn
 // loads public/modules/{messages,calls,feed,channels}.js per section. Every
 // entry opens the module that already does the work, so sign-in, chat and the
 // classic windows keep working as they are.
 (() => {
   const STORAGE_KEY = "novariumUi";
-  const VERSION = "20261205-v2";
+  const VERSION = "20261205-desktop";
   const MODULES = Object.freeze({
     day: () => import(`/v2/day.mjs?v=${VERSION}`),
     people: () => import(`/v2/people.mjs?v=${VERSION}`),
     more: () => import(`/v2/more.mjs?v=${VERSION}`),
+    workspace: () => import(`/v2/workspace.mjs?v=${VERSION}`),
   });
 
   function readMode() {
@@ -90,6 +93,7 @@
     dispatch,
     closeMobileMenu,
     showChat,
+    openSheet: (name) => load(name).then((module) => module.open(context)),
     setClassic() {
       writeMode("classic");
       globalThis.location.replace(globalThis.location.pathname);
@@ -101,11 +105,16 @@
     closeMobileMenu();
     button.setAttribute("aria-busy", "true");
     try {
-      await (await load(name)).open(context);
+      await context.openSheet(name);
     } finally {
       button.removeAttribute("aria-busy");
     }
   };
+
+  // The agent may ask to open a link or a section on the right; the person
+  // answers "Отвори" or "Не сега" (public/v2/workspace.mjs).
+  const propose = (request) =>
+    load("workspace").then((module) => module.propose(request, context));
 
   const TABS = [
     { id: "chat", label: "Чат", icon: "fa-comments", run: showChat },
@@ -153,11 +162,19 @@
     doc.body.append(nav);
   }
 
-  if (doc.body) buildBar();
-  else doc.addEventListener("DOMContentLoaded", buildBar, { once: true });
+  function start() {
+    buildBar();
+    load("workspace")
+      .then((module) => module.setup(context))
+      .catch((error) => console.error("[v2] workspace", error));
+  }
+
+  if (doc.body) start();
+  else doc.addEventListener("DOMContentLoaded", start, { once: true });
 
   globalThis.NovariumV2 = Object.freeze({
     load,
+    propose,
     modules: Object.keys(MODULES),
   });
 })();

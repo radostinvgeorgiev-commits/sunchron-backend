@@ -13,6 +13,8 @@
   const STORAGE_KEY = "novariumUi";
   const VERSION = "20261204-v2";
   const MODULES = Object.freeze({
+    day: () => import(`/v2/day.mjs?v=${VERSION}`),
+    people: () => import(`/v2/people.mjs?v=${VERSION}`),
     more: () => import(`/v2/more.mjs?v=${VERSION}`),
   });
 
@@ -99,18 +101,28 @@
       id: "day",
       label: "Моят ден",
       icon: "fa-sun",
-      run() {
+      async run(button) {
         closeMobileMenu();
-        dispatch("novarium:daily-plan");
+        button.setAttribute("aria-busy", "true");
+        try {
+          await load("day").then((m) => m.open());
+        } finally {
+          button.removeAttribute("aria-busy");
+        }
       },
     },
     {
       id: "people",
       label: "Хора",
       icon: "fa-user-group",
-      run() {
+      async run(button) {
         closeMobileMenu();
-        dispatch("novarium:dm");
+        button.setAttribute("aria-busy", "true");
+        try {
+          await load("people").then((m) => m.open());
+        } finally {
+          button.removeAttribute("aria-busy");
+        }
       },
     },
     {

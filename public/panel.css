@@ -142,6 +142,18 @@ button:active {
   transform: translateY(0);
 }
 
+/* A button that waits for an answer looks off and does not move. */
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+  transform: none;
+  border-color: var(--border);
+}
+
+.response-output a {
+  color: var(--accent-2);
+}
+
 input,
 select,
 textarea {

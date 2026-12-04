@@ -165,19 +165,27 @@ test("PUT, PATCH, DELETE and POST typed into the console each ask once; no sends
   assert.deepEqual(sent.requests(), changes.map(([method, path]) => `${method} ${path}`));
 });
 
-test("a click keeps the page where it is", async (t) => {
+test("a click keeps the page where it is and opens no keyboard", async (t) => {
   const panel = await openPanel(t);
   const doc = panel.window.document;
   const focused = [];
-  doc.getElementById("requestPath").focus = (options) => focused.push(options);
+  doc.getElementById("runBtn").focus = (options) => focused.push(["run", options?.preventScroll]);
+  // A text field in focus opens the keyboard on a phone.
+  for (const id of ["requestPath", "requestBody", "requestMethod"]) {
+    doc.getElementById(id).focus = () => focused.push([id]);
+  }
   doc.querySelector(".endpoint-button").click();
-  assert.deepEqual(focused.map((options) => options?.preventScroll), [true]);
+  assert.deepEqual(focused, [["run", true]]);
 });
 
-test("the panel offers no request that would erase the library or the avatar profile", () => {
+test("the panel offers no request that would erase or use up the person's own things", () => {
   const app = readPublic("panel.js");
   assert.doesNotMatch(app, /method: "PUT", path: "\/api\/library"/u);
   assert.doesNotMatch(app, /method: "PUT", path: "\/api\/avatar-profile"/u);
+  // An empty answer would use up the day's quiz; a run without steps waits
+  // forever and cannot be deleted.
+  assert.doesNotMatch(app, /method: "POST", path: "\/api\/quiz\/submit"/u);
+  assert.doesNotMatch(app, /method: "POST", path: "\/api\/task-runs"/u);
 });
 
 test("Disconnect asks the site's question and reads the card only after the server answered", async (t) => {
@@ -256,20 +264,50 @@ test("Revoke without a grantId asks nothing and sends nothing", async (t) => {
 });
 
 test("a stop sent from the console asks the site's question and reads its card", async (t) => {
-  const panel = await openPanel(t);
-  await panel.run("POST", "/API/Google/Disconnect/", "{}");
-  assert.deepEqual(panel.asked, [
-    "Да спра ли достъпа на NovariumAI до Google? Това спира Google на всички твои устройства. После пощата и Drive се разрешават отново.",
-  ]);
-  assert.deepEqual(panel.requests(), ["POST /API/Google/Disconnect/", "GET /api/google/status"]);
+  const google =
+    "Да спра ли достъпа на NovariumAI до Google? Това спира Google на всички твои устройства. После пощата и Drive се разрешават отново.";
+  // Each of these reaches the server's Google Disconnect, as the browser
+  // sends it.
+  for (const path of [
+    "/API/Google/Disconnect/",
+    "api/google/disconnect",
+    "https://novariumai.com/api/google/disconnect",
+    "/api/google/./disconnect",
+  ]) {
+    const panel = await openPanel(t);
+    await panel.run("POST", path, "{}");
+    assert.deepEqual(panel.asked, [google], path);
+    assert.deepEqual(panel.requests(), [`POST ${path}`, "GET /api/google/status"], path);
+  }
+  const github = await openPanel(t);
+  await github.run("POST", "https://novariumai.com/API/GitHub/Disconnect", "{}");
+  assert.deepEqual(github.asked, ["Да спра ли достъпа на NovariumAI до GitHub?"]);
+  assert.deepEqual(github.requests().slice(1), ["GET /api/github/status"]);
+
+  // Two slashes at the end are no route of the server, and another site's
+  // address is not this server: the plain question, and no card is read.
+  for (const path of ["/api/google/disconnect//", "https://example.com/api/google/disconnect"]) {
+    const panel = await openPanel(t);
+    await panel.run("POST", path, "{}");
+    assert.deepEqual(panel.asked, [GENERIC("POST", path)], path);
+    assert.deepEqual(panel.requests(), [`POST ${path}`], path);
+  }
 });
 
 test("„Изпълни“ stays off while any request is on its way", async (t) => {
   const panel = await openPanel(t, { hold: (url) => url === "/api/todos" });
   const doc = panel.window.document;
   const runBtn = doc.getElementById("runBtn");
+  const quick = doc.querySelector('.api-action[data-path="/health/status"]');
   await panel.run("GET", "/api/todos");
   assert.equal(runBtn.disabled, true);
+  // A quick check, or Enter in the form, sends nothing while one runs.
+  assert.equal(quick.disabled, true);
+  quick.click();
+  quick.click();
+  doc.getElementById("requestForm").requestSubmit();
+  await panel.settle();
+  assert.deepEqual(panel.requests(), ["GET /api/todos"]);
   doc.getElementById("googleDisconnectBtn").click();
   await panel.settle();
   await panel.settle();
@@ -278,11 +316,18 @@ test("„Изпълни“ stays off while any request is on its way", async (t)
   panel.release();
   await panel.settle();
   assert.equal(runBtn.disabled, false);
+  assert.equal(quick.disabled, false);
+  quick.click();
+  await panel.settle();
+  assert.deepEqual(panel.requests().slice(3), ["GET /health/status"]);
 });
 
 test("a file answer is offered as a file to save; a redirect says where it led", async (t) => {
   const made = [];
   const freed = [];
+  // A real Word file starts with a zip header and goes on in bytes that are
+  // no text.
+  const docxBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x08, 0x08, 0xff, 0xfe, 0x00, 0x9c, 0xc3, 0x28]);
   const panel = await openPanel(t, {
     respond: (url, window) => {
       if (url === "/api/videos") {
@@ -298,7 +343,7 @@ test("a file answer is offered as a file to save; a redirect says where it led",
       }
       if (url === "/api/books/b1/export?format=docx") {
         const type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-        const blob = new window.Blob(["PK\u0003\u0004"], { type });
+        const blob = new window.Blob([docxBytes], { type });
         return {
           ok: true,
           status: 200,
@@ -308,6 +353,7 @@ test("a file answer is offered as a file to save; a redirect says where it led",
             "Content-Disposition": `attachment; filename="book.docx"; filename*=UTF-8''${encodeURIComponent("Моята книга.docx")}`,
           }),
           blob: async () => blob,
+          text: async () => assert.fail("a Word file is not read as text"),
         };
       }
       if (url === "/api/account/export") {
@@ -324,12 +370,13 @@ test("a file answer is offered as a file to save; a redirect says where it led",
         };
       }
       if (url === "/api/early-access") {
+        // The address a browser reports after a redirect has no #part.
         return {
           ok: true,
           status: 200,
           statusText: "OK",
           redirected: true,
-          url: "https://novariumai.com/plans?request=invalid#early-access",
+          url: "https://novariumai.com/plans?request=invalid",
           headers: headersOf({ "Content-Type": "text/html; charset=utf-8" }),
           text: async () => "<!doctype html><title>Планове</title>",
         };
@@ -347,10 +394,29 @@ test("a file answer is offered as a file to save; a redirect says where it led",
 
   await panel.run("POST", "/api/videos", '{ "prompt": "кафе на плажа" }');
   assert.match(panel.output(), /200 OK[\s\S]*Файл \(video\/mp4, 12 байта\)/u);
+  assert.match(panel.output(), /Файлът от POST \/api\/videos: Свали novarium-file\.mp4$/u);
   assert.equal(link().getAttribute("download"), "novarium-file.mp4");
   assert.equal(link().getAttribute("href"), "blob:https://novariumai.com/1");
 
+  // A paid video stays to be saved after clicks that send nothing, a „no“
+  // and other answers.
+  [...doc.querySelectorAll(".endpoint-button")].find((button) => button.textContent === "GET/api/media").click();
+  assert.match(panel.output(), /LOADED/u);
+  assert.equal(link().getAttribute("href"), "blob:https://novariumai.com/1");
+  panel.window.confirm = () => false;
+  doc.getElementById("googleDisconnectBtn").click();
+  await panel.settle();
+  assert.match(panel.output(), /NOT_SENT/u);
+  panel.window.confirm = () => true;
+  await panel.run("GET", "/api/todos");
+  assert.equal(link().getAttribute("href"), "blob:https://novariumai.com/1");
+  assert.deepEqual(freed, [], "the video's link is kept");
+
   await panel.run("GET", "/api/books/b1/export?format=docx");
+  const docxNote =
+    "Файл (application/vnd.openxmlformats-officedocument.wordprocessingml.document, 14 байта). Свали го с връзката отдолу.";
+  assert.ok(panel.output().includes(docxNote), panel.output());
+  assert.doesNotMatch(panel.output(), /PK|\uFFFD/u, "the Word file is not printed as text");
   assert.equal(link().getAttribute("download"), "Моята книга.docx");
   assert.deepEqual(freed, ["blob:https://novariumai.com/1"], "the old file link is freed");
 
@@ -359,9 +425,50 @@ test("a file answer is offered as a file to save; a redirect says where it led",
   assert.equal(link().getAttribute("download"), "novarium-data-2026-12-04.json");
 
   await panel.run("POST", "/api/early-access", '{ "email": "", "consent": "" }');
-  assert.match(panel.output(), /-> 200 OK \(пренасочено към \/plans\?request=invalid#early-access\)/u);
+  assert.match(panel.output(), /-> 200 OK \(пренасочено към \/plans\?request=invalid\)\n/u);
+  assert.equal(link().getAttribute("download"), "novarium-data-2026-12-04.json", "the last file stays");
+  assert.equal(freed.length, 2);
+
+  doc.getElementById("clearResponseBtn").click();
   assert.equal(link(), null);
-  assert.equal(freed.length, 3);
+  assert.deepEqual(freed, ["blob:https://novariumai.com/1", "blob:https://novariumai.com/2", "blob:https://novariumai.com/3"]);
+});
+
+test("only text answers are read as text", async (t) => {
+  const types = {
+    "text/html": true,
+    "text/plain": true,
+    "application/json": true,
+    "application/problem+json": true,
+    "application/xml": true,
+    "application/javascript": true,
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": false,
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": false,
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": false,
+    "application/pdf": false,
+    "application/epub+zip": false,
+    "image/svg+xml": false,
+    "video/mp4": false,
+  };
+  let type = "";
+  const panel = await openPanel(t, {
+    respond: (url, window) => ({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      headers: headersOf({ "Content-Type": `${type}; charset=utf-8` }),
+      text: async () => "1",
+      blob: async () => new window.Blob(["1"], { type }),
+    }),
+  });
+  panel.window.URL.createObjectURL = () => "blob:https://novariumai.com/x";
+  panel.window.URL.revokeObjectURL = () => {};
+  const read = {};
+  for (type of Object.keys(types)) {
+    await panel.run("GET", "/api/x");
+    read[type] = !panel.output().includes("Свали го с връзката отдолу.");
+  }
+  assert.deepEqual(read, types);
 });
 
 // Express's own router decides whether a method and path have a route,

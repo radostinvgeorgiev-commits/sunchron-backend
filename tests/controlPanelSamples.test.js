@@ -43,46 +43,140 @@ async function panelSamples(t) {
   return samples;
 }
 
-// The panel's write samples that only store the person's own data, with
-// the empty values filled in as a person would. Each is sent to the real
-// route; a wrong field name would make the route refuse it.
-const FILLED = {
-  "POST /api/todos": {},
-  "POST /api/routines": { prompt: "Подготви ми кратък план за днес." },
-  "POST /api/tasks": { note: "Бележка към задачата." },
-  "POST /api/reminders": { dueAt: "2030-01-01T09:00:00.000Z", idempotencyKey: "panel-sample-1" },
-  "POST /api/knowledge-files": { text: "Кратка бележка за проверка на таблото." },
-  "POST /api/community": { title: "Идея", body: "Първа публикация от таблото." },
-  "POST /api/causes": { title: "Чист парк", description: "Почистване на парка в неделя сутрин." },
-  "POST /api/avatar-link/share": { fact: "Обичам планините." },
-  "PUT /api/tools/switches/{toolId}": {},
-  "POST /memory/profile": { fact: "Обичам планините." },
-};
-
-// Samples for routes that call AI or another service, or need Firestore,
-// are not sent here.
-// Their fields must still be the ones the route reads.
-const READ_FIELDS = {
+// Every sample body on the panel and the exact field names it carries. Each
+// name is one its route reads; the place is named where it is not the
+// router of the path itself. A new or changed sample is added here too.
+const SAMPLE_FIELDS = {
+  "POST /api/auth/login": ["email", "password"], // userAuthService.signInUser
+  "POST /api/auth/logout": [],
+  "POST /api/auth/password-reset": ["email"], // src/routes/userAuthRouter.js
+  "POST /api/early-access": ["consent", "email"],
+  "POST /api/google/disconnect": [],
+  "POST /api/github/disconnect": [],
+  "POST /api/connections/revoke": ["grantId"], // src/routes/connectionsRouter.js
+  "POST /chat/chat": ["message", "sessionId"], // src/routes/chat.js
   "POST /chat/search": ["message", "sessionId"], // src/routes/chat.js createWebSearchChatHandler
-  "POST /api/task-runs": ["steps", "title"], // src/routes/taskRunsRouter.js (needs Firestore)
+  "POST /chat/compare": ["message"], // src/routes/chat.js
+  "POST /api/images": ["prompt"],
+  "POST /api/videos": ["prompt"],
   "POST /api/voice/transcribe": ["audio", "language", "mimeType"], // voiceTranscriptionService.parseAudioPayload
+  "POST /api/claude-work": ["task"],
+  "POST /search/ai": ["query"], // src/routes/webSearchRouter.js
+  "POST /memory/profile": ["fact", "sessionId"],
+  "POST /memory/knowledge/preview": ["text"],
+  "POST /api/knowledge-files": ["name", "text"],
+  "POST /api/share": ["sessionId"], // src/routes/shareRouter.js
+  "POST /api/todos": ["text"],
+  "POST /api/todos/from-note": ["note"],
+  "POST /api/routines": ["prompt", "title"],
+  "POST /api/tasks": ["note", "title"],
+  "POST /api/reminders": ["dueAt", "idempotencyKey", "title"],
   "POST /api/daily-plan": ["note", "period"], // src/routes/dailyPlanRouter.js
   "POST /api/books/{bookId}/suggest": ["chapter", "text"], // bookMemoryService.suggestFacts
   "POST /api/books/{bookId}/check": ["chapter", "text"], // bookMemoryService.checkChapter
+  "POST /api/community": ["body", "category", "title"],
+  "POST /api/causes": ["description", "title"],
   "POST /api/media": ["title", "videoUrl"], // src/routes/mediaRouter.js
   "POST /api/dm": ["body", "to"], // src/routes/directMessageRouter.js
+  "POST /api/avatar-link/share": ["fact", "shared"],
+  "POST /api/tools/report": ["items"], // server.js
+  "PUT /api/tools/switches/{toolId}": ["on"],
+  "PUT /api/ai-spend/limit": ["limitUsd"], // src/routes/aiSpendRouter.js
   "POST /api/code-workspace/prepare": ["message", "repository"], // src/routes/codeWorkspaceRouter.js
   "POST /api/code-workspace/confirm": ["confirmationId"], // src/routes/codeWorkspaceRouter.js
 };
 
-test("the panel's write samples reach their routes with the fields the routes read", async (t) => {
+// The panel's write samples that only store the person's own data, with
+// the empty values filled in as a person would, and what the answer shows.
+// Each is sent to the real route: a wrong name for a needed field is
+// refused, and a wrong name for an optional one, which a route drops for its
+// default, is caught by what the answer shows. So the values sent differ
+// from the routes' defaults (a post's category "idea", a tool that is on).
+const FILLED = {
+  "POST /api/todos": {
+    fill: {},
+    shows: (body) => body.items.some((item) => item.text === "Нова задача"),
+  },
+  "POST /api/routines": {
+    fill: { prompt: "Подготви ми кратък план за днес." },
+    shows: (body) =>
+      body.items.some((item) => item.title === "Сутрешна рутина" && item.prompt === "Подготви ми кратък план за днес."),
+  },
+  "POST /api/tasks": {
+    fill: { note: "Бележка към задачата." },
+    shows: (body) => body.task.title === "Нова задача" && body.task.notes.some((note) => note.text === "Бележка към задачата."),
+  },
+  "POST /api/reminders": {
+    fill: { dueAt: "2030-01-01T09:00:00.000Z", idempotencyKey: "panel-sample-1" },
+    shows: (body) => body.item.title === "Напомняне" && body.item.dueAt === "2030-01-01T09:00:00.000Z",
+  },
+  "POST /api/knowledge-files": {
+    fill: { text: "Кратка бележка за проверка на таблото." },
+    shows: (body) => body.file.name === "Бележка",
+  },
+  "POST /api/community": {
+    fill: { category: "tip", title: "Идея", body: "Първа публикация от таблото." },
+    shows: (body) => body.posts.some((post) => post.category === "tip" && post.title === "Идея"),
+  },
+  "POST /api/causes": {
+    fill: { title: "Чист парк", description: "Почистване на парка в неделя сутрин." },
+    shows: (body) =>
+      body.causes.some((cause) => cause.title === "Чист парк" && cause.description === "Почистване на парка в неделя сутрин."),
+  },
+  "POST /api/avatar-link/share": {
+    fill: { fact: "Обичам планините." },
+    shows: (body) => body.card.knowledge.includes("Обичам планините."),
+  },
+  "PUT /api/tools/switches/{toolId}": {
+    fill: { on: false },
+    shows: (body, ids) => body.tools.some((tool) => tool.id === ids.toolId && tool.on === false),
+  },
+  // A memory is written only after its one-time confirmation.
+  "POST /memory/profile": {
+    fill: { fact: "Обичам планините." },
+    status: 409,
+    shows: (body) =>
+      body.code === "MEMORY_WRITE_CONFIRMATION_REQUIRED" && body.items.some((item) => item.fact === "Обичам планините"),
+  },
+};
+
+// Samples whose text is left for the person to write. Sent exactly as
+// loaded, each is refused before any AI or outside service is used, so
+// pressing „Изпълни“ and the yes without writing costs nothing and stores
+// nothing. The day plan is not here: its note may stay empty, and as loaded
+// it makes the plan (one paid AI request, after the yes it asks).
+const REFUSED_AS_LOADED = [
+  "POST /chat/chat",
+  "POST /chat/search",
+  "POST /chat/compare",
+  "POST /api/images",
+  "POST /api/videos",
+  "POST /api/voice/transcribe",
+  "POST /api/claude-work",
+  "POST /search/ai",
+  "POST /api/knowledge-files",
+  "POST /api/todos/from-note",
+  "POST /api/books/{bookId}/suggest",
+  "POST /api/books/{bookId}/check",
+  "POST /memory/profile",
+  "POST /api/community",
+  "POST /api/causes",
+  "POST /api/media",
+  "POST /api/dm",
+  "POST /api/avatar-link/share",
+  "PUT /api/ai-spend/limit",
+  "POST /api/connections/revoke",
+  "POST /api/code-workspace/prepare",
+  "POST /api/code-workspace/confirm",
+];
+
+async function signedIn(t) {
   resetLocalDocumentStoreForTests();
   resetConfirmationsForTests();
   const session = await createGitHubSession(
     { access_token: "panel-samples-owner-token" },
     async () => new Response(JSON.stringify({ login: "radostinvgeorgiev-commits" }), { status: 200 }),
   );
-  const cookie = `synchron_github_session=${session.id}`;
   // Nothing here may leave the machine.
   const realFetch = globalThis.fetch;
   const outside = [];
@@ -93,34 +187,62 @@ test("the panel's write samples reach their routes with the fields the routes re
   t.after(() => {
     globalThis.fetch = realFetch;
   });
+  return { cookie: `synchron_github_session=${session.id}`, outside };
+}
 
+function send(key, cookie, body, ids = {}) {
+  const [method, path] = key.split(" ");
+  const url = path.replace(/\{(\w+)\}/gu, (_whole, name) => encodeURIComponent(ids[name] ?? "missing"));
+  return request(app)[method.toLowerCase()](url).set("Cookie", cookie).send(body);
+}
+
+test("every sample on the panel carries exactly the field names its route reads", async (t) => {
   const samples = await panelSamples(t);
-  const tools = await request(app).get("/api/tools/switches").set("Cookie", cookie).expect(200);
-  const toolId = tools.body.tools[0].id;
-
-  for (const [key, filled] of Object.entries(FILLED)) {
-    assert.ok(samples.has(key), `${key} is on the panel`);
-    const sample = samples.get(key);
-    for (const field of Object.keys(filled)) {
-      assert.ok(Object.hasOwn(sample, field), `${key} has the field ${field}`);
-    }
-    const [method, path] = key.split(" ");
-    const response = await request(app)
-      [method.toLowerCase()](path.replace("{toolId}", encodeURIComponent(toolId)))
-      .set("Cookie", cookie)
-      .send({ ...sample, ...filled });
-    if (key === "POST /memory/profile") {
-      // A memory is written only after its one-time confirmation.
-      assert.equal(response.status, 409, `${key}: ${response.text}`);
-      assert.equal(response.body.code, "MEMORY_WRITE_CONFIRMATION_REQUIRED", key);
-      continue;
-    }
-    assert.ok(response.status >= 200 && response.status < 300, `${key}: ${response.status} ${response.text}`);
-  }
-  assert.deepEqual(outside, []);
-
-  for (const [key, fields] of Object.entries(READ_FIELDS)) {
-    assert.ok(samples.has(key), `${key} is on the panel`);
+  assert.deepEqual([...samples.keys()].sort(), Object.keys(SAMPLE_FIELDS).sort());
+  for (const [key, fields] of Object.entries(SAMPLE_FIELDS)) {
     assert.deepEqual(Object.keys(samples.get(key)).sort(), fields, key);
   }
+});
+
+test("the panel's write samples reach their routes with the fields the routes read", async (t) => {
+  const { cookie, outside } = await signedIn(t);
+  const samples = await panelSamples(t);
+  const tools = await request(app).get("/api/tools/switches").set("Cookie", cookie).expect(200);
+  const ids = { toolId: tools.body.tools[0].id };
+
+  const answers = {};
+  for (const [key, { fill, status, shows }] of Object.entries(FILLED)) {
+    assert.ok(samples.has(key), `${key} is on the panel`);
+    const sample = samples.get(key);
+    for (const field of Object.keys(fill)) {
+      assert.ok(Object.hasOwn(sample, field), `${key} has the field ${field}`);
+    }
+    const body = { ...sample, ...fill };
+    const response = await send(key, cookie, body, ids);
+    if (status) assert.equal(response.status, status, `${key}: ${response.text}`);
+    else assert.ok(response.status >= 200 && response.status < 300, `${key}: ${response.status} ${response.text}`);
+    assert.ok(shows(response.body, ids), `${key} shows what was sent: ${response.text.slice(0, 400)}`);
+    answers[key] = { body, response };
+  }
+  // The same idempotency key keeps one reminder, so the key's name is read.
+  const reminder = answers["POST /api/reminders"];
+  const again = await send("POST /api/reminders", cookie, reminder.body, ids);
+  assert.equal(again.body.item?.id, reminder.response.body.item.id, again.text);
+  assert.deepEqual(outside, []);
+});
+
+test("a sample sent as loaded, before the person writes its text, is refused and uses nothing", async (t) => {
+  const { cookie, outside } = await signedIn(t);
+  const samples = await panelSamples(t);
+  const book = await request(app).post("/api/books").set("Cookie", cookie).send({ title: "Проба" }).expect(201);
+  const ids = { bookId: book.body.book.id };
+
+  for (const key of REFUSED_AS_LOADED) {
+    assert.ok(samples.has(key), `${key} is on the panel`);
+    const response = await send(key, cookie, samples.get(key), ids);
+    // Refused for its empty text (an empty recording is "too short or too
+    // long", 413), not for a missing sign-in, route or limit.
+    assert.ok([400, 413].includes(response.status), `${key}: ${response.status} ${response.text}`);
+  }
+  assert.deepEqual(outside, []);
 });

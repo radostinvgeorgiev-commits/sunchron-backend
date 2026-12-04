@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 
-const ROOT = "/root/sunchron-backend";
+const ROOT = new URL("..", import.meta.url).pathname;
 const OWNER_HTML = `${ROOT}/public/owner.html`;
 const OWNER_CSS = `${ROOT}/public/owner.css`;
 const OWNER_JS = `${ROOT}/public/owner.js`;

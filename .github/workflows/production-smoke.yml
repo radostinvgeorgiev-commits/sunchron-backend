@@ -185,13 +185,18 @@ jobs:
               let input = "";
               process.stdin.on("data", (chunk) => { input += chunk; });
               process.stdin.on("end", () => {
+                // The real state is reported (verified, scheduled before the
+                // first backup, or unverified with a reason), but the check is
+                // read-only and never claims that a restore was tested.
                 const report = JSON.parse(input).backups;
                 const firestore = report?.checks?.firestore;
+                console.log(`Firestore backups: ${report?.status} (${firestore?.errorCode || "ok"})`);
                 if (
-                  report?.status !== "unverified" ||
-                  firestore?.status !== "unverified" ||
+                  !["verified", "scheduled", "unverified"].includes(report?.status) ||
+                  firestore?.status !== report?.status ||
                   firestore?.readOnlyCheck !== true ||
-                  firestore?.restoreTested !== false
+                  firestore?.restoreTested !== false ||
+                  firestore?.provesRestore === true
                 ) process.exit(1);
               });
             '

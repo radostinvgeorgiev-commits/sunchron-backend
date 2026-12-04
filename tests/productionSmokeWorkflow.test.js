@@ -42,6 +42,12 @@ test("production smoke verifies Firestore, Identity Platform and honest backups"
   assert.match(workflow, /status\.registrationEnabled !== true/u);
   assert.match(workflow, /Check honest Firestore backup boundary/u);
   assert.match(workflow, /firestore\?\.restoreTested !== false/u);
+  assert.match(workflow, /firestore\?\.provesRestore === true/u);
+  assert.match(
+    workflow,
+    /\["verified", "scheduled", "unverified"\]\.includes\(report\?\.status\)/u,
+  );
+  assert.match(workflow, /firestore\?\.status !== report\?\.status/u);
 });
 
 test("production smoke verifies the current MCP catalog and OAuth boundary", async () => {

@@ -8,15 +8,18 @@ import {
   shortContinuation,
   withPlainWordsRequests,
 } from "../src/routes/chat.js";
-import { DAY_WORD_LISTS, isCalendarReadRequest, myDaysAsked } from "../src/services/calendarService.js";
+import { DAY_PATTERNS, DAY_WORD_LISTS, isCalendarReadRequest, myDaysAsked } from "../src/services/calendarService.js";
 import {
   asksForOwnMail,
   excludesMail,
   excludesTodos,
+  isOnlyOwnChoices,
+  leftAfterOwnChoices,
   onlyDayParts,
   sofiaNow,
   withoutOwnChoices,
 } from "../src/services/plainIntentService.js";
+import { isAgreementLeft } from "../src/services/shortYes.js";
 
 // The fourth review of „Моят ден“ (04.12): 35 confirmed findings, each with
 // the messages that showed it. Every message goes through the site chat (the
@@ -59,6 +62,8 @@ const DAY = sorted([["calendar.read", today], ["todos.read", null], ["mail.read"
 const DAY_NO_MAIL = sorted([["calendar.read", today], ["todos.read", null]]);
 const TOMORROW = sorted([["calendar.read", tomorrow], ["todos.read", null]]);
 const dayOf = (message) => (/утре|tomorrow|tmrw|tomorow/iu.test(message) ? TOMORROW : DAY);
+// Next to anything else the day reads only its events (fifth review 04.12).
+const eventsOf = (message) => [["calendar.read", /утре|tomorrow|tmrw|tomorow/iu.test(message) ? tomorrow : today]];
 
 // The reads of a message on each path: "site/<reader>" and "connector".
 async function paths(message, readers = Object.keys(READERS), { reads = false } = {}) {
@@ -142,14 +147,14 @@ test("the person's „no“ to the mail or the tasks holds wherever they say it"
   assert.equal(withoutOwnChoices("Какво ми е деня днес? Пощата после.").replace(/\s+/gu, " "), "Какво ми е деня днес? .");
 });
 
-test("mail named in another request leaves the day's mail as it is", async () => {
+test("mail named in another request is no ask for the person's mail; the day next to it reads its events", async () => {
   for (const message of [
     "Какво ми е деня днес? После ще пиша имейл на шефа.",
     "Какво имам днес? Трябва да пратя писмо на банката.",
     "Какво ми е деня днес? И напиши мейл на Мария, че закъснявам.",
   ]) {
     assert.equal(asksForOwnMail(message), false, message);
-    await expectEvery(message, DAY, ["none", "cal", "todos"], { reads: true });
+    await expectEvery(message, eventsOf(message), ["none", "cal", "todos"], { reads: true });
   }
   for (const message of ["Какво ми е деня днес. покажи пощата ми", "Имам ли нови писма днес?", "What's in my inbox today?"]) {
     assert.equal(asksForOwnMail(message), true, message);
@@ -194,10 +199,17 @@ test("„Използвай инструментите“ before a day question 
     "Пускам ти инструментите: какво имам днес?",
     "Използвай инструментите и провери какво ми предстои днес",
     "Използвай инструментите. Какво имам днес?",
-    "Използвай инструментите за календара и ми кажи какво имам днес",
+    "Use your tools and tell me what I have today",
   ]) {
     await expectEvery(message, dayOf(message), ["null", "none", "cal"], { reads: true });
   }
+  // The calendar's own tools named: its events.
+  await expectEvery(
+    "Използвай инструментите за календара и ми кажи какво имам днес",
+    [["calendar.read", today]],
+    ["null", "none", "cal"],
+    { reads: true },
+  );
   assert.deepEqual(shape(detectCapabilityRequests("Кои инструменти можеш да ползваш за моя ден?", { toolInventory: true })), []);
 });
 
@@ -300,7 +312,7 @@ test("the usual questions about the day read it, also with a word around them", 
   }
 });
 
-test("a day question next to other words or another request still reads the day", async () => {
+test("a day question next to other words or another request still reads the day's events", async () => {
   for (const message of [
     "Какво имам днес? Трябва да довърша превода на договора.",
     "Какво имам днес? Имам среща на тема бюджет.",
@@ -310,7 +322,7 @@ test("a day question next to other words or another request still reads the day"
     "Какво имам днес? После ми помогни с превода.",
     "Как ми е денят днес? Довечера ще пиша стихотворение.",
   ]) {
-    await expectEvery(message, dayOf(message.split("?")[0]), ["null", "none", "cal"], { reads: true });
+    await expectEvery(message, eventsOf(message.split("?")[0]), ["null", "none", "cal"], { reads: true });
   }
   for (const message of [
     "Какво имам днес и колко е часът?",
@@ -319,7 +331,8 @@ test("a day question next to other words or another request still reads the day"
     "Кажи ми какво имам утре и кога изгрява слънцето",
   ]) {
     const got = shape(detectCapabilityRequests(message, { toolInventory: true }));
-    for (const part of dayOf(message)) assert.ok(got.some((read) => JSON.stringify(read) === JSON.stringify(part)), message);
+    for (const part of eventsOf(message)) assert.ok(got.some((read) => JSON.stringify(read) === JSON.stringify(part)), message);
+    assert.ok(!got.some(([capability, day]) => capability === "todos.read" || day === "day"), message);
   }
 });
 
@@ -520,5 +533,197 @@ test("a long run of spaces costs the day words nothing", () => {
       const took = performance.now() - started;
       assert.ok(took < 40, `${JSON.stringify(head)} + ${JSON.stringify(space)}: ${Math.round(took)} ms`);
     }
+  }
+});
+
+// The fifth review of „Моят ден“ (04.12): the whole day (its events, the open
+// tasks and today's mail) only when the message is the question about the day
+// alone; next to anything else only the asked day's events; and nothing for
+// a question the person does not ask of the avatar.
+
+test("a question the person does not ask of the avatar reads nothing", async () => {
+  for (const message of [
+    // They take it back, or say they know their day.
+    "Не ми казвай, какво имам днес!",
+    "Не искам да знам, какво ме чака утре.",
+    "Знам, какво имам днес, не се притеснявай.",
+    "Помня, какво имам днес.",
+    "Какво имам днес? Шегувам се.",
+    "Какво имам днес? Абе, остави.",
+    "Какво имам днес? Не, всъщност знам.",
+    "What do I have today? Just kidding.",
+    "What's my day like? Never mind.",
+    "kakvo imam dnes? zabravi",
+    // The question is the object of another verb.
+    "Страх ме е, какво ме чака днес.",
+    "Нормално ли е да се притеснявам, какво ме чака утре?",
+    "Приятелят ми ме пита, какво имам днес. Как да му откажа учтиво?",
+    "Има ли приложение, което да ми казва, какво имам днес?",
+    "Ще ти разкажа, какво ми предстои утре.",
+    "Ето, какво имам днес.",
+    "Как да кажа на шефа, какво имам днес?",
+    "Откъде знаеш, какво имам днес?",
+    "Знаеш ли, какво имам днес? Рожден ден!",
+    "Не знам, какво имам днес, цял ден ми се спи.",
+    // An exclamation, or what is wrong with them today.
+    "Боже, какво ме чака днес!",
+    "Какъв ми е денят днес, ужас!",
+    "Ох, какво ме чака днес...",
+    "Какво имам днес, че толкова ме боли главата?",
+    "Какво имам днес че не мога да се събудя",
+    // Their own answer or their own list.
+    "Как ми е денят? Много добре, благодаря.",
+    "Какво имам днес: зъболекар в 10, пазар и фитнес. Помогни ми да си разпределя времето.",
+    // What awaits them somewhere is no question to their calendar.
+    "Какво ме чака днес в болницата?",
+    "Как ще изглежда денят ми в новата работа?",
+    "Какво ми предстои утре на интервюто?",
+  ]) {
+    for (const [path, got] of Object.entries(await paths(message, ["null", "none"]))) {
+      assert.deepEqual(got, [], `${message} [${path}]`);
+    }
+  }
+});
+
+test("the day question alone reads the whole day, also after a lead-in, a colon or with a clock time", async () => {
+  for (const message of [
+    "Кажи ми, какво имам днес.",
+    "Не помня, какво имам днес.",
+    "Искам да знам, какво имам днес.",
+    "Ох, какво имам днес?",
+    "Моят ден: какво имам?",
+    "Моят ден утре: какво имам?",
+    "My day: what do I have?",
+    "Какво имам днес след 18:00?",
+    "Какво имам днес в 12.30?",
+    "Какво имам днес между 10-12?",
+  ]) {
+    await expectEvery(message, dayOf(message));
+  }
+});
+
+test("a day question with other words next to it reads the asked day's events", async () => {
+  for (const message of [
+    "Какво имам днес, че утре заминавам",
+    "Какво имам днес, че искам да ходя на фитнес",
+    "Какво ме чака утре, че днес съм болен",
+    "Какво имам утре в болницата?",
+    "What do I have today with John?",
+    "Не знам, какво имам днес?",
+    "Чудя се, какво имам днес.",
+  ]) {
+    await expectEvery(message, eventsOf(message.split(",")[0]));
+  }
+  // Another day's calendar question next to words about today reads that
+  // calendar alone.
+  for (const message of [
+    "Какви срещи имам в петък? Денят ми днес се очертава тежък.",
+    "Какво имам в понеделник? Денят ми днес не беше добър.",
+  ]) {
+    await expectEvery(message, [["calendar.read", null]], ["null", "none", "cal"]);
+  }
+});
+
+test("the person's choices of the day's parts in their own words", async () => {
+  for (const message of [
+    "Какво имам днес? Gmail-а после.",
+    "Какво имам днес? Пощата ми е ясна.",
+    "What's my day today? I've read my emails already.",
+    "Какво имам днес? Ни ми чети пощата.",
+    "kakvo imam dnes? pochtata ne q pipai",
+  ]) {
+    await expectEvery(message, DAY_NO_MAIL);
+  }
+  for (const message of [
+    "What do I have today? Never mind my to-dos.",
+    "Какво имам днес? Никакви задачи.",
+    "Какво имам днес? Задачите не са важни.",
+    "Какво имам днес? Задачите ги знам.",
+  ]) {
+    await expectEvery(message, sorted([["calendar.read", today], ["mail.read", "day"]]));
+  }
+  // „не я пипай“ after the mail is a „no“ to it.
+  for (const [path, got] of Object.entries(await paths("Какво имам днес? Пощата ми е пълна със спам, не я пипай."))) {
+    assert.ok(!got.some(([capability]) => capability === "mail.read"), path);
+  }
+  // „Само пощата ми“ is the person's own ask for their mail: their mail alone.
+  await expectEvery("Какво имам днес? Само пощата ми.", [["mail.read", null]]);
+  assert.equal(excludesMail("Прочети ми имейлите ми не пропускай нищо"), false);
+  assert.equal(asksForOwnMail("Прочети ми имейлите ми не пропускай нищо"), true);
+  // A text that names no part of the day is read once, as it is.
+  const plain = "Какво имам днес? Само това ли? Без значение.";
+  assert.equal(withoutOwnChoices(plain), plain);
+  assert.equal(onlyDayParts(plain), null);
+  assert.equal(asksForOwnMail("Check my inbox"), true);
+  assert.equal(asksForOwnMail("Какво имам днес?"), false);
+  assert.equal(isOnlyOwnChoices("Само срещите, моля."), true);
+});
+
+test("a yes that picks parts of the offered day reads the day with that choice", async () => {
+  const answer = "Здравей!\n\nДа ти покажа ли деня ти днес?";
+  for (const [yes, expected] of [
+    ["Да, но без пощата", DAY_NO_MAIL],
+    ["Yes, but skip the email", DAY_NO_MAIL],
+    ["Давай без пощата", DAY_NO_MAIL],
+    ["Ок, мерси, без пощата", DAY_NO_MAIL],
+    ["Da, bez poshtata", DAY_NO_MAIL],
+    ["Да, само срещите", [["calendar.read", today]]],
+    ["yes, just the meetings", [["calendar.read", today]]],
+    ["Да. Само срещите.", [["calendar.read", today]]],
+    ["Да, без поща и задачи", [["calendar.read", today]]],
+    ["Да, без задачите", sorted([["calendar.read", today], ["mail.read", "day"]])],
+    ["Да, само задачите", [["todos.read", null]]],
+    ["Да, само пощата", [["mail.read", "day"]]],
+    ["Да, само пощата ми", [["mail.read", null]]],
+  ]) {
+    for (const [name, got] of await yesReads(answer, yes)) assert.deepEqual(got, expected, `${yes} / ${name}`);
+  }
+  assert.deepEqual(leftAfterOwnChoices("Да, но без пощата").map((left) => left.trim()), ["Да, но"]);
+  assert.equal(isAgreementLeft("Да, но "), true);
+  assert.equal(isAgreementLeft("Да, но бързо "), false);
+  // A yes with anything else, or a yes to a step that is not the day, is no
+  // such choice: the step is the model's to read with it.
+  const turns = (text) => [
+    { role: "user", content: "здравей" },
+    { role: "assistant", content: text },
+  ];
+  assert.equal(shortContinuation("Да, но на английски", turns(answer)).step, "");
+  assert.equal(shortContinuation("Да, но без пощата и прати имейл на Иван", turns(answer)).step, "");
+  assert.equal(
+    shortContinuation("Да, само срещите", turns("Мога да проверя GitHub и да подготвя промяна. Да продължа ли?")).step,
+    "",
+  );
+});
+
+test("a yes to the agent's offer to tell what awaits the person reads only that day's events", async () => {
+  for (const [answer, day] of [
+    ["Честито! Това е отговорна професия.\n\nИскаш ли да ти разкажа какво те чака днес?", today],
+    ["Рибите са чувствителни и мечтателни.\n\nИскаш ли да ти кажа какво те чака днес?", today],
+    ["Успех! Изпитът има две части.\n\nДа ти разкажа ли какво те чака утре?", tomorrow],
+  ]) {
+    assert.equal(closingOffer(answer), answer.split("\n\n").at(-1));
+    for (const [name, got] of await yesReads(answer)) assert.deepEqual(got, [["calendar.read", day]], `${answer} / ${name}`);
+  }
+});
+
+// V8 stops optimizing a pattern longer than 20 KB, and a test then takes
+// about 40 times longer: every pattern of the day questions stays below it,
+// and a long message of short lines stays quick (fifth review 04.12: 80 ms).
+test("the day patterns stay small and a long message of short lines stays quick", () => {
+  for (const pattern of DAY_PATTERNS) assert.ok(pattern.source.length < 20 * 1024, `${pattern.source.length}`);
+  for (const [head, line] of [
+    ["Какво имам днес?\n", "a\n"],
+    ["What's my day like today?\n", "a;"],
+    ["kakvo imam dnes?\n", "а\n"],
+    ["Какво имам днес, а утре?\n", "a;"],
+  ]) {
+    const message = head + line.repeat(Math.floor((5950 - head.length) / line.length));
+    let best = Infinity;
+    for (let run = 0; run < 3; run += 1) {
+      const started = performance.now();
+      detectCapabilityRequests(` ${" ".repeat(run)}${message}`, { toolInventory: true });
+      best = Math.min(best, performance.now() - started);
+    }
+    assert.ok(best < 100, `${JSON.stringify(head)}: ${Math.round(best)} ms`);
   }
 });

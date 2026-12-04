@@ -595,6 +595,80 @@ test("a question that offers to make them gets a card, and a yes to it goes to t
   assert.match(mediaNoteLines(offer)[0], /^Този отговор не прави картинки или видео: те се правят само с бутоните под предишния ти отговор/u);
 });
 
+test("a draft without a label is the one item its offer names (live probe 13)", () => {
+  // Live probe 13 (04.12): „направи ми изображение на лого звезда над вода“
+  // got a draft in lines of its own and the offer; the yes got the same draft
+  // back with a label and the offer again.
+  const lines = [
+    "**Стил:** Минималистичен и модерен дизайн.",
+    "**Визия:** В центъра е елегантна, геометрична звезда с тънки златни контури точно над спокойна, тъмносиня вода.",
+    "**Цветове:** Наситено тъмносиньо, златно и чисто бяло за фон.",
+    "**Формат:** Квадратен (подходящ за лого).",
+  ];
+  const draft = ["Ето черновата за твоята картинка:", "", ...lines, "", "Следва: напиши „да“ и правя картинката"].join("\n");
+  const prompt =
+    "Стил: Минималистичен и модерен дизайн. Визия: В центъра е елегантна, геометрична звезда с тънки златни контури точно над спокойна, тъмносиня вода. Цветове: Наситено тъмносиньо, златно и чисто бяло за фон. Формат: Квадратен (подходящ за лого).";
+  const offer = mediaOffer(draft, both);
+  assert.deepEqual(offer.items, [{ kind: "image", prompt }]);
+  assert.equal(offer.card, true);
+  assert.equal(offer.offer, true);
+  assert.deepEqual(offer.offered, offer.items);
+  assert.deepEqual(extractMediaProposals(draft), []);
+  // The yes starts it on the draft's card, or puts a card under its reply.
+  assert.deepEqual(mediaYesAnswer("да", turnsWith(draft), { mediaCard: { made: [] }, available: both }), {
+    text: "Правя картинката. Отнема до половин минута.",
+    media: { start: true, items: free([{ kind: "image", prompt }]) },
+  });
+  assert.deepEqual(mediaYesAnswer("да", turnsWith(draft), { mediaCard: { made: [] }, available: both, member: true }), {
+    text: `Правя картинката. Отнема до половин минута. Струва ${PUBLIC_IMAGE_CREDITS} единици.`,
+    media: { start: true, items: priced([{ kind: "image", prompt }]) },
+  });
+  assert.deepEqual(mediaYesAnswer("да", turnsWith(draft), { available: both }), {
+    text: "Описанието е в предишния отговор. Натисни бутона отдолу, за да я направя.",
+    media: { start: false, items: free([{ kind: "image", prompt }]) },
+  });
+  assert.equal(mediaYesAnswer("да", turnsWith(draft), { mediaCard: { made: [mediaKey({ kind: "image", prompt })] }, available: both }).text, "Картинката вече се прави или е готова.");
+  // A yes with an addition goes to the model, which is told that it makes
+  // nothing: the card's button or a short yes does.
+  assert.match(mediaNoteLines(offer)[0], /^Този отговор не прави картинки или видео/u);
+  // Without the lead-in line, as a list, under a heading, in English, and for
+  // a video.
+  assert.deepEqual(mediaOffer([...lines, "", "Следва: напиши „да“ и правя картинката."].join("\n"), both).items, [{ kind: "image", prompt }]);
+  assert.deepEqual(mediaOffer(["## Чернова", "", ...lines.map((line) => `- ${line}`), "", "Следва: напиши „да“ и правя картинката."].join("\n"), both).items, [{ kind: "image", prompt }]);
+  assert.deepEqual(
+    mediaOffer("Here is the draft:\n\nA thin golden star above calm navy water, soft reflections, clean and modern, square.\n\nNext: say yes and I'll make the picture.", both).items,
+    [{ kind: "image", prompt: "A thin golden star above calm navy water, soft reflections, clean and modern, square." }],
+  );
+  const clip = "Камерата бавно минава над спокойно море нощем, над водата изгрява ярка звезда, 8 сек., вертикално 9:16.";
+  assert.deepEqual(mediaOffer(`Чернова за видеото:\n\n${clip}\n\nСледва: напиши „да“ и правя видеото.`, both).items, [{ kind: "video", prompt: clip }]);
+  assert.deepEqual(mediaOffer(`Чернова за видеото:\n\n${clip}\n\nСледва: напиши „да“ и правя видеото.`, { images: true, video: false }).items, []);
+  // No draft: an offer of several items, of numbered ones or of both kinds;
+  // alternatives to choose from; a script column; a text too short or too
+  // long for the generator; code; a link; a question.
+  const body = lines.join("\n");
+  for (const answer of [
+    `${body}\n\nСледва: напиши „да“ и правя картинките.`,
+    `${body}\n\nСледва: напиши „да“ и правя двете картинки.`,
+    `${body}\n\nСледва: напиши „да“ и правя картинка 1.`,
+    `${body}\n\nСледва: напиши „да“ и правя първата картинка.`,
+    `${body}\n\nСледва: напиши „да“ и правя картинката и видеото.`,
+    `${body}\n\nСледва: напиши „да“ и ще ги направя.`,
+    "1. Минималистична златна звезда над тъмносиня вода\n2. Епична сияйна звезда над бурно море\n\nСледва: напиши „да“ и правя картинката.",
+    `${clip}\nЗвук: тиха музика и шум от вълни\n\nСледва: напиши „да“ и правя видеото.`,
+    "Звезда над вода, златна.\n\nСледва: напиши „да“ и правя картинката.",
+    `${"Звезда над спокойна вода, златни линии. ".repeat(40)}\n\nСледва: напиши „да“ и правя картинката.`,
+    "```svg\n<svg viewBox=\"0 0 100 100\"><polygon points=\"50,5 61,40 98,40 68,62 79,96 50,75 21,96 32,62 2,40 39,40\"/></svg>\n```\n\nСледва: напиши „да“ и правя картинката.",
+    "https://example.com/logo-zvezda-nad-voda-final-versiya.png\n\nСледва: напиши „да“ и правя картинката.",
+    `${body}\n\nСледва: Да направя ли картинката?`,
+    `${body}\n\nСледва: напиши „да“ и правя картинката по-ярка.`,
+  ]) {
+    assert.deepEqual(mediaOffer(answer, both).items, [], answer.slice(-60));
+  }
+  // An answer with a label is read by its labels only, as before.
+  const labelled = `${body}\n\nКартинка 1: Златна звезда над вода, минималистично лого\n\nСледва: напиши „да“ и правя картинката.`;
+  assert.deepEqual(mediaOffer(labelled, both).items, [{ kind: "image", prompt: "Златна звезда над вода, минималистично лого", number: 1 }]);
+});
+
 test("make verbs and media nouns are whole words", () => {
   // Review r1 (server nit): prefixes are none.
   assert.equal(makeIntent("искаш ли правоъгълни картинки или квадратни?"), false);

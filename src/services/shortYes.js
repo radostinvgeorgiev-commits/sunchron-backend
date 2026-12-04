@@ -223,6 +223,15 @@ export function shortMessageWords(text) {
 export const isBareAgreement = (words) => Array.isArray(words) && agrees(words);
 export const isYesWord = (word) => CORE_WORDS.has(word) || FILLER_WORDS.has(word);
 
+// Whether a text is only an agreement with conjunctions: what is left of a
+// yes with something added once that something is taken out („Да, но “ of
+// „Да, но без пощата“, "Yes, but " of "Yes, but skip the email").
+export function isAgreementLeft(text) {
+  if (typeof text !== "string" || text.length > YES_WITH_ADDITION_LENGTH) return false;
+  const words = readWords(text);
+  return !words.asks && agrees(words.map(({ word }) => word).filter((word) => !CONJUNCTIONS.has(word)));
+}
+
 // An agreement with something added: at most 200 characters, not a bare
 // yes, and it starts by agreeing („ДА ТЕКСТА Е ОК НО СМЕНИ ЗАГЛАВИЕТО“, „да,
 // но по-кратко“, „ok, now in English“, „ДАВАЙ НА АНГЛИЙСКИ“, „Да?“), or it is

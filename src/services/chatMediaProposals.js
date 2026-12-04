@@ -225,6 +225,51 @@ export function extractMediaProposals(text) {
   return readDescriptions(text).items;
 }
 
+// A draft without a label. The rule asks for a short draft before anything
+// costly is made (#635), and the model may write it in lines of its own
+// („Стил: … Визия: … Цветове: … Формат: …“) with the offer under it but no
+// „Картинка 1:“ label. Live probe 13 (04.12): the yes to such a draft got the
+// same draft back with a label and the offer again, so the person had to say
+// yes twice. When the offer names one picture or one video („правя
+// картинката“, "I'll make the video") and the answer has no description
+// label at all, the draft is that item's description: what the answer says
+// above its offer line, outside code. Alternatives to choose from („1. …
+// 2. …“), a script column and a text longer than the generator takes are no
+// draft; neither is an offer of several items or of numbered ones.
+const DRAFT_MIN_LENGTH = 40;
+const ORDERED_ITEM = /^[ \t]*\d{1,3}[.)][ \t]+/u;
+const HEADING_MARKS = /^[ \t]{0,3}#{1,6}[ \t]+/u;
+
+function draftItems(answer, step) {
+  const phrases = offerPhrases(step);
+  if (!phrases || phrases.length !== 1) return [];
+  const [{ kind, single, count, numbers, unclear }] = phrases;
+  if (!single || count > 1 || numbers.length || unclear) return [];
+  // The offer is the answer's own last line (ownNextStep); the draft is the
+  // text above it.
+  const lines = String(answer || "").trimEnd().slice(-READ_LIMIT).split("\n");
+  const body = nextStepLineIndexes(lines, (line) => Boolean(line.trim()))
+    .slice(0, -1)
+    .map((index) => lines[index]);
+  if (
+    body.some((line) => isNextStepLine(line) || scriptLabel(line)) ||
+    body.filter((line) => ORDERED_ITEM.test(line)).length > 1
+  ) {
+    return [];
+  }
+  // A first line that only leads in („Ето черновата за картинката:“, a
+  // heading „## Чернова“) is no part of the picture.
+  const lead = body.length > 1 && (HEADING.test(body[0]) || /[:：]$/u.test(cleanDescription(body[0]))) ? 1 : 0;
+  const prompt = cleanDescription(
+    body
+      .slice(lead)
+      .map((line) => line.replace(HEADING_MARKS, "").replace(LIST_MARKER, ""))
+      .join(" "),
+  );
+  if (prompt.length < DRAFT_MIN_LENGTH || prompt.length > PROMPT_LIMITS[kind] || !isDescription(prompt)) return [];
+  return [{ kind, prompt }];
+}
+
 // The answer without its description lines: what the tool detector and the
 // planner may read of it, so a "GitHub" or "Gmail" in a picture never starts
 // a tool.
@@ -375,8 +420,9 @@ function nextOrdinal(words, at, and) {
 // втората картинка"), and the numbers after it ("картинка 1", "картинки 1 и
 // 2", "picture 1"). An "and" may open it, as in a pair („и картинките, и
 // видеото“, „et l'image et la vidéo“). Returns its kind, the index after it,
-// the count before it (0 when none), the numbers it names, and whether it is
-// unclear which items it means; null when there is no media noun there.
+// the count before it (0 when none), the numbers it names, whether it is
+// unclear which items it means, and whether its noun names one item
+// („картинката“, "the picture"); null when there is no media noun there.
 function nounAt(words, start, and = AND_WORDS) {
   const phrase = { kind: "", end: start, count: 0, numbers: [], unclear: false };
   let at = and.has(words[start]) ? start + 1 : start;
@@ -398,13 +444,14 @@ function nounAt(words, start, and = AND_WORDS) {
   }
   const kind = MEDIA_FORMS.get(words[at]);
   if (!kind) return null;
+  const single = SINGLE_MEDIA.has(words[at]);
   at += 1;
   while (isNumber(words[at])) {
     phrase.numbers.push(Number(words[at]));
     at += 1;
     if (and.has(words[at]) && isNumber(words[at + 1])) at += 1;
   }
-  return { ...phrase, kind, end: at };
+  return { ...phrase, kind, single, end: at };
 }
 
 // Media noun phrases one after another, joined by "and" or a comma
@@ -797,8 +844,9 @@ function offeredItems(phrases, named, kept) {
 // "Видео:" line, a video "for later" under an offer of pictures) get no
 // button.
 export function mediaOffer(answer, available = {}) {
-  const { items: described, labelled, script } = readDescriptions(answer);
+  const { items: labelledItems, labelled, script } = readDescriptions(answer);
   const step = labelled ? mediaNextStep(answer) : ownNextStep(answer);
+  const described = labelled ? labelledItems : draftItems(answer, step);
   const kinds = makeKinds(step);
   // The same description twice is one item: the page makes it once.
   const keys = new Set();

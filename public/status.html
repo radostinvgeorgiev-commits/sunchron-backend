@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Състояние · NovariumAI</title>
     <link rel="icon" type="image/png" href="/novariumai-mark.png" />
-    <link rel="stylesheet" href="/shared.css?v=20261126" />
-    <link rel="stylesheet" href="/status.css?v=20261126" />
-      <link rel="stylesheet" href="/neon-pages.css?v=20261128a" />
+    <link rel="stylesheet" href="/shared.css?v=20261204" />
+    <link rel="stylesheet" href="/status.css?v=20261204" />
+    <link rel="stylesheet" href="/neon-pages.css?v=20261204" />
   </head>
   <body>
     <header class="shared-header">
@@ -18,8 +18,17 @@
       <h1 id="statusTitle">Проверка…</h1>
       <p id="statusMeta" class="shared-meta"></p>
       <ul id="statusList" class="status-list" aria-live="polite"></ul>
+
+      <section style="margin-top:2rem; padding:1rem; border:1px solid var(--border, #333); border-radius:8px;">
+        <h2 style="margin-top:0">Какво се изпраща към външни AI модели</h2>
+        <p>Общата 5-слойна памет живее само в нашия Firestore (на Google Cloud Run). Към Gemini, OpenAI, Claude или Grok се праща само текущото съобщение + краткият нужен контекст. Здравни и чувствителни данни не се записват автоматично.</p>
+        <p>
+          <a href="/api/account/export" style="margin-right:1rem">Свали данните си (JSON)</a>
+          <a href="/data-deletion">Изтрий всичко веднага</a>
+        </p>
+      </section>
     </main>
     <footer class="shared-footer">Обновява се на всяка минута. <a href="/">Към NovariumAI</a></footer>
-    <script src="/status.js?v=20261126"></script>
+    <script src="/status.js?v=20261204"></script>
   </body>
 </html>

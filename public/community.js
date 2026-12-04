@@ -975,11 +975,13 @@
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || text("Грешка при качване."));
-      input.value = "";
       mediaStatus(text("✓ Видеото е качено и готово за гледане!"));
       renderMedia(d.videos || []);
     } catch (err) {
       mediaStatus(err.message);
+    } finally {
+      // Emptied after every try, so the same file can be picked again.
+      input.value = "";
     }
   });
 

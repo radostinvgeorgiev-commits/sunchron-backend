@@ -144,3 +144,22 @@ test("a video upload the server takes shows the done line and the new list, and 
   assert.equal(find(".media-list video")?.getAttribute("src"), mediaUrl);
   assert.equal(cleared, true);
 });
+test("a refused video upload shows the server's words and empties the picker for another try", async (t) => {
+  const { window, find } = await openMedia(t);
+  const pageFetch = window.fetch;
+  window.fetch = async (url, options) => {
+    if (url !== "/api/media/upload") return pageFetch(url, options);
+    return { ok: false, status: 409, json: async () => ({ error: "„Медия“ е пълна: 200 записа на всички хора заедно. Ще можеш да публикуваш, когато някой махне свой запис." }) };
+  };
+  window.prompt = () => "Моят клип";
+  const input = find(".media-upload-input");
+  let cleared = false;
+  Object.defineProperty(input, "files", { configurable: true, get: () => (cleared ? [] : [new window.File(["video"], "clip.mp4", { type: "video/mp4" })]) });
+  Object.defineProperty(input, "value", { configurable: true, get: () => (cleared ? "" : "C:\\fakepath\\clip.mp4"), set: (next) => { if (next === "") cleared = true; } });
+  input.dispatchEvent(new window.Event("change"));
+  for (let tick = 0; tick < 20 && !/пълна|Cannot/iu.test(find(".media-status").textContent); tick += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  assert.match(find(".media-status").textContent, /„Медия“ е пълна/u);
+  assert.equal(cleared, true);
+});

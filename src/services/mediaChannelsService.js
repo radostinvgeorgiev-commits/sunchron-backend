@@ -550,7 +550,9 @@ export class MediaChannelsService {
   // entry shows stays: the write went through after all. Otherwise the name
   // waits in the pending list while the file is deleted, so a failed delete
   // is retried by the cleanup timer like any other. When the list cannot be
-  // read or written, the file is deleted once without it.
+  // read or written, the file is deleted once without these checks, as
+  // before: then a video whose write went through but answered with an
+  // error can lose its file, and a failed delete is not retried.
   async discardUploadedFile(objectName) {
     const name = String(objectName || "");
     if (UPLOADED_VIDEO_OBJECT.test(name)) {

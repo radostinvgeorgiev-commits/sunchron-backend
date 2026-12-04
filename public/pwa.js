@@ -40,7 +40,7 @@ if ("serviceWorker" in navigator) {
     return true;
   };
   const check = async () => {
-    if (document.visibilityState !== "visible" || Date.now() - lastCheck < 60_000) return;
+    if (document.visibilityState !== "visible" || Date.now() - lastCheck < 15_000) return;
     lastCheck = Date.now();
     const live = await readCommit();
     if (!live || live === "unknown") return;
@@ -55,6 +55,7 @@ if ("serviceWorker" in navigator) {
     lastCheck = Date.now();
   });
   document.addEventListener("visibilitychange", check);
+  addEventListener("focus", check);
   addEventListener("pageshow", (event) => {
     if (event.persisted) check();
   });

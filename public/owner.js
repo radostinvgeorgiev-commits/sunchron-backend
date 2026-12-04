@@ -204,6 +204,23 @@
     return { count: rows.length, rows: rows.slice(0, 5) };
   }
 
+  function countPassedSteps(value) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      return Math.max(0, Math.trunc(value));
+    }
+    if (Array.isArray(value)) return value.length;
+    return 0;
+  }
+
+  function bridgeStatusLabel(bridge) {
+    if (!bridge || typeof bridge !== "object") return "unknown";
+    if (bridge.configured === true && bridge.responding === true) {
+      return "operational";
+    }
+    if (bridge.configured === true) return "incomplete";
+    return "not-configured";
+  }
+
   function checksSummary(checksResult, commit) {
     if (!checksResult.ok) {
       return `${commit.shortSha}: проверки недостъпни (${checksResult.status || "0"})`;
@@ -272,15 +289,14 @@
       els.healthContent,
       "memoryAcceptance",
       `${acceptance.status || "unknown"} · стъпки: ${
-        Array.isArray(acceptance.passedSteps) ? acceptance.passedSteps.length : 0
+        countPassedSteps(acceptance.passedSteps)
       }`,
     );
+    const bridge = ready.data?.checks?.bridge;
     appendKeyValue(
       els.healthContent,
       "MCP bridge",
-      `${ready.data?.checks?.bridge?.status || "unknown"} · tools: ${
-        ready.data?.checks?.bridge?.tools ?? "n/a"
-      }`,
+      `${bridgeStatusLabel(bridge)} · tools: ${bridge?.tools ?? "n/a"}`,
     );
     appendKeyValue(
       els.healthContent,

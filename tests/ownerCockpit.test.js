@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 
-const ROOT = "/root/sunchron-backend";
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OWNER_HTML = `${ROOT}/public/owner.html`;
 const OWNER_CSS = `${ROOT}/public/owner.css`;
 const OWNER_JS = `${ROOT}/public/owner.js`;
@@ -128,8 +130,8 @@ test("owner flow stays read-only and renders untrusted values as plain text", as
         status: "ready",
         checks: {
           memory: { status: "green", backend: "firestore" },
-          memoryAcceptance: { status: "works", passedSteps: [1, 2, 3] },
-          bridge: { status: "operational", tools: 56 },
+          memoryAcceptance: { status: "works", passedSteps: 3 },
+          bridge: { configured: true, responding: true, tools: 56 },
         },
       });
     if (path === "/health/status")

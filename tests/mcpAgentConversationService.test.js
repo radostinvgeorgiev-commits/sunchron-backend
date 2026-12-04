@@ -326,10 +326,13 @@ test("MCP agent conversation opens Google for the person's day in their own word
       saveTurn: async () => {},
     },
   );
+  // The whole day also when the reader names no action (live probe 04.12):
+  // that day's events, the open tasks and today's mail.
   assert.deepEqual(
     taskOptions.fallbackRequests.map(({ capability }) => capability),
-    ["calendar.read"],
+    ["calendar.read", "todos.read", "mail.read"],
   );
+  assert.match(taskOptions.fallbackRequests[0].input.date, /^\d{4}-\d{2}-\d{2}$/u);
   assert.equal(taskOptions.executionContext.googleSessionId, "google-session");
   assert.match(result.response, /Среща с Иван/u);
 });

@@ -693,6 +693,9 @@ test("one day of the calendar and today's mail are read as that day's", async ()
   // 06:12 UTC on the Sofia day: 08:12 in winter, 09:12 in summer.
   const sentAt = new Date(`${today}T06:12:00Z`);
   const clock = new Intl.DateTimeFormat("bg-BG", { timeZone: "Europe/Sofia", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(sentAt);
+  // 20:30 UTC the day before: 22:30 or 23:30 last evening in Sofia, inside
+  // „newer_than:1d“ but not today's.
+  const lastEvening = new Date(Date.parse(`${today}T20:30:00Z`) - 86_400_000);
   const originalFetch = global.fetch;
   global.fetch = async (url) => {
     urls.push(String(url));
@@ -708,6 +711,19 @@ test("one day of the calendar and today's mail are read as that day's", async ()
             { name: "Subject", value: "Фактура" },
             { name: "From", value: "Банка <bank@example.com>" },
             { name: "Date", value: sentAt.toUTCString() },
+          ],
+        },
+      });
+    }
+    if (String(url).startsWith("https://gmail.googleapis.com/gmail/v1/users/me/messages/m2?")) {
+      return json({
+        id: "m2",
+        labelIds: ["INBOX"],
+        payload: {
+          headers: [
+            { name: "Subject", value: "Вечерно писмо" },
+            { name: "From", value: "Ана <ana@example.com>" },
+            { name: "Date", value: lastEvening.toUTCString() },
           ],
         },
       });
@@ -734,6 +750,12 @@ test("one day of the calendar and today's mail are read as that day's", async ()
       latest.output,
       `Последни съобщения в Gmail:\n• Непрочетено — Фактура — Банка <bank@example.com> (${today.slice(8, 10)}.${today.slice(5, 7)} ${clock})`,
     );
+    // Last evening's letter is not today's (review 04.12: it was listed under
+    // „Писма днес“ with its hour only).
+    mail = [{ id: "m1" }, { id: "m2" }];
+    assert.equal((await todayMail()).output, `Писма днес:\n• Непрочетено — Фактура — Банка <bank@example.com> (${clock})`);
+    mail = [{ id: "m2" }];
+    assert.equal((await todayMail()).output, "Днес няма нови писма.");
     mail = [];
     assert.equal((await todayMail()).output, "Днес няма нови писма.");
   } finally {

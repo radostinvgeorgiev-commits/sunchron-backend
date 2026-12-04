@@ -133,7 +133,7 @@ export function latinToCyrillic(text) {
 // would catch other words.
 // Mail („ПРАТИ МЕЛ ДА МИЯ“, RADKO 28.11: „мел“ is his short spelling).
 const MAIL_WORD_LIST = [
-  "(?<!\\p{L})(?:и|е-?)?ме[йи]л", "(?<!\\p{L})мел(?!\\p{L})", "(?<!\\p{L})(?:и|е)ма[йи]л", "маил", "mail", "писм", "пощ", "пошт", "пошат", "джимейл", "джимеил", "inbox",
+  "(?<!\\p{L})(?:и|е-?)?ме[йи]л", "(?<!\\p{L})мел(?!\\p{L})", "(?<!\\p{L})(?:и|е)ма[йи]л", "маил", "(?<!\\p{L})майл", "mail", "писм", "пощ", "пошт", "пошат", "джимейл", "джимеил", "inbox",
 ];
 const MAIL_WORDS = new RegExp(MAIL_WORD_LIST.join("|"), "iu");
 
@@ -145,7 +145,17 @@ const ACTION_WORDS = new RegExp(
     "програмат", "schedule", "agenda", "appointment",
     "(?<!\\p{L})(?:деня|денят)\\s+(?:ми|ти)(?!\\p{L})", "ми\\s+е\\s+(?:деня|денят)(?!\\p{L})",
     "мо(?:я|ят)\\s+ден(?!\\p{L})",
-    "(?<!\\p{L})(?:какво|кво|каво)\\s+(?:имам|ми\\s+предстои)\\s+(?:днес|утре|вдругиден|тази|следващ|в\\s+(?:понеделник|вторник|сряда|четвъртък|петък|събота|неделя))",
+    "(?<!\\p{L})(?:какво|кво|каво|к['’]во|що)\\s+(?:ли\\s+)?(?:(?:ще\\s+)?имам|ме\\s+чака|ми\\s+предстои)\\s+(?:(?:да\\s+(?:правя|върша|свърша)|по\\s+(?:програма|график|план))\\s+)?(?:(?:за|през)\\s+)?(?:днес|утре|вдругиден|другиден|довечера|тази|следващ|в\\s+(?:понеделник|вторник|сряда|четвъртък|петък|събота|неделя))",
+    // „какво ме чака“, „днес какво имам“, „имам ли нещо утре“, „какъв ми е
+    // графикът днес“, "whats my day like", "show me my day" (04.12 review:
+    // the reader was never asked for them).
+    "(?<!\\p{L})(?:какво|кво|каво|к['’]во|що)\\s+(?:ме\\s+чака|ми\\s+предстои)(?!\\p{L})",
+    "(?<!\\p{L})(?:днеска|днес|утре|довечера)\\s+(?:какво|кво|каво|к['’]во)\\s+(?:имам|ме\\s+чака|ми\\s+предстои)(?!\\p{L})",
+    "(?<!\\p{L})имам\\s+ли\\s+нещо(?!\\p{L})",
+    "(?<!\\p{L})график(?:а|ът)?\\s+ми(?!\\p{L})", "(?<!\\p{L})ми\\s+е\\s+график(?:а|ът)?(?!\\p{L})",
+    "\\b(?:what['’]?s|whats|what\\s+is|how['’]?s|hows|how\\s+is|what\\s+does|how\\s+does|what\\s+will|how\\s+will)\\s+my\\s+day\\b",
+    "\\bwhat\\s+(?:do\\s+i\\s+have|have\\s+i\\s+got)\\b",
+    "\\b(?:(?:show|tell|give|walk)\\s+me(?:\\s+(?:about|through))?|check|review|summari[sz]e|plan|go\\s+over|brief\\s+me\\s+on|prep(?:are)?\\s+me\\s+for)\\s+my\\s+day\\b",
     // Google Drive.
     "драйв", "драив", "(?<!\\p{L})drive", "файл", "фаил", "(?<!\\p{L})files?(?!\\p{L})", "документ", "папк",
     // Contacts.
@@ -176,6 +186,133 @@ export const hasActionWords = (text) =>
 
 // Words of an email or of the mailbox only (item 3, fix 1).
 export const hasMailWords = (text) => matchesWords(MAIL_WORDS, text);
+
+// The person's own „no“ to a part of their day: „какво ми е деня днес, но
+// без поща“, „без задачите“, „не ми чети пощата“, „пропусни пощата“, "skip
+// the email" (Codex review and the fourth review 04.12: the mail was read
+// anyway). Such words name the mail or the tasks only to leave them out.
+// „Освен пощата ми, кажи ми и какво имам днес“ asks for the mail too: an
+// „и“ after its comma makes „освен“ an „as well as“. „Не пропускай пощата“
+// is no „no“.
+const NOT_BEFORE = "(?<!(?<!\\p{L})(?:не|don['’]?t|do\\s+not|never)\\s+)";
+const WITHOUT_WORDS = `(?:${[
+  "без(?:\\s+да(?:\\s+(?:ми|ги|я))?\\s+\\p{L}+)?",
+  "освен(?![^.!?\\n,]{0,80},[^.!?\\n]{0,80}?(?<!\\p{L})и(?!\\p{L}))",
+  "не\\s+и",
+  "като\\s+изключ(?:им|иш)",
+  "с\\s+изключение\\s+на",
+  "не\\s+искам(?:\\s+да\\s+(?:чета|виждам|видя|гледам|чувам|чуя|проверявам))?",
+  "не\\s+(?:ми\\s+(?:трябва|трябват)|ме\\s+(?:интересува|интересуват))",
+  `${NOT_BEFORE}(?:пропусни|пропуснете|прескочи|прескочете|остави|оставете|игнорирай|игнорирайте|махни|махнете|изключи|изключете)`,
+  "не(?:\\s+ми)?\\s+(?:чети|четете|показвай|показвайте|гледай|отваряй|включвай|пипай|проверявай|давай|казвай|пускай)",
+  "не",
+  "without(?:\\s+(?:reading|checking|showing))?",
+  `${NOT_BEFORE}(?:except|excluding|skip|leave\\s+out|ignore)`,
+  "no",
+  "not",
+  "don['’]?t\\s+(?:read|check|show|open|include|need|want)",
+].join("|")})`;
+const OWN_WORD = "(?:\\s+(?:моята|моите|ми|my|the|any))?";
+const MAIL_NOUN =
+  "(?:(?:пощ|пошт|писм|е-?ме[йи]л|име[йи]л|ме[йи]л|има[йи]л|ема[йи]л|маил|майл|джимейл|джимеил|gmail|e-?mail|mail|inbox)\\p{L}*|мел(?:а|ът|ове|овете|ите)?)(?!\\p{L})";
+const TODO_NOUN = "(?:задач|to-?do|task)\\p{L}*(?!\\p{L})";
+const CALENDAR_NOUN =
+  "(?:календар|срещ|събити|ангажимент|програм|график|calendar|meeting|event|appointment|schedule)\\p{L}*(?!\\p{L})";
+// „без писмата от банката“, „без задачите за работа“ leave out some of them,
+// not all: the read stays (the fourth review 04.12).
+const SOME_OF_THEM =
+  "(?!(?:\\s+ми)?\\s+(?:от|за(?!\\s+(?:днес|утре|деня)(?!\\p{L}))|с|със|до|на\\s+глас|from|about|with|by)(?!\\p{L}))";
+// „без пощата ми“: the „ми“ after it goes too.
+const MINE_AFTER = "(?:\\s+ми(?!\\p{L}))?";
+// „Пощата не ме интересува“, „Пощата после“, „Писмата ги прочетох вече“,
+// "the email can wait": the noun first, then the „no“, to the end of the
+// clause. „Пощата не се отваря“ or „пощата не ми показва нови писма“ speak of
+// the mail and leave it in.
+const LATER_WORDS = `(?:\\s+|\\s*[—–-]\\s*)(?:${[
+  "не(?!\\s+(?:е|са|съм|си|сме|сте|беше|бяха|ли|работи|работят|се|мога|можах|успях|успявам|знам|помня|показва|показват|зарежда|зареждат|отваря|отварят|идва|идват|пристига|пристигат|тръгва|тръгват)(?!\\p{L}))(?!\\s+ми\\s+(?:се|показва|показват|зарежда|зареждат|отваря|отварят|идва|идват|пристига|пристигат|работи|работят)(?!\\p{L}))",
+  "после",
+  "по-?\\s*късно",
+  "друг\\s+път",
+  "няма\\s+нужда",
+  "няма\\s+значение",
+  "(?:вече\\s+)?(?:я|ги)\\s+(?:вече\\s+)?(?:проверих|видях|прочетох|гледах|прегледах|погледнах|отворих|изчистих)",
+  "(?:ще\\s+)?(?:я|ги)\\s+(?:ще\\s+)?(?:видя|проверя|прочета|погледна|прегледам|гледам)",
+  "can\\s+wait",
+  "later",
+  "not\\s+needed",
+  "isn['’]?t\\s+needed",
+  "is\\s+not\\s+needed",
+].join("|")})(?!\\p{L})[^.!?,;\\n]*`;
+const NO_MAIL_SOURCE = `(?<!\\p{L})${WITHOUT_WORDS}${OWN_WORD}\\s+${MAIL_NOUN}${SOME_OF_THEM}${MINE_AFTER}`;
+const NO_TODOS_SOURCE = `(?<!\\p{L})${WITHOUT_WORDS}${OWN_WORD}\\s+${TODO_NOUN}${SOME_OF_THEM}${MINE_AFTER}`;
+const LATER_MAIL_SOURCE = `(?<!\\p{L})${MAIL_NOUN}${MINE_AFTER}${LATER_WORDS}`;
+const LATER_TODOS_SOURCE = `(?<!\\p{L})${TODO_NOUN}${MINE_AFTER}${LATER_WORDS}`;
+const NO_MAIL = new RegExp(`${NO_MAIL_SOURCE}|${LATER_MAIL_SOURCE}`, "iu");
+const NO_TODOS = new RegExp(`${NO_TODOS_SOURCE}|${LATER_TODOS_SOURCE}`, "iu");
+
+// „Какво имам днес? Само срещите.“, „само задачите и пощата“, "just my
+// meetings": the parts of the day the person names after „само“.
+const DAY_PART_NOUN = `(?:${MAIL_NOUN}|${TODO_NOUN}|${CALENDAR_NOUN})`;
+const ONE_PART = `(?:(?:моята|моите|ми|my|the)\\s+)?${DAY_PART_NOUN}${MINE_AFTER}`;
+const ONLY_SOURCE = `(?<!\\p{L})(?:само|единствено|only|just)\\s+${ONE_PART}(?:(?:\\s*,\\s*|\\s+)(?:(?:и|and)\\s+)?${ONE_PART})*`;
+const ONLY_PARTS = Object.freeze([
+  ["mail", new RegExp(MAIL_NOUN, "iu")],
+  ["todos", new RegExp(TODO_NOUN, "iu")],
+  ["calendar", new RegExp(CALENDAR_NOUN, "iu")],
+]);
+const OWN_CHOICES = new RegExp(`${NO_MAIL_SOURCE}|${NO_TODOS_SOURCE}|${LATER_MAIL_SOURCE}|${LATER_TODOS_SOURCE}|${ONLY_SOURCE}`, "giu");
+const ONLY_PHRASES = new RegExp(ONLY_SOURCE, "giu");
+
+export const excludesMail = (text) => matchesWords(NO_MAIL, text);
+export const excludesTodos = (text) => matchesWords(NO_TODOS, text);
+
+// The parts the person keeps with „само“ (a set of "calendar", "todos" and
+// "mail"), or null when the message keeps all of them.
+export function onlyDayParts(text) {
+  const value = String(text || "").slice(0, 4000);
+  const forms = /[a-z]/iu.test(value) ? [value, latinToCyrillic(value)] : [value];
+  let parts = null;
+  for (const form of forms) {
+    for (const phrase of form.match(ONLY_PHRASES) || []) {
+      for (const [part, noun] of ONLY_PARTS) if (noun.test(phrase)) (parts ??= new Set()).add(part);
+    }
+  }
+  return parts;
+}
+
+// The text without those choices: „какво ми е деня днес без поща“ is still a
+// question about the day, and „Само срещите.“ asks nothing more.
+export const withoutOwnChoices = (text) => String(text || "").replace(OWN_CHOICES, " ");
+
+// Whether a text is only such choices, maybe with a „моля“ („Само срещите.“,
+// „Без поща, моля.“).
+const COURTESY_WORDS = /(?<!\p{L})(?:моля|мерси|благодаря|please|pls|plz|thanks)(?!\p{L})/giu;
+export function isOnlyOwnChoices(text) {
+  const value = String(text || "").slice(0, 4000);
+  if (!/\p{L}/u.test(value)) return false;
+  const forms = /[a-z]/iu.test(value) ? [value, latinToCyrillic(value)] : [value];
+  return forms.some((form) => !/\p{L}/u.test(withoutOwnChoices(form).replace(COURTESY_WORDS, " ")));
+}
+
+// The person asks for their own mail in their own words („провери ми
+// пощата“, „имам ли нови писма“, "what's in my inbox"); naming it in another
+// request („прати ми имейл“, „после ще пиша писмо“) is no such ask (the
+// fourth review 04.12).
+const MAIL_ADJECTIVES =
+  "(?:ми|ни|me|моята|моите|новата|новите|днешната|днешните|последната|последните|непрочетената|непрочетените|входящата|входящите|всички|всичките|my|the|new|latest|unread|today['’]?s|recent|all)";
+const MAIL_ASK = new RegExp(
+  [
+    `(?<!\\p{L})(?:провери|проверете|проверявай|прочети|прочетете|чети|покажи|покажете|виж|вижте|погледни|прегледай|прегледайте|отвори|отворете|дай|check|read|show|open|scan|go\\s+through)(?:\\s+${MAIL_ADJECTIVES})*\\s+${MAIL_NOUN}`,
+    `(?<!\\p{L})(?:какво|кво|какви|what['’]?s|whats|what\\s+is|anything)(?:\\s+(?:ново|има|new|is))?\\s+(?:в|във|in)\\s+(?:(?:моята|my|the)\\s+)?${MAIL_NOUN}`,
+    `(?<!\\p{L})(?:имам|има)\\s+ли\\s+(?:(?:нови|някакви|непрочетени|важни|днешни)\\s+)?${MAIL_NOUN}`,
+    "(?<!\\p{L})(?:any|do\\s+i\\s+have(?:\\s+any)?|have\\s+i\\s+got(?:\\s+any)?)\\s+(?:new\\s+|unread\\s+)?(?:e-?mails?|mails?|messages)(?!\\p{L})",
+    `(?<!\\p{L})${MAIL_NOUN}\\s+ми(?!\\p{L})`,
+    "(?<!\\p{L})my\\s+(?:e-?mails?|mail|inbox|gmail)(?!\\p{L})",
+    "(?<!\\p{L})(?:gmail|джимейл|джимеил)(?!\\p{L})",
+  ].join("|"),
+  "iu",
+);
+export const asksForOwnMail = (text) => !excludesMail(text) && matchesWords(MAIL_ASK, text);
 
 // ── The questions for a missing detail ──────────────────────────────────
 

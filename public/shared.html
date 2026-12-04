@@ -1,52 +1,32 @@
 <!doctype html>
 <html lang="bg">
   <head>
-    <meta charset="UTF-8" />
+    <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Shared Conversation</title>
-    <link rel="stylesheet" href="/styles.css" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Споделен разговор · NovariumAI</title>
+    <link rel="icon" type="image/png" href="/novariumai-mark.png" />
+    <link rel="stylesheet" href="/shared.css?v=20261126b" />
+    <script src="/vendor/marked-18.0.7/marked.umd.js"></script>
+    <script src="/vendor/dompurify-3.4.12/purify.min.js"></script>
+    <script src="/markdown-renderer.js?v=20260728-xss"></script>
+      <link rel="stylesheet" href="/neon-pages.css?v=20261128a" />
   </head>
   <body>
-    <div class="app">
-      <header class="topbar">
-        <div>
-          <h1>Споделен разговор</h1>
-          <p>Преглед на споделена сесия по token.</p>
-        </div>
-      </header>
-      <main class="panel stack">
-        <p class="muted" id="tokenInfo"></p>
-        <button id="refreshBtn" type="button">Опресни</button>
-        <pre id="output" class="response-output">Зареждане…</pre>
-      </main>
-    </div>
-    <script>
-      const token = (location.pathname.split("/")[2] || "").trim();
-      const tokenInfo = document.getElementById("tokenInfo");
-      const output = document.getElementById("output");
-      const refreshBtn = document.getElementById("refreshBtn");
-      tokenInfo.textContent = token ? `Token: ${token}` : "Липсва token в URL.";
-
-      async function load() {
-        if (!token) {
-          output.textContent = "Невалиден shared URL. Очакван формат: /s/{token}.";
-          return;
-        }
-        try {
-          const response = await fetch(`/api/shared/${encodeURIComponent(token)}`, { cache: "no-store" });
-          const text = await response.text();
-          let data = text;
-          try {
-            data = JSON.parse(text);
-          } catch {}
-          output.textContent = JSON.stringify(data, null, 2);
-        } catch (error) {
-          output.textContent = error.message;
-        }
-      }
-
-      refreshBtn.addEventListener("click", load);
-      load();
-    </script>
+    <header class="shared-header">
+      <a class="shared-brand" href="/"><img src="/novariumai-mark.png" alt="" width="28" height="28" />NovariumAI</a>
+      <span class="shared-badge">Споделен разговор · само за четене</span>
+    </header>
+    <main class="shared-main">
+      <h1 id="sharedTitle">Споделен разговор</h1>
+      <p id="sharedMeta" class="shared-meta"></p>
+      <div id="sharedMessages" class="shared-messages" aria-live="polite">Зареждане…</div>
+    </main>
+    <footer class="shared-footer">
+      Отговорите са от AI и може да съдържат грешки.
+      <a href="/">Опитай NovariumAI</a>
+    </footer>
+    <script src="/shared.js?v=20261126"></script>
   </body>
 </html>

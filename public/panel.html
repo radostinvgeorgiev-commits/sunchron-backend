@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="bg">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#070b16" />
+    <title>NovariumAI Control Panel</title>
+    <link rel="stylesheet" href="/panel.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div>
+          <h1>NovariumAI · Control Panel</h1>
+          <p>Нов интерфейс за работа с целия backend и конекторите.</p>
+        </div>
+        <div class="status-chip" id="serverStatusChip">Проверка…</div>
+      </header>
+
+      <main class="layout">
+        <section class="panel stack">
+          <h2>Бързи проверки</h2>
+          <div class="button-grid">
+            <button type="button" class="api-action" data-method="GET" data-path="/health">/health</button>
+            <button type="button" class="api-action" data-method="GET" data-path="/health/ready">/health/ready</button>
+            <button type="button" class="api-action" data-method="GET" data-path="/health/status">/health/status</button>
+            <button type="button" class="api-action" data-method="GET" data-path="/status">/status (HTML)</button>
+            <button type="button" class="api-action" data-method="GET" data-path="/api/public-config">/api/public-config</button>
+          </div>
+        </section>
+
+        <section class="panel stack">
+          <h2>Конектори</h2>
+          <div class="connectors">
+            <article class="connector-card">
+              <h3>Google</h3>
+              <p class="muted" id="googleStatus">Проверка…</p>
+              <div class="button-row">
+                <button type="button" id="googleStatusBtn">Status</button>
+                <button type="button" id="googleConnectBtn">Connect</button>
+                <button type="button" id="googleDisconnectBtn">Disconnect</button>
+              </div>
+            </article>
+            <article class="connector-card">
+              <h3>GitHub</h3>
+              <p class="muted" id="githubStatus">Проверка…</p>
+              <div class="button-row">
+                <button type="button" id="githubStatusBtn">Status</button>
+                <button type="button" id="githubConnectBtn">Connect</button>
+                <button type="button" id="githubDisconnectBtn">Disconnect</button>
+              </div>
+            </article>
+            <article class="connector-card">
+              <h3>MCP връзки</h3>
+              <p class="muted" id="mcpStatus">Проверка…</p>
+              <div class="button-row">
+                <button type="button" id="connectionsStatusBtn">List</button>
+              </div>
+              <label class="inline-field">
+                <span>grantId за revoke</span>
+                <input id="grantIdInput" type="text" placeholder="grantId..." />
+              </label>
+              <div class="button-row">
+                <button type="button" id="revokeConnectionBtn">Revoke</button>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section class="panel stack">
+          <h2>Backend бутони</h2>
+          <p class="muted">Клик на бутон зарежда заявката в конзолата вдясно.</p>
+          <div id="endpointGroups" class="endpoint-groups"></div>
+        </section>
+
+        <section class="panel stack">
+          <h2>API конзола</h2>
+          <form id="requestForm" class="request-form">
+            <label>
+              <span>Method</span>
+              <select id="requestMethod">
+                <option>GET</option>
+                <option>POST</option>
+                <option>PUT</option>
+                <option>PATCH</option>
+                <option>DELETE</option>
+              </select>
+            </label>
+            <label>
+              <span>Path</span>
+              <input id="requestPath" type="text" value="/health" />
+            </label>
+            <label>
+              <span>JSON body (за POST/PUT/PATCH/DELETE)</span>
+              <textarea id="requestBody" rows="8" placeholder="{ }"></textarea>
+            </label>
+            <div class="button-row">
+              <button type="submit" id="runBtn">Изпълни</button>
+              <button type="button" id="clearResponseBtn">Изчисти</button>
+            </div>
+          </form>
+          <pre id="responseOutput" class="response-output">Няма изпълнена заявка.</pre>
+        </section>
+      </main>
+    </div>
+
+    <script src="/panel.js" defer></script>
+  </body>
+</html>

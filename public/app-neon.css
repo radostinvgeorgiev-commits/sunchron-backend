@@ -1,0 +1,1418 @@
+/* NovariumAI after sign-in: the same neon night as the start page.
+   Only the main chat area changes; dialogs and panels keep their own
+   light cards, so their text stays readable. */
+
+body:has(#appShell:not([hidden])) {
+  background: #05060f;
+}
+
+#appShell {
+  --nv-night: #05060f;
+  --nv-deep: #0a0b24;
+  --nv-card: #11123a;
+  --nv-card-hover: #191a4a;
+  --nv-cyan: #00f0ff;
+  --nv-violet: #7b5cff;
+  --nv-pink: #ff3df2;
+  --nv-text: #eef0ff;
+  --nv-muted: #a9acd6;
+  --nv-line: rgba(123, 92, 255, 0.32);
+}
+
+/* The chat area */
+#appShell #chat-container.chatPanel {
+  color: var(--nv-text);
+  background:
+    radial-gradient(
+      ellipse 55% 40% at 85% 0%,
+      rgba(123, 92, 255, 0.22),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 40% 35% at 0% 100%,
+      rgba(0, 240, 255, 0.1),
+      transparent 70%
+    ),
+    var(--nv-night) !important;
+}
+
+/* The top bar */
+#appShell #chat-container .chat-toolbar {
+  border-bottom: 1px solid var(--nv-line) !important;
+  color: var(--nv-text);
+  background: rgba(10, 11, 36, 0.86) !important;
+  backdrop-filter: blur(10px);
+}
+
+/* Light text only for the bar itself; its open menus keep their light cards. */
+#appShell
+  #chat-container
+  .chat-toolbar
+  :is(button, select, a, strong, span, small, i):not(
+    :is(
+        .model-picker-menu,
+        .chat-options-menu,
+        .council-provider-picker,
+        .assistant-picker,
+        .plus-menu,
+        .slash-menu,
+        [role="menu"],
+        [role="listbox"],
+        [role="dialog"],
+        dialog
+      )
+      *
+  ) {
+  color: var(--nv-text) !important;
+}
+
+#appShell
+  #chat-container
+  .interaction-mode-bar
+  :is(.active, [aria-pressed="true"])
+  :is(i, span) {
+  color: #05060f !important;
+}
+
+#appShell
+  #chat-container
+  .chat-toolbar
+  :is(button, select):not(.active):not([aria-pressed="true"]):not(
+    [aria-selected="true"]
+  ):not(
+    :is(
+        .model-picker-menu,
+        .chat-options-menu,
+        .council-provider-picker,
+        .assistant-picker,
+        .plus-menu,
+        .slash-menu,
+        [role="menu"],
+        [role="listbox"],
+        [role="dialog"],
+        dialog
+      )
+      *
+  ) {
+  border-color: var(--nv-line) !important;
+  background-color: transparent !important;
+}
+
+#appShell
+  #chat-container
+  .chat-toolbar
+  :is(button, select):hover:not(
+    :is(
+        .model-picker-menu,
+        .chat-options-menu,
+        .council-provider-picker,
+        .assistant-picker,
+        .plus-menu,
+        .slash-menu,
+        [role="menu"],
+        [role="listbox"],
+        [role="dialog"],
+        dialog
+      )
+      *
+  ) {
+  background-color: rgba(123, 92, 255, 0.16) !important;
+}
+
+#appShell #chat-container :is(.interaction-mode-bar, .interaction-mode-switch) {
+  border-color: var(--nv-line) !important;
+  background: rgba(17, 18, 58, 0.7) !important;
+}
+
+#appShell
+  #chat-container
+  .interaction-mode-bar
+  :is(.active, [aria-pressed="true"], [aria-selected="true"]) {
+  color: #05060f !important;
+  background: linear-gradient(
+    100deg,
+    var(--nv-cyan),
+    var(--nv-violet)
+  ) !important;
+}
+
+/* The start of an empty conversation */
+#appShell #chat-container .quick-start-greeting {
+  color: var(--nv-text) !important;
+}
+
+#appShell #chat-container .quick-start button {
+  border: 1px solid var(--nv-line) !important;
+  color: var(--nv-text) !important;
+  background: var(--nv-card) !important;
+  box-shadow: 0 0 30px rgba(0, 240, 255, 0.05) inset;
+  transition:
+    border-color 0.2s ease,
+    transform 0.2s ease;
+}
+
+#appShell #chat-container .quick-start button:hover {
+  border-color: rgba(0, 240, 255, 0.6) !important;
+  transform: translateY(-2px);
+}
+
+#appShell #chat-container .quick-start button :is(span, small, p) {
+  color: var(--nv-muted) !important;
+}
+
+#appShell #chat-container .quick-start button :is(strong, b, h3) {
+  color: var(--nv-text) !important;
+}
+
+#appShell #chat-container .quick-start button i {
+  color: var(--nv-cyan) !important;
+}
+
+/* Messages */
+#appShell
+  #chat-container
+  :is(.assistant-turn, .user-turn, .message, .message-actions) {
+  color: var(--nv-text);
+}
+
+#appShell #chat-container .message.agent {
+  color: var(--nv-text) !important;
+}
+
+#appShell
+  #chat-container
+  .message.agent
+  :is(p, li, h1, h2, h3, h4, h5, blockquote, td, th, dt, dd):not(
+    :is(
+        [class*="card"],
+        [class*="confirm"],
+        [class*="proposal"],
+        [class*="panel"]
+      )
+      *
+  ) {
+  color: inherit !important;
+}
+
+/* Cards inside an answer (approvals, media) keep their light look. */
+#appShell
+  #chat-container
+  .message.agent
+  :is(
+    [class*="card"],
+    [class*="confirm"],
+    [class*="proposal"],
+    [class*="panel"]
+  ) {
+  color: #12132b;
+}
+
+#appShell #chat-container .message.agent a {
+  color: var(--nv-cyan);
+}
+
+#appShell #chat-container .message.agent :is(pre, code) {
+  border-color: var(--nv-line);
+  color: #dff9ff;
+  background: #0b0c2a;
+}
+
+#appShell #chat-container .message.agent :is(table, th, td) {
+  border-color: var(--nv-line) !important;
+}
+
+#appShell #chat-container .message.agent th {
+  background: var(--nv-card) !important;
+}
+
+#appShell #chat-container .message.agent blockquote {
+  border-left-color: var(--nv-violet);
+}
+
+#appShell #chat-container .user-turn .message {
+  color: #ffffff;
+  background: linear-gradient(100deg, #5b3fe0, var(--nv-violet)) !important;
+  box-shadow: 0 6px 26px rgba(123, 92, 255, 0.35);
+}
+
+#appShell
+  #chat-container
+  :is(
+    .message-actions,
+    .message-meta,
+    .answer-meta,
+    .answered-by,
+    .ai-response-source
+  ) {
+  color: var(--nv-muted) !important;
+}
+
+#appShell #chat-container .message-actions button {
+  color: var(--nv-muted) !important;
+}
+
+#appShell #chat-container .message-actions button:hover {
+  color: var(--nv-cyan) !important;
+  background: rgba(0, 240, 255, 0.08) !important;
+}
+
+/* The box where you type */
+#appShell #chat-container .composer-wrap {
+  background: transparent !important;
+}
+
+#appShell #chat-container .chat-input-area {
+  border: 1px solid rgba(123, 92, 255, 0.5) !important;
+  background: rgba(17, 18, 58, 0.92) !important;
+  box-shadow:
+    0 0 0 1px rgba(123, 92, 255, 0.12),
+    0 12px 40px rgba(0, 0, 0, 0.45) !important;
+}
+
+#appShell #chat-container .chat-input-area:focus-within {
+  border-color: rgba(123, 92, 255, 0.85) !important;
+  box-shadow:
+    0 0 0 3px rgba(123, 92, 255, 0.2),
+    0 12px 40px rgba(0, 0, 0, 0.45) !important;
+}
+
+#appShell #chat-container #chatInput {
+  color: var(--nv-text) !important;
+  caret-color: var(--nv-cyan);
+}
+
+#appShell #chat-container #chatInput::placeholder {
+  color: var(--nv-muted) !important;
+}
+
+#appShell #chat-container .chat-input-area > button:not(#sendBtn),
+#appShell
+  #chat-container
+  .chat-input-area
+  :is(.composer-plus, .mic-button, #talkBtn, #voiceBtn) {
+  color: var(--nv-text) !important;
+  background: rgba(123, 92, 255, 0.16) !important;
+}
+
+#appShell #chat-container #sendBtn {
+  color: #05060f !important;
+  background: linear-gradient(
+    120deg,
+    var(--nv-cyan),
+    var(--nv-violet) 60%,
+    var(--nv-pink)
+  ) !important;
+  box-shadow: 0 6px 22px rgba(123, 92, 255, 0.45);
+}
+
+/* ---------------------------------------------------------------------
+   The same neon night everywhere after sign-in: the side bar, every
+   window (tasks, files, book, causes, avatar, add-ons, share), the menus
+   and the drawers. Text is light on a deep card; inputs are dark fields.
+   --------------------------------------------------------------------- */
+body:has(#appShell:not([hidden])) {
+  --nv-night: #05060f;
+  --nv-deep: #0a0b24;
+  --nv-card: #11123a;
+  --nv-card-hover: #191a4a;
+  --nv-field: #080922;
+  --nv-cyan: #00f0ff;
+  --nv-violet: #7b5cff;
+  --nv-pink: #ff3df2;
+  --nv-text: #eef0ff;
+  --nv-muted: #a9acd6;
+  --nv-line: rgba(123, 92, 255, 0.32);
+}
+
+/* The side bar and the phone menu */
+body:has(#appShell:not([hidden]))
+  :is(.sidebar, .mobile-menu, .statusPanel, .data-drawer, .doc-panel) {
+  border-color: var(--nv-line) !important;
+  color: var(--nv-text) !important;
+  background: linear-gradient(180deg, var(--nv-deep), var(--nv-night)) !important;
+}
+
+/* Windows and menus */
+body:has(#appShell:not([hidden]))
+  :is(
+    .share-dialog .share-card,
+    .model-picker-menu,
+    .chat-options-menu,
+    .council-provider-picker,
+    .assistant-picker,
+    .plus-menu,
+    .slash-menu,
+    .retry-model-menu,
+    .code-workspace,
+    .work-center-card,
+    .daily-plan-card,
+    .meeting-card
+  ) {
+  border: 1px solid var(--nv-line) !important;
+  color: var(--nv-text) !important;
+  background:
+    radial-gradient(
+      ellipse 70% 50% at 100% 0%,
+      rgba(123, 92, 255, 0.18),
+      transparent 70%
+    ),
+    var(--nv-card) !important;
+  box-shadow:
+    0 0 0 1px rgba(0, 240, 255, 0.06),
+    0 24px 60px rgba(0, 0, 0, 0.55) !important;
+}
+
+body:has(#appShell:not([hidden])) .share-dialog {
+  background: rgba(3, 4, 14, 0.72) !important;
+  backdrop-filter: blur(6px);
+}
+
+/* Every text inside them is light; the muted notes a little softer. */
+body:has(#appShell:not([hidden]))
+  :is(
+    .sidebar,
+    .mobile-menu,
+    .statusPanel,
+    .data-drawer,
+    .doc-panel,
+    .share-dialog .share-card,
+    .model-picker-menu,
+    .chat-options-menu,
+    .council-provider-picker,
+    .assistant-picker,
+    .plus-menu,
+    .slash-menu,
+    .retry-model-menu,
+    .code-workspace
+  )
+  :is(
+    h1,
+    h2,
+    h3,
+    h4,
+    p,
+    span,
+    strong,
+    b,
+    em,
+    label,
+    li,
+    dt,
+    dd,
+    td,
+    th,
+    summary,
+    legend,
+    small,
+    div,
+    i,
+    a,
+    button:not(.primary):not(#sendBtn)
+  ) {
+  color: var(--nv-text) !important;
+}
+
+body:has(#appShell:not([hidden]))
+  :is(
+    .sidebar,
+    .share-dialog .share-card,
+    .data-drawer,
+    .statusPanel,
+    .model-picker-menu,
+    .assistant-picker,
+    .plus-menu
+  )
+  :is(small, .share-note, .share-status, [class*="hint"], [class*="muted"], [class*="meta"], [class*="kicker"], [class*="label"]) {
+  color: var(--nv-muted) !important;
+}
+
+body:has(#appShell:not([hidden]))
+  :is(
+    .sidebar,
+    .mobile-menu,
+    .share-dialog .share-card,
+    .data-drawer,
+    .statusPanel,
+    .model-picker-menu,
+    .chat-options-menu,
+    .council-provider-picker,
+    .assistant-picker,
+    .plus-menu,
+    .slash-menu,
+    .retry-model-menu
+  )
+  a {
+  color: var(--nv-cyan) !important;
+}
+
+/* Rows and buttons inside: a clear edge, a soft glow on hover. */
+body:has(#appShell:not([hidden]))
+  :is(
+    .sidebar,
+    .mobile-menu,
+    .share-dialog .share-card,
+    .data-drawer,
+    .statusPanel,
+    .model-picker-menu,
+    .chat-options-menu,
+    .council-provider-picker,
+    .assistant-picker,
+    .plus-menu,
+    .slash-menu,
+    .retry-model-menu,
+    .code-workspace
+  )
+  button:not(.primary):not(#sendBtn) {
+  border-color: var(--nv-line) !important;
+  background-color: transparent !important;
+}
+
+body:has(#appShell:not([hidden]))
+  :is(
+    .sidebar,
+    .mobile-menu,
+    .share-dialog .share-card,
+    .data-drawer,
+    .statusPanel,
+    .model-picker-menu,
+    .chat-options-menu,
+    .council-provider-picker,
+    .assistant-picker,
+    .plus-menu,
+    .slash-menu,
+    .retry-model-menu,
+    .code-workspace
+  )
+  button:not(.primary):not(#sendBtn):hover {
+  background-color: rgba(123, 92, 255, 0.18) !important;
+}
+
+body:has(#appShell:not([hidden]))
+  :is(
+    .sidebar,
+    .share-dialog .share-card,
+    .data-drawer,
+    .model-picker-menu,
+    .assistant-picker,
+    .plus-menu
+  )
+  :is([aria-pressed="true"], [aria-selected="true"], [aria-checked="true"], .active, .chosen) {
+  border-color: rgba(0, 240, 255, 0.6) !important;
+  background-color: rgba(0, 240, 255, 0.1) !important;
+}
+
+/* The main button in a window has the neon gradient. */
+body:has(#appShell:not([hidden]))
+  :is(.share-dialog .share-card, .data-drawer, .code-workspace)
+  button.primary {
+  border: 0 !important;
+  color: #05060f !important;
+  background: linear-gradient(
+    120deg,
+    var(--nv-cyan),
+    var(--nv-violet) 60%,
+    var(--nv-pink)
+  ) !important;
+}
+
+/* Fields: dark with a violet edge, cyan when you type. */
+body:has(#appShell:not([hidden]))
+  :is(
+    .sidebar,
+    .share-dialog .share-card,
+    .data-drawer,
+    .statusPanel,
+    .doc-panel,
+    .code-workspace,
+    .model-picker-menu,
+    .assistant-picker
+  )
+  :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  border: 1px solid var(--nv-line) !important;
+  color: var(--nv-text) !important;
+  background: var(--nv-field) !important;
+  caret-color: var(--nv-cyan);
+}
+
+body:has(#appShell:not([hidden]))
+  :is(
+    .sidebar,
+    .share-dialog .share-card,
+    .data-drawer,
+    .statusPanel,
+    .doc-panel,
+    .code-workspace,
+    .model-picker-menu,
+    .assistant-picker
+  )
+  :is(input, select, textarea)::placeholder {
+  color: var(--nv-muted) !important;
+}
+
+body:has(#appShell:not([hidden]))
+  :is(
+    .sidebar,
+    .share-dialog .share-card,
+    .data-drawer,
+    .statusPanel,
+    .doc-panel,
+    .code-workspace
+  )
+  :is(input, select, textarea):focus {
+  border-color: rgba(0, 240, 255, 0.65) !important;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(0, 240, 255, 0.12) !important;
+}
+
+body:has(#appShell:not([hidden])) :is(input[type="checkbox"], input[type="radio"]) {
+  accent-color: var(--nv-cyan);
+}
+
+/* Cards inside windows (a fact, a task, an add-on) */
+body:has(#appShell:not([hidden]))
+  .share-dialog
+  .share-card
+  :is(li, [class*="-item"], [class*="-row"], .book-fact, .book-issue, details) {
+  border-color: var(--nv-line) !important;
+}
+
+body:has(#appShell:not([hidden])) .share-dialog .share-card .book-fact {
+  background: rgba(123, 92, 255, 0.12) !important;
+}
+
+body:has(#appShell:not([hidden])) .share-dialog .share-card .book-fact .book-kind {
+  color: var(--nv-cyan) !important;
+}
+
+body:has(#appShell:not([hidden])) .share-dialog .share-card .book-issue {
+  background: rgba(255, 61, 242, 0.08) !important;
+}
+
+body:has(#appShell:not([hidden])) .share-dialog .share-card .book-tabs {
+  border-bottom-color: var(--nv-line) !important;
+}
+
+body:has(#appShell:not([hidden]))
+  .share-dialog
+  .share-card
+  .book-tabs
+  button[aria-selected="true"] {
+  border-bottom-color: var(--nv-cyan) !important;
+  background: none !important;
+}
+
+/* The side bar's brand and the selected conversation */
+body:has(#appShell:not([hidden])) .sidebar :is(.active, [aria-current="page"], [aria-current="true"]) {
+  background: rgba(123, 92, 255, 0.2) !important;
+}
+
+body:has(#appShell:not([hidden])) .sidebar .conversation-state {
+  border-color: var(--nv-line) !important;
+  color: var(--nv-muted) !important;
+  background: rgba(17, 18, 58, 0.6) !important;
+}
+
+body:has(#appShell:not([hidden])) .share-dialog .share-card .book-tabs button {
+  border-width: 0 0 3px !important;
+  border-color: transparent !important;
+}
+
+body:has(#appShell:not([hidden]))
+  .share-dialog
+  .share-card
+  .book-tabs
+  button[aria-selected="true"] {
+  border-bottom-color: var(--nv-cyan) !important;
+}
+
+/* The book's chapters and downloads */
+body:has(#appShell:not([hidden])) .share-dialog .share-card .book-chapter {
+  background: rgba(123, 92, 255, 0.12) !important;
+}
+
+body:has(#appShell:not([hidden])) .share-dialog .share-card .book-chapter-open {
+  color: var(--nv-text, #eef0ff) !important;
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+body:has(#appShell:not([hidden])) .share-dialog .share-card .book-export a {
+  border-color: rgba(0, 240, 255, 0.45) !important;
+  color: var(--nv-cyan) !important;
+}
+
+/* Last light spots inside the app: the spend circle's panel, window
+   headers, memory cards, the profile menu, "Моят ден" buttons, Google
+   permissions and the model button on a phone. */
+body:has(#appShell:not([hidden])) .ai-spend-panel,
+body:has(#appShell:not([hidden])) .profile-actions,
+body:has(#appShell:not([hidden])) .data-drawer-header,
+body:has(#appShell:not([hidden])) .memory-policy-card,
+body:has(#appShell:not([hidden])) .permission-default {
+  background: var(--nv-card) !important;
+  color: var(--nv-text) !important;
+  border-color: var(--nv-line) !important;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45) !important;
+}
+
+body:has(#appShell:not([hidden])) :is(.ai-spend-panel, .memory-policy-card, .permission-default) :is(p, li, small, span) {
+  color: var(--nv-muted) !important;
+}
+
+body:has(#appShell:not([hidden])) :is(.ai-spend-panel, .memory-policy-card, .permission-default, .data-drawer-header) :is(strong, h2, h3, label) {
+  color: var(--nv-text) !important;
+}
+
+body:has(#appShell:not([hidden])) .ai-spend-track {
+  stroke: rgba(123, 92, 255, 0.3);
+}
+
+body:has(#appShell:not([hidden])) .ai-spend-fill {
+  stroke: var(--nv-cyan);
+}
+
+body:has(#appShell:not([hidden])) .ai-spend-percent {
+  color: var(--nv-text);
+}
+
+body:has(#appShell:not([hidden])) .profile-actions button {
+  color: var(--nv-text) !important;
+  background: transparent !important;
+}
+
+body:has(#appShell:not([hidden])) .profile-actions button:hover {
+  background: rgba(123, 92, 255, 0.18) !important;
+}
+
+body:has(#appShell:not([hidden])) .morning-toggle,
+body:has(#appShell:not([hidden])) .daily-plan button:not(.primary) {
+  background: rgba(17, 18, 58, 0.85) !important;
+  color: var(--nv-text) !important;
+  border: 1px solid var(--nv-line) !important;
+}
+
+body:has(#appShell:not([hidden])) .morning-toggle[aria-pressed="true"] {
+  background: linear-gradient(95deg, var(--nv-cyan), var(--nv-violet)) !important;
+  color: #05060f !important;
+}
+
+body:has(#appShell:not([hidden])) .model-picker-btn {
+  background: rgba(17, 18, 58, 0.85) !important;
+  color: var(--nv-text) !important;
+  border: 1px solid var(--nv-line) !important;
+}
+
+/* ── Left sidebar + top-right Google-style profile circle (no permanent right strip) ── */
+body:has(#appShell:not([hidden])) .app-shell:not(.workspace-open) {
+  grid-template-columns: var(--nv-left, 260px) minmax(0, 1fr) !important;
+  transition: grid-template-columns 0.28s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.app-shell.nv-left-folded {
+  --nv-left: 68px;
+}
+
+/* Uniform neon-accented cards for primary sidebar items (Входящи, Проекти, Плугини, Моят аватар, Още). */
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > :is(#inboxBtn, #projectsMenuBtn, #pluginsMenuBtn),
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid rgba(123, 92, 255, 0.48) !important;
+  border-radius: 12px !important;
+  background: rgba(17, 18, 58, 0.72) !important;
+  color: var(--nv-text) !important;
+  font-weight: 700;
+  list-style: none;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group > summary::-webkit-details-marker {
+  display: none;
+}
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > :is(#inboxBtn, #projectsMenuBtn, #pluginsMenuBtn):hover,
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group > summary:hover {
+  border-color: rgba(0, 240, 255, 0.72) !important;
+  background: rgba(123, 92, 255, 0.18) !important;
+}
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group {
+  margin: 0;
+}
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group[open] > summary {
+  border-color: rgba(0, 240, 255, 0.65) !important;
+  background: rgba(0, 240, 255, 0.12) !important;
+  margin-bottom: 4px;
+}
+body:has(#appShell:not([hidden])) .sidebar .sidebar-nav > .sidebar-group > :is(button, a) {
+  padding-left: 16px;
+}
+
+.nv-rail-toggle {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 34px !important;
+  height: 34px;
+  margin-left: auto;
+  padding: 0 !important;
+  border: 1px solid var(--nv-line, rgba(123, 92, 255, 0.32)) !important;
+  border-radius: 10px;
+  color: var(--nv-cyan, #00f0ff) !important;
+  background: rgba(17, 18, 58, 0.7) !important;
+  cursor: pointer;
+  transition: transform 0.25s, box-shadow 0.25s;
+}
+
+.nv-rail-toggle:hover {
+  box-shadow: 0 0 14px rgba(0, 240, 255, 0.35);
+}
+
+.nv-left-folded .sidebar-brand .nv-rail-toggle {
+  transform: rotate(180deg);
+}
+
+/* Google-style circular profile button in the top-right corner */
+#appShell .nv-profile-circle,
+#appShell #chat-container .chat-toolbar #rightRailBtn.nv-profile-circle,
+#appShell #rightRail #rightRailToggle.nv-profile-circle {
+  place-items: center;
+  width: 38px !important;
+  height: 38px !important;
+  min-width: 38px !important;
+  min-height: 38px !important;
+  padding: 0 !important;
+  border: 1.5px solid rgba(0, 240, 255, 0.55) !important;
+  border-radius: 50% !important;
+  background: linear-gradient(135deg, var(--nv-violet, #7b5cff), var(--nv-cyan, #00f0ff)) !important;
+  color: #05060f !important;
+  font-size: 0.85rem !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.02em;
+  box-shadow: 0 4px 16px rgba(123, 92, 255, 0.35);
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+#appShell #rightRail #rightRailToggle.nv-profile-circle {
+  display: grid !important;
+}
+#appShell #chat-container .chat-toolbar #rightRailBtn.nv-profile-circle {
+  display: none !important;
+}
+#appShell .nv-profile-circle:hover,
+#appShell #chat-container .chat-toolbar #rightRailBtn.nv-profile-circle:hover,
+#appShell #rightRail #rightRailToggle.nv-profile-circle:hover {
+  transform: scale(1.04);
+  box-shadow: 0 0 18px rgba(0, 240, 255, 0.5);
+  background: linear-gradient(135deg, var(--nv-violet, #7b5cff), var(--nv-cyan, #00f0ff)) !important;
+}
+#appShell .nv-profile-circle .nv-profile-initials,
+#appShell #chat-container .chat-toolbar #rightRailBtn .nv-profile-initials {
+  color: #05060f !important;
+  line-height: 1;
+}
+
+/* The left menu folded to icons */
+.app-shell.nv-left-folded .sidebar {
+  padding-inline: 8px;
+  overflow-x: hidden;
+}
+
+.app-shell.nv-left-folded .sidebar :is(button, a, summary) > span:not(.profile-avatar),
+.app-shell.nv-left-folded .sidebar :is(button, a, summary) > small,
+.app-shell.nv-left-folded .sidebar-brand > span:not(.brand-icon),
+.app-shell.nv-left-folded .sidebar .sidebar-section,
+.app-shell.nv-left-folded .sidebar .mine-title,
+.app-shell.nv-left-folded .sidebar .profile-button > span:not(.profile-avatar),
+.app-shell.nv-left-folded .sidebar .profile-button > i,
+.app-shell.nv-left-folded .sidebar .profile-actions {
+  display: none !important;
+}
+
+.app-shell.nv-left-folded .sidebar-brand {
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+.app-shell.nv-left-folded .sidebar-brand .nv-rail-toggle {
+  margin: 0;
+}
+
+.app-shell.nv-left-folded .sidebar :is(button, a, summary) {
+  justify-content: center !important;
+  padding-inline: 0 !important;
+  font-size: 0 !important;
+  gap: 0 !important;
+}
+
+.app-shell.nv-left-folded .sidebar :is(button, a, summary) i {
+  font-size: 17px !important;
+  margin: 0 !important;
+}
+
+.app-shell.nv-left-folded .sidebar .profile-button {
+  display: flex;
+  justify-content: center;
+}
+
+/* Top-right floating Google-style profile menu (closed = only the avatar circle) */
+.nv-rail-right {
+  position: fixed;
+  top: 10px;
+  right: 14px;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--nv-text, #eef0ff);
+}
+
+.app-shell.nv-right-open .nv-rail-right {
+  width: 264px;
+  max-height: calc(100vh - 24px);
+  padding: 12px;
+  align-items: stretch;
+  overflow-y: auto;
+  border: 1px solid var(--nv-line, rgba(123, 92, 255, 0.32));
+  border-radius: 16px;
+  background:
+    radial-gradient(ellipse 80% 50% at 100% 0%, rgba(123, 92, 255, 0.2), transparent 70%),
+    var(--nv-card, #11123a);
+  box-shadow: 0 20px 55px rgba(0, 0, 0, 0.6);
+}
+
+.nv-rail-right .nv-rail-toggle {
+  margin: 0;
+  align-self: flex-end;
+}
+
+.app-shell.nv-right-open .nv-rail-right .nv-rail-toggle {
+  margin-bottom: 4px;
+}
+
+.nv-rail-right > :is(button, a):not(.nv-rail-toggle) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  color: var(--nv-text, #eef0ff) !important;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.nv-rail-right > :is(button, a) i,
+.nv-rail-language > i {
+  flex: 0 0 18px;
+  color: var(--nv-cyan, #00f0ff);
+  font-size: 17px;
+  text-align: center;
+}
+
+.nv-rail-right > :is(button, a):not(.nv-rail-toggle):hover {
+  border-color: var(--nv-line, rgba(123, 92, 255, 0.32));
+  background: rgba(123, 92, 255, 0.16);
+}
+
+.nv-rail-right > .nv-rail-logout {
+  margin-top: 4px;
+  border-top: 1px solid rgba(123, 92, 255, 0.22);
+  border-radius: 10px;
+}
+
+.nv-rail-right > .nv-rail-logout i {
+  color: var(--nv-pink, #ff3df2);
+}
+
+.nv-rail-language {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 0 10px;
+}
+
+.nv-rail-language .language-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.app-shell:not(.nv-right-open) .nv-rail-right > :not(.nv-rail-toggle) {
+  display: none !important;
+}
+
+.nv-rail-phone {
+  display: none !important;
+}
+
+@media (max-width: 760px) {
+  body:has(#appShell:not([hidden])) .app-shell {
+    display: block !important;
+  }
+  .nv-rail-right {
+    top: calc(52px + env(safe-area-inset-top));
+    right: 10px;
+    width: min(82vw, 276px);
+    padding: 12px;
+    align-items: stretch;
+    border: 1px solid var(--nv-line, rgba(123, 92, 255, 0.32));
+    border-radius: 16px;
+    background: var(--nv-card, #11123a);
+    box-shadow: 0 20px 55px rgba(0, 0, 0, 0.65);
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s linear 0.2s;
+  }
+  .app-shell.nv-right-open .nv-rail-right {
+    opacity: 1;
+    transform: none;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+  }
+  .app-shell.nv-right-open .nv-rail-right > :not(.nv-rail-toggle) {
+    display: flex !important;
+  }
+  .nv-rail-right .nv-rail-toggle {
+    display: none !important;
+  }
+  #appShell #chat-container .chat-toolbar {
+    display: flex !important;
+    position: sticky;
+    top: 0;
+    min-height: 50px !important;
+    align-items: center !important;
+    z-index: 40;
+  }
+  #appShell #chat-container .chat-toolbar #mobileMenuBtn {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 36px;
+  }
+  #appShell #chat-container .chat-toolbar #rightRailBtn.nv-profile-circle,
+  .nv-rail-phone {
+    display: grid !important;
+    margin-left: auto;
+    flex: 0 0 38px;
+  }
+  .sidebar-brand .nv-rail-toggle {
+    display: none;
+  }
+}
+
+/* Windows slide in from their side */
+@keyframes nv-slide-right {
+  from {
+    opacity: 0;
+    transform: translateX(40px);
+  }
+}
+
+@keyframes nv-slide-left {
+  from {
+    opacity: 0;
+    transform: translateX(-40px);
+  }
+}
+
+body:has(#appShell:not([hidden])) :is(.data-drawer:not([hidden]), .statusPanel[aria-hidden="false"], .share-dialog:not([hidden]) .share-card) {
+  animation: nv-slide-right 0.32s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+body:has(#appShell:not([hidden])) .sidebar.mobile-visible {
+  animation: nv-slide-left 0.3s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* ── Calm neon pulse: idle stays quiet; a soft ambient breathe plays only
+      while NovariumAI is actively working (#chat-container.is-busy). ── */
+@keyframes nv-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px rgba(0, 240, 255, 0.28),
+      0 0 14px rgba(0, 240, 255, 0.22);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px rgba(255, 61, 242, 0.38),
+      0 0 22px rgba(123, 92, 255, 0.42);
+  }
+}
+
+@keyframes nv-working-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.78;
+    transform: scale(1.03);
+  }
+}
+
+#appShell #chat-container.chatPanel {
+  position: relative;
+}
+
+#appShell #chat-container.chatPanel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  background:
+    radial-gradient(ellipse 65% 45% at 50% 100%, rgba(0, 240, 255, 0.14), transparent 72%),
+    radial-gradient(ellipse 55% 40% at 80% 10%, rgba(123, 92, 255, 0.16), transparent 70%),
+    radial-gradient(ellipse 45% 35% at 15% 20%, rgba(255, 61, 242, 0.1), transparent 70%);
+  transition: opacity 0.6s ease;
+}
+
+#appShell #chat-container.chatPanel.is-busy::before {
+  animation: nv-working-breathe 4.4s ease-in-out infinite;
+}
+
+#appShell #chat-container.chatPanel.is-busy .chat-input-area {
+  animation: nv-pulse 4.4s ease-in-out infinite;
+}
+
+#appShell #chat-container.chatPanel > * {
+  position: relative;
+  z-index: 1;
+}
+
+#appShell #chat-container.chatPanel > .chat-toolbar {
+  z-index: 40;
+}
+
+#appShell #chat-container.chatPanel > .composer-wrap {
+  z-index: 35;
+}
+
+/* No green anywhere: picking an old chat, an option or a found word
+   lights it in our neon instead. */
+body:has(#appShell:not([hidden])) .sidebar .conversation:is(:hover, :focus-visible, .active) {
+  background: rgba(123, 92, 255, 0.2) !important;
+  color: var(--nv-text) !important;
+  border-color: rgba(0, 240, 255, 0.4) !important;
+}
+
+body:has(#appShell:not([hidden])) :is(button, a, summary, [role="menuitem"], [role="option"]):focus-visible {
+  outline: 2px solid var(--nv-cyan) !important;
+  outline-offset: 2px;
+}
+
+body:has(#appShell:not([hidden])) .conversation-match {
+  outline-color: var(--nv-pink) !important;
+}
+
+/* The history shows the latest few conversations; "Още разговори" opens
+   the rest in a drop-down that scrolls on its own. */
+body:has(#appShell:not([hidden])) .sidebar .conversation-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  margin-top: 4px;
+  padding: 9px 12px;
+  border: 1px solid var(--nv-line);
+  border-radius: 9px;
+  background: rgba(17, 18, 58, 0.6);
+  color: var(--nv-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+body:has(#appShell:not([hidden])) .sidebar .conversation-more:is(:hover, :focus-visible) {
+  border-color: rgba(0, 240, 255, 0.4);
+  color: var(--nv-text);
+}
+
+body:has(#appShell:not([hidden])) .sidebar .conversation-more i {
+  transition: transform 0.2s ease;
+}
+
+body:has(#appShell:not([hidden])) .sidebar .conversation-more[aria-expanded="true"] i {
+  transform: rotate(180deg);
+}
+
+body:has(#appShell:not([hidden])) .sidebar .conversation-older {
+  display: grid;
+  gap: 2px;
+  max-height: 40vh;
+  margin-top: 4px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--nv-line);
+  border-radius: 9px;
+  background: rgba(10, 10, 40, 0.85);
+}
+
+body:has(#appShell:not([hidden])) .sidebar .conversation-older[hidden] {
+  display: none;
+}
+
+/* Five conversations need no scroll box of their own: on a phone the
+   history takes its own height, as on a computer, and the side menu
+   scrolls as a whole. */
+body:has(#appShell:not([hidden])) .app-shell > .sidebar > .sidebar-section {
+  flex: 0 0 auto;
+  min-height: 0;
+  overflow: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body:has(#appShell:not([hidden])) * {
+    animation: none !important;
+  }
+  body:has(#appShell:not([hidden])) .app-shell {
+    transition: none;
+  }
+}
+
+/* Old green accents → neon */
+body:has(#appShell:not([hidden])) {
+  --desk-accent: #7b5cff;
+  --code-accent: #7b5cff;
+  --success: #00f0ff;
+}
+
+body:has(#appShell:not([hidden]))
+  :is(
+    .next-step-confirm,
+    .memory-candidate-actions button[data-action="memory-candidate-save"],
+    .connection-revoke,
+    .inbox-approve,
+    .council-mode-button[aria-pressed="true"]
+  ) {
+  border-color: transparent !important;
+  color: #05060f !important;
+  background: linear-gradient(95deg, var(--nv-cyan), var(--nv-violet) 60%, var(--nv-pink)) !important;
+  box-shadow: 0 0 16px rgba(123, 92, 255, 0.35) !important;
+}
+
+body:has(#appShell:not([hidden]))
+  :is(
+    .next-step-confirm,
+    .memory-candidate-actions button,
+    .connection-revoke,
+    .inbox-approve,
+    .council-mode-button
+  ):hover {
+  filter: brightness(1.12);
+  background-color: rgba(123, 92, 255, 0.25) !important;
+}
+
+body:has(#appShell:not([hidden])) .work-choice-card.active {
+  border-color: var(--nv-cyan) !important;
+  box-shadow: 0 0 0 2px rgba(0, 240, 255, 0.25) !important;
+}
+
+body:has(#appShell:not([hidden])) :is(.connection-dot, #agentStatusDot.online, .status-dot.online) {
+  background: var(--nv-cyan) !important;
+  box-shadow: 0 0 10px var(--nv-cyan) !important;
+}
+
+body:has(#appShell:not([hidden])) [style*="137333"],
+body:has(#appShell:not([hidden])) :is(.success, .is-success, .saved, .ok) {
+  color: var(--nv-cyan) !important;
+}
+
+body:has(#appShell:not([hidden])) .permission-badge.allow {
+  color: var(--nv-cyan) !important;
+  background: rgba(0, 240, 255, 0.1) !important;
+}
+
+body:has(#appShell:not([hidden])) .work-center-status.internal,
+body:has(#appShell:not([hidden])) .work-center-capability-group.working .work-center-capability-heading {
+  color: var(--nv-cyan) !important;
+  background: rgba(0, 240, 255, 0.1) !important;
+}
+
+body:has(#appShell:not([hidden])) .work-center-status.external {
+  color: #ffc96b !important;
+  background: rgba(255, 201, 107, 0.1) !important;
+}
+
+body:has(#appShell:not([hidden])) .ai-spend-limit input {
+  background: var(--nv-field) !important;
+  color: var(--nv-text) !important;
+  border-color: var(--nv-line) !important;
+}
+
+.app-shell.nv-right-open {
+  --nv-right: 260px;
+}
+
+.nv-rail-right > :is(button, a) > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body:has(#appShell:not([hidden])) :is(.nv-rail-language, .profile-language) .language-select {
+  background: var(--nv-field) !important;
+  color: var(--nv-text) !important;
+  border: 1px solid var(--nv-line) !important;
+  border-radius: 10px;
+}
+
+.app-shell.nv-left-folded .sidebar .profile-avatar {
+  font-size: 13px !important;
+}
+
+body:has(#appShell:not([hidden])) .model-picker-btn * {
+  color: inherit !important;
+}
+
+/* „Инструменти“ (RADKO 28.11 13:48 and 14:11): the ChatGPT, Google and
+   GitHub cards are dark with light text, like the others, and every card
+   says whether it is connected and has its button. The ids outweigh the
+   window rule that makes every button in a window transparent. */
+body:has(#appShell:not([hidden])) #dataDrawer :is(.connection-control-card, .permission-card, .tool-status-card) {
+  border: 1px solid var(--nv-line) !important;
+  color: var(--nv-text) !important;
+  background: rgba(17, 18, 58, 0.85) !important;
+  box-shadow: none !important;
+}
+
+body:has(#appShell:not([hidden])) #dataDrawer #dataDrawerBody .connection-control-card p {
+  color: var(--nv-muted) !important;
+}
+
+body:has(#appShell:not([hidden])) #dataDrawer #dataDrawerBody :is(button, a).tool-connect-btn:not(.primary) {
+  border: 1px solid rgba(0, 240, 255, 0.55) !important;
+  color: var(--nv-cyan) !important;
+  background: rgba(0, 240, 255, 0.08) !important;
+}
+
+body:has(#appShell:not([hidden])) #dataDrawer #dataDrawerBody :is(button, a).tool-connect-btn:not(.primary):hover {
+  background: rgba(0, 240, 255, 0.16) !important;
+}
+
+body:has(#appShell:not([hidden])) #dataDrawer #dataDrawerBody button.tool-connect-btn.tool-unplug-btn:not(.primary) {
+  border-color: rgba(255, 61, 242, 0.5) !important;
+  color: #ffb8f7 !important;
+  background: rgba(255, 61, 242, 0.08) !important;
+}
+
+body:has(#appShell:not([hidden])) #dataDrawer #dataDrawerBody button.tool-connect-btn.tool-unplug-btn:not(.primary):hover {
+  background: rgba(255, 61, 242, 0.16) !important;
+}
+
+body:has(#appShell:not([hidden])) #dataDrawer #dataDrawerBody button.tool-connect-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+body:has(#appShell:not([hidden])) #dataDrawer #dataDrawerBody span.permission-badge.confirm {
+  color: #ffd27a !important;
+  background: rgba(255, 201, 107, 0.12) !important;
+}
+
+body:has(#appShell:not([hidden])) #dataDrawer #dataDrawerBody span.permission-badge.deny {
+  color: #ff9db0 !important;
+  background: rgba(255, 77, 109, 0.12) !important;
+}
+
+/* „Свързан“ with a cyan dot, „Не е свързан“ and „Разкачен“ with a hollow one. */
+.tool-link-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  margin: 2px 0;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.tool-link-state::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  flex: 0 0 9px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+
+.tool-link-state.on::before {
+  background: currentColor;
+}
+
+body:has(#appShell:not([hidden])) #dataDrawer #dataDrawerBody span.tool-link-state.on {
+  color: var(--nv-cyan) !important;
+}
+
+body:has(#appShell:not([hidden])) #dataDrawer #dataDrawerBody span.tool-link-state.on::before {
+  box-shadow: 0 0 8px var(--nv-cyan);
+}
+
+body:has(#appShell:not([hidden])) #dataDrawer #dataDrawerBody span.tool-link-state.off {
+  color: var(--nv-muted) !important;
+}
+
+.connection-control-card .tool-link-state {
+  display: flex;
+  margin-top: 4px;
+}
+
+/* „Копирай“ is an icon like the others under an answer (RADKO 28.11 13:48:
+   the white pill did not fit in), on a phone too. */
+#appShell #chat-container .message-actions button[data-action="copy"] {
+  width: 34px !important;
+  min-width: 0 !important;
+  height: 34px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  font-size: 15px !important;
+}
+
+:root[data-font-scale="max"] #appShell #chat-container .message-actions button[data-action="copy"] {
+  width: 56px !important;
+  height: 56px !important;
+}
+
+#appShell #chat-container .message-actions button[data-action="copy"] .action-label {
+  display: none !important;
+}
+
+
+#appShell .avatar-composer-label {
+  display: block;
+  margin: 0 0 .3rem;
+  padding-inline: .5rem;
+  color: var(--nv-text, #e0eeff);
+  font-size: .75rem;
+  font-weight: 600;
+}
+
+#appShell .avatar-reply-byline {
+  display: block;
+  margin: .25rem .25rem 0;
+  color: var(--nv-muted, #b9c9e6);
+  font-size: .75rem;
+}
+
+body[data-interaction-mode="work"] #appShell .avatar-composer-label { display: none; }

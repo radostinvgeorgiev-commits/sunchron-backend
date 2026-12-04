@@ -1,25 +1,258 @@
 <!doctype html>
 <html lang="bg">
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Help</title>
-    <link rel="stylesheet" href="/styles.css" />
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Помощ и документация · NovariumAI</title>
+    <link rel="stylesheet" href="/plans.css" />
+    <link rel="stylesheet" href="/interface.css?v=1" />
+    <link rel="canonical" href="https://novariumai.com/help" />
+    <link rel="stylesheet" href="/locale.css" />
+    <link rel="stylesheet" href="/readability.css?v=20261125" />
+    <script src="/locale-en.js"></script>
+    <script src="/locale.js"></script>
+    <script src="/contact.js" defer></script>
+      <link rel="stylesheet" href="/neon-pages.css?v=20261128a" />
   </head>
-  <body>
-    <div class="app">
-      <header class="topbar">
-        <div>
-          <h1>Помощ</h1>
-          <p>Бърза помощ за новия интерфейс.</p>
-        </div>
-        <a href="/">Начало</a>
+  <body class="public-document">
+    <main class="plans-shell doc-layout">
+      <header class="plans-header">
+        <a class="plans-brand" href="/">
+          <img src="/novariumai-mark.png" alt="" width="34" height="34" />
+          NovariumAI
+        </a>
+        <nav aria-label="Навигация на сайта">
+          <a href="/plans">Планове</a>
+          <a href="/help" aria-current="page">Помощ</a>
+          <a href="/developers">За разработчици</a>
+          <a href="/">Вход</a>
+        </nav>
+        <div data-language-switch></div>
       </header>
-      <main class="panel stack">
-        <p>1) Влез в профила си.</p>
-        <p>2) Използвай бутони за endpoint-и или API Console за custom заявки.</p>
-        <p>3) За конектори използвай секцията "Конектори" (Status/Connect/Disconnect).</p>
-      </main>
-    </div>
+      <section class="plans-intro">
+        <p>РЪКОВОДСТВО</p>
+        <h1>Започни работа с NovariumAI.</h1>
+        <p>Разговори, проекти и памет под твой контрол.</p>
+      </section>
+      <nav class="doc-toc" aria-label="Съдържание">
+        <a href="#start">Регистрация</a><a href="#chat">Разговори</a
+        ><a href="#credits">AI единици</a><a href="#data">Данни</a
+        ><a href="#support">Помощ</a>
+        <a href="#contact">Пиши ни</a>
+        <a href="#merchant">Фирмени данни</a>
+      </nav>
+      <section class="product-section" id="start">
+        <h2>Регистрация и вход</h2>
+        <ol>
+          <li>
+            Отвори <a href="/register">началната страница</a> и натисни
+            „Продължи с Google“.
+          </li>
+          <li>
+            Избери своя Google профил. При първия вход профилът в NovariumAI се
+            създава сам — без парола и без писмо за потвърждение.
+          </li>
+        </ol>
+        <p>
+          Нов профил с имейл и парола вече не се прави. Ако вече имаш такъв
+          профил, натисни „Продължи с Google“ със същия имейл или влез с
+          паролата си от „Имаш профил с имейл и парола?“. Съществуващите
+          профили и данните в тях се запазват. Правата на собственик не се
+          получават с вход.
+        </p>
+        <p>
+          Не споделяй паролата си в чат. Забравена парола се сменя с бутона
+          „Забравена парола?“ под формата за вход.
+        </p>
+      </section>
+      <section class="product-section" id="chat">
+        <h2>Разговори и проекти</h2>
+        <p>
+          Започни с „Нов разговор“. Бързите задачи попълват чернова — изпращаш я
+          ти. Историята и проектите са отделени за всеки профил. „Търси в чата“
+          намира съобщения в отворения разговор, а „Изтегли“ запазва текста
+          локално след потвърждение.
+        </p>
+        <p>
+          AI Council събира мнения от избраните двигатели и ги обобщава.
+          Наличността на двигател не се гарантира от показването му в менюто.
+          При грешка резултатът може да е частичен. Не приемай AI отговор за
+          проверен факт без собствена проверка.
+        </p>
+        <p>
+          Операции по облачната инфраструктура, код и външни приложения изискват
+          допълнителни права и точни потвърждения. Потребителските пакети не
+          дават достъп до инструментите и данните на собственика.
+        </p>
+      </section>
+      <section class="product-section" id="credits">
+        <h2>Потребление и плащания</h2>
+        <p>
+          В „<a href="/plans">Планове и потребление</a>“ виждаш свободните
+          единици и валидността. Всеки реален опит към AI доставчик използва 1
+          единица, включително резервни опити. Council изисква 6 свободни
+          единици преди начало и допуска до 6 опита, включително обобщаване.
+          Неизползваните опити не се отчитат.
+        </p>
+        <p>
+          Опит към доставчика се отчита преди изпращане, защото може да има
+          разход и при прекъснат отговор. При временна техническа грешка се
+          свържи с нас за преглед на потреблението. Няма автоматична гаранция за
+          възстановяване на единици. Неизпратени към доставчик заявки поради
+          липса на конфигурация не се отчитат.
+        </p>
+        <p>
+          За контрол на разходите публичните отговори имат лимит 1024 изходни
+          токена на опит и до 32 000 знака сериализиран контекст. Общият
+          капацитет също се ограничава; възможни са временни ограничения при
+          натоварване.
+        </p>
+        <p>
+          Плащанията, когато са активирани, се правят в защитена страница на
+          Stripe. Не изпращай данни за карта в разговор. Пакетът се активира от
+          проверено потвърждение на платежния оператор, а не от връщането на
+          страницата. Пакетите са еднократни, валидни 30 дни, без автоматично
+          подновяване.
+        </p>
+      </section>
+      <section class="product-section" id="data">
+        <h2>Данни и контрол</h2>
+        <p>
+          За профила се обработват имейл, име и данни за удостоверяване чрез
+          Google Identity Platform. Разговорите, паметта и работните данни се
+          съхраняват във Firestore. Текстът на заявката и нужният контекст се
+          изпращат на избрания AI доставчик, а ако той не отговори — на друг от
+          списъка в „Поверителност“. Някои функции (например „Съвет“, гласът,
+          преводът на лични съобщения и търсенето в интернет) ползват модели на
+          Google, независимо от избрания доставчик. Плащането се обработва от
+          платежния оператор; приложението не съхранява номера на карта.
+        </p>
+        <p>
+          Сайтът прави и кратки проверки сам: дали „Запомни: …“ съдържа само
+          факти, преди да го запише без питане, и какво действие иска едно
+          съобщение. За тях текстът на съобщението (а за второто и последните
+          няколко реплики от разговора) се изпраща към Google Gemini или OpenAI,
+          независимо от избрания доставчик. Проверката на „Запомни: …“ не ти
+          струва AI единици.
+        </p>
+        <p>
+          Можеш да преглеждаш паметта и да потвърждаваш конкретни записи и
+          изтривания от интерфейса. От менюто на профила → „Моите данни“ можеш
+          да изтеглиш копие на данните в профила си и да изтриеш профила си.
+        </p>
+        <p><a href="/data-deletion">Как да изтриеш данните си</a></p>
+        <p>
+          Не въвеждай чужди чувствителни данни без основание. Подробности има в
+          <a href="/privacy">Политиката за поверителност</a> и
+          <a href="/terms">Общите условия</a>.
+        </p>
+      </section>
+      <section class="product-section" id="support">
+        <h2>Поддръжка и условия за продажба</h2>
+        <p>
+          Пиши ни през <a href="#contact">формуляра за връзка</a>. Отговаряме
+          на имейла, който посочиш. Нямаме телефон за поддръжка.
+        </p>
+        <p>
+          Преди приемане на плащания трябва да бъдат завършени условията за
+          продажба, отказ и възстановяване на плащания. Те не са заместени с
+          този технически преглед. Дотогава платените покупки са изключени.
+        </p>
+      </section>
+      <section class="request-panel contact-panel" id="contact">
+        <div>
+          <h2>Пиши ни</h2>
+          <p>
+            Въпрос, проблем, идея или искане за твоите данни: пиши тук. Всяко
+            съобщение се записва и получава номер.
+          </p>
+          <p>
+            Използваме имейла ти само за да ти отговорим.
+            <a href="/privacy">Поверителност</a>
+          </p>
+        </div>
+        <form id="contact-form" method="post" action="/api/contact">
+          <p id="contact-status" role="status" hidden></p>
+          <label for="contact-name">Име (по желание)</label>
+          <input
+            id="contact-name"
+            name="name"
+            type="text"
+            autocomplete="name"
+            maxlength="100"
+          />
+          <label for="contact-email">Имейл за отговор</label>
+          <input
+            id="contact-email"
+            name="email"
+            type="email"
+            autocomplete="email"
+            maxlength="254"
+            required
+          />
+          <label for="contact-topic">Тема</label>
+          <select id="contact-topic" name="topic">
+            <option value="question">Въпрос</option>
+            <option value="problem">Проблем</option>
+            <option value="idea">Идея</option>
+            <option value="data">Моите данни</option>
+            <option value="other">Друго</option>
+          </select>
+          <label for="contact-message">Съобщение</label>
+          <textarea
+            id="contact-message"
+            name="message"
+            rows="6"
+            minlength="10"
+            maxlength="4000"
+            required
+          ></textarea>
+          <div class="contact-trap" hidden>
+            <label for="contact-website">Остави това поле празно</label>
+            <input
+              id="contact-website"
+              name="website"
+              type="text"
+              tabindex="-1"
+              autocomplete="off"
+            />
+          </div>
+          <button class="plans-button" type="submit">Изпрати</button>
+        </form>
+      </section>
+      <section
+        class="product-section"
+        id="merchant"
+        aria-labelledby="merchant-title"
+      >
+        <h2 id="merchant-title">Фирмени данни</h2>
+        <dl class="merchant-details">
+          <dt>Фирма</dt>
+          <dd>СИНХРОН Х ЕООД</dd>
+          <dt>ЕИК</dt>
+          <dd>208554306</dd>
+          <dt>Седалище и адрес на управление</dt>
+          <dd>
+            гр. Варна, район „Владислав Варненчик“, ж.к. „Вл. Варненчик“, бл.
+            12, вх. 1, ет. 5, ап. 14
+          </dd>
+          <dt>Имейл за контакт</dt>
+          <dd>
+            <a href="mailto:info@novariumai.com"
+              >info@novariumai.com</a
+            >
+          </dd>
+          <dt>Регистрация по ДДС</dt>
+          <dd>Да, от 04.11.2025 г.</dd>
+          <dt>Фирмена банкова сметка (IBAN)</dt>
+          <dd>BG58STSA93000033239976</dd>
+        </dl>
+      </section>
+      <footer class="doc-footer">
+        <nav aria-label="Още за NovariumAI">
+          <a href="/partners.html">За партньори</a>
+        </nav>
+      </footer>
+    </main>
   </body>
 </html>

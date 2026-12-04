@@ -183,11 +183,9 @@ app.use((req, res, next) => {
   res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
   next();
 });
-// Legacy cloudaicore.com redirect is disabled by default so the backend serves
-// only novariumai.com unless explicitly opted in.
-if (process.env.ENABLE_LEGACY_SITE_REDIRECT === "true") {
-  app.use(redirectOldSiteName());
-}
+// A page opened on the old name, cloudaicore.com, moves for good to
+// novariumai.com (src/middleware/redirectOldSiteName.js).
+app.use(redirectOldSiteName());
 app.post(
   "/api/product/webhook",
   express.raw({ type: "application/json", limit: "128kb" }),
@@ -716,6 +714,11 @@ app.get("/transparency", (_req, res) =>
 );
 app.get("/help", (_req, res) =>
   res.sendFile("public/help.html", { root: process.cwd() }),
+);
+// The dark control panel (#746): the site's checks, the connectors and an
+// API console. Its calls go through the person's own session, as the site's do.
+app.get("/panel", (_req, res) =>
+  res.sendFile("public/panel.html", { root: process.cwd() }),
 );
 app.get("/plans", (req, res) => {
   if (req.method === "GET" && !req.query.request) {

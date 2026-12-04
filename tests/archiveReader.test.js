@@ -197,6 +197,15 @@ test("from the X archive come own posts, not reposts", async () => {
   assert.match(part.text, /^2026-11-26 — Днес пуснахме гласов разговор & задачи\.$/u);
 });
 
+test("a post that writes out „&lt;“ keeps it", async () => {
+  const { extractX } = await import("../public/archive-reader.mjs");
+  const files = [["twitter/data/tweets.js", `window.YTD.tweets.part0 = ${JSON.stringify([
+    { tweet: { full_text: "В HTML „<“ се пише &amp;lt; — запомни го &lt;3", created_at: "Wed Nov 26 10:00:00 +0000 2026" } },
+  ])}`]];
+  const [part] = extractX(files);
+  assert.match(part.text, /„<“ се пише &lt; — запомни го <3$/u);
+});
+
 test("a LinkedIn zip goes through the whole reader", async () => {
   const zip = makeZip([
     ["Profile.csv", "First Name,Last Name,Headline,Summary\nМария,Иванова,Счетоводител,Помагам на малки фирми.\n"],

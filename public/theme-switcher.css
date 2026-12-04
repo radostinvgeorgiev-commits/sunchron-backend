@@ -1,0 +1,173 @@
+/* Profile-menu switcher for the four looks and the large-text mode, plus the
+   bridge that lets the chosen look recolor the neon app (app-neon.css reads
+   the --nv-* colors). "Нощен Космос" keeps the default neon colors. */
+
+html[data-theme="gold"],
+html[data-theme="gold"] body:has(#appShell:not([hidden])),
+html[data-theme="gold"] #appShell {
+  --nv-night: #0d0a04;
+  --nv-deep: #17120a;
+  --nv-card: #221a0c;
+  --nv-card-hover: #2e2412;
+  --nv-field: #0f0c06;
+  --nv-cyan: #f5c542;
+  --nv-violet: #c99a1a;
+  --nv-pink: #ffb347;
+  --nv-text: #fff6d6;
+  --nv-muted: #d6c28c;
+  --nv-line: rgba(234, 179, 8, 0.32);
+}
+
+html[data-theme="minimal"],
+html[data-theme="minimal"] body:has(#appShell:not([hidden])),
+html[data-theme="minimal"] #appShell {
+  --nv-night: #111317;
+  --nv-deep: #16191e;
+  --nv-card: #1d2128;
+  --nv-card-hover: #252a33;
+  --nv-field: #0f1114;
+  --nv-cyan: #10b981;
+  --nv-violet: #4b5563;
+  --nv-pink: #10b981;
+  --nv-text: #e5e7eb;
+  --nv-muted: #9ca3af;
+  --nv-line: rgba(229, 231, 235, 0.16);
+}
+
+html[data-theme="day"],
+html[data-theme="day"] body:has(#appShell:not([hidden])),
+html[data-theme="day"] #appShell {
+  --nv-night: #f4f6fb;
+  --nv-deep: #e9edf6;
+  --nv-card: #ffffff;
+  --nv-card-hover: #eef2ff;
+  --nv-field: #ffffff;
+  --nv-cyan: #0369a1;
+  --nv-violet: #4f46e5;
+  --nv-pink: #be185d;
+  --nv-text: #0f172a;
+  --nv-muted: #475569;
+  --nv-line: rgba(15, 23, 42, 0.16);
+}
+
+html[data-theme="gold"] body:has(#appShell:not([hidden])),
+html[data-theme="minimal"] body:has(#appShell:not([hidden])),
+html[data-theme="day"] body:has(#appShell:not([hidden])) {
+  background: var(--nv-night);
+}
+
+/* The neon app paints some panels with fixed navy colors (not with --nv-*),
+   so every look other than "Нощен Космос" repaints them with its own card. */
+html:is([data-theme="day"], [data-theme="gold"], [data-theme="minimal"])
+  body:has(#appShell:not([hidden]))
+  :is(
+    #chat-container .chat-toolbar,
+    #chat-container .interaction-mode-bar,
+    #chat-container .interaction-mode-switch,
+    #chat-container .chat-input-area,
+    .composer-pickers,
+    .model-picker-btn,
+    .morning-toggle:not([aria-pressed="true"]),
+    .daily-plan button:not(.primary),
+    .sidebar .conversation-state,
+    .sidebar .conversation-more,
+    .sidebar .sidebar-nav > .sidebar-group > summary,
+    #sidebarMore > .sidebar-group > summary,
+    .nv-rail-toggle,
+    #sidebar > #toggleStatusBtn,
+    #dataDrawer .data-drawer-header button,
+    #dataDrawer
+      :is(.connection-control-card, .permission-card, .tool-status-card),
+    .workspace-dashboard button,
+    #workspacePanel
+      :is(
+        .task-add-form,
+        .task-column,
+        .task-column-header,
+        .task-card,
+        .task-add-row input
+      ),
+    .mobile-pane-switch
+  ) {
+  background: var(--nv-card) !important;
+  color: var(--nv-text) !important;
+  border-color: var(--nv-line) !important;
+}
+
+/* The switcher inside the profile menu */
+.theme-switcher {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 6px;
+  border: 0;
+  border-block: 1px solid var(--nv-line, rgba(18, 32, 29, 0.1));
+}
+
+.theme-switcher-title {
+  float: left;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 0 6px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--nv-muted, #5b6470);
+}
+
+.theme-switcher-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.profile-actions .theme-switcher button {
+  min-height: 38px;
+  padding: 6px 8px;
+  justify-content: center;
+  border: 1px solid var(--nv-line, rgba(18, 32, 29, 0.14));
+  border-radius: 10px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.profile-actions .theme-switcher .senior-mode-btn {
+  justify-content: flex-start;
+  min-height: 44px;
+}
+
+/* Ids outweigh the neon rule that makes every sidebar button transparent. */
+body:has(#appShell:not([hidden]))
+  #profileActions
+  #themeSwitcher
+  button[aria-pressed="true"],
+.profile-actions .theme-switcher button[aria-pressed="true"] {
+  border-color: var(--nv-cyan, #2563eb) !important;
+  background: color-mix(
+    in srgb,
+    var(--nv-cyan, #2563eb) 18%,
+    transparent
+  ) !important;
+  color: var(--nv-cyan, #2563eb) !important;
+  box-shadow: inset 0 0 0 1px var(--nv-cyan, #2563eb);
+}
+
+html[data-senior-mode="true"] .theme-switcher-options {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* "Режим за възрастни" also enlarges the conversation itself. readability.css
+   fixes chat text at 19px on the standard size step, so the mode lifts it
+   there; the larger steps from accessibility.css stay as they are. */
+html[data-senior-mode="true"]:is(
+    [data-font-level="standard"],
+    :not([data-font-level])
+  )
+  :is(.message, #chatInput) {
+  font-size: 24px;
+  line-height: 1.6;
+}

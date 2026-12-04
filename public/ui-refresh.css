@@ -1,0 +1,805 @@
+/* Interface layer modelled on the large multi-model apps (ChatGPT, Claude,
+   Perplexity, Poe): a quiet header, everything optional behind "+", the
+   profile and settings at the bottom of the sidebar. Loaded last. */
+
+/* Header: no language picker, server pill, work-context pill or duplicate
+   new-chat button. New chat & model picker sit in the composer; projects and
+   plugins live in the left sidebar. */
+.chat-toolbar .status-indicator { display: none !important; }
+.chat-toolbar [data-language-switch] { display: none !important; }
+.chat-toolbar .work-context-controls { display: none !important; }
+@media (min-width: 654px) {
+  .mobile-new-chat { display: none !important; }
+}
+/* Profile card in the sidebar is replaced by the top-right Google-style circle. */
+.sidebar > #toggleStatusBtn,
+.sidebar > #profileActions { display: none !important; }
+/* Hide broken/unused voice, speak, like/dislike, retry controls and large
+   white post-answer cards (Next step / journal / media proposals). */
+#voiceBtn,
+#talkBtn,
+.message-actions button[data-action="speak"],
+.message-actions button[data-action="like"],
+.message-actions button[data-action="dislike"],
+.message-actions button[data-action="retry"],
+.message-actions button[data-action="retry-model"],
+.next-step-card:not(:has(.next-step-confirm)),
+.media-proposals { display: none !important; }
+
+/* Specialist picker next to the model picker, same look and behaviour. */
+.assistant-title { position: relative; min-width: 0; flex: 0 1 auto; }
+.assistant-picker-btn { color: #2f4a3f; }
+.assistant-picker-btn.chosen { background: #e7efe9; color: #000; }
+.assistant-picker-btn i:first-child { font-size: .95rem; }
+.assistant-title .assistant-picker {
+  left: 0; right: auto; top: calc(100% + 6px); bottom: auto; z-index: 60;
+}
+@media (max-width: 600px) {
+  /* On a phone the two pickers get their own row under the header buttons,
+     so both names stay readable. */
+  .app-shell .chat-toolbar { flex-wrap: wrap; flex-shrink: 0; row-gap: 2px; height: auto !important; padding-bottom: 4px !important; }
+  .app-shell .chat-toolbar::after { content: ""; order: 9; flex-basis: 100%; height: 0; }
+  .chat-toolbar .model-title, .chat-toolbar .assistant-title { order: 10; flex: 1 1 0; min-width: 0; }
+  .chat-toolbar .mobile-new-chat { margin-left: auto; }
+  .chat-toolbar .model-picker-btn { max-width: 100%; min-width: 0; }
+  .chat-toolbar .model-picker-btn strong { min-width: 0; }
+  .assistant-title .assistant-picker { left: auto; right: 0; }
+}
+
+/* Council lives in the "+" menu now; the toolbar keeps the mode switch. */
+
+/* Sidebar: brand on top, compact grouped navigation right below it,
+   and recent chat history at the bottom. */
+.sidebar > .sidebar-brand { order: 0; }
+.sidebar > .sidebar-nav { order: 1; display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.sidebar > .sidebar-section { order: 2; flex: 0 0 auto; min-height: 0; overflow: visible; }
+.sidebar > #profileActions { order: 98; }
+.sidebar > #toggleStatusBtn { order: 99; margin-top: 4px; }
+.profile-language {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 10px; font-weight: 700;
+}
+.profile-language select { max-width: 60%; }
+
+/* Empty chat: greeting first, then suggestions (as in every big app). */
+.quick-start-greeting {
+  margin: clamp(12px, 6vh, 64px) 0 18px; text-align: center;
+  font-size: clamp(1.6rem, 4.5vw, 2.3rem); letter-spacing: -0.03em; line-height: 1.2; color: #000;
+}
+.chatPanel:has(#quickStart:not([hidden])) .welcome-turn { display: none; }
+
+/* "+" menu above the composer. */
+.composer-wrap { position: relative; }
+.plus-menu {
+  position: absolute; left: 12px; bottom: calc(100% + 8px); z-index: 30;
+  min-width: 240px; padding: 6px; border-radius: 14px;
+  background: #fff; border: 1px solid #dddcf0; box-shadow: 0 10px 30px rgba(0,0,0,.15);
+}
+.plus-menu[hidden] { display: none; }
+.plus-menu button {
+  display: flex; width: 100%; align-items: center; gap: 12px; padding: 12px;
+  border: 0; border-radius: 10px; background: transparent; color: #000; font-weight: 700; text-align: left;
+}
+.plus-menu button:hover, .plus-menu button:focus-visible { background: #f1f0fb; }
+.plus-menu small { display: block; font-weight: 600; color: #3a3a3a; }
+.plus-menu i { width: 20px; text-align: center; }
+.plus-menu .plus-divider { border: 0; border-top: 1px solid rgba(123, 92, 255, 0.25); margin: 6px 8px; }
+
+/* Equal circular buttons in the composer on desktop (and mobile below):
+   text input spans the full top row; "+", the unified model+specialist pill,
+   "Нов разговор", owner spend ring, and send sit cleanly on the row below. */
+.app-shell .chat-input-area {
+  --composer-circle: 40px;
+  display: grid !important;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto auto auto;
+  grid-template-areas: "text text text text text text text" "attach pick . newchat mic ring send";
+  align-items: center;
+  gap: 8px 6px;
+  padding: 10px 10px 8px !important;
+}
+.app-shell .chat-input-area #chatInput {
+  grid-area: text;
+  width: 100%;
+  min-height: 40px;
+  padding: 4px 6px 2px;
+}
+.app-shell .chat-input-area #attachBtn { grid-area: attach; }
+.app-shell .chat-input-area .composer-pickers { grid-area: pick; }
+.app-shell .chat-input-area #newChatBtn { grid-area: newchat; }
+.app-shell .chat-input-area #aiSpendRing { grid-area: ring; }
+.app-shell .chat-input-area #sendBtn { grid-area: send; }
+.app-shell .chat-input-area :is(#attachBtn, #newChatBtn, #sendBtn),
+.app-shell .chat-input-area #aiSpendRing > summary {
+  box-sizing: border-box !important;
+  width: var(--composer-circle) !important; height: var(--composer-circle) !important;
+  min-width: var(--composer-circle) !important; max-width: var(--composer-circle) !important;
+  min-height: var(--composer-circle) !important; max-height: var(--composer-circle) !important;
+  padding: 0 !important; margin: 0 !important;
+  border-radius: 50% !important; display: inline-flex !important;
+  align-items: center; justify-content: center; flex: 0 0 var(--composer-circle) !important;
+}
+.app-shell .chat-input-area :is(#newChatBtn, #sendBtn) > span {
+  position: absolute !important; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+.app-shell .chat-input-area #aiSpendRing > summary {
+  display: grid !important; place-items: center;
+  background: rgba(123, 92, 255, 0.16) !important;
+}
+.app-shell .chat-input-area #aiSpendRing > summary svg { width: 40px; height: 40px; }
+
+/* Unified compact Model + Specialist capsule right below the input next to "+",
+   opening its menus upwards above the input box. */
+.composer-pickers {
+  display: inline-flex; align-items: center; gap: 0; flex: 0 1 auto; min-width: 0;
+  padding: 2px; border-radius: 999px;
+  border: 1px solid rgba(123, 92, 255, 0.45);
+  background: rgba(10, 11, 36, 0.72);
+}
+.composer-pickers .model-picker-btn {
+  height: 32px; min-height: 32px; padding: 0 10px; gap: 5px;
+  border: 0 !important; border-radius: 999px; font-size: 0.82rem; max-width: 150px;
+  background: transparent !important;
+}
+.composer-pickers .assistant-title {
+  border-left: 1px solid rgba(123, 92, 255, 0.32);
+  padding-left: 2px;
+}
+.composer-pickers .model-picker-menu,
+.composer-pickers .assistant-title .assistant-picker {
+  top: auto !important; bottom: calc(100% + 8px) !important; left: 0; right: auto; z-index: 65;
+}
+
+@media (min-width: 761px) {
+  .app-shell .chat-toolbar { padding-right: 64px !important; gap: 8px; flex-wrap: nowrap; }
+}
+
+/* Active Council chip above the input. */
+.council-chip {
+  display: inline-flex; align-items: center; gap: 8px; margin: 0 0 8px 12px;
+  padding: 6px 10px; border-radius: 999px; background: #e7f1ec; color: #0f3b2c; font-weight: 800; font-size: .9rem;
+}
+.council-chip[hidden] { display: none; }
+.council-chip button { border: 0; background: transparent; font-weight: 800; color: inherit; padding: 0 2px; }
+.sidebar > #toggleStatusBtn { margin-top: auto; }
+.sidebar:has(#profileActions:not([hidden])) > #profileActions { margin-top: auto; }
+.sidebar:has(#profileActions:not([hidden])) > #toggleStatusBtn { margin-top: 4px; }
+/* The messages area (which also holds the suggestions) shrinks and scrolls,
+   so the composer stays on screen when the Council picker or chip shows. */
+.chatPanel #chatMessages { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+
+/* Header model picker. */
+.model-title { position: relative; }
+.model-picker-btn {
+  display: inline-flex; align-items: center; gap: 6px; max-width: min(46vw, 320px);
+  padding: 8px 10px; border: 0; border-radius: 12px; background: transparent; color: #000;
+}
+.model-picker-btn strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.model-picker-btn i { font-size: .8rem; }
+.model-picker-btn:hover, .model-picker-btn[aria-expanded="true"] { background: #f1f0fb; }
+.model-picker-menu {
+  position: absolute; left: 0; top: calc(100% + 6px); z-index: 50; width: min(320px, calc(100vw - 24px));
+  padding: 6px; border-radius: 14px; background: #fff; border: 1px solid #dddcf0; box-shadow: 0 10px 30px rgba(0,0,0,.15);
+}
+.model-picker-menu[hidden] { display: none; }
+.model-picker-menu button {
+  display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 12px; border: 0; border-radius: 10px; background: transparent; color: #000; text-align: left;
+}
+.model-picker-menu button:hover:not(:disabled) { background: #f1f0fb; }
+.model-picker-menu button:disabled { opacity: .45; }
+.model-picker-menu small { display: block !important; font-weight: 600; color: #3a3a3a; font-size: .8rem; }
+.model-title { min-width: 0; flex: 0 1 auto; }
+.model-picker-menu i { visibility: hidden; color: #5b3fe0; }
+.model-picker-menu button[aria-checked="true"] i { visibility: visible; }
+
+/* Stop button while an answer streams. */
+#sendBtn.is-stop { background: #000; color: #fff; }
+
+/* Retry with another model. */
+.message-actions { position: relative; }
+.retry-model-menu {
+  position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 40; min-width: 210px;
+  padding: 6px; border-radius: 12px; background: #fff; border: 1px solid #dddcf0; box-shadow: 0 10px 30px rgba(0,0,0,.15);
+}
+.retry-model-menu button {
+  display: block; width: 100%; padding: 9px 12px; border: 0; border-radius: 8px;
+  background: transparent; color: #000; font-weight: 700; text-align: left;
+}
+.retry-model-menu button:hover { background: #f1f0fb; }
+.save-google-note { margin: 2px 0 8px; font-size: 14px; color: #33413a; }
+.save-google-note a { color: #5b3fe0; font-weight: 700; }
+
+/* Editing a sent message. */
+.message-edit { display: flex; flex-direction: column; gap: 8px; width: min(100%, 680px); margin-left: auto; }
+.message-edit textarea {
+  width: 100%; padding: 12px 14px; border: 2px solid #5b3fe0; border-radius: 14px;
+  font: inherit; color: #000; resize: vertical; background: #fff;
+}
+.message-edit-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.message-edit-buttons button {
+  padding: 8px 14px; border-radius: 10px; border: 1px solid #d9d8ea; background: #fff; color: #000; font-weight: 700;
+}
+.message-edit-buttons button.primary { background: #000; border-color: #000; color: #fff; }
+
+/* „Запомни“ under an answer: what to remember and whether to share it. */
+.remember-form { display: flex; flex-direction: column; gap: 8px; width: min(100%, 680px); margin: 8px 0 12px; }
+.remember-form textarea {
+  width: 100%; padding: 10px 12px; border: 2px solid #5b3fe0; border-radius: 14px;
+  font: inherit; color: #000; resize: vertical; background: #fff;
+}
+.remember-share { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #33413a; }
+.remember-share input { width: 18px; height: 18px; accent-color: #5b3fe0; }
+.remember-note { min-height: 1.2em; font-size: 14px; color: #33413a; }
+
+/* A memory shared with „Питай моя аватар“ shows it, on a phone too. */
+.memory-card-actions button[data-memory-share][aria-pressed="true"] { color: #fff; background: #5b3fe0; }
+.memory-shared { display: block; margin-top: 2px; font-size: 12px; font-weight: 700; color: #5b3fe0; }
+
+/* Narrow phones: „Копирай“ shows only its icon, so the row of buttons under
+   an answer fits and nothing scrolls sideways. */
+@media (max-width: 389px) {
+  .message-actions button[data-action="copy"] { min-width: 0; }
+  .message-actions button[data-action="copy"] .action-label { display: none; }
+}
+
+/* Council answers side by side (desktop) and swipeable (phone). */
+.message.has-council-columns { max-width: 100%; }
+.council-columns {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(280px, 1fr); gap: 12px;
+  margin: 10px 0 14px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 6px;
+}
+.council-card {
+  scroll-snap-align: start; padding: 12px 14px; border-radius: 14px;
+  background: #fff; border: 1px solid #dddcf0; min-width: 0;
+}
+.council-card h3 { margin-top: 0; font-size: 1rem; }
+@media (max-width: 720px) {
+  .council-columns { grid-auto-columns: 86%; }
+}
+.assistant-turn:not(:last-child) .retry-action { display: none; }
+
+/* Assistant chip and picker, "/" prompts. */
+.assistant-chip {
+  display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; margin: 0 0 6px 6px;
+  padding: 6px 10px; border-radius: 999px; background: #e7efe9; color: #000; font-weight: 700;
+}
+.assistant-chip[hidden] { display: none; }
+.assistant-chip button { border: 0; background: transparent; font-weight: 800; color: inherit; padding: 0 2px; }
+.assistant-picker, .slash-menu {
+  position: absolute; left: 8px; bottom: calc(100% + 8px); z-index: 45; width: min(340px, calc(100vw - 32px));
+  max-height: 60vh; overflow-y: auto; padding: 6px; border-radius: 14px;
+  background: #fff; border: 1px solid #dddcf0; box-shadow: 0 10px 30px rgba(0,0,0,.15);
+}
+.assistant-picker[hidden], .slash-menu[hidden] { display: none; }
+.assistant-picker button, .slash-menu button {
+  display: flex; width: 100%; align-items: center; gap: 12px; padding: 10px 12px; border: 0; border-radius: 10px;
+  background: transparent; color: #000; text-align: left;
+}
+.assistant-picker button:hover, .assistant-picker button[aria-checked="true"],
+.slash-menu button:hover, .slash-menu button[aria-selected="true"] { background: #f1f0fb; }
+.assistant-picker i { width: 20px; text-align: center; }
+.assistant-picker small { display: block; font-weight: 600; color: #3a3a3a; }
+.slash-menu code { font-weight: 800; color: #5b3fe0; min-width: 84px; }
+
+/* Share conversation dialog. */
+.share-dialog {
+  position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center;
+  padding: 16px; background: rgba(0,0,0,.35);
+}
+.share-dialog[hidden] { display: none; }
+.share-card {
+  width: min(480px, 100%); padding: 18px; border-radius: 18px; background: #fff; color: #000;
+  box-shadow: 0 20px 50px rgba(0,0,0,.25);
+}
+.share-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.share-head h2 { margin: 0; font-size: 1.2rem; }
+.share-close { border: 0; background: transparent; font-size: 1.1rem; font-weight: 800; color: #000; }
+.share-note { margin: 10px 0 14px; font-size: .95rem; }
+.share-link { display: flex; gap: 8px; }
+.share-link[hidden] { display: none; }
+.share-link input {
+  flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid #d9d8ea; border-radius: 10px; font: inherit; font-size: .9rem; color: #000;
+}
+.share-status { min-height: 1.4em; margin: 10px 0 0; font-size: .9rem; color: #5b3fe0; }
+.share-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.share-card button.share-copy, .share-actions button {
+  padding: 9px 14px; border-radius: 10px; border: 1px solid #d9d8ea; background: #fff; color: #000; font-weight: 700;
+}
+.share-actions .primary { background: #000; border-color: #000; color: #fff; }
+.share-stop { color: #a3261c !important; }
+
+/* Blind comparison. */
+.compare-box { margin: 14px 0; }
+.compare-question { font-weight: 800; margin: 0 0 4px; }
+.compare-status { margin: 0 0 6px; color: #5b3fe0; font-weight: 700; }
+.compare-votes { display: flex; flex-wrap: wrap; gap: 8px; }
+.compare-votes button {
+  flex: 1 1 110px; padding: 10px 12px; border-radius: 12px; border: 1px solid #d9d8ea;
+  background: #fff; color: #000; font-weight: 800;
+}
+.compare-votes button:hover { background: #f1f0fb; }
+
+/* The person's own assistants and prompts. */
+.library-form {
+  position: absolute; left: 8px; right: 8px; bottom: calc(100% + 8px); z-index: 46;
+  display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px;
+  background: #fff; border: 1px solid #dddcf0; box-shadow: 0 10px 30px rgba(0,0,0,.15);
+}
+.library-form[hidden] { display: none; }
+.library-form input, .library-form textarea {
+  width: 100%; padding: 10px 12px; border: 1px solid #d9d8ea; border-radius: 10px; font: inherit; color: #000;
+}
+.library-form div { display: flex; justify-content: flex-end; gap: 8px; }
+.library-form button {
+  padding: 8px 14px; border-radius: 10px; border: 1px solid #d9d8ea; background: #fff; color: #000; font-weight: 700;
+}
+.library-form button.primary { background: #000; border-color: #000; color: #fff; }
+.library-remove { margin-left: auto; padding: 2px 8px; border-radius: 8px; font-weight: 800; color: #a3261c; }
+.library-remove:hover { background: #f6e4e2; }
+.library-add { border-top: 1px solid #e3e7e4 !important; border-radius: 0 0 10px 10px !important; }
+
+/* Knowledge files dialog. */
+.knowledge-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow-y: auto; }
+.knowledge-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 10px; background: #f4f4fb; }
+.knowledge-list li span { overflow-wrap: anywhere; }
+.knowledge-list li button { border: 0; background: transparent; color: #a3261c; font-weight: 800; }
+.knowledge-empty { color: #3a3a3a; background: transparent !important; }
+
+/* "Моят аватар": the person's own profile for their avatar. */
+.avatar-form { display: flex; flex-direction: column; gap: 10px; max-height: 58vh; overflow-y: auto; padding-right: 2px; }
+.avatar-form label { display: flex; flex-direction: column; gap: 4px; font-weight: 700; }
+.avatar-form textarea,
+.avatar-role-select { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #d9d8ea; border-radius: 10px; font: inherit; font-weight: 400; resize: vertical; background: #fff; color: #161626; }
+.avatar-upgrades { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; background: rgba(74, 47, 201, 0.08); border: 1px solid rgba(74, 47, 201, 0.22); }
+.avatar-game-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: linear-gradient(135deg, rgba(99, 102, 241, 0.2), rgba(6, 182, 212, 0.14)); border: 1px solid rgba(129, 140, 248, 0.42); color: #f4f6ff; }
+.avatar-game-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.avatar-level-badge { font-size: 0.96rem; color: #f4f6ff; }
+.avatar-stars-badge { font-size: 0.88rem; font-weight: 800; padding: 3px 10px; border-radius: 999px; background: linear-gradient(90deg, #4f46e5, #7c3aed); color: #ffffff; }
+.avatar-progress-track { width: 100%; height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.16); overflow: hidden; }
+.avatar-progress-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #22d3ee, #818cf8, #f472b6); transition: width 0.25s ease; }
+.avatar-cause-impact { margin: 0; font-size: 0.86rem; font-weight: 600; color: #a5f3fc; }
+.avatar-missions summary { cursor: pointer; font-weight: 700; font-size: 0.88rem; color: #c4b5fd; }
+.avatar-missions ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.avatar-missions li { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.85rem; padding: 5px 8px; border-radius: 8px; background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.24); color: #e2e8f0; }
+.avatar-missions li.is-done { color: #a7f3d0; background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.42); }
+.avatar-missions li span:nth-child(2) { flex: 1; }
+.avatar-stars-note { font-size: 0.78rem; color: #cbd5e1; }
+.avatar-learn-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding: 9px 12px; border-radius: 12px; background: rgba(99, 102, 241, 0.14); border: 1px solid rgba(129, 140, 248, 0.36); color: #e2e8f0; font-size: 0.86rem; }
+.avatar-learn-card.is-saved { background: rgba(16, 185, 129, 0.16); border-color: rgba(52, 211, 153, 0.42); color: #a7f3d0; }
+.avatar-learn-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.avatar-learn-yes { border: 0; border-radius: 999px; padding: 5px 12px; background: linear-gradient(90deg, #4f46e5, #7c3aed); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+.avatar-learn-no { border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 999px; padding: 5px 10px; background: transparent; color: #cbd5e1; font: inherit; cursor: pointer; }
+.avatar-modules-head { display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 0.92rem; }
+.avatar-modules-count { font-weight: 700; color: #4a2fc9; }
+.avatar-role-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.avatar-role-chip { border: 1px solid #c9c7e2; background: #fff; color: #1f1f33; border-radius: 999px; padding: 5px 11px; font: inherit; font-size: 0.84rem; font-weight: 600; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
+.avatar-role-chip.is-active { background: #4a2fc9; border-color: #4a2fc9; color: #fff; }
+.avatar-role-chip:disabled { opacity: 0.42; cursor: not-allowed; }
+.avatar-wellness { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; background: rgba(15, 118, 110, 0.07); border: 1px solid rgba(15, 118, 110, 0.22); }
+.avatar-form label.avatar-consent-row { flex-direction: row; align-items: flex-start; gap: 8px; font-weight: 500; font-size: 0.88rem; cursor: pointer; }
+.avatar-consent-row input[type="checkbox"] { margin-top: 3px; flex-shrink: 0; }
+.avatar-clear { border: 0; background: transparent; color: #a3261c; font-weight: 800; }
+
+/* "Каузи": proposed causes and likes. */
+.causes-list, .community-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 38vh; overflow-y: auto; }
+.causes-list li, .community-list li { display: flex; justify-content: space-between; gap: 10px; padding: 10px; border-radius: 10px; background: #f4f4fb; }
+.causes-list li.cause-hidden, .community-list li.cause-hidden { opacity: 0.6; }
+.causes-list p, .community-list p { margin: 4px 0; overflow-wrap: anywhere; }
+.causes-list small, .community-list small { color: #3a3a3a; }
+.cause-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0; }
+.cause-like { border: 1px solid #d9d8ea; background: #fff; border-radius: 999px; padding: 6px 12px; font-weight: 800; }
+.cause-like.on { background: #4a2fc9; border-color: #4a2fc9; color: #fff; }
+.cause-remove { border: 0; background: transparent; color: #a3261c; font-weight: 800; }
+.causes-form, .community-form { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.causes-form input, .causes-form textarea, .community-form input, .community-form textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #d9d8ea; border-radius: 10px; font: inherit; }
+.causes-form button, .community-form button { align-self: flex-end; }
+.community-list li { background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(148, 163, 184, 0.28); color: #e2e8f0; }
+.community-list small { color: #94a3b8; }
+.community-form button.primary { padding: 8px 16px; border-radius: 999px; font-weight: 700; }
+.routines-starters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.cause-project { margin-top: 6px; }
+.cause-project summary { cursor: pointer; font-weight: 700; color: #4a2fc9; }
+.cause-project-text { white-space: pre-wrap; margin-top: 6px; overflow-wrap: anywhere; }
+.cause-prepare { margin-top: 6px; border: 1px solid #4a2fc9; background: #fff; color: #4a2fc9; border-radius: 999px; padding: 4px 12px; font-weight: 700; }
+.morning-toggle { display: block; margin-top: 10px; border: 1px solid #4a2fc9; background: #fff; color: #4a2fc9; border-radius: 999px; padding: 6px 12px; font-weight: 700; }
+.morning-toggle[aria-pressed="true"] { background: #4a2fc9; color: #fff; }
+.reply-draft { margin-top: 6px; }
+.reply-draft-result { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: #f4f4fb; white-space: pre-wrap; overflow-wrap: anywhere; }
+.archive-add { border: 1px solid #4a2fc9; background: #fff; color: #4a2fc9; border-radius: 999px; padding: 6px 12px; font-weight: 700; }
+.generated-image { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.generated-image img { max-width: min(100%, 420px); border-radius: 12px; }
+.generated-video { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.generated-video video { max-width: min(100%, 420px); max-height: 70vh; border-radius: 12px; background: #000; }
+.generated-video .video-actions { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.generated-video .video-actions button { font: inherit; padding: 6px 12px; border-radius: 999px; border: 1px solid currentColor; background: transparent; color: inherit; cursor: pointer; }
+.generated-video .video-actions button:disabled { opacity: .6; cursor: default; }
+.generated-video .video-note { font-size: .92em; }
+
+/* "Отвори отстрани": the document panel. */
+.doc-panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(46vw, 720px); z-index: 80 !important; display: flex; flex-direction: column; background: #fff; border-left: 1px solid #d5ddd8; box-shadow: -8px 0 24px rgba(0, 0, 0, 0.08); }
+.doc-panel[hidden] { display: none; }
+.doc-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-bottom: 1px solid #e2e8e4; }
+.doc-panel-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.doc-panel-tools button, .doc-chart-button { border: 1px solid #d9d8ea; background: #fff; border-radius: 999px; padding: 5px 11px; font-weight: 700; }
+.doc-panel-body { flex: 1; overflow-y: auto; padding: 16px 20px; line-height: 1.6; overflow-wrap: anywhere; }
+.doc-panel-body table { border-collapse: collapse; width: 100%; }
+.doc-panel-body th, .doc-panel-body td { border: 1px solid #d5ddd8; padding: 6px 8px; text-align: left; }
+.doc-panel-status { margin: 0; padding: 0 14px 10px; color: #4a2fc9; }
+.doc-chart { width: 100%; margin: 10px 0; font: 13px system-ui, sans-serif; }
+.doc-chart rect { fill: #4a2fc9; }
+.doc-chart text { fill: #1f2a24; }
+.doc-chart-title { font-weight: 700; }
+body.doc-panel-open main, body.doc-panel-open .chat-main { margin-right: min(46vw, 720px); }
+@media (max-width: 760px) {
+  .doc-panel { width: 100vw; }
+  body.doc-panel-open main, body.doc-panel-open .chat-main { margin-right: 0; }
+}
+@media print {
+  body.doc-panel-printing > *:not(.doc-panel) { display: none !important; }
+  body.doc-panel-printing .doc-panel { position: static; width: auto; box-shadow: none; border: 0; }
+  body.doc-panel-printing .doc-panel-head, body.doc-panel-printing .doc-panel-status, body.doc-panel-printing .doc-chart-button { display: none !important; }
+}
+
+/* Start screen: every assistant one tap away. */
+.quick-start > .assistant-row {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 18px;
+}
+.quick-start .assistant-row-title {
+  flex-basis: 100%; margin: 0 0 2px; text-align: center; font-size: 0.875rem; color: #4b5a55;
+}
+.quick-start .assistant-row button,
+.app-shell .quick-start .assistant-row button {
+  flex-direction: row; align-items: center; gap: 8px; min-height: 0; padding: 8px 14px;
+  border-radius: 999px; font-size: 0.9rem; font-weight: 700;
+}
+.quick-start .assistant-row i { font-size: 0.95rem; margin: 0; }
+.quick-start .assistant-row span { color: inherit; font-size: inherit; }
+
+.plus-menu .plus-sub { padding-left: 36px; }
+.plus-menu .plus-sub[hidden] { display: none; }
+
+/* Ordinary accounts get one plain chat: the Chat/Work switch and the
+   project/agent button are tools for running the project, so only the
+   owner sees them. */
+body[data-user-role="member"] #interactionModeBar { display: none !important; }
+
+/* Talk with voice, hands-free: the headset button glows while it runs. */
+.voice-btn.talk-btn.talking {
+  color: #fff !important;
+  background: var(--sx-accent, #5b3fe0) !important;
+  animation: voice-pulse 1.2s ease-in-out infinite;
+}
+body.talk-mode .voice-btn.listening {
+  background: #d93025 !important;
+}
+
+/* The chosen specialist's tools, under its chip. */
+.assistant-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px 6px;
+  font-size: 0.8rem;
+  color: var(--sx-muted, #5d6b66);
+}
+.assistant-tools[hidden] { display: none; }
+.assistant-tool {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px dashed currentColor;
+  opacity: 0.7;
+}
+.assistant-tool:disabled { cursor: default; }
+.assistant-tool.ready {
+  border-style: solid;
+  border-color: rgba(91, 63, 224, 0.35);
+  background: rgba(91, 63, 224, 0.08);
+  opacity: 1;
+}
+.assistant-tool-connect {
+  font-weight: 700;
+  color: var(--sx-accent, #5b3fe0);
+  text-decoration: underline;
+}
+.assistant-tool-icons {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+  opacity: 0.6;
+}
+.answer-todos {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 2px;
+  padding: 4px 11px;
+  border: 1px solid rgba(91, 63, 224, 0.35);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.answer-todos.done { background: rgba(91, 63, 224, 0.1); cursor: default; }
+
+/* "Откъде знам това": small chips under an answer. */
+.answer-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 2px;
+  font-size: 0.82rem;
+  color: var(--sx-muted, #5d6b66);
+}
+.answer-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(91, 63, 224, 0.08);
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+/* "Моите задачи" */
+.todo-note,
+.todo-add input {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  padding: 10px 12px;
+  border: 1px solid rgba(18, 32, 29, 0.18);
+  border-radius: 12px;
+}
+.todo-add {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.todo-add input {
+  flex: 1;
+  min-width: 0;
+}
+.todo-list,
+.todo-suggestions ul {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.todo-list li,
+.todo-suggestions li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.todo-list label,
+.todo-suggestions label {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.todo-remove {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+}
+.todo-record.listening {
+  color: #fff;
+  background: #d93025;
+}
+.todo-empty,
+.todo-done-count {
+  opacity: 0.7;
+  font-size: 0.9rem;
+}
+.model-picker-menu .model-picker-group { margin: 4px 12px 6px; font-size: .78rem; font-weight: 800; color: #5b3fe0; text-transform: uppercase; letter-spacing: .03em; }
+
+/* Tools list: why a live check failed, under its badge. */
+.tool-live-reason { display: block; margin-top: 4px; max-width: 220px; color: #8a2b1f; font-size: .78rem; font-weight: 600; }
+
+/* Owner „Активност“. */
+.activity-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+.activity-totals div { padding: 12px; border: 1px solid #dddcf0; border-radius: 12px; background: #fff; }
+.activity-totals strong { display: block; font-size: 22px; color: #000; }
+.activity-totals span { font-size: 13px; color: #4a5650; }
+.activity-note { font-size: 13px; color: #4a5650; margin: 0 0 10px; }
+.activity-table-wrap { overflow-x: auto; }
+.activity-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.activity-table th, .activity-table td { padding: 7px 6px; border-bottom: 1px solid #e3e7e5; text-align: left; white-space: nowrap; }
+.activity-table td:nth-child(2) { position: relative; min-width: 70px; }
+.activity-bar { display: inline-block; height: 8px; margin-right: 6px; border-radius: 4px; background: #5b3fe0; vertical-align: middle; max-width: 50px; }
+
+/* The model's icon shows only where the model is a circle (the phone's
+   composer row). */
+.model-picker-icon { display: none; }
+
+/* One header row: the Чат/Работа switch sits in the header next to the
+   pickers. „Код“ and „Проекти и режими“ open from the menu, so the header
+   has no extra buttons (the coding models are in the model picker). */
+#codeWorkspaceBtn { display: none !important; }
+.app-shell .chat-toolbar > .interaction-mode-bar {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  flex: 0 0 auto; width: auto !important; min-width: 0 !important; max-width: none;
+  margin: 0 auto !important; padding: 0 !important; border: 0 !important; min-height: 0;
+  background: transparent !important; box-shadow: none !important; position: static;
+}
+.chat-toolbar > .interaction-mode-bar .interaction-mode-switch {
+  margin: 0; display: grid !important; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px !important;
+}
+.chat-toolbar > .interaction-mode-bar .interaction-mode-switch button {
+  min-width: 112px; height: 34px; padding: 0 14px !important; justify-content: center;
+}
+
+@media (max-width: 600px) {
+  .app-shell .chat-toolbar {
+    flex-wrap: nowrap; gap: 2px; min-height: 0 !important;
+    padding: 6px 6px !important;
+  }
+  .app-shell .chat-toolbar::after { display: none; }
+  .chat-toolbar .model-title { order: 0; flex: 1 1 0; min-width: 0; }
+  /* The specialist shows its name once one is chosen; until then only the
+     icon, so the model name has room. */
+  .chat-toolbar .assistant-title { order: 0; flex: 0 1 auto; min-width: 0; max-width: 34%; }
+  .chat-toolbar .assistant-picker-btn:not(.chosen) :is(strong, span) { display: none; }
+  .chat-toolbar :is(.mobile-menu, .mobile-new-chat) { width: 34px; height: 34px; min-width: 34px; flex: 0 0 34px; font-size: 1rem; margin: 0; }
+  .chat-toolbar .mobile-new-chat { margin-left: 0; }
+  .chat-toolbar .chat-options > summary { width: 32px; height: 36px; min-width: 32px; }
+  .chat-toolbar .model-picker-btn {
+    height: 34px; min-height: 34px; padding: 0 4px; gap: 2px; font-size: .82rem;
+    width: auto; max-width: 100%; justify-content: flex-start;
+  }
+  .chat-toolbar .model-picker-btn strong { flex: 0 1 auto; max-width: none; }
+  .chat-toolbar .model-picker-btn :is(strong, span) {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+  }
+  .chat-toolbar .model-picker-btn i { font-size: .7rem; flex: 0 0 auto; }
+  /* The narrow header buttons open their lists across the screen width. */
+  /* Model and specialist sit next to "+"; their lists open upwards across
+     the screen width. */
+  .composer-pickers { grid-area: pick; display: flex; gap: 4px; min-width: 0; align-items: center; padding: 0; border: 0; background: transparent; }
+  .composer-pickers .assistant-title { border-left: 0; padding-left: 0; }
+  .composer-pickers .model-title { flex: 0 1 auto; min-width: 0; }
+  .composer-pickers .assistant-title { flex: 0 1 auto; min-width: 0; max-width: 45%; }
+  .composer-pickers .model-picker-btn {
+    height: 34px; min-height: 34px; padding: 0 7px; gap: 2px; font-size: .8rem;
+    border-radius: 17px; background: #f1f0fb; max-width: 100%; min-width: 0;
+  }
+  .composer-pickers .model-picker-btn :is(strong, span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .composer-pickers .model-picker-btn i { font-size: .7rem; flex: 0 0 auto; }
+  .composer-pickers .assistant-picker-btn:not(.chosen) :is(strong, span, .fa-chevron-down) { display: none; }
+  .composer-pickers .assistant-picker-btn:not(.chosen) { width: 34px; padding: 0; justify-content: center; }
+  .chat-toolbar .ai-spend, .chat-toolbar .chat-options { margin-left: 0 !important; }
+  .composer-pickers .model-picker-btn .fa-chevron-down { display: none; }
+  .composer-pickers .assistant-title .assistant-picker,
+  .composer-pickers .model-title .model-picker-menu,
+  .composer-pickers :is(.assistant-picker, .model-picker-menu) {
+    position: fixed !important; left: 8px !important; right: 8px !important;
+    top: auto !important; bottom: 120px !important; width: auto !important; max-width: none !important;
+    max-height: 60vh; overflow: auto; z-index: 200 !important;
+  }
+  .app-shell .chat-toolbar { position: relative; z-index: 40; }
+  .chat-toolbar > .interaction-mode-bar { flex-wrap: nowrap !important; gap: 0 !important; margin: 0 auto !important; }
+  .chat-toolbar > .interaction-mode-bar .work-context-controls { display: none !important; }
+  .chat-toolbar > .interaction-mode-bar .interaction-mode-switch { padding: 3px !important; gap: 4px; }
+  .chat-toolbar > .interaction-mode-bar .interaction-mode-switch button {
+    min-width: 88px !important; width: auto !important; height: 32px; min-height: 32px !important;
+    padding: 0 10px !important; justify-content: center; gap: 6px;
+  }
+  .chat-toolbar > .interaction-mode-bar .interaction-mode-switch button span { display: none !important; }
+  .chat-toolbar .ai-spend > summary { transform: scale(.8); margin: 0 -3px; }
+
+  /* Composer: the text gets the whole width; the working buttons sit under it
+     as circles of one exact size: "+", model, plugin, new chat, limit ring, send. */
+  .app-shell .chat-input-area {
+    --composer-circle: 38px;
+    display: grid !important;
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto auto auto;
+    grid-template-areas: "text text text text text text text" "attach pick . newchat mic ring send";
+    align-items: center; gap: 4px 4px; padding: 8px 6px 6px !important;
+  }
+  .app-shell .chat-input-area #chatInput { grid-area: text; width: 100%; min-height: 40px; padding: 6px 6px 2px; font-size: 1rem; }
+  .app-shell .chat-input-area #attachBtn { grid-area: attach; }
+  .app-shell .chat-input-area #newChatBtn { grid-area: newchat; }
+  .app-shell .chat-input-area #aiSpendRing { grid-area: ring; }
+  .app-shell .chat-input-area #sendBtn { grid-area: send; }
+  .app-shell .chat-input-area :is(#attachBtn, #newChatBtn, #sendBtn, #modelPickerBtn, #assistantPickerBtn, #workModeToolbarBtn, #liveVoiceMenuBtn),
+  .app-shell .chat-input-area #aiSpendRing > summary {
+    box-sizing: border-box !important;
+    width: var(--composer-circle) !important; height: var(--composer-circle) !important;
+    min-width: var(--composer-circle) !important; max-width: var(--composer-circle) !important;
+    min-height: var(--composer-circle) !important; max-height: var(--composer-circle) !important;
+    padding: 0 !important; border-radius: 50% !important;
+    justify-content: center; flex: 0 0 var(--composer-circle) !important;
+  }
+  /* The model and the specialist are circles with an icon (the chosen
+     specialist's own); their names stay for screen readers, on hover and in
+     the lists that open. */
+  .app-shell .chat-input-area #modelPickerBtn .model-picker-icon { display: inline-block; }
+  .app-shell .chat-input-area :is(#modelPickerBtn, #assistantPickerBtn) :is(i:not(.fa-chevron-down)) { font-size: .95rem; }
+  .app-shell .chat-input-area :is(#modelPickerBtn, #assistantPickerBtn) .fa-chevron-down { display: none !important; }
+  .app-shell .chat-input-area :is(#modelPickerBtn, #assistantPickerBtn) strong {
+    display: block !important; position: absolute !important; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+  }
+  .app-shell .chat-input-area #assistantPickerBtn.chosen { box-shadow: inset 0 0 0 2px var(--nv-cyan, #00f0ff); }
+  .app-shell .composer-pickers .assistant-title { max-width: none; }
+  .app-shell .chat-input-area #aiSpendRing > summary svg { width: 38px; height: 38px; }
+}
+
+@media (max-width: 360px) {
+  .app-shell .chat-input-area { --composer-circle: 34px; gap: 3px 3px; }
+  .app-shell .chat-input-area #aiSpendRing > summary svg { width: 34px; height: 34px; }
+}
+
+@media (max-width: 600px) {
+  /* The header has room again, so Чат/Работа keep their names. */
+  .chat-toolbar > .interaction-mode-bar .interaction-mode-switch button { width: auto !important; padding: 0 10px !important; gap: 6px; }
+  .chat-toolbar > .interaction-mode-bar .interaction-mode-switch button span { display: inline !important; }
+}
+
+
+#appShell .composer-pickers :is(#workModeToolbarBtn, #councilModeBtn) {
+  display: inline-flex; align-items: center; gap: .35rem; justify-content: center;
+  min-height: 34px; padding: 0 .65rem; border: 1px solid rgba(123, 92, 255, .6);
+  color: inherit; background: transparent; border-radius: 999px;
+  white-space: nowrap; flex: 0 0 auto; font-weight: 700;
+}
+#appShell .composer-pickers :is(#workModeToolbarBtn, #councilModeBtn)[aria-pressed="true"] {
+  color: #a4eafe; background: rgba(0, 240, 255, .10); border-color: #a4eafe;
+}
+#appShell .composer-pickers #workModeToolbarBtn[hidden],
+body[data-user-role="member"] #appShell #workModeToolbarBtn {
+  display: none !important;
+}
+#appShell .chat-input-area #liveVoiceMenuBtn {
+  grid-area: mic;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid rgba(123, 92, 255, .6); border-radius: 50%;
+  color: inherit; background: rgba(123, 92, 255, .13);
+}
+#appShell #sidebarMore > #webPanelBtn span { display: inline; }
+#appShell.nv-left-folded #sidebarMore > #webPanelBtn span { display: none; }
+#appShell #sidebarMore .profile-language { border-top: 1px solid rgba(123, 92, 255, .3); }
+#appShell.nv-left-folded #sidebarMore .profile-language { display: none; }
+@media (max-width: 600px) {
+  #appShell .composer-pickers :is(#workModeToolbarBtn, #councilModeBtn) {
+    box-sizing: border-box !important; height: var(--composer-circle) !important;
+    min-height: var(--composer-circle) !important; width: var(--composer-circle) !important;
+    flex: 0 0 var(--composer-circle) !important; padding: 0 !important;
+  }
+  #appShell .composer-pickers :is(#workModeToolbarBtn, #councilModeBtn) span { display: none; }
+}
+
+
+@media (min-width: 881px) {
+  #appShell #chat-container > .chat-toolbar { display: none !important; }
+}
+
+
+@media (max-width: 430px) {
+  .app-shell .chat-input-area {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-areas: "text text text text" "attach pick pick pick" "newchat mic ring send";
+  }
+  .app-shell .chat-input-area :is(#newChatBtn, #liveVoiceMenuBtn, #aiSpendRing, #sendBtn) { justify-self: end; }
+}

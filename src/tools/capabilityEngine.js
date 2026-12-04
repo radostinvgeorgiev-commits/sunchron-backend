@@ -554,6 +554,12 @@ const MAIL_DATE_FORMAT = new Intl.DateTimeFormat("bg-BG", {
   minute: "2-digit",
   hourCycle: "h23",
 });
+// The Sofia day of a moment, as YYYY-MM-DD.
+function sofiaDay(time) {
+  const parts = MAIL_DATE_FORMAT.formatToParts(new Date(time));
+  const part = (type) => parts.find((item) => item.type === type)?.value || "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
 function mailWhen(date, { timeOnly = false, now = new Date() } = {}) {
   const time = Date.parse(String(date || ""));
   if (!Number.isFinite(time)) return "";
@@ -936,9 +942,16 @@ const executors = Object.freeze({
     let messages = query
       ? await searchGmailMessages(input.googleSessionId, query, input.limit || 10)
       : await listGmailMessages(input.googleSessionId, input.limit || 10);
-    // The day's mail in „Моят ден“: only today's, said as such.
+    // The day's mail in „Моят ден“: only today's, said as such. „newer_than:1d“
+    // also finds last evening's letters, which are not today's in Sofia; a
+    // letter whose date cannot be read stays.
     if (wordsQuery && input.input?.day === true) {
       const english = useEnglishReplyFallback(input.language);
+      const today = sofiaDay(Date.now());
+      messages = messages.filter((message) => {
+        const time = Date.parse(String(message.date || ""));
+        return !Number.isFinite(time) || sofiaDay(time) === today;
+      });
       if (!messages.length) return english ? "No new email today." : "Днес няма нови писма.";
       return [
         english ? "Email today:" : "Писма днес:",

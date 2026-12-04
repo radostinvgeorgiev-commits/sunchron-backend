@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  closingOffer,
   detectCapabilityRequests,
   formatOwnWriteReply,
   formatSentEmailReply,
@@ -10,6 +11,7 @@ import {
   ownWriteFailureReply,
   readPlainWordsPlan,
   sentEmailFailureReply,
+  shortContinuation,
   withPlainWordsRequests,
 } from "../src/routes/chat.js";
 import { sendMcpAgentMessage } from "../src/services/mcpAgentConversationService.js";
@@ -375,17 +377,92 @@ test("„какво ми е деня днес“ reads the whole day whatever th
   );
   assert.deepEqual(tomorrow.map(([capability]) => capability), ["calendar.read", "todos.read"]);
   assert.notEqual(tomorrow[0][1].date, today);
-  // A part another subtask already reads is not read twice.
+  // A part another subtask already reads is not read twice, whichever comes
+  // first; the mail the person asks for in their own words is read in place
+  // of the day's.
+  const parts = (message) =>
+    detectCapabilityRequests(message, { toolInventory: true }).map(({ capability, input }) => [capability, input || null]);
+  assert.deepEqual(parts("моите задачи. какво ми е деня днес"), [
+    ["todos.read", null],
+    ["calendar.read", { date: today }],
+    ["mail.read", { query: "newer_than:1d", day: true }],
+  ]);
   assert.deepEqual(
-    detectCapabilityRequests("моите задачи. какво ми е деня днес", { toolInventory: true })
-      .map(({ capability }) => capability)
-      .filter((capability) => capability === "todos.read"),
-    ["todos.read"],
+    parts("какво ми е деня днес. покажи пощата ми").map(([capability, input]) => [capability, input?.day === true]),
+    [
+      ["calendar.read", false],
+      ["todos.read", false],
+      ["mail.read", false],
+    ],
   );
 });
 
+// Review 04.12 of the fix above.
+test("the day after a greeting or from the reader, and the reader's own mail search", async () => {
+  const today = sofiaNow().date;
+  const day = [
+    ["calendar.read", { date: today }],
+    ["todos.read", null],
+    ["mail.read", { query: "newer_than:1d", day: true }],
+  ];
+  const run = async (message, answer) => {
+    const plan = await readPlainWordsPlan({ message, read: async () => answer, apiKey: "k" });
+    return withPlainWordsRequests(plan, detectCapabilityRequests(message, { toolInventory: true })).map(
+      ({ capability, input }) => [capability, input || null],
+    );
+  };
+  assert.deepEqual(await run("Добро утро! Моят ден днес", mailIntent({ action: "calendar.read" })), day);
+  assert.deepEqual(await run("провери деня ми днес", null), day);
+  // The reader's search for today's mail alone is the day's mail.
+  assert.deepEqual(await run("какво ми е деня днес", mailIntent({ action: "mail.read", query: "newer_than:1d" })), day);
+  // A search for some mail stays as it is („какво имам днес от Иван“).
+  assert.deepEqual(await run("какво имам днес от Иван", mailIntent({ action: "mail.read", query: "from:Иван newer_than:1d" })), [
+    ["mail.read", { query: "from:Иван newer_than:1d" }],
+  ]);
+  // A question about the tools reads no day.
+  assert.deepEqual(await run("Кои инструменти можеш да ползваш за моя ден?", null), []);
+});
+
+// Review 04.12: the agent's offer of the day („Да ти покажа ли деня ти
+// днес?“) is one offer, and a short yes to it, or to its step, reads the
+// whole day, also when the reader names no action.
+test("a short yes to the agent's offer of the day reads the whole day", async () => {
+  const today = sofiaNow().date;
+  const day = ["calendar.read", "todos.read", "mail.read"];
+  for (const answer of ["Здравей!\n\nДа ти покажа ли деня ти днес?", "Здравей!\n\nСледва: да ти покажа деня ти днес."]) {
+    const turns = [
+      { role: "user", content: "здравей" },
+      { role: "assistant", content: answer },
+    ];
+    if (answer.endsWith("?")) assert.equal(closingOffer(answer), "Да ти покажа ли деня ти днес?");
+    const yes = shortContinuation("да", turns);
+    assert.ok(yes?.task, answer);
+    const detected = detectCapabilityRequests(yes.task, { toolInventory: true });
+    assert.deepEqual(detected.map(({ capability }) => capability), day, answer);
+    assert.equal(detected[0].input.date, today);
+    for (const reply of [mailIntent({ action: "none" }), null, mailIntent({ action: "calendar.read" })]) {
+      const plan = await readPlainWordsPlan({ message: "да", task: yes.task, step: yes.step, turns, read: async () => reply, apiKey: "k" });
+      assert.deepEqual(
+        withPlainWordsRequests(plan, detected).map(({ capability }) => capability),
+        day,
+        `${answer} / ${reply?.action || "no answer"}`,
+      );
+    }
+  }
+});
+
 test("a sentence about how the day went reads nothing", () => {
-  for (const message of ["денят ми беше тежък", "моят ден мина добре", "днес ми е ден за почивка", "my day was long"]) {
+  for (const message of [
+    "денят ми беше тежък",
+    "моят ден мина добре",
+    "днес ми е ден за почивка",
+    "my day was long",
+    "денят ми мина",
+    // Small talk to the agent (review 04.12: it read the person's mail).
+    "Как ти е денят?",
+    "Здравей! Как ти е денят?",
+    "What's my day rate?",
+  ]) {
     assert.deepEqual(
       detectCapabilityRequests(message, { toolInventory: true })
         .map(({ capability }) => capability)

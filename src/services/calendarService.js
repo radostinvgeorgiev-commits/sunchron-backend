@@ -14,6 +14,7 @@ import {
   isAuditSafetyError,
 } from "./permissionService.js";
 import { googleConnectUrl as siteGoogleConnectUrl } from "../config/publicOrigin.js";
+import { latinToCyrillic } from "./plainIntentService.js";
 
 const CALENDAR_ACTION = "calendar.write:create_event";
 const CONFIRM_PREFIX = "Потвърждавам календарно събитие:";
@@ -178,26 +179,100 @@ export function isCalendarWriteRequest(message) {
 // „какво ми е деня днес“ got „нямам актуална проверка на календара“):
 // „какво ми е деня днес“, „моят ден“, „как ми е денят утре“, „какво имам
 // днес“, „какво ми предстои утре“, "what's my day", "what do I have today".
-// Not when the words name another of the person's things (mail, files,
-// contacts, tasks): those have their own tools.
-const DAY_WORDS =
-  /(?:(?<!\p{L})(?:деня|денят)\s+(?:ми|ти)(?!\p{L})|(?<!\p{L})(?:ми|ти)\s+е\s+(?:деня|денят|ден)(?!\p{L})|(?<!\p{L})мо(?:я|ят|йт)\s+ден(?!\p{L})|(?<!\p{L})(?:какво|кво|каво|що)\s+(?:имам|ми\s+предстои)\s+(?:днес|утре|вдругиден|тази\s+седмица|този\s+уикенд|в\s+(?:понеделник|вторник|сряда|четвъртък|петък|събота|неделя))(?!\p{L}))/u;
-const ENGLISH_DAY_WORDS =
-  /\b(?:what(?:'s|\s+is)\s+my\s+day|how(?:'s|\s+is)\s+my\s+day|what\s+do\s+i\s+have\s+(?:today|tomorrow|this\s+week|on\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)))\b/u;
+// Not when the same part of the message names another of the person's
+// things (mail, files, contacts, tasks): those have their own tools.
+const DAY_TIMES =
+  "(?:днес|утре|вдругиден|тази\\s+седмица|този\\s+уикенд|в\\s+(?:понеделник|вторник|сряда|четвъртък|петък|събота|неделя))";
+const DAY_WORDS = new RegExp(
+  [
+    "(?<!\\p{L})(?:деня|денят)\\s+ми(?!\\p{L})",
+    "(?<!\\p{L})ми\\s+е\\s+(?:деня|денят|ден)(?!\\p{L})",
+    "(?<!\\p{L})мо(?:я|ят|йт)\\s+ден(?!\\p{L})",
+    `(?<!\\p{L})(?:какво|кво|каво|що)\\s+(?:имам|ми\\s+предстои)\\s+${DAY_TIMES}(?!\\p{L})`,
+  ].join("|"),
+  "u",
+);
+// The agent's words for the person's day, read only in its own offer or
+// step („Да ти покажа ли деня ти днес?“, „проверявам какво ти предстои
+// утре“). In the person's own message they are small talk („Как ти е
+// денят?“) and read nothing (04.12 review: it read the person's Gmail).
+const OFFER_DAY_WORDS = new RegExp(
+  [
+    "(?<!\\p{L})(?:деня|денят)\\s+ти(?!\\p{L})",
+    "(?<!\\p{L})ти\\s+е\\s+(?:деня|денят|ден)(?!\\p{L})",
+    "(?<!\\p{L})тво(?:я|ят|йт)\\s+ден(?!\\p{L})",
+    `(?<!\\p{L})(?:какво|кво)\\s+(?:имаш|ти\\s+предстои)\\s+${DAY_TIMES}(?!\\p{L})`,
+  ].join("|"),
+  "u",
+);
+// "my day" ends the words: "What's my day rate?" asks about no day.
+const ENGLISH_DAY_END =
+  "(?=\\s*(?:$|[?.!,;:])|\\s+(?:like|look|looking|today|tomorrow|going|ahead|so\\s+far)\\b)";
+const ENGLISH_DAY_WORDS = new RegExp(
+  `\\b(?:(?:what(?:['’]s|\\s+is)|how(?:['’]s|\\s+is))\\s+my\\s+day${ENGLISH_DAY_END}|what\\s+do\\s+i\\s+have\\s+(?:today|tomorrow|this\\s+week|on\\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\\b)`,
+  "u",
+);
+const ENGLISH_OFFER_DAY_WORDS = new RegExp(
+  `\\b(?:(?:what(?:['’]s|\\s+is)|how(?:['’]s|\\s+is))\\s+your\\s+day${ENGLISH_DAY_END}|(?:show|check|review|go\\s+over)\\s+(?:you\\s+)?your\\s+day\\b|what\\s+you\\s+have\\s+(?:today|tomorrow)\\b)`,
+  "u",
+);
 const OTHER_OWN_THINGS =
-  /(?:ме[йи]л|маил|писм|пощ|пошт|gmail|джимейл|драйв|drive|файл|документ|контакт|задач|e-?mail|inbox|files?\b|contacts?\b|tasks?\b|to-?do)/u;
-// The day words ask about the day only in a question or a request: a
-// question word, a question mark or a word that asks to be shown, or only a
-// few words („моят ден“, „моят ден днес“). „Денят ми беше тежък“ or „днес
-// ми е ден за почивка“ tell how the day goes and read nothing.
-const DAY_ASK =
-  /(?:(?<!\p{L})(?:какво|кво|каво|що|как|какъв|каква|какви|кога)(?!\p{L})|\?|(?<!\p{L})(?:покажи|кажи|прочети|дай|виж|отвори|разкажи|обобщи)(?!\p{L}))/u;
+  /(?:ме[йи]л|маил|писм|пощ|пошт|поша|gmail|джимейл|драйв|дрив|drive|файл|фаил|документ|контакт|задач|e-?mail|inbox|инбокс|files?\b|contacts?\b|tasks?\b|to-?do)/u;
+// The day words ask about the day only in a question or a request, in the
+// same part of the sentence: a question word or mark, a word that asks to be
+// shown („провери деня ми днес“), „искам да видя“, „план за“, or the bare
+// words with a greeting or a „моля“ („моят ден“, „деня ми за днес“, „Добро
+// утро, моят ден“). „Денят ми беше тежък“, „моят ден мина добре“ or „днес
+// ми е ден за почивка, нали?“ tell how the day goes and read nothing.
+const DAY_ASK = new RegExp(
+  [
+    "(?<!\\p{L})(?:какво|кво|каво|що|как|какъв|каква|какви|кога)(?!\\p{L})",
+    "\\?",
+    "(?<!\\p{L})(?:покажи|кажи|прочети|дай|виж|отвори|разкажи|обобщи|провери|опиши|изброй|представи|прегледай)(?!\\p{L})",
+    "(?<!\\p{L})искам\\s+да\\s+(?:видя|знам|чуя|прегледам)(?!\\p{L})",
+    "(?<!\\p{L})(?:план|програма(?:та)?|график(?:а|ът)?|резюме|обобщение)\\s+(?:на|за)(?!\\p{L})",
+  ].join("|"),
+  "u",
+);
+// The agent's own verbs in an offer or a step („Да ти покажа ли …“,
+// „проверявам …“, „Искаш ли да видиш …“).
+const OFFER_ASK =
+  /(?<!\p{L})(?:покажа|показвам|проверя|проверявам|прочета|прочитам|прегледам|прегледаме|обобщя|обобщавам|видиш|видим)(?!\p{L})/u;
+const DAY_FILLER =
+  "(?:(?:ок|окей|добре|давай|ами|хей|ей|здравей|здрасти|здрасте|привет|добро\\s+утро|добър\\s+ден|добър\\s+вечер|моля(?:\\s+те)?|плс)[\\s,!.]*)*";
+const BARE_DAY = new RegExp(
+  `^${DAY_FILLER}(?:мо(?:я|ят|йт)\\s+ден|деня\\s+ми|денят\\s+ми)(?:\\s+(?:за\\s+)?(?:днес|утре|вдругиден))?[\\s,!.]*${DAY_FILLER}$`,
+  "u",
+);
+// The parts of a message: its sentences, lines and the parts between
+// commas („Добро утро, моят ден“, „денят ми е тежък, какво да правя“).
+const DAY_PARTS = /(?<=[.!?;])\s+|\n+|,\s*/u;
+const WHOLE_WEEK =
+  /(?:седмица|уикенд|понеделник|вторник|сряда|четвъртък|петък|събота|неделя|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)/u;
 
-function dayQuestion(text) {
-  return (
-    ENGLISH_DAY_WORDS.test(text) ||
-    (DAY_WORDS.test(text) && (DAY_ASK.test(text) || text.trim().split(/\s+/u).length <= 3))
-  );
+function asksAboutDay(part, offer) {
+  if (ENGLISH_DAY_WORDS.test(part) || (offer && ENGLISH_OFFER_DAY_WORDS.test(part))) return true;
+  if (DAY_WORDS.test(part) && (DAY_ASK.test(part) || (offer && OFFER_ASK.test(part)) || (part.length <= 80 && BARE_DAY.test(part)))) {
+    return true;
+  }
+  return offer && OFFER_DAY_WORDS.test(part) && (DAY_ASK.test(part) || OFFER_ASK.test(part));
+}
+
+// The part of the message that asks about one day of the person's own, as
+// it reads in Cyrillic, or "" (Latin letters are read as Bulgarian too:
+// „kakvo mi e denya dnes“). `offer`: the text is the agent's own offer or
+// step, whose „ти“ is the person.
+function dayPart(message, offer) {
+  const text = typeof message === "string" ? message.toLowerCase() : "";
+  for (const raw of text.split(DAY_PARTS)) {
+    const part = raw.trim();
+    if (!part) continue;
+    const forms = /[a-z]/u.test(part) ? [part, latinToCyrillic(part).trim()] : [part];
+    if (forms.some((form) => OTHER_OWN_THINGS.test(form))) continue;
+    const asked = forms.find((form) => asksAboutDay(form, offer));
+    if (asked && !WHOLE_WEEK.test(asked)) return asked;
+  }
+  return "";
 }
 
 // The day a question about the person's own day asks for, as YYYY-MM-DD, or
@@ -205,23 +280,29 @@ function dayQuestion(text) {
 // ми е деня днес“, „моят ден“ and „как ми е денят“ are today, „какво имам
 // утре“ is tomorrow and „вдругиден“ the day after. A week or a weekday is a
 // calendar question, not one day.
-export function myDayAsked(message, today) {
-  const text = typeof message === "string" ? message.toLowerCase() : "";
+export function myDayAsked(message, today, { offer = false } = {}) {
   if (!/^\d{4}-\d{2}-\d{2}$/u.test(String(today || ""))) return "";
-  if (!dayQuestion(text) || OTHER_OWN_THINGS.test(text)) return "";
-  if (/(?:седмица|уикенд|понеделник|вторник|сряда|четвъртък|петък|събота|неделя|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)/u.test(text)) {
-    return "";
-  }
-  const shift = /(?:вдругиден|day\s+after\s+tomorrow)/u.test(text) ? 2 : /(?:утре|tomorrow)/u.test(text) ? 1 : 0;
+  const part = dayPart(message, offer);
+  if (!part) return "";
+  const shift = /(?:вдругиден|day\s+after\s+tomorrow)/u.test(part) ? 2 : /(?:утре|tomorrow)/u.test(part) ? 1 : 0;
   return new Date(Date.parse(`${today}T12:00:00Z`) + shift * 86_400_000).toISOString().slice(0, 10);
 }
 
-export function isCalendarReadRequest(message) {
+// A message that names the person's mail, files, contacts or tasks.
+export function namesOtherOwnThings(message) {
+  const text = typeof message === "string" ? message.toLowerCase() : "";
+  return OTHER_OWN_THINGS.test(text) || (/[a-z]/u.test(text) && OTHER_OWN_THINGS.test(latinToCyrillic(text)));
+}
+
+// `day`: false reads only the calendar's own words, not the day words (a
+// question about the tools, „Кои инструменти можеш да ползваш за моя ден?“).
+export function isCalendarReadRequest(message, { offer = false, day = true } = {}) {
   const text = typeof message === "string" ? message.toLowerCase() : "";
   return (
     (/(?:календар|събития|ангажимент|срещи|програмата ми)/u.test(text) ||
       /\bmy\s+(?:google\s+)?(?:calendar|events|meetings|schedule|agenda)\b/u.test(text) ||
-      (dayQuestion(text) && !OTHER_OWN_THINGS.test(text))) &&
+      (day && Boolean(dayPart(text, offer))) ||
+      (day && WHOLE_WEEK.test(text) && DAY_WORDS.test(text) && !OTHER_OWN_THINGS.test(text))) &&
     !isCalendarWriteRequest(message)
   );
 }

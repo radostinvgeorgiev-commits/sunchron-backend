@@ -79,7 +79,14 @@ html:is([data-theme="day"], [data-theme="gold"], [data-theme="minimal"])
     #dataDrawer
       :is(.connection-control-card, .permission-card, .tool-status-card),
     .workspace-dashboard button,
-    #workspacePanel :is(.task-add-form, .task-column, .task-add-row input),
+    #workspacePanel
+      :is(
+        .task-add-form,
+        .task-column,
+        .task-column-header,
+        .task-card,
+        .task-add-row input
+      ),
     .mobile-pane-switch
   ) {
   background: var(--nv-card) !important;
@@ -151,4 +158,16 @@ body:has(#appShell:not([hidden]))
 
 html[data-senior-mode="true"] .theme-switcher-options {
   grid-template-columns: minmax(0, 1fr);
+}
+
+/* "Режим за възрастни" also enlarges the conversation itself. readability.css
+   fixes chat text at 19px on the standard size step, so the mode lifts it
+   there; the larger steps from accessibility.css stay as they are. */
+html[data-senior-mode="true"]:is(
+    [data-font-level="standard"],
+    :not([data-font-level])
+  )
+  :is(.message, #chatInput) {
+  font-size: 24px;
+  line-height: 1.6;
 }

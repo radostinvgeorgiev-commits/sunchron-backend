@@ -124,3 +124,14 @@ test("pressing the buttons changes the look, remembers it and marks the pressed 
     window.close();
   }
 });
+
+test("the light look repaints task cards and the large-text mode enlarges the chat", async () => {
+  const css = await readPublic("theme-switcher.css");
+  for (const part of [".task-column-header", ".task-card"]) {
+    assert.ok(css.includes(part), part);
+  }
+  assert.match(
+    css,
+    /html\[data-senior-mode="true"\][\s\S]*?\.message[\s\S]*?font-size: 24px/u,
+  );
+});

@@ -250,13 +250,15 @@ import {
 import { createTaskConfirmation } from "../services/confirmationService.js";
 import { orchestrateTask } from "../services/taskOrchestratorService.js";
 import {
+  asksForOwnMail,
   excludesMail,
   excludesTodos,
   hasActionWords,
-  hasMailWords,
   humanDate,
   isGooglePlainAction,
+  isOnlyOwnChoices,
   isPlainIntentAsk,
+  onlyDayParts,
   PLAIN_ACTIONS,
   PLAIN_CAPABILITIES,
   personTextsOf,
@@ -1067,8 +1069,13 @@ export function closingOffer(answer) {
   // ти?“); „Кое да пробваме?“ offers nothing to run.
   // The whole day („Да ти покажа ли деня ти днес?“: its events, the tasks
   // and the mail) is one offer.
+  // A day with a calendar read for another day it names („Да ти покажа ли
+  // деня ти днес и срещите в петък?“) is one offer too (fourth review 04.12).
   const requests = detectCapabilityRequests(paragraph, { offer: true });
-  const found = requests.filter((request) => !isDayPart(request)).length + (requests.some(isDayPart) ? 1 : 0);
+  const dayRead = requests.some(isDayPart);
+  const found =
+    requests.filter((request) => !isDayPart(request) && !(dayRead && request.capability === "calendar.read")).length +
+    (dayRead ? 1 : 0);
   return found === 1 || (found === 0 && stepNeedsPlanner(paragraph)) ? paragraph.replace(/\s+/gu, " ") : "";
 }
 
@@ -1316,6 +1323,9 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
   let dayNow;
   const today = () => (dayNow ??= sofiaNow());
   let wholeDayRead = false;
+  let wholeDay;
+  const wholeAsksDay = () =>
+    (wholeDay ??= myDaysAsked(message, today().date, { offer: agentWords, whole: message }).length > 0);
   for (const [index, subtask] of subtasks.entries()) {
     const toolQuestion = toolInventory && isToolInventoryQuestion(subtask);
     const githubWriteStatusRequest = isGitHubWriteStatusRequest(subtask);
@@ -1423,7 +1433,10 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
       // mail). A question about the tools reads no day („Кои инструменти
       // можеш да ползваш за моя ден?“), also in the connector, which asks
       // with no tool list; its calendar words still read it.
-      const aboutTools = toolQuestion || isToolInventoryQuestion(subtask);
+      // „Използвай инструментите и ми кажи какво имам днес“ asks for the day
+      // with the tools; only a question about the tools themselves reads no
+      // day (fourth review 04.12).
+      const aboutTools = isToolListQuestion(subtask);
       // The whole message judges the bare day words („Моят ден? Ужасен.“
       // asks nothing) and a text the person works on; its later sentences
       // may add a day („какво имам днес? а утре?“).
@@ -1439,7 +1452,12 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
             ),
           );
         }
-      } else if (isCalendarReadRequest(subtask, { offer: agentWords, day: !aboutTools, whole: message })) {
+      } else if (
+        // „Какво имам днес? Само срещите.“: the person's choice of the day's
+        // parts, read with the day, is no request for the coming events.
+        !(wholeAsksDay() && isOnlyOwnChoices(subtask)) &&
+        isCalendarReadRequest(subtask, { offer: agentWords, day: !aboutTools, whole: message })
+      ) {
         requests.push({
           capability: "calendar.read",
           action: "calendar.read",
@@ -1803,20 +1821,49 @@ const PLAIN_ACTION_CAPABILITY = Object.freeze({
 // петък?“ also the coming events. The person's own „без поща“ or „без
 // задачите“ leaves that part out (Codex review 04.12). `offer` and `asked`:
 // see myDaysAsked (calendarService.js); `whole`, the whole message when
-// `message` is one of its sentences: see dayParts there.
-function myDayRequests(message, { now = sofiaNow(), offer = false, asked = false, whole = message } = {}) {
+// `message` is one of its sentences: see dayParts there. The person's choices
+// count anywhere in `choices` (the whole message, or their yes to the
+// agent's step): „Какво ми е деня днес? Пощата после.“, „Какво имам днес?
+// Само срещите.“ (fourth review 04.12).
+function myDayRequests(
+  message,
+  { now = sofiaNow(), offer = false, asked = false, whole = message, choices = whole } = {},
+) {
   const days = myDaysAsked(message, now.date, { offer, asked, whole });
   if (!days.length) return null;
-  return [
-    ...days.map((date) => ({ capability: "calendar.read", action: "calendar.read", message, input: { date } })),
-    ...(myDayAlsoAsksCalendar(message, { offer, asked, whole })
+  const own = dayChoices(choices);
+  const only = own.only;
+  const noCalendar = Boolean(only) && !only.has("calendar");
+  const noTodos =
+    own.noTodos || (message !== choices && excludesTodos(message)) || (Boolean(only) && !only.has("todos"));
+  const noMail = own.noMail || (message !== choices && excludesMail(message)) || (Boolean(only) && !only.has("mail"));
+  const day = [
+    ...(noCalendar
+      ? []
+      : days.map((date) => ({ capability: "calendar.read", action: "calendar.read", message, input: { date } }))),
+    ...(!noCalendar && myDayAlsoAsksCalendar(message, { offer, asked, whole })
       ? [{ capability: "calendar.read", action: "calendar.read", message }]
       : []),
-    ...(excludesTodos(message) ? [] : [{ capability: "todos.read", action: "todos.read", message }]),
-    ...(days.includes(now.date) && !excludesMail(message)
+    ...(noTodos ? [] : [{ capability: "todos.read", action: "todos.read", message }]),
+    ...(days.includes(now.date) && !noMail
       ? [{ capability: "mail.read", action: "mail.read", message, input: { query: "newer_than:1d", day: true } }]
       : []),
   ];
+  return day.length ? day : null;
+}
+
+// The person's choices of the day's parts in a text, read once for each text:
+// the tool detector asks about a long message once for every sentence.
+const DAY_CHOICES = new Map();
+function dayChoices(text) {
+  const key = typeof text === "string" ? text : "";
+  let choices = DAY_CHOICES.get(key);
+  if (!choices) {
+    choices = Object.freeze({ noMail: excludesMail(key), noTodos: excludesTodos(key), only: onlyDayParts(key) });
+    if (DAY_CHOICES.size >= 8) DAY_CHOICES.delete(DAY_CHOICES.keys().next().value);
+    DAY_CHOICES.set(key, choices);
+  }
+  return choices;
 }
 
 // The reader's actions that read one part of the person's day.
@@ -1850,19 +1897,23 @@ function plainWordsRequests(plan, intent, message, step = "") {
   const requests = (...list) => Object.freeze({ type: "requests", requests: Object.freeze(list) });
   // A question about the person's day reads the whole day, whichever of its
   // parts the reader named (its events or the tasks); so does a short yes to
-  // the agent's own step about the day. The reader already read a request,
-  // so the day words need no question word („Моят ден 🙂“).
+  // the agent's own step about the day. When the reader read a request for
+  // the calendar, the day words need no question word („Моят ден 🙂“); for
+  // the tasks or the mail they do („Покажи ми задачите, за да си организирам
+  // деня ми“ reads the tasks; fourth review 04.12).
   if (
     (MY_DAY_PARTS.has(intent.action) && (plan.type === "requests" || plan.type === "todos.read")) ||
     (intent.action === "mail.read" && isDayMailPlan(plan))
   ) {
-    const day = isToolInventoryQuestion(message)
+    const day = isToolListQuestion(message)
       ? null
-      : myDayRequests(message, { asked: true }) || (step ? myDayRequests(step, { offer: true }) : null);
+      : myDayRequests(message, { asked: intent.action === "calendar.read" }) ||
+        (step ? myDayRequests(step, { offer: true, choices: message }) : null);
     // The mail the person asks for in their own words („какво ми е деня
     // днес. покажи пощата ми“) in place of the day's: the reader's search,
-    // or their latest mail.
-    if (day && hasMailWords(message) && !excludesMail(message)) {
+    // or their latest mail. Mail named in another request („после ще пиша
+    // имейл на шефа“) leaves the day's mail as it is.
+    if (day && asksForOwnMail(message)) {
       const ownMail =
         intent.action === "mail.read" ? plan.requests : [{ capability: "mail.read", action: "mail.read", message }];
       return requests(...day.filter((request) => request.capability !== "mail.read"), ...ownMail);

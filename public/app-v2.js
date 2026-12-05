@@ -1,9 +1,8 @@
 // NovariumAI v2 shell (Фаза 1): a bottom bar with four tabs — Чат, Моят ден,
 // Хора, Още — over the existing app, with the clean tokens of app-v2.css.
 //
-// It is off by default: the classic look stays as it is until v2 passes every
-// check. "?ui=v2" turns it on in this browser, "?ui=classic" turns it off
-// again (also from "Още"). Without it this file does nothing else.
+// It is ON by default on novariumai.com: "?ui=classic" turns it off in this
+// browser (also from "Още"), and "?ui=v2" turns it back on.
 //
 // "Моят ден", "Хора" and "Още" are sheets (public/v2/*.mjs) loaded only when
 // their tab is first pressed, through NovariumV2.load(name). On a computer they
@@ -14,11 +13,12 @@
 // classic windows keep working as they are.
 (() => {
   const STORAGE_KEY = "novariumUi";
-  const VERSION = "20261205-desktop";
+  const VERSION = "20261205-default";
   const MODULES = Object.freeze({
     day: () => import(`/v2/day.mjs?v=${VERSION}`),
     people: () => import(`/v2/people.mjs?v=${VERSION}`),
     more: () => import(`/v2/more.mjs?v=${VERSION}`),
+    specialists: () => import(`/v2/specialists.mjs?v=${VERSION}`),
     workspace: () => import(`/v2/workspace.mjs?v=${VERSION}`),
   });
 
@@ -42,7 +42,7 @@
     "ui",
   );
   if (asked === "v2" || asked === "classic") writeMode(asked);
-  if ((asked || readMode()) !== "v2") return;
+  if ((asked || readMode() || "v2") !== "v2") return;
 
   const doc = globalThis.document;
   const root = doc.documentElement;

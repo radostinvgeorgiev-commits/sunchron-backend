@@ -78,6 +78,18 @@ function build(context) {
   const dialog = createSheet("Още");
   const list = document.createElement("div");
   list.className = "v2-sheet-list";
+  list.append(
+    sheetButton(
+      "Специалисти (30) · Скилове",
+      "fa-user-tie",
+      () => {
+        dialog.close();
+        context.closeMobileMenu();
+        context.openSheet("specialists");
+      },
+      { v2Sheet: "specialists" },
+    ),
+  );
   for (const section of SECTIONS) {
     list.append(
       sheetButton(

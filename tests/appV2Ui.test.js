@@ -93,15 +93,20 @@ function run(url, stored = {}) {
   return dom.window;
 }
 
-test("without ?ui=v2 the shell changes nothing", () => {
+test("v2 is ON by default on / and ?ui=classic turns it off", () => {
   const window = run("https://novariumai.com/");
-  assert.equal(window.document.documentElement.dataset.ui, undefined);
-  assert.equal(window.document.querySelector(".v2-tabbar"), null);
+  assert.equal(window.document.documentElement.dataset.ui, "v2");
+  assert.ok(window.document.querySelector('link[href^="/app-v2.css"]'));
+  assert.equal(window.document.querySelectorAll(".v2-tab").length, 4);
+
+  const classic = run("https://novariumai.com/?ui=classic");
+  assert.equal(classic.document.documentElement.dataset.ui, undefined);
+  assert.equal(classic.document.querySelector(".v2-tabbar"), null);
   assert.equal(
-    window.document.querySelector('link[href^="/app-v2.css"]'),
+    classic.document.querySelector('link[href^="/app-v2.css"]'),
     null,
   );
-  assert.equal(window.NovariumV2, undefined);
+  assert.equal(classic.NovariumV2, undefined);
 });
 
 test("?ui=v2 adds the stylesheet and the four tabs, and is remembered", () => {
@@ -123,13 +128,13 @@ test("?ui=v2 adds the stylesheet and the four tabs, and is remembered", () => {
   assert.equal(classic.localStorage.getItem("novariumUi"), "classic");
 });
 
-test("Моят ден, Хора и Още are sheets loaded only when their tab is pressed", () => {
+test("Моят ден, Хора, Още и Специалисти are sheets loaded only when pressed", () => {
   const window = run("https://novariumai.com/?ui=v2");
   assert.deepEqual(
     [...window.NovariumV2.modules],
-    ["day", "people", "more", "workspace"],
+    ["day", "people", "more", "specialists", "workspace"],
   );
-  for (const name of ["day", "people", "more"]) {
+  for (const name of ["day", "people", "more", "specialists"]) {
     assert.match(
       script,
       new RegExp(`${name}: \\(\\) => import\\(\`/v2/${name}\\.mjs`, "u"),

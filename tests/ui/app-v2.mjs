@@ -177,21 +177,22 @@ export async function appV2(browser, origin) {
     },
   );
   try {
-    await page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${origin}/?ui=classic`, { waitUntil: "domcontentloaded" });
     await page
       .locator("#chatInput")
       .waitFor({ state: "visible", timeout: 10000 });
     assert.equal(
       await page.locator(".v2-tabbar").count(),
       0,
-      "v2 is on without being asked",
+      "v2 stays on despite ?ui=classic",
     );
     assert.equal(
       await page.evaluate(() => document.documentElement.dataset.ui),
       undefined,
     );
 
-    await page.goto(`${origin}/?ui=v2`, { waitUntil: "domcontentloaded" });
+    await page.evaluate(() => localStorage.removeItem("novariumUi"));
+    await page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
     await page
       .locator(".v2-tabbar")
       .waitFor({ state: "visible", timeout: 10000 });

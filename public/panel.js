@@ -578,15 +578,18 @@ async function checkWho() {
 // only changes who is signed in, and what the page keeps goes first (see
 // sendRequest). When a newer look found another person while this one
 // waited, the request is not sent: it was read from the console of the
-// person before. A request joins a look still on its way, and the newer
-// look that takes it over: two requests that each read again would take
-// each other's reads over until neither could tell. Every request on one
-// look is told what it says before any of them goes; the one asked first
-// still goes first (see sendRequest). `change` is state.change when the
-// request was asked.
+// person before. A request joins a look still on its way, and every newer
+// look that takes it over, until one decides: two requests that each read
+// again would take each other's reads over until neither could tell. A look
+// is taken over only by a newer read, and the newest look decides once the
+// page's events stop, so a request never goes, nor is refused, on looks
+// that decided nothing (a burst of events takes several looks over at
+// once). Every request on one look is told what it says before any of them
+// goes; the one asked first still goes first (see sendRequest). `change` is
+// state.change when the request was asked.
 async function lookBeforeSending(request, change) {
   let look = SUPERSEDED;
-  for (let tries = 0; look === SUPERSEDED && tries < 3; tries += 1) look = await (lookOnWay ?? startLook());
+  while (look === SUPERSEDED) look = await (lookOnWay ?? startLook());
   if (state.change === change) {
     if (look === "same") {
       unveil();
@@ -780,7 +783,13 @@ async function sendRequest(request) {
   // Disconnect was asked (see lookBeforeSending), and the Disconnect's
   // answer shows. Whether it goes is decided on its look, before the
   // sign-out goes: a sign-out lets go what was hidden, which does not say
-  // who is signed in. No request waits for another one's answer.
+  // who is signed in. No request waits for another one's answer. A request
+  // whose turn comes only after something else has run meanwhile (an
+  // answer, an event: the request before it was still reading the cards,
+  // for example) looks again once it comes: another person may have signed
+  // in where the panel does not hear it (a sign-in in another tab writes
+  // nothing to the site's storage). Requests that share one look go on it
+  // at once.
   const turn = lastTurn;
   let endTurn;
   lastTurn = new Promise((resolve) => {
@@ -792,10 +801,17 @@ async function sendRequest(request) {
   let failure = null;
   try {
     let refusal = await lookBeforeSending(request, change);
+    // Whether something else runs before the turn comes.
+    let waited = false;
+    const tick = setTimeout(() => {
+      waited = true;
+    });
     await turn;
+    clearTimeout(tick);
     // A look that noticed another person while this request waited for its
-    // turn stops it too.
+    // turn stops it too; when none did, it looks again.
     if (!refusal && state.change !== change) refusal = changedRefusal(request);
+    else if (!refusal && waited) refusal = await lookBeforeSending(request, change);
     if (refusal) {
       notSent(consoleNote(request.method, request.path, "NOT_SENT", refusal.note), refusal.line);
       return null;
@@ -1013,7 +1029,7 @@ function blankPasswords(value) {
   if (!value || typeof value !== "object") return false;
   let blanked = false;
   for (const key of Object.keys(value)) {
-    if (/password/iu.test(key) && value[key] !== "") {
+    if (/password/iu.test(key.normalize("NFKC")) && value[key] !== "") {
       value[key] = "";
       blanked = true;
     } else if (blankPasswords(value[key])) {
@@ -1025,35 +1041,42 @@ function blankPasswords(value) {
 
 // Text that gives a password: a name with "password" in it before ":" or
 // "=" ("password": …, "newPassword": …, password=…, user[password]=…,
-// user%5Bpassword%5D=…); a quoted name with "password" in it where a key
-// starts (at the start of a line, or after "{" or ","), before ":", "=" or
-// the next quoted value ("password confirmation": …); or a --password
-// option. Quotes a phone or a document types (“…”, „…“, ‘…’), quotes
-// escaped in code (\"…\"), the quotes, ":" and "=" a Chinese keyboard
-// types (「…」, ＂…＂, ：, ＝) and the dash a phone or a document makes of
-// "--" (—password, –password) count as the plain ones. Text that only
-// names the word gives none: a task about a password reset page, or about a
-// „Reset password“ button.
+// user%5Bpassword%5D=…, data['password'] = …); a quoted name with
+// "password" in it where a key starts (at the start of a line, or after
+// "{" or ","), before ":" or "=", or before the next quoted value after a
+// space ("password confirmation": …, "password" "…"); or a --password
+// option (not right after a letter or a digit). Quotes a phone or a
+// document types (“…”, „…“, ‘…’), quotes escaped in code (\"…\"), what a
+// Chinese keyboard types (「…」, ＂…＂, ：, ＝, 【…】 and letters as wide as
+// a character) and the dash a phone or a document makes of "--" (—password,
+// –password) count as the plain ones. Text that only names the word gives
+// none: a task about a password reset page, about a „Reset password“
+// button (also after a comma, in a list of buttons), or with a dash between
+// two words (the login page—password reset).
 function givesPassword(text) {
   const plain = text
     .replace(/[“”„‟«»″「」『』]/gu, '"')
     .replace(/[‘’‚‛′]/gu, "'")
+    .replace(/【/gu, "[")
+    .replace(/】/gu, "]")
     .normalize("NFKC")
     .replace(/[‒–—]/gu, "--")
     .replace(/\\+(["'])/gu, "$1");
-  return /password[\w.%[\]-]*["']?\s*[:=]|(?:^|[{,])\s*["'][^"'\n]*password[^"'\n]*["']\s*[:="']|--password/imu.test(plain);
+  return /password(?:[\w.%[\]-]|["']\])*["']?\s*[:=]|(?:^|[{,])\s*["'][^"'\n]*password[^"'\n]*["'](?:\s*[:=]|\s+["'])|(?:^|[^\p{L}\p{N}])--password/imu.test(
+    plain,
+  );
 }
 
 // A password typed into the body (under any key with "password" in its
-// name, at any depth) is sent once and cleared from the box as it goes, so
-// it is not left on the page for the next person, nor sent again with the
-// next request. It also goes when whose page this is changes, when the
-// page is not seen and when the panel leaves the page. A body that is no
-// JSON object or list (or a JSON text in quotes) goes whole when it gives
-// a password (see givesPassword).
+// name, at any depth, also in wide letters) is sent once and cleared from
+// the box as it goes, so it is not left on the page for the next person,
+// nor sent again with the next request. It also goes when whose page this
+// is changes, when the page is not seen and when the panel leaves the page.
+// A body that is no JSON object or list (or a JSON text in quotes) goes
+// whole when it gives a password (see givesPassword).
 function forgetTypedPasswords() {
   const text = els.requestBody.value;
-  if (!/password/iu.test(text)) return;
+  if (!/password/iu.test(text.normalize("NFKC"))) return;
   let data;
   try {
     data = JSON.parse(text);

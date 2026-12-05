@@ -44,11 +44,14 @@ test("the panel lives at /panel; the home page and Поверителност st
 });
 
 // The panel (public/panel.js) in jsdom. fetch answers at once with "{}",
-// or with what respond(url, window) gives, except a request that hold(url)
-// matches, which waits for its release(). confirm answers with `yes`.
-// jsdom cannot leave a page: each try to is counted in `left`. An error
-// inside a click or another handler of the panel fails the test (jsdom
-// itself only reports it).
+// or with what respond(url, window) gives when the request is sent, except
+// a request that hold(url) matches, which waits for its release() (or
+// releaseWhere(url) for that address only). confirm answers with `yes`.
+// `sent` has the requests the panel sends for the person; `all` also has
+// its reads of who is signed in (GET /api/auth/session), before every
+// request and when the page is seen again. jsdom cannot leave a page: each
+// try to is counted in `left`. An error inside a click or another handler
+// of the panel fails the test (jsdom itself only reports it).
 async function openPanel(t, { yes = true, hold = () => false, respond = () => null } = {}) {
   const { JSDOM, VirtualConsole } = await import("jsdom");
   const left = [];
@@ -56,8 +59,14 @@ async function openPanel(t, { yes = true, hold = () => false, respond = () => nu
   const virtualConsole = new VirtualConsole();
   virtualConsole.forwardTo(console, { jsdomErrors: "none" });
   virtualConsole.on("jsdomError", (error) => {
-    if (/navigation to another Document/u.test(error.message)) left.push(error.message);
-    else errors.push(error.message);
+    if (/navigation to another Document/u.test(error.message)) {
+      left.push(error.message);
+      return;
+    }
+    errors.push(error.message);
+    // A failing test body would hide the failing check below: the cause is
+    // printed too.
+    console.error(error.cause ?? error.detail ?? error);
   });
   const { window } = new JSDOM(readPublic("panel.html"), {
     runScripts: "outside-only",
@@ -69,14 +78,18 @@ async function openPanel(t, { yes = true, hold = () => false, respond = () => nu
     assert.deepEqual(errors, [], "no error inside the panel");
   });
   const sent = [];
+  const all = [];
   const asked = [];
   const held = [];
   const answer = (url) =>
     respond(url, window) || { ok: true, status: 200, statusText: "OK", text: async () => "{}" };
   window.fetch = (url, init = {}) => {
-    sent.push({ url: String(url), method: init.method || "GET", body: init.body });
-    if (!hold(String(url))) return Promise.resolve(answer(String(url)));
-    return new Promise((resolve) => held.push(() => resolve(answer(String(url)))));
+    const request = { url: String(url), method: init.method || "GET", body: init.body };
+    all.push(request);
+    if (request.url !== "/api/auth/session") sent.push(request);
+    const value = answer(request.url);
+    if (!hold(request.url)) return Promise.resolve(value);
+    return new Promise((resolve) => held.push({ url: request.url, go: () => resolve(value) }));
   };
   window.confirm = (question) => {
     asked.push(question);
@@ -86,17 +99,38 @@ async function openPanel(t, { yes = true, hold = () => false, respond = () => nu
   const settle = () => new Promise((done) => setTimeout(done, 0));
   await settle();
   sent.length = 0;
+  all.length = 0;
   const doc = window.document;
+  const look = async (event) => {
+    window.dispatchEvent(event);
+    await settle();
+    await settle();
+  };
   return {
     window,
     sent,
+    all,
     asked,
     left,
     settle,
-    release: () => held.splice(0).forEach((go) => go()),
+    release: () => held.splice(0).forEach(({ go }) => go()),
+    releaseWhere: (url) => {
+      const now = held.filter((request) => request.url === url);
+      held.splice(0, held.length, ...held.filter((request) => request.url !== url));
+      now.forEach(({ go }) => go());
+    },
     requests: () => sent.map(({ method, url }) => `${method} ${url}`),
+    everything: () => all.map(({ method, url }) => `${method} ${url}`),
     output: () => doc.getElementById("responseOutput").textContent,
     link: () => doc.querySelector("#responseOutput a"),
+    console: () => ["requestMethod", "requestPath", "requestBody"].map((id) => doc.getElementById(id).value),
+    cards: () => ["googleStatus", "githubStatus", "mcpStatus"].map((id) => doc.getElementById(id).textContent),
+    // „Провери пак“ under a hidden answer.
+    checkAgain: async () => {
+      doc.querySelector("#responseOutput button").click();
+      await settle();
+      await settle();
+    },
     // Types a request into the console and presses „Изпълни“.
     run: async (method, path, body = "") => {
       doc.getElementById("requestMethod").value = method;
@@ -104,6 +138,17 @@ async function openPanel(t, { yes = true, hold = () => false, respond = () => nu
       doc.getElementById("requestBody").value = body;
       doc.getElementById("requestForm").requestSubmit();
       await settle();
+      await settle();
+    },
+    // The panel is no longer seen: another tab or app is in front, or the
+    // page goes into the browser's memory for Back.
+    hide: async ({ back = false } = {}) => {
+      if (back) {
+        window.dispatchEvent(new window.PageTransitionEvent("pagehide", { persisted: true }));
+      } else {
+        Object.defineProperty(doc, "visibilityState", { value: "hidden", configurable: true });
+        doc.dispatchEvent(new window.Event("visibilitychange"));
+      }
       await settle();
     },
     // The panel is seen again after another tab or app was in front, or
@@ -118,6 +163,11 @@ async function openPanel(t, { yes = true, hold = () => false, respond = () => nu
       await settle();
       await settle();
     },
+    // The panel's window is used again (a window beside the site's is
+    // never hidden).
+    focus: () => look(new window.FocusEvent("focus")),
+    // Another tab of the site writes to the site's storage.
+    storage: (key) => look(new window.StorageEvent("storage", { key })),
     // Whether the browser would ask before the page is left another way.
     asksBeforeUnload: () => {
       const event = new window.Event("beforeunload", { cancelable: true });
@@ -128,14 +178,17 @@ async function openPanel(t, { yes = true, hold = () => false, respond = () => nu
 }
 
 // Who is signed in, as GET /api/auth/session answers.
-function sessionAnswer(id) {
+function sessionAnswer(id, role = "member") {
   return {
     ok: true,
     status: 200,
     statusText: "OK",
-    text: async () => JSON.stringify({ authenticated: Boolean(id), user: id ? { id } : null }),
+    text: async () => JSON.stringify({ authenticated: Boolean(id), user: id ? { id, role } : null }),
   };
 }
+
+// The server cannot say who is signed in (a limit, or sign-in is down).
+const NO_ANSWER = { ok: false, status: 429, statusText: "Too Many Requests", text: async () => "{}" };
 
 // Answer headers as fetch gives them.
 function headersOf(values) {
@@ -313,8 +366,16 @@ test("GitHub Disconnect and Revoke wait for the answer with their button off, th
   panel.release();
   await panel.settle();
   await panel.settle();
-  // A disconnect can sign the person out: who is signed in is read again.
-  assert.deepEqual(panel.requests(), ["POST /api/github/disconnect", "GET /api/auth/session", "GET /api/github/status"]);
+  // A disconnect can sign the person out: who is signed in is read again,
+  // and every card.
+  assert.deepEqual(panel.everything(), [
+    "GET /api/auth/session",
+    "POST /api/github/disconnect",
+    "GET /api/auth/session",
+    "GET /api/google/status",
+    "GET /api/github/status",
+    "GET /api/connections",
+  ]);
   assert.equal(github.disabled, false);
   assert.equal(runBtn.disabled, false);
 
@@ -363,7 +424,12 @@ test("a stop sent from the console asks the site's question and reads its card",
   const github = await openPanel(t);
   await github.run("POST", "https://novariumai.com/API/GitHub/Disconnect", "{}");
   assert.deepEqual(github.asked, ["Да спра ли достъпа на NovariumAI до GitHub?"]);
-  assert.deepEqual(github.requests().slice(1), ["GET /api/auth/session", "GET /api/github/status"]);
+  assert.deepEqual(github.requests(), [
+    "POST https://novariumai.com/API/GitHub/Disconnect",
+    "GET /api/google/status",
+    "GET /api/github/status",
+    "GET /api/connections",
+  ]);
 
   // Two slashes at the end are no route of the server, and another site's
   // address is not this server: the plain question, and no card is read.
@@ -530,8 +596,21 @@ test("signing in or out, or deleting the account, frees the file of the person b
     await panel.run("POST", path, "{}");
     const question = path.endsWith("disconnect") ? "Да спра ли достъпа на NovariumAI до GitHub?" : GENERIC("POST", path);
     assert.deepEqual(panel.asked, [question + FILE_GOES], path);
-    // Then who is signed in is read again (a disconnect also reads its card).
-    assert.deepEqual(panel.requests().slice(0, 3), ["GET /api/account/export", `POST ${path}`, "GET /api/auth/session"], path);
+    // Who is signed in is read before and again after, and every card.
+    assert.deepEqual(
+      panel.everything(),
+      [
+        "GET /api/auth/session",
+        "GET /api/account/export",
+        "GET /api/auth/session",
+        `POST ${path}`,
+        "GET /api/auth/session",
+        "GET /api/google/status",
+        "GET /api/github/status",
+        "GET /api/connections",
+      ],
+      path,
+    );
     assert.equal(panel.link(), null, path);
     assert.deepEqual(freed, ["blob:https://novariumai.com/1"], path);
   }
@@ -572,14 +651,14 @@ test("signing in or out, or deleting the account, frees the file of the person b
   assert.deepEqual(readFreed, []);
 });
 
-test("a sign-out or another person's sign-in elsewhere takes the answer and the file away", async (t) => {
+test("a sign-out or another person's sign-in elsewhere takes the answer, the file and the console away", async (t) => {
   let who = "member-a";
   let made = 0;
   const freed = [];
   const panel = await openPanel(t, {
     hold: (url) => url === "/api/videos",
     respond: (url, window) => {
-      if (url === "/api/auth/session") return sessionAnswer(who);
+      if (url === "/api/auth/session") return who === undefined ? NO_ANSWER : sessionAnswer(who);
       if (url === "/api/account/export") return dataCopyAnswer(window);
       if (url === "/api/videos") return videoAnswer(window);
       return null;
@@ -595,18 +674,28 @@ test("a sign-out or another person's sign-in elsewhere takes the answer and the 
 
   // Seen again by the same person: everything stays.
   await panel.seen();
-  assert.deepEqual(panel.requests(), ["GET /api/account/export", "GET /api/auth/session"]);
+  assert.deepEqual(panel.everything(), ["GET /api/auth/session", "GET /api/account/export", "GET /api/auth/session"]);
   assert.match(panel.output(), /"memories": \[\][\s\S]*Свали novarium-data-2026-12-04\.json$/u);
   await panel.seen({ back: true });
   assert.ok(panel.link());
   assert.deepEqual(freed, []);
 
-  // Signed out in another tab: the copy and the answer go.
+  // Signed out in another tab: the copy, the answer and the request in the
+  // console go, and the cards are read again.
   who = null;
+  panel.all.length = 0;
   await panel.seen();
   assert.equal(panel.output(), "Входът в сайта се смени, затова последният отговор и файлът са махнати.");
   assert.equal(panel.link(), null);
   assert.deepEqual(freed, ["blob:https://novariumai.com/1"]);
+  assert.deepEqual(panel.console(), ["GET", "/health", ""]);
+  assert.deepEqual(panel.everything(), [
+    "GET /api/auth/session",
+    "GET /api/auth/session",
+    "GET /api/google/status",
+    "GET /api/github/status",
+    "GET /api/connections",
+  ]);
 
   // Back brings the page from the browser's memory after another person
   // signed in: what came before is not shown to them.
@@ -628,22 +717,27 @@ test("a sign-out or another person's sign-in elsewhere takes the answer and the 
   assert.equal(panel.link(), null);
   assert.equal(made, 2, "no file is kept for the person after");
 
-  // When the server cannot say who is signed in, nothing is taken away.
+  // When the server cannot say who is signed in, the answer and the file
+  // are hidden, not let go; „Провери пак“ shows them to the same person.
   await panel.run("GET", "/api/account/export");
   who = undefined;
-  panel.window.fetch = async (url) => {
-    panel.sent.push({ url: String(url), method: "GET" });
-    return { ok: false, status: 429, statusText: "Too Many Requests", text: async () => "{}" };
-  };
   await panel.seen();
-  assert.ok(panel.link());
+  assert.equal(
+    panel.output(),
+    "Не успях да проверя кой е влязъл в сайта, затова последният отговор и файлът са скрити. Провери пак",
+  );
+  assert.equal(panel.link(), null);
+  assert.equal(freed.length, 2);
+  who = "member-c";
+  await panel.checkAgain();
+  assert.match(panel.output(), /"memories": \[\][\s\S]*Свали novarium-data-2026-12-04\.json$/u);
 });
 
-test("when the panel could not learn who is signed in, it takes nothing away on the next look", async (t) => {
-  let answer = { ok: false, status: 429, statusText: "Too Many Requests", text: async () => "{}" };
+test("an answer that came while nobody could say who is signed in goes once the panel learns who it is", async (t) => {
+  let session = NO_ANSWER;
   const panel = await openPanel(t, {
     respond: (url, window) => {
-      if (url === "/api/auth/session") return answer;
+      if (url === "/api/auth/session") return session;
       if (url === "/api/account/export") return dataCopyAnswer(window);
       return null;
     },
@@ -651,12 +745,430 @@ test("when the panel could not learn who is signed in, it takes nothing away on 
   const freed = [];
   panel.window.URL.createObjectURL = () => "blob:https://novariumai.com/1";
   panel.window.URL.revokeObjectURL = (url) => freed.push(url);
+  // The panel can be used while the server cannot say who is signed in.
   await panel.run("GET", "/api/account/export");
-  // The first answer only says who it is from now on.
-  answer = sessionAnswer("member-a");
+  assert.ok(panel.link());
+  // Then the server says who is signed in: whose the copy was, nobody can
+  // tell, so it goes.
+  session = sessionAnswer("member-a");
+  await panel.seen();
+  assert.equal(panel.output(), "Не беше ясно кой е влязъл в сайта, затова последният отговор и файлът са махнати.");
+  assert.deepEqual(freed, ["blob:https://novariumai.com/1"]);
+  // From then on the panel knows: the next copy stays for the same person.
+  await panel.run("GET", "/api/account/export");
   await panel.seen();
   assert.ok(panel.link());
+});
+
+test("while the page is not seen, the answer and the file are hidden until a look says who it is", async (t) => {
+  let session = sessionAnswer("member-a");
+  let made = 0;
+  const freed = [];
+  const panel = await openPanel(t, {
+    hold: (url) => url === "/api/videos",
+    respond: (url, window) => {
+      if (url === "/api/auth/session") return session;
+      if (url === "/api/account/export") return dataCopyAnswer(window);
+      if (url === "/api/videos") return videoAnswer(window);
+      return null;
+    },
+  });
+  panel.window.URL.createObjectURL = () => {
+    made += 1;
+    return `blob:https://novariumai.com/${made}`;
+  };
+  panel.window.URL.revokeObjectURL = (url) => freed.push(url);
+  await panel.run("GET", "/api/account/export");
+  const shown = panel.output();
+  assert.ok(panel.link());
+
+  // Another tab or app in front: whoever looks next sees only a note until
+  // the server says who is signed in.
+  await panel.hide();
+  assert.equal(panel.output(), "Проверявам кой е влязъл в сайта…");
+  assert.equal(panel.link(), null);
+  await panel.seen();
+  assert.equal(panel.output(), shown);
+  assert.ok(panel.link());
+
+  // Going into the browser's memory for Back hides them too.
+  await panel.hide({ back: true });
+  assert.equal(panel.link(), null);
+  await panel.seen({ back: true });
+  assert.equal(panel.output(), shown);
+
+  // A look that gets no answer keeps them hidden, with „Провери пак“.
+  await panel.hide();
+  session = NO_ANSWER;
+  await panel.seen();
+  assert.equal(
+    panel.output(),
+    "Не успях да проверя кой е влязъл в сайта, затова последният отговор и файлът са скрити. Провери пак",
+  );
+  assert.equal(panel.link(), null);
+  // While they are hidden, no request goes: it would show under them.
+  await panel.run("GET", "/api/todos");
+  assert.deepEqual(panel.requests(), ["GET /api/account/export"]);
+  assert.match(panel.output(), /скрити\. Провери пак$/u);
+  // The same person, once the server answers: back as they were.
+  session = sessionAnswer("member-a");
+  await panel.checkAgain();
+  assert.equal(panel.output(), shown);
   assert.deepEqual(freed, []);
+
+  // An answer that comes while the page is not seen waits for the look too.
+  await panel.run("POST", "/api/videos", '{ "prompt": "кафе на плажа" }');
+  await panel.hide();
+  panel.release();
+  await panel.settle();
+  await panel.settle();
+  assert.equal(panel.output(), "Проверявам кой е влязъл в сайта…");
+  assert.equal(panel.link(), null);
+  await panel.seen();
+  assert.match(panel.output(), /POST \/api\/videos -> 200 OK[\s\S]*Свали novarium-file\.mp4$/u);
+
+  // „Изчисти“ lets go of what was hidden, and the next answer shows.
+  await panel.hide();
+  session = NO_ANSWER;
+  await panel.seen();
+  assert.equal(panel.link(), null);
+  const clear = panel.window.document.getElementById("clearResponseBtn");
+  clear.click();
+  assert.equal(panel.output(), "Няма изпълнена заявка.");
+  await panel.run("GET", "/api/todos");
+  assert.match(panel.output(), /GET \/api\/todos -> 200 OK/u);
+
+  // An answer that was on its way stays hidden after „Изчисти“: it is the
+  // person's before.
+  session = sessionAnswer("member-a");
+  await panel.run("POST", "/api/videos", '{ "prompt": "кафе на плажа" }');
+  session = NO_ANSWER;
+  await panel.focus();
+  clear.click();
+  panel.release();
+  await panel.settle();
+  await panel.settle();
+  assert.equal(panel.link(), null);
+  assert.match(panel.output(), /^Не успях да проверя кой е влязъл в сайта, затова последният отговор и файлът са скрити\./u);
+  session = sessionAnswer("member-a");
+  await panel.checkAgain();
+  assert.match(panel.output(), /Свали novarium-file\.mp4$/u);
+});
+
+test("before a request goes, the panel reads who is signed in: nothing of the person before goes out or stays", async (t) => {
+  let who = "member-a";
+  const panel = await openPanel(t, {
+    respond: (url, window) => {
+      if (url === "/api/auth/session") return sessionAnswer(who);
+      if (url === "/api/account/export") return dataCopyAnswer(window);
+      if (url === "/api/connections") {
+        const body = JSON.stringify({ grants: [{ grantId: `grant-of-${who}` }] });
+        return { ok: true, status: 200, statusText: "OK", text: async () => body };
+      }
+      return null;
+    },
+  });
+  const freed = [];
+  panel.window.URL.createObjectURL = () => "blob:https://novariumai.com/1";
+  panel.window.URL.revokeObjectURL = (url) => freed.push(url);
+  const doc = panel.window.document;
+  assert.match(panel.cards()[2], /grant-of-member-a/u);
+  await panel.run("GET", "/api/account/export");
+  // A types a message and a grant id, then signs out in the window beside
+  // the panel, and B signs in there; the panel is never hidden.
+  doc.getElementById("requestMethod").value = "POST";
+  doc.getElementById("requestPath").value = "/chat/chat";
+  doc.getElementById("requestBody").value = '{ "message": "Лична тайна на A" }';
+  doc.getElementById("grantIdInput").value = "grant-of-member-a";
+  who = "member-b";
+  panel.all.length = 0;
+  doc.getElementById("requestForm").requestSubmit();
+  await panel.settle();
+  await panel.settle();
+  // Two reads say it is B: A's message is not sent for B, and A's answer,
+  // file, console and grant id go; the cards are read for B.
+  assert.deepEqual(panel.everything(), [
+    "GET /api/auth/session",
+    "GET /api/auth/session",
+    "GET /api/google/status",
+    "GET /api/github/status",
+    "GET /api/connections",
+  ]);
+  assert.equal(panel.link(), null);
+  assert.deepEqual(freed, ["blob:https://novariumai.com/1"]);
+  assert.match(
+    panel.output(),
+    /POST \/chat\/chat -> 0 NOT_SENT\n\nВходът в сайта се смени, затова последният отговор и файлът са махнати\. Заявката не е изпратена\.$/u,
+  );
+  assert.deepEqual(panel.console(), ["GET", "/health", ""]);
+  assert.equal(doc.getElementById("grantIdInput").value, "");
+  assert.match(panel.cards()[2], /grant-of-member-b/u);
+  assert.ok(!panel.sent.some(({ url }) => url === "/chat/chat"));
+  // B's own request then goes.
+  panel.sent.length = 0;
+  await panel.run("GET", "/api/todos");
+  assert.deepEqual(panel.requests(), ["GET /api/todos"]);
+});
+
+test("the panel looks again when its window is used again and when another tab of the site signs in or out", async (t) => {
+  let who = "member-a";
+  const panel = await openPanel(t, {
+    respond: (url, window) => {
+      if (url === "/api/auth/session") return sessionAnswer(who);
+      if (url === "/api/account/export") return dataCopyAnswer(window);
+      return null;
+    },
+  });
+  panel.window.URL.createObjectURL = () => "blob:https://novariumai.com/1";
+  panel.window.URL.revokeObjectURL = () => {};
+  await panel.run("GET", "/api/account/export");
+  panel.all.length = 0;
+  // What the site keeps for other things is no sign-in or sign-out.
+  await panel.storage("novariumTheme");
+  assert.deepEqual(panel.everything(), []);
+  // The site writes its chat number on a sign-in or sign-out...
+  await panel.storage("synchronSessionId");
+  assert.deepEqual(panel.everything(), ["GET /api/auth/session"]);
+  assert.ok(panel.link(), "the same person keeps the copy");
+  // ...and empties its storage when the account is deleted.
+  who = null;
+  await panel.storage(null);
+  assert.equal(panel.link(), null);
+  assert.equal(panel.output(), "Входът в сайта се смени, затова последният отговор и файлът са махнати.");
+  // A window beside the site's is looked at again when it is used again.
+  await panel.run("GET", "/api/account/export");
+  assert.ok(panel.link());
+  who = "member-b";
+  await panel.focus();
+  assert.equal(panel.link(), null);
+});
+
+test("the owner is one person signed in with GitHub or with Google only, and one odd read takes nothing away", async (t) => {
+  const queue = [];
+  let session = sessionAnswer("radostinvgeorgiev-commits", "owner");
+  const freed = [];
+  const panel = await openPanel(t, {
+    respond: (url, window) => {
+      if (url === "/api/auth/session") return queue.shift() ?? session;
+      if (url === "/api/videos") return videoAnswer(window);
+      return null;
+    },
+  });
+  panel.window.URL.createObjectURL = () => "blob:https://novariumai.com/1";
+  panel.window.URL.revokeObjectURL = (url) => freed.push(url);
+  await panel.run("POST", "/api/videos", '{ "prompt": "кафе на плажа" }');
+  const shown = panel.output();
+  assert.ok(panel.link());
+  // Signed in with Google only, the owner has another id.
+  session = sessionAnswer("uid-of-the-owner", "owner");
+  await panel.seen();
+  assert.equal(panel.output(), shown);
+  // One read that says nobody, then the owner again: no sign-out.
+  queue.push(sessionAnswer(null));
+  await panel.seen();
+  assert.equal(panel.output(), shown);
+  // One read that says someone else and one with no answer: hidden, not
+  // let go, until a look says it is the owner.
+  queue.push(sessionAnswer("member-x"), NO_ANSWER);
+  await panel.seen();
+  assert.equal(panel.link(), null);
+  assert.match(panel.output(), /^Не успях да проверя кой е влязъл в сайта/u);
+  await panel.checkAgain();
+  assert.equal(panel.output(), shown);
+  assert.deepEqual(freed, [], "the paid video stays to be saved");
+  // A request does not go while the reads disagree.
+  queue.push(sessionAnswer("member-x"), NO_ANSWER);
+  await panel.run("GET", "/api/todos");
+  assert.deepEqual(panel.requests(), ["POST /api/videos"]);
+  assert.equal(panel.link(), null);
+  await panel.checkAgain();
+  assert.equal(panel.output(), shown);
+});
+
+test("a request with nothing kept goes when the server cannot say who is signed in, but not when its reads disagree", async (t) => {
+  const queue = [];
+  const panel = await openPanel(t, {
+    respond: (url) => (url === "/api/auth/session" ? (queue.shift() ?? sessionAnswer("member-a")) : null),
+  });
+  // No answer: the person using the panel goes on.
+  queue.push(NO_ANSWER);
+  await panel.run("GET", "/health/status");
+  assert.deepEqual(panel.requests(), ["GET /health/status"]);
+  panel.window.document.getElementById("clearResponseBtn").click();
+  // One read says someone else and the next does not say the same.
+  queue.push(sessionAnswer("member-b"), NO_ANSWER);
+  await panel.run("GET", "/api/todos");
+  assert.deepEqual(panel.requests(), ["GET /health/status"]);
+  assert.match(
+    panel.output(),
+    /GET \/api\/todos -> 0 NOT_SENT\n\nНе успях да проверя кой е влязъл в сайта, затова заявката не е изпратена\. Опитай пак\.$/u,
+  );
+  await panel.run("GET", "/api/todos");
+  assert.deepEqual(panel.requests(), ["GET /health/status", "GET /api/todos"]);
+});
+
+test("a noticed change says what it took away", async (t) => {
+  let who = "member-a";
+  const panel = await openPanel(t, {
+    respond: (url, window) => {
+      if (url === "/api/auth/session") return sessionAnswer(who);
+      if (url === "/api/account/export") return dataCopyAnswer(window);
+      return null;
+    },
+  });
+  panel.window.URL.createObjectURL = () => "blob:https://novariumai.com/1";
+  panel.window.URL.revokeObjectURL = () => {};
+  const doc = panel.window.document;
+  const change = async (to) => {
+    who = to;
+    await panel.seen();
+    return panel.output();
+  };
+  await panel.run("GET", "/api/todos");
+  assert.equal(await change("member-b"), "Входът в сайта се смени, затова последният отговор е махнат.");
+  // A click that loads a request leaves the file and no answer.
+  await panel.run("GET", "/api/account/export");
+  [...doc.querySelectorAll(".endpoint-button")].find((button) => button.textContent === "GET/api/todos").click();
+  assert.equal(await change("member-c"), "Входът в сайта се смени, затова файлът е махнат.");
+  assert.equal(await change("member-d"), "Входът в сайта се смени.");
+});
+
+test("after a sign-in from the panel, only an answer of the server says who it is", async (t) => {
+  let session = sessionAnswer(null);
+  // The read after the sign-in waits; the one before it does not.
+  let reads = null;
+  const panel = await openPanel(t, {
+    hold: (url) => {
+      if (url !== "/api/auth/session" || reads === null) return false;
+      reads += 1;
+      return reads === 2;
+    },
+    respond: (url, window) => {
+      if (url === "/api/auth/session") return session;
+      // The server signs the person in.
+      if (url === "/api/auth/login") session = sessionAnswer("member-a");
+      if (url === "/api/account/export") return dataCopyAnswer(window);
+      return null;
+    },
+  });
+  panel.window.URL.createObjectURL = () => "blob:https://novariumai.com/1";
+  panel.window.URL.revokeObjectURL = () => {};
+  const doc = panel.window.document;
+  reads = 0;
+  await panel.run("POST", "/api/auth/login", '{ "email": "a@example.com", "password": "x" }');
+  assert.match(panel.output(), /POST \/api\/auth\/login -> 200 OK/u);
+  // While the read after the sign-in is on its way, nothing waits for an
+  // answer: „Изпълни“ is on, and leaving loses nothing.
+  assert.equal(doc.getElementById("runBtn").disabled, false);
+  assert.equal(panel.asksBeforeUnload(), false);
+  // Meanwhile A signs out in another tab and B signs in there, and the
+  // page is seen: that newer look says it is B, and the older read (which
+  // still says A) does not undo it.
+  reads = null;
+  session = sessionAnswer("member-b");
+  await panel.seen();
+  panel.release();
+  await panel.settle();
+  await panel.run("GET", "/api/account/export");
+  assert.ok(panel.link(), "B's copy is made");
+  await panel.seen();
+  assert.ok(panel.link(), "and stays for B");
+
+  // A sign-out whose read gets no answer: the page still compares with the
+  // person before, so the next person's look takes the answer away.
+  session = NO_ANSWER;
+  await panel.run("POST", "/api/auth/logout", "{}");
+  assert.match(panel.output(), /POST \/api\/auth\/logout -> 200 OK/u);
+  session = sessionAnswer("member-c");
+  await panel.seen();
+  assert.equal(panel.output(), "Входът в сайта се смени, затова последният отговор е махнат.");
+});
+
+test("after a sign-in from the panel, the person the server names is the page's person", async (t) => {
+  let session = sessionAnswer(null);
+  const panel = await openPanel(t, {
+    hold: (url) => url === "/api/videos",
+    respond: (url, window) => {
+      if (url === "/api/auth/session") return session;
+      if (url === "/api/auth/login") session = sessionAnswer("member-b");
+      if (url === "/api/videos") return videoAnswer(window);
+      return null;
+    },
+  });
+  panel.window.URL.createObjectURL = () => "blob:https://novariumai.com/1";
+  panel.window.URL.revokeObjectURL = () => {};
+  await panel.run("POST", "/api/auth/login", '{ "email": "b@example.com", "password": "x" }');
+  await panel.run("POST", "/api/videos", '{ "prompt": "кафе на плажа" }');
+  assert.ok(panel.requests().includes("POST /api/videos"));
+  // Seen again while the video is made: the same person, so it is shown.
+  await panel.seen();
+  panel.release();
+  await panel.settle();
+  await panel.settle();
+  assert.match(panel.output(), /POST \/api\/videos -> 200 OK[\s\S]*Свали novarium-file\.mp4$/u);
+});
+
+test("the panel reads who is signed in when it opens, so the next person gets the cards read again", async (t) => {
+  let who = "member-a";
+  const panel = await openPanel(t, {
+    respond: (url) => {
+      if (url === "/api/auth/session") return sessionAnswer(who);
+      if (url === "/api/connections") {
+        const body = JSON.stringify({ grants: [{ grantId: `grant-of-${who}` }] });
+        return { ok: true, status: 200, statusText: "OK", text: async () => body };
+      }
+      return null;
+    },
+  });
+  assert.match(panel.cards()[2], /grant-of-member-a/u);
+  // B signs in elsewhere before anything is sent from the panel.
+  who = "member-b";
+  await panel.seen();
+  assert.match(panel.cards()[2], /grant-of-member-b/u);
+  assert.equal(panel.output(), "Входът в сайта се смени.");
+});
+
+test("GitHub Disconnect stays off until its card is read, and while another request runs", async (t) => {
+  const panel = await openPanel(t, {
+    hold: (url) => ["/api/github/status", "/api/google/disconnect", "/api/todos"].includes(url),
+  });
+  const doc = panel.window.document;
+  const github = doc.getElementById("githubDisconnectBtn");
+  github.click();
+  await panel.settle();
+  await panel.settle();
+  // Answered at once; the cards are read again, and the GitHub one waits.
+  assert.deepEqual(panel.requests(), [
+    "POST /api/github/disconnect",
+    "GET /api/google/status",
+    "GET /api/github/status",
+    "GET /api/connections",
+  ]);
+  assert.equal(github.disabled, true, "no second Disconnect while its card is read");
+  // A Google Disconnect goes meanwhile. When the GitHub card has been read,
+  // its button stays off while the Google one runs.
+  doc.getElementById("googleDisconnectBtn").click();
+  await panel.settle();
+  await panel.settle();
+  assert.deepEqual(panel.requests().slice(4), ["POST /api/google/disconnect"]);
+  panel.releaseWhere("/api/github/status");
+  await panel.settle();
+  await panel.settle();
+  assert.equal(github.disabled, true, "off while the Google Disconnect runs");
+  panel.releaseWhere("/api/google/disconnect");
+  await panel.settle();
+  await panel.settle();
+  assert.equal(github.disabled, false);
+  // Turned on by force while a request runs, its click still sends
+  // nothing: a sign-out waits for the answers on their way.
+  await panel.run("GET", "/api/todos");
+  github.disabled = false;
+  github.click();
+  await panel.settle();
+  assert.equal(panel.asked.length, 2, "no question either");
+  assert.equal(panel.requests().filter((request) => request === "POST /api/github/disconnect").length, 1);
+  panel.release();
+  await panel.settle();
 });
 
 test("a password typed for a sign-in is cleared from the box once sent", async (t) => {
@@ -670,6 +1182,32 @@ test("a password typed for a sign-in is cleared from the box once sent", async (
   panel.window.document.getElementById("requestForm").requestSubmit();
   await panel.settle();
   assert.ok(!panel.sent.some(({ url, body: sent }) => url === "/api/auth/logout" && /hunter2/u.test(sent)));
+  // Leaving the page blanks a password at any depth; a body that is no
+  // JSON and names a password goes whole.
+  const doc = panel.window.document;
+  body.value = '{ "user": { "Password": "hunter2" }, "note": "остава" }';
+  doc.getElementById("googleConnectBtn").click();
+  assert.deepEqual(JSON.parse(body.value), { user: { Password: "" }, note: "остава" });
+  body.value = '{ "password": "hunter2"';
+  doc.getElementById("githubConnectBtn").click();
+  assert.equal(body.value, "");
+  assert.equal(panel.left.length, 2);
+
+  // The box is cleared as the request goes, not when its answer comes, and
+  // so is any key with "password" in its name.
+  const slow = await openPanel(t, { hold: (url) => url === "/api/auth/login" });
+  const slowBox = slow.window.document.getElementById("requestBody");
+  await slow.run("POST", "/api/auth/login", '{ "email": "a@example.com", "password": "hunter2" }');
+  assert.deepEqual(JSON.parse(slowBox.value), { email: "a@example.com", password: "" });
+  slow.release();
+  await slow.settle();
+  const change = await openPanel(t, { hold: (url) => url === "/api/account/password" });
+  const changeBox = change.window.document.getElementById("requestBody");
+  await change.run("POST", "/api/account/password", '{ "currentPassword": "old1", "newPassword": "new2" }');
+  assert.deepEqual(JSON.parse(change.sent[0].body), { currentPassword: "old1", newPassword: "new2" });
+  assert.deepEqual(JSON.parse(changeBox.value), { currentPassword: "", newPassword: "" });
+  change.release();
+  await change.settle();
 });
 
 test("leaving the page asks first while a file or an answer would be lost", async (t) => {
@@ -686,6 +1224,23 @@ test("leaving the page asks first while a file or an answer would be lost", asyn
   plain.window.document.getElementById("googleConnectBtn").click();
   assert.equal(plain.left.length, 1);
   assert.deepEqual(plain.asked, []);
+  // With nothing to lose, a printed answer still goes as the panel leaves.
+  const printed = await openPanel(t);
+  await printed.run("GET", "/api/memories");
+  assert.match(printed.output(), /GET \/api\/memories -> 200 OK/u);
+  printed.window.document.getElementById("githubConnectBtn").click();
+  assert.equal(printed.left.length, 1);
+  assert.equal(printed.output(), "Няма изпълнена заявка.");
+  // Back after such a leave: the browser asks again for what is made later.
+  await plain.seen({ back: true });
+  const video = plain.window.document;
+  video.getElementById("requestMethod").value = "POST";
+  video.getElementById("requestPath").value = "/api/videos";
+  video.getElementById("requestBody").value = '{ "prompt": "кафе на плажа" }';
+  plain.window.fetch = () => new Promise(() => {});
+  video.getElementById("requestForm").requestSubmit();
+  await plain.settle();
+  assert.equal(plain.asksBeforeUnload(), true);
 
   // A made video waits to be saved: a no stays on the page and keeps the
   // console and the link alive; a yes leaves and lets the file go.
@@ -721,6 +1276,10 @@ test("leaving the page asks first while a file or an answer would be lost", asyn
   assert.deepEqual(freed, ["blob:https://novariumai.com/1"]);
   assert.equal(kept.output(), "Няма изпълнена заявка.", "Back does not bring the answer back");
   assert.equal(kept.asksBeforeUnload(), false, "the panel already asked");
+  // If that leave does not happen after all (Stop, Esc), a file made later
+  // makes the browser ask again.
+  await kept.run("POST", "/api/videos", '{ "prompt": "още едно" }');
+  assert.equal(kept.asksBeforeUnload(), true);
 
   // A video still being made: leaving asks too, and a no keeps the note
   // that it is on its way. With a kept file as well, both are named.
@@ -752,6 +1311,14 @@ test("leaving the page asks first while a file or an answer would be lost", asyn
   assert.equal(making.asksBeforeUnload(), false);
   making.release();
   await making.settle();
+
+  // A video still being made and nothing kept: the browser asks too.
+  const only = await openPanel(t, { hold: (url) => url === "/api/videos" });
+  await only.run("POST", "/api/videos", '{ "prompt": "кафе на плажа" }');
+  assert.equal(only.asksBeforeUnload(), true);
+  only.release();
+  await only.settle();
+  assert.equal(only.asksBeforeUnload(), false);
 });
 
 test("only text answers are read as text", async (t) => {

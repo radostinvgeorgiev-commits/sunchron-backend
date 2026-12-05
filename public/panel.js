@@ -1041,22 +1041,28 @@ function blankPasswords(value) {
 
 // Text that gives a password: a name with "password" in it before ":" or "="
 // ("password": …, "newPassword": …, password=…, user[password]=…,
-// user%5Bpassword%5D=…, data['password'] = …, data[ 'password' ] = …); a
-// quoted name with "password" in it where a key starts (at the start of a
-// line, or after "{" or ","), before ":" or "=", or before the next quoted
-// value after a space ("password confirmation": …, "password" "…"); or a
-// --password option. The option counts at the start of a line, after a sign
-// that is no part of a word (a space, a quote; not a letter, a mark on a
-// letter, a digit or another dash), and right after a letter of a script
-// written without spaces (Chinese, Japanese, Thai, Lao, Khmer, Burmese:
-// 加上--password). Quotes a phone or a document types (“…”, „…“, ‘…’), quotes
-// escaped in code (\"…\"), what a Chinese keyboard types (「…」, ＂…＂, ：, ＝,
-// 【…】, －－ and letters as wide as a character) and the dash a phone or a
-// document makes of "--" (—password, –password) count as the plain ones. Text
-// that only names the word gives none: a task about a password reset page,
-// about a „Reset password“ button (also after a comma, in a list of buttons),
-// or with a dash between two words (the login page—password reset,
-// पन्ने—password, and the Chinese dash: 登录页面——password重置).
+// user%5Bpassword%5D=…, data['password'] = …); a quoted key with "password"
+// in it set in brackets with spaces (data[ 'password' ] = …; not compared
+// with == or ===, nor before =>); a quoted name with "password" in it where a
+// key starts (at the start of a line, or after "{" or ","), before ":" or
+// "=", or before the next quoted value after a space
+// ("password confirmation": …, "password" "…"); or a --password option. The
+// option counts at the start of a line, after a sign that is no part of a
+// word (a space or a quote, also ´ typed as a quote and an emoji with its
+// variation selector; not a letter, a mark on a letter or a digit), and
+// right after a letter of a script written without spaces (Chinese,
+// Japanese, Thai, Lao, Khmer, Burmese: 加上--password). Before "--" a
+// typographic dash is such a sign (参数——--password), a hyphen is not
+// (page---password, a dash as LaTeX writes it); before the dash a phone or a
+// document makes of "--" no dash is. Quotes a phone or a document types
+// (“…”, „…“, ‘…’), quotes escaped in code (\"…\"), what a Chinese keyboard
+// types (「…」, ＂…＂, ：, ＝, 【…】, －－ and letters as wide as a character)
+// and the dash a phone or a document makes of "--" (—password, –password)
+// count as the plain ones. Text that only names the word gives none: a task
+// about a password reset page, about a „Reset password“ button (also after a
+// comma, in a list of buttons, or in brackets before ":" or "=>"), or with a
+// dash between two words (the login page—password reset, पन्ने—password, and
+// the Chinese dash: 登录页面——password重置).
 function givesPassword(text) {
   const plain = text
     .replace(/[“”„‟«»″「」『』]/gu, '"')
@@ -1065,7 +1071,7 @@ function givesPassword(text) {
     .replace(/】/gu, "]")
     .normalize("NFKC")
     .replace(/\\+(["'])/gu, "$1");
-  return /password(?:[\w.%[\]‒–—-]|["']\s*\])*["']?\s*[:=]|(?:^|[{,])\s*["'][^"'\n]*password[^"'\n]*["'](?:\s*[:=]|\s+["'])|(?:^|[^\p{L}\p{M}\p{N}‒–—-])(?:--|[‒–—]+)password|[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}](?:--|[‒–—])password/imu.test(
+  return /password(?:[\w.%[\]‒–—-]|["']\])*["']?\s*[:=]|\[[ \t]*["'](?=[^"'\n]*password)[^"'\n]*["'][ \t]*\][ \t]*=(?![=>])|(?:^|[{,])\s*["'][^"'\n]*password[^"'\n]*["'](?:\s*[:=]|\s+["'])|(?:^|[^\p{L}\p{M}\p{N}‒–—-])\p{M}*[‒–—]+password|(?:^|[^\p{L}\p{M}\p{N}-])\p{M}*--password|[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}](?:--|[‒–—])password/imu.test(
     plain,
   );
 }

@@ -2589,6 +2589,21 @@ test("a typed password leaves the box when the page is not seen, and stays while
     ['{ "task": "Click [ “Reset password” ] => nothing happens"', null],
     ["if ( $_POST[ 'password' ] === '' ) {", null],
     ["$user[ 'name' ] = 'Bob'; // then the password reset page", null],
+    // A key in brackets with spaces is set also through .value, [0] or []
+    // after the brackets, and not when it is compared there; a mark after a
+    // typographic dash changes nothing. A Greek Ι or ι is a letter, so a
+    // dash right after it joins two words.
+    ['form.elements[ "password" ].value = "hunter2";', ""],
+    ["document.forms[ 0 ][ 'password' ].value = 'hunter2'", ""],
+    ["data[ 'password' ][0] = 'hunter2'", ""],
+    ["$_POST[ 'password' ][] = 'hunter2';", ""],
+    ["form[ 'password' ][0].$viewValue = 'hunter2'", ""],
+    ["mysql —\u0301--password hunter2", ""],
+    ["if ( $_POST[ 'password' ][0] === '' ) {", null],
+    ['if (form.elements[ "password" ].value == "") {', null],
+    ['{ "task": "Φάση ΙΙ—password reset στο Safari', null],
+    ['{ "task": "Κεφάλαιο ΙΙΙ--password reset', null],
+    ['{ "task": "Βήμα ι—password reset', null],
   ]) {
     body.value = typed;
     await panel.hide();
@@ -2604,6 +2619,31 @@ test("a typed password leaves the box when the page is not seen, and stays while
     currentPassword: "old1",
     newPassword: "new2",
   });
+});
+
+test("a long body is checked for a password in time that grows with its length", async (t) => {
+  const panel = await openPanel(t);
+  const body = panel.window.document.getElementById("requestBody");
+  // About 400 000 signs each: a key in brackets again and again, each with a
+  // step after it ([ 'password' ].a…), one key with many steps after it and
+  // no "=" ([ 'password' ][0][0]…), and a quoted name before "]" again and
+  // again (password' ]…). A check that went over the rest of the text again
+  // from every key, or tried every way to split the steps, would take
+  // seconds here.
+  for (const typed of [
+    "[ 'password' ].a".repeat(25_000),
+    '[ "password" ].a'.repeat(25_000),
+    `[ 'password' ]${"[0]".repeat(130_000)}`,
+    "password' ]".repeat(36_364),
+  ]) {
+    body.value = typed;
+    const started = performance.now();
+    await panel.hide();
+    const took = performance.now() - started;
+    assert.ok(took < 1000, `${Math.round(took)} ms`);
+    assert.equal(body.value, typed);
+    await panel.seen();
+  }
 });
 
 test("a sign-in or sign-out from the panel lets a typed grant id go", async (t) => {

@@ -1042,8 +1042,9 @@ function blankPasswords(value) {
 // Text that gives a password: a name with "password" in it before ":" or "="
 // ("password": …, "newPassword": …, password=…, user[password]=…,
 // user%5Bpassword%5D=…, data['password'] = …); a quoted key with "password"
-// in it set in brackets with spaces (data[ 'password' ] = …; not compared
-// with == or ===, nor before =>); a quoted name with "password" in it where a
+// in it set in brackets with spaces (data[ 'password' ] = …, also with
+// .value, [0] or [] after the brackets; not compared with == or ===, nor
+// before =>); a quoted name with "password" in it where a
 // key starts (at the start of a line, or after "{" or ","), before ":" or
 // "=", or before the next quoted value after a space
 // ("password confirmation": …, "password" "…"); or a --password option. The
@@ -1061,8 +1062,8 @@ function blankPasswords(value) {
 // count as the plain ones. Text that only names the word gives none: a task
 // about a password reset page, about a „Reset password“ button (also after a
 // comma, in a list of buttons, or in brackets before ":" or "=>"), or with a
-// dash between two words (the login page—password reset, पन्ने—password, and
-// the Chinese dash: 登录页面——password重置).
+// dash between two words (the login page—password reset, पन्ने—password,
+// Φάση ΙΙ—password reset, and the Chinese dash: 登录页面——password重置).
 function givesPassword(text) {
   const plain = text
     .replace(/[“”„‟«»″「」『』]/gu, '"')
@@ -1070,8 +1071,11 @@ function givesPassword(text) {
     .replace(/【/gu, "[")
     .replace(/】/gu, "]")
     .normalize("NFKC")
-    .replace(/\\+(["'])/gu, "$1");
-  return /password(?:[\w.%[\]‒–—-]|["']\])*["']?\s*[:=]|\[[ \t]*["'](?=[^"'\n]*password)[^"'\n]*["'][ \t]*\][ \t]*=(?![=>])|(?:^|[{,])\s*["'][^"'\n]*password[^"'\n]*["'](?:\s*[:=]|\s+["'])|(?:^|[^\p{L}\p{M}\p{N}‒–—-])\p{M}*[‒–—]+password|(?:^|[^\p{L}\p{M}\p{N}-])\p{M}*--password|[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}](?:--|[‒–—])password/imu.test(
+    .replace(/\\+(["'])/gu, "$1")
+    // Small letters instead of the i flag: with that flag a Greek Ι or ι
+    // would count as a mark (U+0345, an iota written under a letter, is one).
+    .toLowerCase();
+  return /password(?:[\w.%[\]‒–—-]|["']\])*["']?\s*[:=]|\[[ \t]*["'](?=[^"'\n]*password)[^"'\n]*["'][ \t]*\](?:\.[\w$]+|\[[^\]"']*\])*[ \t]*=(?![=>])|(?:^|[{,])\s*["'][^"'\n]*password[^"'\n]*["'](?:\s*[:=]|\s+["'])|(?:^|[^\p{L}\p{M}\p{N}‒–—-])\p{M}*(?:--|[‒–—]+)password|[‒–—]\p{M}*--password|[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}](?:--|[‒–—])password/mu.test(
     plain,
   );
 }

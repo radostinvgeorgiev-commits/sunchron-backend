@@ -2493,6 +2493,7 @@ test("a typed password leaves the box when the page is not seen, and stays while
     ["curl -X POST /api/auth/login --password hunter2", ""],
     // Names without quotes, and a piece of a JSON text, plain or escaped.
     ["password_confirmation: hunter2", ""],
+    ["password-confirmation: hunter2", ""],
     ["password.new=hunter2", ""],
     ['password": "hunter2"', ""],
     [String.raw`password\": \"hunter2\"`, ""],
@@ -2512,6 +2513,7 @@ test("a typed password leaves the box when the page is not seen, and stays while
     ["curl -X POST /api/auth/login —password hunter2", ""],
     ["curl -X POST /api/auth/login –password hunter2", ""],
     ["curl -X POST /api/auth/login ‒password hunter2", ""],
+    ["user[password—confirm]=hunter2", ""],
     // Form fields (curl -d, and as the browser shows and sends them).
     ["user[email]=a@example.com&user[password]=hunter2", ""],
     ["user[email]: a@example.com\nuser[password]: hunter2", ""],
@@ -2531,6 +2533,8 @@ test("a typed password leaves the box when the page is not seen, and stays while
     // A password set in code.
     ["data['password'] = 'hunter2'", ""],
     ['config["password"] = "hunter2"', ""],
+    ["data[ 'password' ] = 'hunter2'", ""],
+    ['$config[ "password" ] = "hunter2";', ""],
     // The option at the start, or after a quote; a dash between two words,
     // or a list of buttons after a comma, is no option and no key.
     ["—password hunter2", ""],
@@ -2541,6 +2545,25 @@ test("a typed password leaves the box when the page is not seen, and stays while
     ['{ "task": "Pages 3–password reset"', null],
     ['{ "task": "Провери бутоните „Вход“, „Reset password“"', null],
     ['{ "task": "Check the “Sign in”, “Reset password”"', null],
+    // Right after a letter of a script written without spaces (Chinese,
+    // Japanese, Thai, Lao, Khmer, Burmese) the option counts, also with the
+    // dash a phone makes of "--" or the wide "－－"; the Chinese dash „——“
+    // between two words is none, nor is a dash after a mark on a letter
+    // (Hindi, Arabic).
+    ["｛“task”：“连接测试数据库时加上--password hunter2”｝", ""],
+    ["パスワードは--password hunter2で指定", ""],
+    ["加上—password hunter2", ""],
+    ["加上－－password hunter2", ""],
+    ["接続テスト--password hunter2", ""],
+    ["ใช้--password hunter2", ""],
+    ["ໃຊ້--password hunter2", ""],
+    ["ប្រើ--password hunter2", ""],
+    ["သုံး--password hunter2", ""],
+    ["mysql -u root ——password hunter2", ""],
+    ['{ "task": "登录页面——password重置失败"', null],
+    ['{ "task": "Fix the login page——password reset"', null],
+    ['{ "task": "लॉगिन वाले पन्ने—password reset ठीक करो', null],
+    ['{ "task": "صفحةِ—password reset', null],
   ]) {
     body.value = typed;
     await panel.hide();

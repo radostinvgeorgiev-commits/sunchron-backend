@@ -163,6 +163,10 @@ const state = {
   // Grows each time whose page this is changes. An answer to a request sent
   // before the change belongs to the person before and is not shown.
   whoChanges: 0,
+  // The last change of person a look noticed (see changePerson): why, and
+  // what it took away. A request read before it is not sent; the panel's
+  // own sign-in or sign-out is no such change (its person said yes to both).
+  change: null,
   // The panel itself is leaving the page (see leavePage).
   leaving: false,
   // The last answer and the file are hidden, not let go, while it is not
@@ -170,8 +174,10 @@ const state = {
   // "looking" from when the page is not seen until a look says who is
   // signed in, "unknown" after a look that could not tell (see checkWho).
   veil: "",
-  // Why a request was not sent while the answer and the file are hidden: a
-  // line under the note that hides them, which stay as they are.
+  // Why a request was not sent while the answer and the file were hidden: a
+  // line under the note that hides them, and under them once a look shows
+  // them again. It goes with the next answer, „Изчисти“, a change of who is
+  // signed in, or when the page is not seen (see notSent).
   notice: "",
 };
 
@@ -316,9 +322,12 @@ function parseText(raw) {
   }
 }
 
+// Every answer comes from the server, never from the browser's memory: when
+// Back or Forward loads the panel again, the browser would otherwise give
+// the cards (and who is signed in) as they were for the person before.
 async function runApiRequest({ method, path, body }) {
   const headers = { Accept: "application/json, text/plain;q=0.9, */*;q=0.8" };
-  const options = { method, headers, credentials: "same-origin" };
+  const options = { method, headers, credentials: "same-origin", cache: "no-store" };
   if (body && !["GET", "HEAD"].includes(method)) {
     headers["Content-Type"] = "application/json";
     options.body = body;
@@ -365,24 +374,27 @@ function keepsSomething() {
   return Boolean(state.file || state.lastResponse?.status);
 }
 
-// Lets the answer and the file go, with a note in their place. An answer
-// still on its way stays hidden if they were (see state.veil).
+// Lets the answer, the file and the line about a request not sent go, with
+// a note in their place. An answer still on its way stays hidden if they
+// were (see state.veil).
 function clearOutput(note = "Няма изпълнена заявка.") {
   dropFileLink();
   state.lastResponse = null;
+  state.notice = "";
   state.emptyNote = note;
   render();
 }
 
 // Whose page this is changes, or may change now: the kept file, a password
 // typed into the console, a typed grant id and the answers still on their
-// way belong to the person before. What comes next is not hidden: it is
-// the person's after (the last answer is replaced next).
+// way belong to the person before. What comes next is the person's after
+// (the last answer is replaced next); while the page is not seen, it stays
+// hidden until a look says who is signed in (see unveil).
 function forgetPerson() {
   dropFileLink();
   forgetTypedPasswords();
   els.grantIdInput.value = "";
-  state.veil = "";
+  state.veil = document.visibilityState === "hidden" ? "looking" : "";
   state.whoChanges += 1;
 }
 
@@ -399,6 +411,7 @@ function removedNote(why, answer, file) {
 // and the cards are read again for the person signed in now.
 async function changePerson(why) {
   const note = removedNote(why, Boolean(state.lastResponse?.status), Boolean(state.file));
+  state.change = { why, note };
   // The answers still on their way are not shown (see sendRequest).
   forgetPerson();
   loadIntoConsole({ method: "GET", path: "/health" });
@@ -410,16 +423,27 @@ async function changePerson(why) {
 // Who is signed in now (GET /api/auth/session): "owner" for the owner, who
 // has one id signed in with GitHub and another signed in with Google only;
 // the user id of anyone else; null for nobody; undefined when that is not
-// known (no answer, a limit). SUPERSEDED when a newer read has started,
-// which then decides.
+// known (no answer, a limit). SUPERSEDED as soon as a newer read starts,
+// which then decides: whoever waits on the older one goes on with the newer
+// one at once, not when (or if) the older answer comes. While the read
+// after a sign-in or sign-out from the panel is on its way, a read waits
+// for it (see learnWho).
 const SUPERSEDED = Symbol("superseded");
 let whoReads = 0;
+let learning = null;
+let dropRead = () => {};
 async function readWho() {
+  while (learning) await learning;
   whoReads += 1;
   const mine = whoReads;
+  dropRead();
+  const dropped = new Promise((resolve) => {
+    dropRead = () => resolve(SUPERSEDED);
+  });
   let who;
   try {
-    const result = await runApiRequest({ method: "GET", path: "/api/auth/session" });
+    const result = await Promise.race([runApiRequest({ method: "GET", path: "/api/auth/session" }), dropped]);
+    if (result === SUPERSEDED) return SUPERSEDED;
     if (result.ok && result.body && typeof result.body === "object") {
       const user = result.body.user;
       if (!user) who = null;
@@ -430,6 +454,26 @@ async function readWho() {
     // Not known.
   }
   return mine === whoReads ? who : SUPERSEDED;
+}
+
+// After a sign-in or sign-out from the panel, only an answer says who it is
+// now; without one, the next look compares with the person before. The
+// looks on their way end with this read. A look that starts while it is on
+// its way reads after it, so it compares with the person this read names:
+// the panel's own sign-in or sign-out is not taken for another person's.
+async function learnWho() {
+  const read = readWho();
+  learning = read;
+  let who;
+  try {
+    who = await read;
+  } finally {
+    if (learning === read) learning = null;
+  }
+  if (who !== SUPERSEDED && who !== undefined) {
+    state.who = who;
+    state.looked = true;
+  }
 }
 
 // One look at who is signed in: "same" (the person the page is for, or the
@@ -460,29 +504,45 @@ async function lookWho() {
   return look;
 }
 
+// The newest look still on its way (see startLook).
+let lookOnWay = null;
+
+// Starts a look at who is signed in. Until it ends, a request joins it
+// instead of reading again (see lookBeforeSending).
+function startLook() {
+  const look = lookWho();
+  lookOnWay = look;
+  look.then(() => {
+    if (lookOnWay === look) lookOnWay = null;
+  });
+  return look;
+}
+
 const WHY = {
   changed: "Входът в сайта се смени",
   learned: "Не беше ясно кой е влязъл в сайта",
 };
 
 // Shows the answer and the file again after a look said the person they
-// belong to is signed in; never while the page is not seen, so whoever
-// sees it next sees them only after a look of their own.
+// belong to is signed in, with the line about a request not sent while they
+// were hidden; never while the page is not seen, so whoever sees it next
+// sees them only after a look of their own.
 function unveil() {
   if (!state.veil || document.visibilityState === "hidden") return;
   state.veil = "";
-  state.notice = "";
   render();
 }
 
 // While the page is not seen, the answer and the file are hidden: whoever
 // sees it next sees them only after a look says they are the same person.
-// A password typed into the console goes at once: Back or Forward would
-// bring it back for the next person.
+// The line about a request not sent goes (the person has seen it). A
+// password typed into the console goes at once: Back or Forward would bring
+// it back for the next person.
 function hideForNow() {
   forgetTypedPasswords();
   if (!keepsSomething() && state.running === 0) return;
   state.veil = "looking";
+  state.notice = "";
   render();
 }
 
@@ -494,7 +554,7 @@ function hideForNow() {
 // person before go. Until a look says who is signed in, they stay hidden; a
 // look that cannot tell keeps them hidden, with „Провери пак“.
 async function checkWho() {
-  const look = await lookWho();
+  const look = await startLook();
   if (look === SUPERSEDED) return;
   if (look === "same") {
     unveil();
@@ -508,40 +568,73 @@ async function checkWho() {
 
 // Before a request goes, the panel reads who is signed in: a request typed
 // for the person before is not sent for another person, and an answer is
-// never shown under another person's file. Gives "" to send, otherwise why
-// the request is not sent. When the server cannot say who is signed in, the
-// person using the panel goes on, unless something of a person before is
-// hidden or nobody has said yet who is signed in: then only a read goes
-// (something made or paid for then would have to go once the panel learns
-// who it is). A sign-in or sign-out goes all the same: it only changes who
-// is signed in, and what the page keeps goes first (see sendRequest).
-async function lookBeforeSending(request) {
+// never shown under another person's file. Gives null to send, otherwise
+// why the request is not sent: a note for the answer's place and a line
+// for under what is hidden (see notSent). When the server cannot say who is
+// signed in, the person using the panel goes on, unless something of a
+// person before is hidden or nobody has said yet who is signed in: then
+// only a read goes (something made or paid for then would have to go once
+// the panel learns who it is). A sign-in or sign-out goes all the same: it
+// only changes who is signed in, and what the page keeps goes first (see
+// sendRequest). When a newer look found another person while this one
+// waited, the request is not sent: it was read from the console of the
+// person before. A request joins a look still on its way, and every newer
+// look that takes it over, until one decides: two requests that each read
+// again would take each other's reads over until neither could tell. A look
+// is taken over only by a newer read, and the newest look decides once the
+// page's events stop, so a request never goes, nor is refused, on looks
+// that decided nothing (a burst of events takes several looks over at
+// once). Every request on one look is told what it says before any of them
+// goes; the one asked first still goes first (see sendRequest). `change` is
+// state.change when the request was asked.
+async function lookBeforeSending(request, change) {
   let look = SUPERSEDED;
-  for (let tries = 0; look === SUPERSEDED && tries < 3; tries += 1) look = await lookWho();
-  if (look === "same") {
-    unveil();
-    return "";
+  while (look === SUPERSEDED) look = await (lookOnWay ?? startLook());
+  if (state.change === change) {
+    if (look === "same") {
+      unveil();
+      return null;
+    }
+    if (WHY[look]) await changePerson(WHY[look]);
   }
-  if (WHY[look]) {
-    await changePerson(WHY[look]);
-    return `${state.emptyNote} Заявката не е изпратена.`;
-  }
-  if (signsInOrOut(request)) return "";
+  if (state.change !== change) return changedRefusal(request);
+  if (signsInOrOut(request)) return null;
   // Something of a person before: a kept answer or file, or another
   // request on its way besides this one.
   const before = keepsSomething() || state.running > 1;
   const reads = ["GET", "HEAD"].includes(request.method);
   if (look === "unknown" && !(state.veil && before) && (reads || state.who !== undefined)) {
     unveil();
-    return "";
+    return null;
   }
-  if (before) state.veil = "unknown";
-  return "Не успях да проверя кой е влязъл в сайта, затова заявката не е изпратена. Опитай пак.";
+  // What is kept is hidden now, not only once the request's turn comes.
+  if (before) {
+    state.veil = "unknown";
+    render();
+  }
+  // Until a look says who is signed in, only reads go, whatever is hidden.
+  const why =
+    state.who === undefined && !reads
+      ? "сайтът още не е казал кой е влязъл, а дотогава тръгват само четения. Изпрати я пак, щом „Провери пак“ разбере кой е"
+      : "не беше ясно кой е влязъл в сайта, а тук имаше скрито. Изпрати я пак, щом „Провери пак“ разбере кой е или „Изчисти“ го махне";
+  return {
+    note: "Не успях да проверя кой е влязъл в сайта, затова заявката не е изпратена. Опитай пак.",
+    line: `Заявката ${request.method} ${request.path} не е изпратена: ${why}.`,
+  };
 }
 
-// The last answer and, under it, the kept file's link. While they are
-// hidden (see state.veil), a note says why instead, and under it why a
-// request was not sent meanwhile.
+// Why a request asked before the change of person a look noticed is not
+// sent: the note of that change, and its reason for under what is hidden.
+function changedRefusal(request) {
+  return {
+    note: `${state.change.note} Заявката не е изпратена.`,
+    line: `Заявката ${request.method} ${request.path} не е изпратена: ${state.change.why}.`,
+  };
+}
+
+// The last answer and, under it, the kept file's link and why a request was
+// not sent while they were hidden. While they are hidden (see state.veil),
+// a note says why instead, with that line under it.
 function render() {
   const output = els.responseOutput;
   output.classList.remove("error");
@@ -591,6 +684,19 @@ function render() {
     link.textContent = `Свали ${state.file.name}`;
     output.append(`\n\nПоследният файл (${state.file.from}): `, link);
   }
+  if (state.notice) output.append(`\n\n${state.notice}`);
+}
+
+// A request the panel does not send says why: in the answer's place, or,
+// while the answer and the file are hidden (see state.veil), in a line
+// under the note that hides them, which stay as they are.
+function notSent(note, line = `Заявката ${[note.method, note.path].filter(Boolean).join(" ")} не е изпратена: ${note.body}`) {
+  if (state.veil && keepsSomething()) {
+    state.notice = line;
+    render();
+    return;
+  }
+  setResponse(note, note.statusText === "CLIENT_ERROR");
 }
 
 function setResponse(response, isError = false) {
@@ -645,6 +751,9 @@ function readConsole() {
 // its way.
 const busyButtons = new Set();
 
+// The turn of the request asked last (see sendRequest).
+let lastTurn = Promise.resolve();
+
 // „Изпълни“, the quick checks and GitHub Disconnect stay off while any
 // request is on its way: the same request is not sent twice, and no answer
 // comes after a sign-out sent from this page (GitHub Disconnect is one for
@@ -663,34 +772,61 @@ function setSending(on) {
 // what the page keeps of the person before go first (its question said
 // so); after the answer the panel reads who is signed in now and reads the
 // cards again. An answer that comes after whose page this is changed is
-// not shown.
+// not shown. Requests go, or are refused, in the order they were asked.
 async function sendRequest(request) {
   state.running += 1;
   setSending(true);
   const signing = signsInOrOut(request);
+  // Its turn comes once the request asked before it has gone or was
+  // refused: a sign-out asked first goes before a Disconnect asked after
+  // it, also when a newer look took the sign-out's look over before the
+  // Disconnect was asked (see lookBeforeSending), and the Disconnect's
+  // answer shows. Whether it goes is decided on its look, before the
+  // sign-out goes: a sign-out lets go what was hidden, which does not say
+  // who is signed in. No request waits for another one's answer. A request
+  // whose turn comes only after something else has run meanwhile (an
+  // answer, an event: the request before it was still reading the cards,
+  // for example) looks again once it comes: another person may have signed
+  // in where the panel does not hear it (a sign-in in another tab writes
+  // nothing to the site's storage). Requests that share one look go on it
+  // at once.
+  const turn = lastTurn;
+  let endTurn;
+  lastTurn = new Promise((resolve) => {
+    endTurn = resolve;
+  });
+  const change = state.change;
   let whoChanges = null;
   let response = null;
   let failure = null;
   try {
-    const refusal = await lookBeforeSending(request);
+    let refusal = await lookBeforeSending(request, change);
+    // Whether something else runs before the turn comes.
+    let waited = false;
+    const tick = setTimeout(() => {
+      waited = true;
+    });
+    await turn;
+    clearTimeout(tick);
+    // A look that noticed another person while this request waited for its
+    // turn stops it too; when none did, it looks again.
+    if (!refusal && state.change !== change) refusal = changedRefusal(request);
+    else if (!refusal && waited) refusal = await lookBeforeSending(request, change);
     if (refusal) {
-      if (state.veil && keepsSomething()) {
-        // What is hidden stays as it is; a line under it says why.
-        state.notice = `Заявката ${request.method} ${request.path} не е изпратена, докато това е скрито. Натисни „Провери пак“, или „Изчисти“, за да го махнеш.`;
-        render();
-      } else {
-        setResponse(consoleNote(request.method, request.path, "NOT_SENT", refusal));
-      }
+      notSent(consoleNote(request.method, request.path, "NOT_SENT", refusal.note), refusal.line);
       return null;
     }
     forgetTypedPasswords();
     if (signing) forgetPerson();
     whoChanges = state.whoChanges;
     setResponse(consoleNote(request.method, request.path, "SENDING", "Изпраща се…"));
-    response = await runApiRequest(request);
+    const answer = runApiRequest(request);
+    endTurn();
+    response = await answer;
   } catch (error) {
     failure = error;
   } finally {
+    endTurn();
     state.running -= 1;
     setSending(state.running > 0);
   }
@@ -710,16 +846,11 @@ async function sendRequest(request) {
     setResponse(response, !response.ok);
   }
   if (signing && whoChanges !== null) {
-    // Only an answer says who it is now; without one, the next look
-    // compares with the person before.
-    const who = await readWho();
-    if (who !== SUPERSEDED && who !== undefined) {
-      state.who = who;
-      state.looked = true;
-    }
+    await learnWho();
     await refreshCards();
-    // A look that started while the answer was on its way (the page was
-    // not seen meanwhile) ended with this read: a new look decides.
+    // The answer came while the page was not seen, or while a look was on
+    // its way (that look ended with this read): a new look decides, and
+    // shows it only once the page is seen.
     if (state.veil) await checkWho();
   }
   return response;
@@ -733,22 +864,21 @@ async function sendRequest(request) {
 // ask where it can (see watchThePage). Leaving, the panel lets the file go
 // and clears the answer, so Back does not bring them back for the next
 // person. While they are hidden (see state.veil), the question does not
-// say what they are.
+// say what they are; a request on its way is named all the same (its note
+// does not say what it is).
 function leavePage(path, where) {
   if (state.running > 0 || state.file) {
+    const hidden = Boolean(state.veil) && keepsSomething();
     const lost = [];
-    if (state.veil) {
-      lost.push("Скритото на тази страница ще се загуби.");
-    } else {
-      if (state.running > 0) {
-        lost.push("Заявка още чака отговор (например видео, което се прави). Ако страницата се смени, отговорът ще се загуби.");
-      }
-      if (state.file) lost.push(`Връзката за сваляне на ${state.file.name} е само на тази страница и ще се загуби.`);
+    if (state.running > 0) {
+      lost.push("Заявка още чака отговор (например видео, което се прави). Ако страницата се смени, отговорът ще се загуби.");
     }
+    if (hidden) lost.push("Скритото на тази страница ще се загуби.");
+    else if (state.file) lost.push(`Връзката за сваляне на ${state.file.name} е само на тази страница и ще се загуби.`);
     if (!window.confirm(`${lost.join(" ")} Да продължа ли към ${where}?`)) {
       // The note of a request still on its way stays, and so does what is
       // hidden.
-      if (state.running === 0 && !state.veil) setResponse(consoleNote("GET", path, "NOT_SENT", "Остана на страницата."));
+      if (state.running === 0 && !hidden) setResponse(consoleNote("GET", path, "NOT_SENT", "Остана на страницата."));
       return;
     }
   }
@@ -766,7 +896,10 @@ async function stopConnection(request, refresh, button) {
   if (state.running > 0 && signsInOrOut(request)) return;
   loadIntoConsole(request);
   if (!confirmChange(request.method, request.path)) {
-    setResponse(consoleNote(request.method, request.path, "NOT_SENT", "Заявката не е изпратена."));
+    notSent(
+      consoleNote(request.method, request.path, "NOT_SENT", "Заявката не е изпратена."),
+      `Заявката ${request.method} ${request.path} не е изпратена.`,
+    );
     return;
   }
   busyButtons.add(button);
@@ -896,7 +1029,7 @@ function blankPasswords(value) {
   if (!value || typeof value !== "object") return false;
   let blanked = false;
   for (const key of Object.keys(value)) {
-    if (/password/iu.test(key) && value[key] !== "") {
+    if (/password/iu.test(key.normalize("NFKC")) && value[key] !== "") {
       value[key] = "";
       blanked = true;
     } else if (blankPasswords(value[key])) {
@@ -906,20 +1039,65 @@ function blankPasswords(value) {
   return blanked;
 }
 
+// Text that gives a password: a name with "password" in it before ":" or "="
+// ("password": …, "newPassword": …, password=…, user[password]=…,
+// user%5Bpassword%5D=…, data['password'] = …); a quoted key with "password"
+// in it set in brackets with spaces (data[ 'password' ] = …, also with
+// .value, [0] or [] after the brackets; not compared with == or ===, nor
+// before =>); a quoted name with "password" in it where a
+// key starts (at the start of a line, or after "{" or ","), before ":" or
+// "=", or before the next quoted value after a space
+// ("password confirmation": …, "password" "…"); or a --password option. The
+// option counts at the start of a line, after a sign that is no part of a
+// word (a space or a quote, also ´ typed as a quote and an emoji with its
+// variation selector; not a letter, a mark on a letter or a digit), and
+// right after a letter of a script written without spaces (Chinese,
+// Japanese, Thai, Lao, Khmer, Burmese: 加上--password). Before "--" a
+// typographic dash is such a sign (参数——--password), a hyphen is not
+// (page---password, a dash as LaTeX writes it); before the dash a phone or a
+// document makes of "--" no dash is. Quotes a phone or a document types
+// (“…”, „…“, ‘…’), quotes escaped in code (\"…\"), what a Chinese keyboard
+// types (「…」, ＂…＂, ：, ＝, 【…】, －－ and letters as wide as a character)
+// and the dash a phone or a document makes of "--" (—password, –password)
+// count as the plain ones. Text that only names the word gives none: a task
+// about a password reset page, about a „Reset password“ button (also after a
+// comma, in a list of buttons, or in brackets before ":" or "=>"), or with a
+// dash between two words (the login page—password reset, पन्ने—password,
+// Φάση ΙΙ—password reset, and the Chinese dash: 登录页面——password重置).
+function givesPassword(text) {
+  const plain = text
+    .replace(/[“”„‟«»″「」『』]/gu, '"')
+    .replace(/[‘’‚‛′]/gu, "'")
+    .replace(/【/gu, "[")
+    .replace(/】/gu, "]")
+    .normalize("NFKC")
+    .replace(/\\+(["'])/gu, "$1")
+    // Small letters instead of the i flag: with that flag a Greek Ι or ι
+    // would count as a mark (U+0345, an iota written under a letter, is one).
+    .toLowerCase();
+  return /password(?:[\w.%[\]‒–—-]|["']\])*["']?\s*[:=]|\[[ \t]*["'](?=[^"'\n]*password)[^"'\n]*["'][ \t]*\](?:\.[\w$]+|\[[^\]"']*\])*[ \t]*=(?![=>])|(?:^|[{,])\s*["'][^"'\n]*password[^"'\n]*["'](?:\s*[:=]|\s+["'])|(?:^|[^\p{L}\p{M}\p{N}‒–—-])\p{M}*(?:--|[‒–—]+)password|[‒–—]\p{M}*--password|[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}](?:--|[‒–—])password/mu.test(
+    plain,
+  );
+}
+
 // A password typed into the body (under any key with "password" in its
-// name, at any depth) is sent once and cleared from the box as it goes, so
-// it is not left on the page for the next person, nor sent again with the
-// next request. It also goes when whose page this is changes, when the
-// page is not seen and when the panel leaves the page; a body that is no
-// JSON and names a password goes whole.
+// name, at any depth, also in wide letters) is sent once and cleared from
+// the box as it goes, so it is not left on the page for the next person,
+// nor sent again with the next request. It also goes when whose page this
+// is changes, when the page is not seen and when the panel leaves the page.
+// A body that is no JSON object or list (or a JSON text in quotes) goes
+// whole when it gives a password (see givesPassword).
 function forgetTypedPasswords() {
   const text = els.requestBody.value;
-  if (!/password/iu.test(text)) return;
+  if (!/password/iu.test(text.normalize("NFKC"))) return;
   let data;
   try {
     data = JSON.parse(text);
   } catch {
-    els.requestBody.value = "";
+    data = text;
+  }
+  if (typeof data === "string") {
+    if (givesPassword(data)) els.requestBody.value = "";
     return;
   }
   if (blankPasswords(data)) els.requestBody.value = JSON.stringify(data, null, 2);
@@ -934,11 +1112,14 @@ function bindForm() {
     try {
       request = readConsole();
     } catch (error) {
-      setResponse(consoleNote(els.requestMethod.value, els.requestPath.value, "CLIENT_ERROR", error.message), true);
+      notSent(consoleNote(els.requestMethod.value, els.requestPath.value, "CLIENT_ERROR", error.message));
       return;
     }
     if (!confirmChange(request.method, request.path)) {
-      setResponse(consoleNote(request.method, request.path, "NOT_SENT", "Заявката не е изпратена."));
+      notSent(
+        consoleNote(request.method, request.path, "NOT_SENT", "Заявката не е изпратена."),
+        `Заявката ${request.method} ${request.path} не е изпратена.`,
+      );
       return;
     }
     await sendRequest(request);
@@ -995,7 +1176,7 @@ function bindConnectorButtons() {
     const request = { method: "POST", path: "/api/connections/revoke", body: { grantId } };
     if (!grantId) {
       loadIntoConsole(request);
-      setResponse(consoleNote(request.method, request.path, "CLIENT_ERROR", "Впиши grantId на връзката."), true);
+      notSent(consoleNote(request.method, request.path, "CLIENT_ERROR", "Впиши grantId на връзката."));
       return undefined;
     }
     return stopConnection(request, refreshConnectionsStatus, els.revokeConnectionBtn);

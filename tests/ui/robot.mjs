@@ -1893,6 +1893,31 @@ async function avatarConversationFlow(origin, viewport) {
   }
 }
 
+// The control panel (/panel): Back loads it again, and the browser must
+// not fill the console or a typed grant id back in for whoever comes next.
+async function controlPanelBack(origin) {
+  const { page, errors } = await openPage(origin, { width: 1280, height: 800 }, "/panel");
+  const typed = () =>
+    page.evaluate(() =>
+      ["requestMethod", "requestPath", "requestBody", "grantIdInput"].map((id) => document.getElementById(id).value));
+  try {
+    const fresh = await typed();
+    await page.selectOption("#requestMethod", "POST");
+    await page.fill("#requestPath", "/memory/profile");
+    await page.fill("#requestBody", '{ "fact": "Лична тайна" }');
+    await page.fill("#grantIdInput", "grant-of-member-a");
+    await page.goto(`${origin}/help`, { waitUntil: "domcontentloaded" });
+    await page.goBack({ waitUntil: "domcontentloaded" });
+    await page.locator("#requestForm").waitFor();
+    await page.waitForTimeout(800);
+    const back = await typed();
+    expect(JSON.stringify(back) === JSON.stringify(fresh), `браузърът върна написаното: ${JSON.stringify(back)}`);
+    expect(!errors.length, errors[0]);
+  } finally {
+    await page.close();
+  }
+}
+
 if (publicOrigin) {
   await publicChecks(publicOrigin);
   await statusPage(publicOrigin, true);
@@ -1913,6 +1938,7 @@ if (publicOrigin) {
   await step("Мрежа: браузър и чат едновременно на компютър", () => webPanel(browser, stub.origin, { width: 1280, height: 800 }));
   await step("Мрежа: браузър и чат едновременно на телефон", () => webPanel(browser, stub.origin, { width: 390, height: 844 }));
   await step("Нов изглед v2: изключен по подразбиране, 4 раздела отдолу на телефон, три колони на компютър", () => appV2(browser, stub.origin));
+  await step("Табло: „Назад“ не връща написаното в конзолата и grantId", () => controlPanelBack(stub.origin));
   await communityChat(stub.origin, { width: 320, height: 740 });
   await communityChat(stub.origin, { width: 1280, height: 800 });
   await step("Чат с хора: входящо обаждане, видео и превод между двама", () => communityCalls(browser, stub.origin));

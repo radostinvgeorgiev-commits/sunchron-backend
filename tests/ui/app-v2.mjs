@@ -201,6 +201,16 @@ export async function appV2(browser, origin) {
       return route.fulfill({ json: answers[path] });
     },
   );
+  // The internal browser opens real sites. The robot answers for the one it
+  // opens, so the run needs no network and the site's own scripts are not
+  // counted as the app's errors: in the sandboxed frame they throw, for
+  // instance on reading a cookie, and the page reports that as its error.
+  await page.route("https://www.wikipedia.org/", (route) =>
+    route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: "<h1>Тестова Уикипедия</h1>",
+    }),
+  );
   try {
     await page.goto(`${origin}/?ui=classic`, { waitUntil: "domcontentloaded" });
     await page

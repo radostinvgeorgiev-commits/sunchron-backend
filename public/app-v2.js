@@ -13,12 +13,14 @@
 // classic windows keep working as they are.
 (() => {
   const STORAGE_KEY = "novariumUi";
-  const VERSION = "20261205-default";
+  const VERSION = "20261205-themes";
   const MODULES = Object.freeze({
     day: () => import(`/v2/day.mjs?v=${VERSION}`),
     people: () => import(`/v2/people.mjs?v=${VERSION}`),
     more: () => import(`/v2/more.mjs?v=${VERSION}`),
     specialists: () => import(`/v2/specialists.mjs?v=${VERSION}`),
+    search: () => import(`/v2/search.mjs?v=${VERSION}`),
+    trust: () => import(`/v2/trust.mjs?v=${VERSION}`),
     workspace: () => import(`/v2/workspace.mjs?v=${VERSION}`),
   });
 

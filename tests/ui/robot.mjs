@@ -213,7 +213,9 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
         await historyToggle.click();
       }
       // The latest five and the button are in sight, not in a small box of
-      // their own that scrolls.
+      // their own that scrolls. On a computer the whole left bar scrolls once
+      // (app-v2.css), so the button is reached by scrolling the bar itself.
+      await more.scrollIntoViewIfNeeded();
       const box = await page.locator("#conversationList").evaluate((list) => {
         const section = list.closest(".sidebar-section");
         return { inner: section.scrollHeight - section.clientHeight, bottom: list.getBoundingClientRect().bottom, height: innerHeight };
@@ -585,8 +587,13 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     try {
       await menu.locator('#themeSwitcher [data-theme-choice="gold"]').click();
       expect((await look())[0] === "gold", `„Златен Премиум“ не смени вида: ${await look()}`);
-      const gold = await page.locator("#appShell").evaluate((node) => getComputedStyle(node).getPropertyValue("--nv-night").trim());
-      expect(gold === "#0d0a04", `приложението не стана златно: ${gold}`);
+      // v2 maps the old --nv-* colours to the theme tokens (app-v2.css), so
+      // the whole app takes the gold background of the chosen theme.
+      const [gold, goldBg] = await page.locator("#appShell").evaluate((node) => {
+        const style = getComputedStyle(node);
+        return [style.getPropertyValue("--nv-night").trim(), style.getPropertyValue("--v2-bg").trim()];
+      });
+      expect(gold === "#12100b" && gold === goldBg, `приложението не стана златно: ${gold} / ${goldBg}`);
       await menu.locator("#seniorModeBtn").click();
       expect((await look())[1] === "true", "„Режим за възрастни“ не се включи");
       expect(await menu.locator("#seniorModeBtn").getAttribute("aria-pressed") === "true", "бутонът не показва, че режимът е включен");

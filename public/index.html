@@ -94,7 +94,7 @@
     <script src="/landing.js?v=20261128c" defer></script>
     <script src="/nv-rails.js?v=20261201-compact-header" defer></script>
     <!-- v2 shell, off unless ?ui=v2 (public/app-v2.js) -->
-    <script src="/app-v2.js?v=20261205-desktop" defer></script>
+    <script src="/app-v2.js?v=20261205-themes" defer></script>
   </head>
   <body>
     <section class="auth-gate landing" id="authGate" aria-labelledby="publicTitle">
@@ -681,6 +681,19 @@
             <input type="checkbox" name="councilProvider" value="vertex-open" />
             Vertex Gemma · Google Cloud
           </label>
+          <label>
+            <input type="checkbox" name="councilProvider" value="gemini-api" />
+            Gemini
+          </label>
+          <label>
+            <input type="checkbox" name="councilProvider" value="claude" />
+            Claude
+          </label>
+          <label>
+            <input type="checkbox" name="councilProvider" value="grok" />
+            Grok
+          </label>
+          <small class="council-provider-limit">Избери до 2 двигателя.</small>
         </fieldset>
 
         <div class="conversation-find" id="conversationFind" hidden>

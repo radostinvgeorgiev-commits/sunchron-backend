@@ -160,6 +160,18 @@ function setAuthMessage(message = "", success = false) {
   elements.authMessage.classList.toggle("success", success);
 }
 
+// The Council asks at most two engines at once (aiCouncilService.js): a third
+// tick undoes itself.
+const MAX_COUNCIL_PROVIDERS = 2;
+elements.councilProviderPicker?.addEventListener("change", (event) => {
+  const box = event.target;
+  if (box?.name !== "councilProvider" || !box.checked) return;
+  const chosen = elements.councilProviderPicker.querySelectorAll(
+    'input[name="councilProvider"]:checked',
+  );
+  if (chosen.length > MAX_COUNCIL_PROVIDERS) box.checked = false;
+});
+
 function setCouncilMode(enabled) {
   state.councilMode = Boolean(enabled);
   if (elements.councilProviderPicker) {

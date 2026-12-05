@@ -22,8 +22,8 @@ const ENDPOINT_GROUPS = [
       { method: "POST", path: "/api/auth/login", body: { email: "", password: "" } },
       { method: "POST", path: "/api/auth/logout", body: {} },
       { method: "POST", path: "/api/auth/password-reset", body: { email: "" } },
-      { method: "GET", path: "/api/auth/google/start", navigate: true },
-      { method: "GET", path: "/api/auth/github/start", navigate: true },
+      { method: "GET", path: "/api/auth/google/start", navigate: "Google" },
+      { method: "GET", path: "/api/auth/github/start", navigate: "GitHub" },
       { method: "POST", path: "/api/early-access", body: { email: "", consent: "" } },
     ],
   },
@@ -45,10 +45,10 @@ const ENDPOINT_GROUPS = [
     title: "Конектори",
     items: [
       { method: "GET", path: "/api/google/status" },
-      { method: "GET", path: "/api/google/connect", navigate: true },
+      { method: "GET", path: "/api/google/connect", navigate: "Google" },
       { method: "POST", path: "/api/google/disconnect", body: {} },
       { method: "GET", path: "/api/github/status" },
-      { method: "GET", path: "/api/github/connect", navigate: true },
+      { method: "GET", path: "/api/github/connect", navigate: "GitHub" },
       { method: "POST", path: "/api/github/disconnect", body: {} },
       { method: "GET", path: "/api/connections" },
       { method: "POST", path: "/api/connections/revoke", body: { grantId: "" } },
@@ -142,12 +142,22 @@ const ENDPOINT_GROUPS = [
 const state = {
   lastResponse: null,
   // The last file answer (its link, name, request and time). Its link stays
-  // under every later answer, so a made video can still be saved; it is
-  // freed when another file comes, „Изчисти“ is pressed, or the panel
-  // signs in or out (the file is the previous person's).
+  // under every later answer, so a made video can still be saved. It is
+  // freed when another file comes, „Изчисти“ is pressed, the panel leaves
+  // the page, or whose page this is changes: a sign-in or sign-out sent
+  // from the panel (after a question that names the file) or one the panel
+  // notices (see checkWho).
   file: null,
   // Requests sent and not yet answered; „Изпълни“ waits for all of them.
   running: 0,
+  // Who is signed in, as the server last said: a user id, null for nobody,
+  // undefined while not known.
+  who: undefined,
+  // Grows each time whose page this is changes. An answer to a request sent
+  // before the change belongs to the person before and is not shown.
+  whoChanges: 0,
+  // The panel itself is leaving the page (see leavePage).
+  leaving: false,
 };
 
 const els = {
@@ -214,15 +224,28 @@ function routeKey(path) {
   return route.length > 1 && route.endsWith("/") ? route.slice(0, -1) : route;
 }
 
+// A sign-in or sign-out can change whose page this is: signing in, signing
+// out, a GitHub disconnect (a sign-out for a person signed in only with
+// GitHub) and deleting the account. Each is a POST.
+const SIGN_IN_OR_OUT = new Set(["/api/auth/login", "/api/auth/logout", "/api/github/disconnect", "/api/account/delete"]);
+
+function signsInOrOut({ method, path }) {
+  return method === "POST" && SIGN_IN_OR_OUT.has(routeKey(path));
+}
+
 // Every request other than a read is sent only after a yes: it can change
 // the person's data or use paid AI. A read is sent at once; a few reads
 // (/health/status, /api/tools/check) ask each AI once in 10 minutes
-// whether it answers, which costs next to nothing.
+// whether it answers, which costs next to nothing. A sign-in or sign-out
+// lets the kept file go (see sendRequest), so its question names the file.
 function confirmChange(method, path) {
   if (["GET", "HEAD"].includes(method)) return true;
-  const question =
+  let question =
     QUESTIONS_BY_PATH[routeKey(path)] ||
     `Да изпратя ли ${method} ${path}? Заявката може да промени твои данни или да ползва платен AI.`;
+  if (state.file && signsInOrOut({ method, path })) {
+    question += ` Връзката за сваляне на ${state.file.name} ще изчезне. Ако файлът още не е свален, откажи и го свали първо.`;
+  }
   return window.confirm(question);
 }
 
@@ -318,6 +341,50 @@ function dropFileLink() {
   state.file = null;
 }
 
+function clearOutput(text = "Няма изпълнена заявка.") {
+  state.lastResponse = null;
+  els.responseOutput.textContent = text;
+  els.responseOutput.classList.remove("error");
+}
+
+// Whose page this is changes, or may change now: the kept file and the
+// answers still on their way belong to the person before.
+function forgetPerson() {
+  dropFileLink();
+  state.whoChanges += 1;
+}
+
+// Who is signed in now (GET /api/auth/session): a user id, null for nobody,
+// undefined when that is not known (no answer, a limit) or a newer read has
+// started, which then decides.
+let whoReads = 0;
+async function readWho() {
+  whoReads += 1;
+  const mine = whoReads;
+  let who;
+  try {
+    const result = await runApiRequest({ method: "GET", path: "/api/auth/session" });
+    if (result.ok && result.body && typeof result.body === "object") who = result.body.user?.id ?? null;
+  } catch {
+    // Not known.
+  }
+  return mine === whoReads ? who : undefined;
+}
+
+// A sign-out or another person's sign-in in another tab, or a session the
+// server ended, is noticed when the panel is seen again, also when Back
+// brings it back from the browser's memory: the last answer and the file
+// of the person before go.
+async function checkWho() {
+  const who = await readWho();
+  if (who === undefined) return;
+  const before = state.who;
+  state.who = who;
+  if (before === undefined || before === who) return;
+  forgetPerson();
+  clearOutput("Входът в сайта се смени, затова последният отговор и файлът са махнати.");
+}
+
 function setResponse(response, isError = false) {
   state.lastResponse = response;
   if (response.file && typeof URL.createObjectURL === "function") {
@@ -379,33 +446,55 @@ function readConsole() {
   return { method, path, body };
 }
 
-// „Изпълни“ and the quick checks stay off while any request is on its way,
-// so the same request is not sent twice.
+// The card buttons whose request, or the card read after it, is still on
+// its way.
+const busyButtons = new Set();
+
+// „Изпълни“, the quick checks and GitHub Disconnect stay off while any
+// request is on its way: the same request is not sent twice, and no answer
+// comes after a sign-out sent from this page (GitHub Disconnect is one for
+// a person signed in only with GitHub).
 function setSending(on) {
   els.runBtn.disabled = on;
+  els.githubDisconnectBtn.disabled = on || busyButtons.has(els.githubDisconnectBtn);
   document.querySelectorAll(".api-action").forEach((button) => {
     button.disabled = on;
   });
 }
 
-// A sign-in or sign-out can change whose page this is, so the kept file of
-// the person before goes first. A GitHub disconnect is a sign-out for a
-// person signed in only with GitHub.
-const SIGN_IN_OR_OUT = new Set(["/api/auth/login", "/api/auth/logout", "/api/github/disconnect"]);
-
+// A sign-in or sign-out lets the kept file of the person before go first
+// (its question named the file), and then reads who is signed in now. An
+// answer that comes after whose page this is changed is not shown.
 async function sendRequest(request) {
-  if (SIGN_IN_OR_OUT.has(routeKey(request.path))) dropFileLink();
+  const signing = signsInOrOut(request);
+  if (signing) forgetPerson();
+  const whoChanges = state.whoChanges;
   state.running += 1;
   setSending(true);
   setResponse(consoleNote(request.method, request.path, "SENDING", "Изпраща се…"));
+  const late = () =>
+    setResponse(
+      consoleNote(
+        request.method,
+        request.path,
+        "NOT_SHOWN",
+        "Входът в сайта се смени, докато заявката чакаше, затова отговорът не е показан.",
+      ),
+    );
   try {
     const response = await runApiRequest(request);
+    if (whoChanges !== state.whoChanges) {
+      late();
+      return null;
+    }
     setResponse(response, !response.ok);
     return response;
   } catch (error) {
-    setResponse(consoleNote(request.method, request.path, "CLIENT_ERROR", error.message), true);
+    if (whoChanges !== state.whoChanges) late();
+    else setResponse(consoleNote(request.method, request.path, "CLIENT_ERROR", error.message), true);
     return null;
   } finally {
+    if (signing) state.who = await readWho();
     state.running -= 1;
     setSending(state.running > 0);
   }
@@ -413,19 +502,28 @@ async function sendRequest(request) {
 
 // Leaving the page loses the kept file (its link lives only in this page)
 // and the answer of a request still on its way, such as a video being made
-// (its units are spent all the same). A phone asks nothing of its own when
-// a page is left, so the panel asks first.
-function leavePage(path) {
+// (its units are spent all the same). When leaving for a sign-in or connect
+// page would lose one of them, the panel asks first and names where it
+// goes; another way out (Back, reload, closing the tab) makes the browser
+// ask where it can (see watchThePage). Leaving, the panel lets the file go
+// and clears the answer, so Back does not bring them back for the next
+// person.
+function leavePage(path, where) {
   if (state.running > 0 || state.file) {
-    const lost =
-      state.running > 0
-        ? "Заявка още чака отговор (например видео, което се прави). Ако излезеш от страницата, отговорът ще се загуби."
-        : `Връзката за сваляне на ${state.file.name} е само на тази страница. Ако излезеш, ще се загуби.`;
-    if (!window.confirm(`${lost} Да изляза ли?`)) {
-      setResponse(consoleNote("GET", path, "NOT_SENT", "Остана на страницата."));
+    const lost = [];
+    if (state.running > 0) {
+      lost.push("Заявка още чака отговор (например видео, което се прави). Ако страницата се смени, отговорът ще се загуби.");
+    }
+    if (state.file) lost.push(`Връзката за сваляне на ${state.file.name} е само на тази страница и ще се загуби.`);
+    if (!window.confirm(`${lost.join(" ")} Да продължа ли към ${where}?`)) {
+      // The note of a request still on its way stays.
+      if (state.running === 0) setResponse(consoleNote("GET", path, "NOT_SENT", "Остана на страницата."));
       return;
     }
   }
+  state.leaving = true;
+  dropFileLink();
+  clearOutput();
   window.location.assign(path);
 }
 
@@ -433,17 +531,22 @@ function leavePage(path) {
 // the card is read again only after the server has answered. The card's
 // button is off until then, as the site's own buttons are.
 async function stopConnection(request, refresh, button) {
+  // A sign-out waits for the answers on their way (see setSending).
+  if (state.running > 0 && signsInOrOut(request)) return;
   loadIntoConsole(request);
   if (!confirmChange(request.method, request.path)) {
     setResponse(consoleNote(request.method, request.path, "NOT_SENT", "Заявката не е изпратена."));
     return;
   }
+  busyButtons.add(button);
   button.disabled = true;
   try {
     await sendRequest({ ...request, body: JSON.stringify(request.body ?? {}) });
     await refresh();
   } finally {
+    busyButtons.delete(button);
     button.disabled = false;
+    setSending(state.running > 0);
   }
 }
 
@@ -481,13 +584,14 @@ function renderEndpointGroups() {
       btn.innerHTML = `<span class="endpoint-method">${item.method}</span>${item.path}`;
       // A click loads the request; „Изпълни“ sends it. Only the sign-in
       // and connect buttons go on at once, as the site's own buttons do
-      // (they ask first when leaving would lose a file or an answer).
+      // (they ask first when leaving would lose a file or an answer, and a
+      // no leaves the console as it was).
       btn.addEventListener("click", () => {
-        loadIntoConsole(item);
         if (item.navigate) {
-          leavePage(item.path);
+          leavePage(item.path, item.navigate);
           return;
         }
+        loadIntoConsole(item);
         const waiting = hasPathPlaceholder(item.path);
         setResponse(
           consoleNote(
@@ -552,6 +656,25 @@ async function refreshServerStatus() {
   }
 }
 
+// A password typed into the body is sent once and then cleared from the
+// box, so it is not left on the page for the next person, nor sent again
+// with the next request.
+function forgetTypedPassword(body) {
+  let data;
+  try {
+    data = JSON.parse(body);
+  } catch {
+    return;
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return;
+  const typed = Object.keys(data).filter((key) => /password/iu.test(key) && data[key] !== "");
+  if (!typed.length) return;
+  typed.forEach((key) => {
+    data[key] = "";
+  });
+  els.requestBody.value = JSON.stringify(data, null, 2);
+}
+
 function bindForm() {
   els.requestForm.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -568,6 +691,7 @@ function bindForm() {
       setResponse(consoleNote(request.method, request.path, "NOT_SENT", "Заявката не е изпратена."));
       return;
     }
+    if (request.body) forgetTypedPassword(request.body);
     await sendRequest(request);
     const refresh = request.method === "GET" ? null : cardRefreshFor(request.path);
     if (refresh) await refresh();
@@ -575,8 +699,7 @@ function bindForm() {
 
   els.clearResponseBtn.addEventListener("click", () => {
     dropFileLink();
-    els.responseOutput.textContent = "Няма изпълнена заявка.";
-    els.responseOutput.classList.remove("error");
+    clearOutput();
   });
 }
 
@@ -597,7 +720,7 @@ function bindConnectorButtons() {
   els.googleStatusBtn.addEventListener("click", async () => {
     await refreshGoogleStatus();
   });
-  els.googleConnectBtn.addEventListener("click", () => leavePage("/api/google/connect"));
+  els.googleConnectBtn.addEventListener("click", () => leavePage("/api/google/connect", "Google"));
   els.googleDisconnectBtn.addEventListener("click", () =>
     stopConnection(
       { method: "POST", path: "/api/google/disconnect", body: {} },
@@ -609,7 +732,7 @@ function bindConnectorButtons() {
   els.githubStatusBtn.addEventListener("click", async () => {
     await refreshGithubStatus();
   });
-  els.githubConnectBtn.addEventListener("click", () => leavePage("/api/github/connect"));
+  els.githubConnectBtn.addEventListener("click", () => leavePage("/api/github/connect", "GitHub"));
   els.githubDisconnectBtn.addEventListener("click", () =>
     stopConnection(
       { method: "POST", path: "/api/github/disconnect", body: {} },
@@ -633,16 +756,39 @@ function bindConnectorButtons() {
   });
 }
 
+// Whose page this is is read again when the panel is seen again (see
+// checkWho).
+function watchThePage() {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") checkWho();
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
+    state.leaving = false;
+    checkWho();
+  });
+  // Back, reload, closing the tab or another address would lose the kept
+  // file or an answer on its way: the browser asks first where it can (not
+  // on an iPhone or iPad).
+  window.addEventListener("beforeunload", (event) => {
+    if (state.leaving || (state.running === 0 && !state.file)) return;
+    event.preventDefault();
+    event.returnValue = true;
+  });
+}
+
 async function bootstrap() {
   renderEndpointGroups();
   bindForm();
   bindStaticButtons();
   bindConnectorButtons();
+  watchThePage();
   await Promise.all([
     refreshServerStatus(),
     refreshGoogleStatus(),
     refreshGithubStatus(),
     refreshConnectionsStatus(),
+    checkWho(),
   ]);
 }
 

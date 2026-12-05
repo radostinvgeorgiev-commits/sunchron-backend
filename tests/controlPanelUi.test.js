@@ -2619,6 +2619,26 @@ test("a typed password leaves the box when the page is not seen, and stays while
     ["data[ 'password' ][ 0 ][ 1 ] = 'hunter2'", ""],
     ["form[ 'password' ].values[ 0 ] = 'hunter2'", ""],
     ["data[ 'password' ]='hunter2'", ""],
+    // A name in quotes before "=>", after a quote or a dot, with a dash in
+    // it, or with spaces before "="; a quoted name with spaces in it at the
+    // start of a line after spaces, or after a comma; an option right after
+    // a letter of a script written without spaces, after an en dash or a
+    // figure dash.
+    ["$data = ['password' => 'hunter2'];", ""],
+    ["curl -X POST /api/auth/login -d 'password=hunter2'", ""],
+    ["spring.datasource.password=hunter2", ""],
+    ["new-password: hunter2", ""],
+    ["user     = admin\npassword   = hunter2", ""],
+    ['email: a@example.com\n  "password confirmation": hunter2', ""],
+    ["data = {'email': 'a@example.com', 'password confirmation': 'hunter2'", ""],
+    ["加上–password hunter2", ""],
+    ["接続テスト‒password hunter2", ""],
+    // A "[" inside a key in brackets starts a key of its own.
+    ["[ 'password[ ' ] password' ] = 'hunter2'", ""],
+    // Three typographic dashes are a run as two are: after a space they
+    // bring in the option, between two words they do not.
+    ["mysql -u root ———password hunter2", ""],
+    ['{ "task": "登录页面———password重置失败"', null],
   ]) {
     body.value = typed;
     await panel.hide();
@@ -2637,18 +2657,23 @@ test("a typed password leaves the box when the page is not seen, and stays while
 });
 
 test("a long body is checked for a password in time that grows with its length", async (t) => {
-  // The page's own check first, alone, with a hard limit of 1 second on each
-  // body: a slow check is stopped there and fails this test by its name.
-  // (Waiting for the page instead, a check that never finished would hold
-  // the whole file, and npm test would give up on the file after 2 minutes
-  // without naming this test.)
+  // The page's own check first, alone, with a hard limit on each body (1
+  // second; 10 seconds for a body of millions of signs): a slow check is
+  // stopped there and fails this test by its name. (Waiting for the page
+  // instead, a check that never finished would hold the whole file, and npm
+  // test would give up on the file after 2 minutes without naming this
+  // test.) NFKC alone cannot be stopped there, so the bodies that would make
+  // it slow have 100 000 marks: seconds, not minutes.
   const page = readPublic("panel.js");
-  const from = page.indexOf("function givesPassword(");
-  const check = page.slice(from, page.indexOf("\n}\n", from) + 2);
-  const givesPassword = (text) =>
-    vm.runInNewContext(`${check}\ngivesPassword(text);`, { text }, { timeout: 1000 });
+  const from = page.indexOf("function cutMarks(");
+  const check = page.slice(from, page.indexOf("\n}\n", page.indexOf("function givesPassword(")) + 2);
+  const givesPassword = (text, limit = 1000) =>
+    vm.runInNewContext(`${check}\ngivesPassword(text);`, { text }, { timeout: limit });
   const panel = await openPanel(t);
   const body = panel.window.document.getElementById("requestBody");
+  const [LINE, PARAGRAPH, ACUTE, GRAVE_BELOW, SOUND] = [0x2028, 0x2029, 0x301, 0x316, 0xff9e].map((code) =>
+    String.fromCharCode(code),
+  );
   // First a key with 30 steps after it and no "=" ([ 'password' ][0][0]…,
   // [ 'password' ].a.a…): a check that tried every way to split the steps
   // would take seconds here. Then about 400 000 signs each, none of which
@@ -2658,9 +2683,14 @@ test("a long body is checked for a password in time that grows with its length",
   // [ 'password' ][   …, [ 'password' ][000…); a quoted name that is not
   // closed ([ 'password password …, also after "{" and at the start of a
   // line); a quoted name before "]" again and again (password' ]…); one long
-  // word (passwordpassword…); and many empty lines before a word. A check
-  // that went over the rest of the text again from every key, step, word or
-  // line would take seconds here, or would never finish.
+  // word (passwordpassword…); and many empty lines before a word. Then long
+  // runs of what a name, a line, an option or a key is made of: quotes
+  // before "]", %5b, dashes, line and paragraph separators, typographic
+  // dashes, hyphens, %, Chinese letters, commas, brackets; marks over a
+  // space, backslashes, and marks out of order (NFKC sorts them), also in
+  // the name of a JSON key. A check that went over the rest of the text
+  // again from every key, step, word, line, dash, comma, bracket or
+  // backslash would take seconds here, or would never finish.
   for (const typed of [
     `[ 'password' ]${"[0]".repeat(30)}`,
     `[ 'password' ]${".a".repeat(30)}`,
@@ -2679,6 +2709,25 @@ test("a long body is checked for a password in time that grows with its length",
     "password".repeat(50_000),
     `${"\n".repeat(400_000)}password`,
     `${" \n".repeat(200_000)}password`,
+    `password${"']".repeat(200_000)}`,
+    `${"']".repeat(200_000)} password`,
+    `password${"%5b".repeat(133_333)}`,
+    `password${"-—–‒".repeat(100_000)}`,
+    `${LINE.repeat(400_000)}password`,
+    `${LINE.repeat(400_000)}'password'`,
+    `${PARAGRAPH.repeat(400_000)}password`,
+    `${PARAGRAPH.repeat(400_000)}'password'`,
+    `${"—".repeat(400_000)} password`,
+    `${"-".repeat(400_000)} password`,
+    `${"%".repeat(400_000)} password`,
+    `${"密码".repeat(200_000)} password`,
+    `${",".repeat(400_000)} password`,
+    `${"[".repeat(400_000)} password`,
+    ` ${ACUTE.repeat(400_000)}x password`,
+    `password ${"\\".repeat(400_000)}`,
+    `password ${(GRAVE_BELOW + ACUTE).repeat(50_000)}`,
+    `password ${(SOUND + ACUTE).repeat(50_000)}`,
+    `{ "a${(GRAVE_BELOW + ACUTE).repeat(50_000)}": "password" }`,
   ]) {
     const shown = JSON.stringify(typed.slice(0, 24));
     assert.equal(givesPassword(typed), false, shown);
@@ -2690,6 +2739,51 @@ test("a long body is checked for a password in time that grows with its length",
     assert.equal(body.value, typed, shown);
     await panel.seen();
   }
+  // A lone CR (a box makes it a new line) in the check alone.
+  assert.equal(givesPassword(`${"\r".repeat(400_000)}password`), false);
+  // A long text before or around a password, where the browser gave up
+  // before and left the password in the box: a name after 9 million signs,
+  // 4.5 million steps after a key; in a text with a Cyrillic letter, 9
+  // million typographic dashes before an option and 9 million signs of a
+  // name that is not closed (Chrome gave up on all four); a password after a
+  // long line, and after 800 000 signs of a token (Safari found no password
+  // there). Then 9 million marks over a letter, and in a text with a
+  // Cyrillic letter a key and an index of 9 million signs each, so that no
+  // part of the check reads them in one long loop of the browser's own.
+  for (const [typed, gives] of [
+    [`${"a".repeat(9_000_000)} password=hunter2`, true],
+    [`[ 'password' ]${".a".repeat(4_500_000)} = 'hunter2'`, true],
+    [`Ж ${"—".repeat(9_000_000)}password hunter2`, true],
+    [`Ж { 'password${"x".repeat(9_000_000)}`, false],
+    [`x${ACUTE.repeat(9_000_000)} password=hunter2`, true],
+    [`Ж [ '${"x".repeat(9_000_000)}password' ] = 'hunter2'`, true],
+    [`Ж [ 'password' ][${"x".repeat(9_000_000)}] = 'hunter2'`, true],
+    [`${"x".repeat(400_000)}\npassword=hunter2`, true],
+    [`${"Aa0-_".repeat(160_000)}&password=hunter2`, true],
+  ]) {
+    const shown = JSON.stringify(typed.slice(0, 24));
+    assert.equal(givesPassword(typed, 10_000), gives, shown);
+    body.value = typed;
+    await panel.hide();
+    assert.equal(body.value, gives ? "" : typed, shown);
+    await panel.seen();
+  }
+});
+
+test("a body the browser cannot check to the end leaves the box, and the page is still hidden", async (t) => {
+  // A list nested deeper than the browser can follow: the check stops half
+  // way. The box is cleared all the same, and the answer on the page is
+  // hidden as for any other body.
+  const panel = await openPanel(t);
+  await panel.run("GET", "/api/memories");
+  const shown = panel.output();
+  const body = panel.window.document.getElementById("requestBody");
+  body.value = `${"[".repeat(200_000)}{ "password": "hunter2" }${"]".repeat(200_000)}`;
+  await panel.hide();
+  assert.equal(body.value, "");
+  assert.equal(panel.output(), "Проверявам кой е влязъл в сайта…");
+  await panel.seen();
+  assert.equal(panel.output(), shown);
 });
 
 test("a sign-in or sign-out from the panel lets a typed grant id go", async (t) => {

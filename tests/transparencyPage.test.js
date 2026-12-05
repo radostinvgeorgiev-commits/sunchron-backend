@@ -25,6 +25,19 @@ test("transparency page lists the money order and plans links to it", async () =
   assert.match(server, /public\/transparency\.html/u);
 });
 
+test("transparency page states the 80% net-profit formula and reporting tables", async () => {
+  const page = await readPublic("transparency.html");
+  assert.match(page, /80% от нетната печалба за каузи/u);
+  assert.match(
+    page,
+    /Нетна печалба = признати приходи − признати разходи −\s*начислен данък върху печалбата → 80% за проверени каузи; от Пазара се отчита само\s*комисионата\./u,
+  );
+  assert.match(page, /<h3>Месечен отчет<\/h3>/u);
+  assert.match(page, /<h3>Реални преводи към каузи<\/h3>/u);
+  assert.match(page, /BG58STSA93000033239976/u);
+  assert.match(page, /mailto:info@novariumai\.com/u);
+});
+
 test("every money rule is translated into English and the other site languages", async () => {
   const english = await readPublic("locale-en.js");
   for (const rule of RULES) {

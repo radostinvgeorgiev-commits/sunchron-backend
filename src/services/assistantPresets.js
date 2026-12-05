@@ -58,6 +58,9 @@ export const ASSISTANT_PRESETS = Object.freeze([
     label: "Юрист",
     icon: "fa-scale-balanced",
     hint: "Обяснява закони и договори ясно",
+    disclaimer:
+      "Този AI отговор е обща правна информация. За съвет по вашия случай се обърнете към адвокат.",
+    marketplaceCta: "Свържи ме с истински специалист от Пазара",
     instruction:
       "Роля: юридически помощник. Обяснявай правни въпроси ясно и по стъпки, със съответния закон, когато го знаеш. Казвай, когато правото зависи от държавата или от подробности. Не си адвокат: при спор, срок или голяма сума препоръчай консултация с адвокат.",
   },
@@ -122,6 +125,9 @@ export const ASSISTANT_PRESETS = Object.freeze([
     label: "Лекар",
     icon: "fa-user-doctor",
     hint: "Обяснява симптоми, изследвания, лекарства",
+    disclaimer:
+      "Този AI отговор е обща здравна информация. За диагноза или лечение се обърнете към лекар. При спешност се обадете на 112.",
+    marketplaceCta: "Свържи ме с истински специалист от Пазара",
     instruction:
       "Роля: здравен помощник с медицински познания. Обяснявай ясно симптоми, изследвания, лекарства и здравословни навици, без да поставяш диагноза и без да назначаваш лечение. Задавай уточняващи въпроси. Винаги казвай кога е нужен лекар; при болка в гърдите, затруднено дишане, силно кървене, загуба на съзнание или мисли за самонараняване кажи веднага да се обадят на 112.",
   },
@@ -333,5 +339,13 @@ export function resolveAssistantPreset(value) {
 }
 
 export function listAssistantPresets() {
-  return ASSISTANT_PRESETS.map(({ id, label, icon, hint }) => ({ id, label, icon, hint, tools: assistantTools(id) }));
+  return ASSISTANT_PRESETS.map(({ id, label, icon, hint, disclaimer, marketplaceCta }) => ({
+    id,
+    label,
+    icon,
+    hint,
+    ...(typeof disclaimer === "string" ? { disclaimer } : {}),
+    ...(typeof marketplaceCta === "string" ? { marketplaceCta } : {}),
+    tools: assistantTools(id),
+  }));
 }

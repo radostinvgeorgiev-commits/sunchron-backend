@@ -28,6 +28,23 @@ test("the chosen assistant adds its role to the system prompt", () => {
   assert.doesNotMatch(plain.content, /юридически помощник/u);
 });
 
+test("lawyer and doctor presets expose exact disclaimers and marketplace CTA", () => {
+  const cta = "Свържи ме с истински специалист от Пазара";
+  const legal =
+    "Този AI отговор е обща правна информация. За съвет по вашия случай се обърнете към адвокат.";
+  const medical =
+    "Този AI отговор е обща здравна информация. За диагноза или лечение се обърнете към лекар. При спешност се обадете на 112.";
+  const listed = Object.fromEntries(listAssistantPresets().map((item) => [item.id, item]));
+  assert.equal(listed.lawyer?.disclaimer, legal);
+  assert.equal(listed.doctor?.disclaimer, medical);
+  assert.equal(listed.lawyer?.marketplaceCta, cta);
+  assert.equal(listed.doctor?.marketplaceCta, cta);
+  assert.equal(resolveAssistantPreset("lawyer")?.disclaimer, legal);
+  assert.equal(resolveAssistantPreset("doctor")?.disclaimer, medical);
+  assert.equal(resolveAssistantPreset("lawyer")?.marketplaceCta, cta);
+  assert.equal(resolveAssistantPreset("doctor")?.marketplaceCta, cta);
+});
+
 test("the chat route serves the list and ignores the assistant in Work mode", () => {
   const chat = readFileSync(new URL("../src/routes/chat.js", import.meta.url), "utf8");
   assert.match(chat, /router\.get\("\/assistants"/);

@@ -384,40 +384,53 @@ html[data-ui="v2"] .v2-segment[aria-selected="true"] {
  * internal browser open; its divider sets the width.
  */
 @media (min-width: 901px) {
-  html[data-ui="v2"] #sidebar {
+  html[data-ui="v2"] #appShell > #sidebar {
     overflow-y: auto;
+    gap: var(--v2-space-1);
   }
 
-  html[data-ui="v2"] #sidebar > #sidebarMore,
-  html[data-ui="v2"] #sidebar > .sidebar-nav {
+  html[data-ui="v2"] #appShell > #sidebar > #sidebarMore,
+  html[data-ui="v2"] #appShell > #sidebar > .sidebar-nav {
     flex: 0 0 auto;
-    min-height: fit-content;
+    min-height: auto;
     max-height: none;
     overflow: visible;
   }
 
-  html[data-ui="v2"] #sidebar > .v2-tabbar {
+  html[data-ui="v2"] #appShell.nv-left-folded > #sidebar > .sidebar-brand {
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 0;
+    margin-bottom: var(--v2-space-2);
+    gap: var(--v2-space-2);
+  }
+
+  html[data-ui="v2"] #appShell > #sidebar > .v2-tabbar {
     position: static;
     flex: 0 0 auto;
     display: grid;
     grid-template-columns: 1fr;
-    gap: var(--v2-space-1);
+    gap: 2px;
     height: auto;
-    margin: var(--v2-space-2) 0;
+    margin: var(--v2-space-1) 0;
     padding: 0;
     background: transparent;
     box-shadow: none;
   }
 
-  html[data-ui="v2"] #sidebar > .v2-tabbar .v2-tab {
+  html[data-ui="v2"] #appShell > #sidebar > .v2-tabbar .v2-tab {
     flex-direction: row;
     justify-content: flex-start;
     gap: var(--v2-space-3);
-    min-height: 44px;
+    min-height: 36px;
     padding: 0 var(--v2-space-3);
-    font-size: var(--v2-text-md);
+    font-size: var(--v2-text-sm);
     font-weight: 500;
     color: var(--v2-text);
+  }
+
+  html[data-ui="v2"] #appShell > #sidebar > .v2-tabbar .v2-tab i {
+    font-size: 1rem;
   }
 
   html[data-ui="v2"] #sidebar > .v2-tabbar .v2-tab:hover,

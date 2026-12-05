@@ -131,6 +131,14 @@ async function openPanel(t, { yes = true, hold = () => false, respond = () => nu
       held.splice(0, held.length, ...held.filter((request) => request.url !== url));
       now.forEach(({ go }) => go());
     },
+    // Lets only the oldest held request to url go, as a network that
+    // answers in the order of sending; false when none is held.
+    releaseFirst: (url) => {
+      const index = held.findIndex((request) => request.url === url);
+      if (index < 0) return false;
+      held.splice(index, 1)[0].go();
+      return true;
+    },
     requests: () => sent.map(({ method, url }) => `${method} ${url}`),
     everything: () => all.map(({ method, url }) => `${method} ${url}`),
     output: () => doc.getElementById("responseOutput").textContent,
@@ -242,6 +250,11 @@ function textAnswer(body) {
 }
 
 const SECRET = { facts: ["Лична тайна на A"] };
+
+// Why a request did not go while something was hidden and no look could
+// tell who is signed in, and how to go on.
+const UNSURE_HIDDEN =
+  "не беше ясно кой е влязъл в сайта, а тук имаше скрито. Изпрати я пак, щом „Провери пак“ го покаже или „Изчисти“ го махне.";
 
 const GENERIC = (method, path) =>
   `Да изпратя ли ${method} ${path}? Заявката може да промени твои данни или да ползва платен AI.`;
@@ -830,7 +843,7 @@ test("while the page is not seen, the answer and the file are hidden until a loo
   // a line under them says why.
   await panel.run("GET", "/api/todos");
   assert.deepEqual(panel.requests(), ["GET /api/account/export"]);
-  const why = "Заявката GET /api/todos не е изпратена: не беше ясно кой е влязъл в сайта.";
+  const why = `Заявката GET /api/todos не е изпратена: ${UNSURE_HIDDEN}`;
   assert.equal(
     panel.output(),
     `Не успях да проверя кой е влязъл в сайта, затова последният отговор и файлът са скрити. Провери пак\n\n${why}`,
@@ -1000,7 +1013,7 @@ test("a request the panel does not send always says why, and what is hidden stay
   await panel.hide();
   await panel.seen();
   await panel.run("GET", "/api/todos");
-  assert.match(panel.output(), /\n\nЗаявката GET \/api\/todos не е изпратена: не беше ясно кой е влязъл в сайта\.$/u);
+  assert.ok(panel.output().endsWith(`\n\nЗаявката GET /api/todos не е изпратена: ${UNSURE_HIDDEN}`), panel.output());
   loadSample(panel, "GET/api/media");
   assert.equal(panel.output(), "Не успях да проверя кой е влязъл в сайта, затова файлът е скрит. Провери пак");
 });
@@ -1476,6 +1489,294 @@ test("a request read while a newer look finds another person signed in is not se
   }
 });
 
+test("a read that a newer look took over decides nothing, even when it answers first", async (t) => {
+  // „Изпълни“, and its read (made while A was signed in) is slow. Then
+  // another tab signs A out and B in and writes the site's storage: the
+  // newer look reads B. The older read answers first; the request does not
+  // go for B on what it said.
+  let who = "member-a";
+  const panel = await openPanel(t, {
+    hold: (url) => url === "/api/auth/session",
+    respond: (url) => (url === "/api/auth/session" ? sessionAnswer(who) : null),
+  });
+  panel.releaseFirst("/api/auth/session");
+  await panel.settle();
+  await panel.run("POST", "/memory/profile", '{ "fact": "Лична тайна на A" }');
+  who = "member-b";
+  await panel.storage("synchronSessionId");
+  panel.releaseFirst("/api/auth/session");
+  await panel.settle();
+  await panel.settle();
+  assert.deepEqual(panel.requests(), []);
+  for (let reads = 0; reads < 4 && panel.releaseFirst("/api/auth/session"); reads += 1) {
+    await panel.settle();
+    await panel.settle();
+  }
+  assert.deepEqual(panel.requests().filter((request) => !request.startsWith("GET ")), []);
+  assert.match(panel.output(), /POST \/memory\/profile -> 0 NOT_SENT\n\nВходът в сайта се смени\. Заявката не е изпратена\.$/u);
+});
+
+test("a sign-out or GitHub Disconnect read while a newer look finds another person signed in is not sent", async (t) => {
+  // It was pressed on the page of the person before; it would sign the
+  // other person out.
+  for (const press of ["POST /api/auth/logout", "POST /api/github/disconnect"]) {
+    let who = "member-a";
+    let holdNext = false;
+    const panel = await openPanel(t, {
+      hold: (url) => {
+        if (url !== "/api/auth/session" || !holdNext) return false;
+        holdNext = false;
+        return true;
+      },
+      respond: (url) => (url === "/api/auth/session" ? sessionAnswer(who) : null),
+    });
+    who = "member-b";
+    holdNext = true;
+    if (press === "POST /api/auth/logout") {
+      await panel.run("POST", "/api/auth/logout", "{}");
+    } else {
+      panel.window.document.getElementById("githubDisconnectBtn").click();
+      await panel.settle();
+    }
+    await panel.storage("synchronSessionId");
+    panel.release();
+    await panel.settle();
+    await panel.settle();
+    assert.deepEqual(panel.requests().filter((request) => !request.startsWith("GET ")), [], press);
+    assert.ok(
+      panel.output().endsWith(`${press} -> 0 NOT_SENT\n\nВходът в сайта се смени. Заявката не е изпратена.`),
+      panel.output(),
+    );
+  }
+});
+
+test("requests whose looks overlap all go, the one asked first first, also beside the person's own sign-out", async (t) => {
+  // One request, and Disconnect or Revoke (said yes to) while the read
+  // before the first is on its way. The network answers the reads in the
+  // order they were sent: neither request is left with its read always
+  // taken over by the other's. The person's own sign-out or GitHub
+  // Disconnect is no other person's sign-in: what they said yes to beside
+  // it goes, and its answer shows.
+  const firsts = [
+    ["GET /api/todos", (panel) => panel.run("GET", "/api/todos")],
+    [
+      "POST /api/github/disconnect",
+      async (panel) => {
+        panel.window.document.getElementById("githubDisconnectBtn").click();
+        await panel.settle();
+      },
+    ],
+    ["POST /api/auth/logout", (panel) => panel.run("POST", "/api/auth/logout", "{}")],
+  ];
+  const seconds = [
+    ["POST /api/google/disconnect", "googleDisconnectBtn"],
+    ["POST /api/connections/revoke", "revokeConnectionBtn"],
+  ];
+  for (const [first, press] of firsts) {
+    for (const [second, button] of seconds) {
+      const name = `${first}, then ${second}`;
+      let who = "member-a";
+      const panel = await openPanel(t, {
+        hold: (url) => url === "/api/auth/session",
+        respond: (url) => {
+          if (url === "/api/auth/session") return sessionAnswer(who);
+          if (url === "/api/auth/logout") who = null;
+          return null;
+        },
+      });
+      // The first look of the page.
+      panel.releaseFirst("/api/auth/session");
+      await panel.settle();
+      await press(panel);
+      const doc = panel.window.document;
+      doc.getElementById("grantIdInput").value = "grant-1";
+      doc.getElementById(button).click();
+      await panel.settle();
+      await panel.settle();
+      // The second joins the look of the first: one read for both.
+      assert.deepEqual(
+        panel.everything().filter((request) => request.endsWith(" /api/auth/session")),
+        ["GET /api/auth/session"],
+        name,
+      );
+      for (let reads = 0; reads < 8 && panel.releaseFirst("/api/auth/session"); reads += 1) {
+        await panel.settle();
+        await panel.settle();
+        await panel.settle();
+      }
+      assert.deepEqual(
+        panel.requests().filter((request) => request === first || request === second),
+        [first, second],
+        name,
+      );
+      if (second === "POST /api/connections/revoke") {
+        const revoke = panel.sent.find(({ url }) => url === "/api/connections/revoke");
+        assert.deepEqual(JSON.parse(revoke.body), { grantId: "grant-1" }, name);
+      }
+      assert.doesNotMatch(panel.output(), /NOT_SENT|NOT_SHOWN|Входът в сайта се смени|Не успях/u, name);
+      assert.match(panel.output(), /-> 200 OK/u, name);
+    }
+  }
+
+  // A request pressed while the look on the window's return is on its way
+  // joins that look too.
+  const panel = await openPanel(t, {
+    hold: (url) => url === "/api/auth/session",
+    respond: (url) => (url === "/api/auth/session" ? sessionAnswer("member-a") : null),
+  });
+  panel.releaseFirst("/api/auth/session");
+  await panel.settle();
+  await panel.focus();
+  await panel.run("GET", "/api/todos");
+  assert.deepEqual(panel.everything(), ["GET /api/auth/session"]);
+  panel.releaseFirst("/api/auth/session");
+  await panel.settle();
+  await panel.settle();
+  assert.deepEqual(panel.requests(), ["GET /api/todos"]);
+  assert.match(panel.output(), /GET \/api\/todos -> 200 OK/u);
+});
+
+test("requests go in the order asked, also when a newer look took the first one's look over before the second was asked", async (t) => {
+  // The read before the first request is slow; another tab of the site
+  // writes its storage (a newer look), and only then is Disconnect or
+  // Revoke pressed: it joins that newer look, and so does the first once
+  // its own read is taken over. The first goes first all the same, so a
+  // Disconnect pressed after the person's own sign-out does not pass it,
+  // and its answer shows.
+  const firsts = [
+    ["GET /api/todos", (panel) => panel.run("GET", "/api/todos")],
+    [
+      "POST /api/github/disconnect",
+      async (panel) => {
+        panel.window.document.getElementById("githubDisconnectBtn").click();
+        await panel.settle();
+      },
+    ],
+    ["POST /api/auth/logout", (panel) => panel.run("POST", "/api/auth/logout", "{}")],
+  ];
+  const seconds = [
+    ["POST /api/google/disconnect", "googleDisconnectBtn"],
+    ["POST /api/connections/revoke", "revokeConnectionBtn"],
+  ];
+  for (const [first, press] of firsts) {
+    for (const [second, button] of seconds) {
+      const name = `${first}, a newer look, then ${second}`;
+      let who = "member-a";
+      const panel = await openPanel(t, {
+        hold: (url) => url === "/api/auth/session",
+        respond: (url) => {
+          if (url === "/api/auth/session") return sessionAnswer(who);
+          if (url === "/api/auth/logout") who = null;
+          return null;
+        },
+      });
+      panel.releaseFirst("/api/auth/session");
+      await panel.settle();
+      await press(panel);
+      await panel.storage("synchronSessionId");
+      const doc = panel.window.document;
+      doc.getElementById("grantIdInput").value = "grant-1";
+      doc.getElementById(button).click();
+      await panel.settle();
+      await panel.settle();
+      // The first request's read and the newer look's; the second joined
+      // the newer look.
+      assert.deepEqual(
+        panel.everything().filter((request) => request.endsWith(" /api/auth/session")),
+        ["GET /api/auth/session", "GET /api/auth/session"],
+        name,
+      );
+      for (let reads = 0; reads < 8 && panel.releaseFirst("/api/auth/session"); reads += 1) {
+        await panel.settle();
+        await panel.settle();
+        await panel.settle();
+      }
+      assert.deepEqual(
+        panel.requests().filter((request) => request === first || request === second),
+        [first, second],
+        name,
+      );
+      assert.doesNotMatch(panel.output(), /NOT_SENT|NOT_SHOWN|Входът в сайта се смени|Не успях/u, name);
+      assert.ok(panel.output().includes(`${second} -> 200 OK`), `${name}\n${panel.output()}`);
+    }
+  }
+
+  // When that newer look cannot tell who is signed in, the GitHub
+  // Disconnect asked first still goes (a sign-out goes all the same); the
+  // Disconnect asked after it does not, though the sign-out let go what was
+  // hidden before it was sent: another tab may have signed another person
+  // in.
+  let read = 0;
+  const panel = await openPanel(t, {
+    hold: (url) => url === "/api/auth/session",
+    respond: (url) => {
+      if (url !== "/api/auth/session") return null;
+      read += 1;
+      return read === 1 ? sessionAnswer("member-a") : NO_ANSWER;
+    },
+  });
+  panel.releaseFirst("/api/auth/session");
+  await panel.settle();
+  const doc = panel.window.document;
+  doc.getElementById("githubDisconnectBtn").click();
+  await panel.settle();
+  await panel.storage("synchronSessionId");
+  doc.getElementById("googleDisconnectBtn").click();
+  for (let reads = 0; reads < 8 && panel.releaseFirst("/api/auth/session"); reads += 1) {
+    await panel.settle();
+    await panel.settle();
+    await panel.settle();
+  }
+  assert.deepEqual(
+    panel.requests().filter((request) => request.startsWith("POST ")),
+    ["POST /api/github/disconnect"],
+  );
+});
+
+test("a look while the read after a sign-out from the panel is on its way compares with whom that read names", async (t) => {
+  // The person signs out from the console. Before the read after it is
+  // back, the window is used again and Google Disconnect is pressed: both
+  // compare with nobody signed in, as that read says, not with the person
+  // before, so the sign-out is not taken for another person's sign-in.
+  let who = "member-a";
+  let holdNext = false;
+  const panel = await openPanel(t, {
+    hold: (url) => {
+      if (url !== "/api/auth/session" || !holdNext) return false;
+      holdNext = false;
+      return true;
+    },
+    respond: (url) => {
+      if (url === "/api/auth/session") return sessionAnswer(who);
+      if (url === "/api/auth/logout") {
+        who = null;
+        holdNext = true;
+        return textAnswer({ authenticated: false });
+      }
+      if (url === "/api/google/disconnect") {
+        return { ok: false, status: 401, statusText: "Unauthorized", text: async () => '{"error":"AUTH_REQUIRED"}' };
+      }
+      return null;
+    },
+  });
+  await panel.run("POST", "/api/auth/logout", "{}");
+  assert.match(panel.output(), /POST \/api\/auth\/logout -> 200 OK/u);
+  await panel.focus();
+  panel.window.document.getElementById("googleDisconnectBtn").click();
+  await panel.settle();
+  await panel.settle();
+  assert.match(panel.output(), /POST \/api\/auth\/logout -> 200 OK/u);
+  assert.deepEqual(panel.requests(), ["POST /api/auth/logout"]);
+  panel.release();
+  for (let i = 0; i < 4; i += 1) await panel.settle();
+  assert.deepEqual(
+    panel.requests().filter((request) => request.startsWith("POST ")),
+    ["POST /api/auth/logout", "POST /api/google/disconnect"],
+  );
+  assert.match(panel.output(), /POST \/api\/google\/disconnect -> 401 Unauthorized[\s\S]*AUTH_REQUIRED/u);
+  assert.doesNotMatch(panel.output(), /Входът в сайта се смени|NOT_SENT/u);
+});
+
 test("before a request goes, the panel reads who is signed in: nothing of the person before goes out or stays", async (t) => {
   let who = "member-a";
   const panel = await openPanel(t, {
@@ -1611,7 +1912,7 @@ test("the owner is one person signed in with GitHub or with Google only, and one
   assert.deepEqual(panel.requests(), ["POST /api/videos"]);
   assert.equal(panel.link(), null);
   await panel.checkAgain();
-  assert.equal(panel.output(), `${shown}\n\nЗаявката GET /api/todos не е изпратена: не беше ясно кой е влязъл в сайта.`);
+  assert.equal(panel.output(), `${shown}\n\nЗаявката GET /api/todos не е изпратена: ${UNSURE_HIDDEN}`);
 });
 
 test("a request with nothing kept goes when the server cannot say who is signed in, but not when its reads disagree", async (t) => {
@@ -1862,13 +2163,33 @@ test("a typed password leaves the box when the page is not seen, and stays while
   assert.deepEqual(JSON.parse(body.value), { currentPassword: "" });
   await panel.seen({ back: true });
   // A body that is no JSON goes whole only when it gives a password, not
-  // when it only names the word: a task being typed stays.
+  // when it only names the word: a task being typed stays. Quotes a phone
+  // types (an iPhone turns " into “ ”), Bulgarian quotes and quotes escaped
+  // in code give a password all the same.
   for (const [typed, left] of [
     ['{ "task": "Оправи password reset страницата:\n1. бутонът не работи', null],
+    ["„Оправи password reset страницата“, после „Изход“", null],
+    ["It's the password reset page's bug", null],
     ['{ "password": "hunter2"', ""],
     ['{ "task": "x", "newPassword": "hunter2"', ""],
     ['{ "task": "x", "passwordConfirm": "hunter2"', ""],
     ["password=hunter2", ""],
+    ["{“email”: “a@example.com”, “password”: “hunter2”}", ""],
+    ["{‘email’: ‘a@example.com’, ‘password’: ‘hunter2’}", ""],
+    ["{„email“: „a@example.com“, „password“: „hunter2“}", ""],
+    [String.raw`{\"email\":\"a@example.com\",\"password\":\"hunter2\"}`, ""],
+    [String.raw`{\\\"password\\\":\\\"hunter2\\\"}`, ""],
+    [String.raw`"{\"email\": \"a@example.com\", \"password\": \"hunter2\"}"`, ""],
+    ['{ "task": "x", "password confirmation": "hunter2"', ""],
+    ['{ "task": "x", "password.new": "hunter2"', ""],
+    ['{ "task": "x", "password ": "hunter2" }x', ""],
+    ['{ "task": "x", "password" "hunter2" }', ""],
+    ["curl -X POST /api/auth/login --password hunter2", ""],
+    // Names without quotes, and a piece of a JSON text, plain or escaped.
+    ["password_confirmation: hunter2", ""],
+    ["password.new=hunter2", ""],
+    ['password": "hunter2"', ""],
+    [String.raw`password\": \"hunter2\"`, ""],
   ]) {
     body.value = typed;
     await panel.hide();

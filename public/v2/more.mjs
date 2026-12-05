@@ -3,6 +3,20 @@
 // to the classic look. Every entry fires an event the app already handles.
 import { createSheet, heading, sheetButton, show } from "./sheet.mjs";
 
+const SCREENS = [
+  {
+    label: "Специалисти (30) · Скилове",
+    icon: "fa-user-tie",
+    sheet: "specialists",
+  },
+  {
+    label: "Търсене в моите неща",
+    icon: "fa-magnifying-glass",
+    sheet: "search",
+  },
+  { label: "Център за доверие", icon: "fa-shield-halved", sheet: "trust" },
+];
+
 const SECTIONS = [
   { label: "Пазар", icon: "fa-store", event: "novarium:market" },
   {
@@ -78,18 +92,21 @@ function build(context) {
   const dialog = createSheet("Още");
   const list = document.createElement("div");
   list.className = "v2-sheet-list";
-  list.append(
-    sheetButton(
-      "Специалисти (30) · Скилове",
-      "fa-user-tie",
-      () => {
-        dialog.close();
-        context.closeMobileMenu();
-        context.openSheet("specialists");
-      },
-      { v2Sheet: "specialists" },
-    ),
-  );
+  // Screens of their own, each loaded only when pressed.
+  for (const screen of SCREENS) {
+    list.append(
+      sheetButton(
+        screen.label,
+        screen.icon,
+        () => {
+          dialog.close();
+          context.closeMobileMenu();
+          context.openSheet(screen.sheet);
+        },
+        { v2Sheet: screen.sheet },
+      ),
+    );
+  }
   for (const section of SECTIONS) {
     list.append(
       sheetButton(

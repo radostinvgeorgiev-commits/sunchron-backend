@@ -63,7 +63,13 @@ const COUNCIL_SCHEMA = Object.freeze({
 const PROVIDER_LABELS = Object.freeze({
   gemini: "Vertex Gemini",
   "vertex-open": "Vertex Gemma",
+  "gemini-api": "Gemini",
+  claude: "Claude",
+  grok: "Grok",
 });
+// At most two advisors answer one question, whichever are chosen, so the
+// cost of a council stays the same as before.
+const MAX_COUNCIL_ADVISORS = 2;
 const requestVertexResponse = (options) =>
   requestAiResponse({ ...options, provider: "vertex-gemini" });
 
@@ -249,6 +255,10 @@ export async function runAiCouncil({
   advisorRequesters = {
     gemini: requestVertexResponse,
     "vertex-open": (options) => requestAiResponse({ ...options, provider: "vertex-open" }),
+    // The direct APIs pick their own configured model when none is given.
+    "gemini-api": (options) => requestAiResponse({ ...options, provider: "gemini" }),
+    claude: (options) => requestAiResponse({ ...options, provider: "claude" }),
+    grok: (options) => requestAiResponse({ ...options, provider: "grok" }),
   },
   geminiModel = resolveVertexAiModel(env),
   advisorTimeoutMs = getAiProviderTimeoutMs(
@@ -277,9 +287,12 @@ export async function runAiCouncil({
       provider: "vertex-open",
       model: resolveWorkAgentModel("vertex-gemma-4-26b"),
     },
+    "gemini-api": { provider: "gemini-api", model: undefined },
+    claude: { provider: "claude", model: undefined },
+    grok: { provider: "grok", model: undefined },
   };
   if (
-    !providerIds.length || providerIds.length > 2 ||
+    !providerIds.length || providerIds.length > MAX_COUNCIL_ADVISORS ||
     new Set(providerIds).size !== providerIds.length ||
     providerIds.some((id) => !Object.hasOwn(available, id))
   ) {
@@ -370,8 +383,8 @@ export async function runAiCouncil({
         ? "Two selected models answered separately. No combined recommendation was generated."
         : "Двата избрани модела отговориха поотделно. Няма автоматична обща препоръка.")
       : (language && language !== "bg"
-        ? "One Google model answered; independent verification is unavailable."
-        : "Отговори един модел на Google; няма независима проверка."),
+        ? "One model answered; independent verification is unavailable."
+        : "Отговори един модел; няма независима проверка."),
     risks: Object.freeze([]),
     nextSteps: Object.freeze([]),
     confidence: "low",

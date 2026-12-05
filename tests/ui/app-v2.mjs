@@ -23,17 +23,42 @@ async function desktop(page, origin) {
   const history = page.locator("[data-v2-history-toggle]");
   assert.equal(await history.getAttribute("aria-expanded"), "false");
   assert.equal(await page.locator("#conversationList").isVisible(), false);
-  const menuBefore = await page.locator("#sidebarMore").boundingBox();
+  // The whole bar scrolls, so the menu's place is measured inside the bar.
+  const menuPlace = () =>
+    page.evaluate(() => {
+      const menu = document.getElementById("sidebarMore");
+      return { top: menu.offsetTop, height: menu.offsetHeight };
+    });
+  const menuBefore = await menuPlace();
   await history.click();
   assert.equal(await history.getAttribute("aria-expanded"), "true");
-  const menuAfter = await page.locator("#sidebarMore").boundingBox();
+  const menuAfter = await menuPlace();
   assert.ok(menuAfter.height > 0, "the menus disappeared under История");
   await history.click();
   assert.deepEqual(
-    await page.locator("#sidebarMore").boundingBox(),
+    await menuPlace(),
     menuBefore,
     "folding История did not give the menus their place back",
   );
+
+  // The menu under "Нов разговор" is not boxed into its own little scroll
+  // area; folded (>>), the toggle sits clear of "Чат".
+  const boxed = await page.evaluate(() => {
+    const more = document.getElementById("sidebarMore");
+    return {
+      inner: more.scrollHeight - more.clientHeight,
+      overflow: getComputedStyle(more).overflowY,
+    };
+  });
+  assert.deepEqual(boxed, { inner: 0, overflow: "visible" });
+  await page.locator("#sidebarRailBtn").click();
+  const toggle = await page.locator("#sidebarRailBtn").boundingBox();
+  const chatTab = await rail.locator('[data-v2-tab="chat"]').boundingBox();
+  assert.ok(
+    toggle.y + toggle.height <= chatTab.y,
+    `>> covers Чат: ${JSON.stringify({ toggle, chatTab })}`,
+  );
+  await page.locator("#sidebarRailBtn").click();
 
   const avatar = page.locator("#chat-container [data-v2-avatar]");
   assert.equal(await avatar.isVisible(), true);
@@ -285,6 +310,8 @@ export async function appV2(browser, origin) {
     const sheet = page.locator(".v2-sheet[open]");
     await sheet.waitFor({ timeout: 5000 });
     assert.equal(moreRequests.length, 1);
+    assert.equal(await sheet.locator('[data-v2-sheet="search"]').count(), 1);
+    assert.equal(await sheet.locator('[data-v2-sheet="trust"]').count(), 1);
     assert.equal(await sheet.locator(".v2-theme").count(), 4);
     await sheet.locator('.v2-theme[data-theme="day"]').click();
     assert.equal(

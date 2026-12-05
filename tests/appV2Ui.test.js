@@ -132,9 +132,16 @@ test("Моят ден, Хора, Още и Специалисти are sheets loa
   const window = run("https://novariumai.com/?ui=v2");
   assert.deepEqual(
     [...window.NovariumV2.modules],
-    ["day", "people", "more", "specialists", "workspace"],
+    ["day", "people", "more", "specialists", "search", "trust", "workspace"],
   );
-  for (const name of ["day", "people", "more", "specialists"]) {
+  for (const name of [
+    "day",
+    "people",
+    "more",
+    "specialists",
+    "search",
+    "trust",
+  ]) {
     assert.match(
       script,
       new RegExp(`${name}: \\(\\) => import\\(\`/v2/${name}\\.mjs`, "u"),
@@ -213,4 +220,56 @@ test("„Още“ only fires existing events and is a module of its own", () =>
     });
     assert.equal(check.status, 0, check.stderr);
   }
+});
+
+test("„Още“ opens Търсене and Център за доверие as screens of their own", () => {
+  for (const sheet of ["specialists", "search", "trust"]) {
+    assert.match(more, new RegExp(`sheet: "${sheet}"`, "u"));
+    assert.match(
+      script,
+      new RegExp(`${sheet}: \\(\\) => import\\(\`/v2/${sheet}\\.mjs`, "u"),
+    );
+  }
+});
+
+test("on a computer the left bar scrolls once and its menu is never boxed in", () => {
+  // pr6-split-screen.css boxes #sidebarMore with three IDs; the v2 rule must
+  // carry the same IDs and more to win.
+  assert.match(
+    css,
+    /html\[data-ui="v2"\] #appShell > #sidebar > #sidebarMore \{\s*flex: 0 0 auto;[^}]*overflow: visible;/u,
+  );
+  assert.match(css, /#appShell > #sidebar > \* \{\s*flex-shrink: 0;/u);
+  assert.match(
+    css,
+    /#appShell > #sidebar::-webkit-scrollbar \{\s*width: 6px;/u,
+  );
+  assert.match(css, /scrollbar-color: var\(--v2-border\) transparent;/u);
+  assert.match(css, /#appShell\.nv-left-folded > #sidebar > \.sidebar-brand/u);
+});
+
+test("the old neon variables take the theme tokens in v2", () => {
+  for (const [name, token] of [
+    ["--nv-text", "--v2-text"],
+    ["--nv-card", "--v2-surface"],
+    ["--nv-violet", "--v2-accent"],
+    ["--nv-cyan", "--v2-accent"],
+    ["--nv-line", "--v2-border"],
+  ]) {
+    assert.match(css, new RegExp(`${name}: var\\(${token}\\);`, "u"));
+  }
+});
+
+test("the Council offers every working engine and at most two at a time", () => {
+  const values = [
+    ...index.matchAll(/name="councilProvider"\s+value="([a-z-]+)"/gu),
+  ].map((match) => match[1]);
+  assert.deepEqual(values, [
+    "vertex-gemini",
+    "vertex-open",
+    "gemini-api",
+    "claude",
+    "grok",
+  ]);
+  assert.match(index, /Избери до 2 двигателя/u);
 });

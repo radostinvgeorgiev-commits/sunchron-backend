@@ -598,3 +598,295 @@ html[data-ui="v2"] .v2-propose .v2-propose-yes {
   background: var(--v2-accent);
   color: var(--v2-on-accent);
 }
+
+/* ---------- The four themes over the whole app ----------
+ * The classic neon look (app-neon.css, theme-switcher.css) colours the app
+ * through its --nv-* variables and a few fixed neon boxes. In v2 those
+ * variables take the theme's tokens, and the boxes below use them, so every
+ * part (left bar, chat, the box where you type, buttons, right panel) follows
+ * the chosen theme with no violet or cyan glow left over.
+ */
+html[data-ui="v2"] body:has(#appShell),
+html[data-ui="v2"] #appShell {
+  --nv-night: var(--v2-bg);
+  --nv-deep: var(--v2-bg);
+  --nv-card: var(--v2-surface);
+  --nv-card-hover: var(--v2-surface-2);
+  --nv-field: var(--v2-surface-2);
+  --nv-cyan: var(--v2-accent);
+  --nv-violet: var(--v2-accent);
+  --nv-pink: var(--v2-accent);
+  --nv-text: var(--v2-text);
+  --nv-muted: var(--v2-muted);
+  --nv-line: var(--v2-border);
+}
+
+html[data-ui="v2"] body:has(#appShell:not([hidden])) {
+  background: var(--v2-bg) !important;
+}
+
+html[data-ui="v2"] #appShell > #sidebar {
+  border-color: var(--v2-border) !important;
+  background: var(--v2-surface) !important;
+  box-shadow: none !important;
+}
+
+html[data-ui="v2"] #appShell #chat-container .user-turn .message {
+  background: var(--v2-accent) !important;
+  color: var(--v2-on-accent) !important;
+  box-shadow: none !important;
+}
+
+html[data-ui="v2"] #appShell #chat-container .message.agent {
+  color: var(--v2-text) !important;
+}
+
+html[data-ui="v2"] #appShell #chat-container .message.agent a {
+  color: var(--v2-accent);
+}
+
+html[data-ui="v2"] #appShell #chat-container .message.agent pre,
+html[data-ui="v2"] #appShell #chat-container .message.agent code {
+  border-color: var(--v2-border);
+  background: var(--v2-surface-2);
+  color: var(--v2-text);
+}
+
+html[data-ui="v2"] #appShell #chat-container .chat-input-area {
+  border: 1px solid var(--v2-border) !important;
+  background: var(--v2-surface) !important;
+  box-shadow: none !important;
+}
+
+html[data-ui="v2"] #appShell #chat-container .chat-input-area:focus-within {
+  border-color: var(--v2-accent) !important;
+  box-shadow: var(--v2-focus) !important;
+}
+
+html[data-ui="v2"] #appShell #chat-container #chatInput {
+  color: var(--v2-text) !important;
+  caret-color: var(--v2-accent);
+}
+
+html[data-ui="v2"]
+  #appShell
+  #chat-container
+  .chat-input-area
+  > button:not(#sendBtn) {
+  border-color: var(--v2-border) !important;
+  background: var(--v2-surface-2) !important;
+  color: var(--v2-text) !important;
+}
+
+html[data-ui="v2"] #appShell #chat-container #sendBtn {
+  background: var(--v2-accent) !important;
+  color: var(--v2-on-accent) !important;
+  box-shadow: none !important;
+}
+
+html[data-ui="v2"] #appShell #chat-container .message-actions button:hover {
+  background: var(--v2-surface-2) !important;
+  color: var(--v2-text) !important;
+}
+
+html[data-ui="v2"]
+  body
+  #appShell
+  #chat-container
+  .chat-input-area
+  .composer-pickers {
+  border-color: var(--v2-border) !important;
+  background: var(--v2-surface-2) !important;
+  box-shadow: none !important;
+}
+
+html[data-ui="v2"]
+  body
+  #appShell
+  #chat-container
+  .chat-input-area
+  .model-picker-btn {
+  border-color: var(--v2-border) !important;
+  background: var(--v2-surface) !important;
+  color: var(--v2-text) !important;
+}
+
+html[data-ui="v2"]
+  body
+  #appShell
+  #chat-container
+  .chat-input-area
+  .council-mode-button {
+  border-color: var(--v2-border) !important;
+  background: var(--v2-surface) !important;
+  color: var(--v2-text) !important;
+  box-shadow: none !important;
+  filter: none;
+}
+
+html[data-ui="v2"]
+  body
+  #appShell
+  #chat-container
+  .chat-input-area
+  .council-mode-button[aria-pressed="true"] {
+  border-color: var(--v2-accent) !important;
+  background: var(--v2-accent) !important;
+  color: var(--v2-on-accent) !important;
+}
+
+html[data-ui="v2"] body #appShell #chat-container .council-provider-picker {
+  border-color: var(--v2-border) !important;
+  background: var(--v2-surface) !important;
+  color: var(--v2-text) !important;
+}
+
+html[data-ui="v2"] body #appShell #chat-container .council-provider-limit {
+  color: var(--v2-muted);
+  font-size: var(--v2-text-sm);
+}
+
+html[data-ui="v2"] #appShell #workspacePanel {
+  border-color: var(--v2-border) !important;
+  background: var(--v2-surface) !important;
+  color: var(--v2-text);
+}
+
+html[data-ui="v2"] #appShell #workspaceDivider {
+  background: var(--v2-border) !important;
+}
+
+/* ---------- Left bar on a computer: one scroll, compact buttons ----------
+ * pr6-split-screen.css gives #sidebarMore its own scroll box with three IDs
+ * in the selector, which beat the shorter rule above; the same three IDs
+ * plus html[data-ui] win here. The whole bar scrolls once, with a thin dark
+ * scrollbar instead of the wide white one.
+ */
+@media (min-width: 901px) {
+  html[data-ui="v2"] #appShell > #sidebar {
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--v2-border) transparent;
+  }
+
+  html[data-ui="v2"] #appShell > #sidebar::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  html[data-ui="v2"] #appShell > #sidebar::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  html[data-ui="v2"] #appShell > #sidebar::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: var(--v2-border);
+  }
+
+  /* Nothing in the bar shrinks to fit; the bar scrolls instead. */
+  html[data-ui="v2"] #appShell > #sidebar > * {
+    flex-shrink: 0;
+  }
+
+  html[data-ui="v2"] #appShell > #sidebar > #sidebarMore {
+    flex: 0 0 auto;
+    min-height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+
+  html[data-ui="v2"]
+    #appShell
+    > #sidebar
+    > #sidebarMore
+    > .sidebar-group
+    > summary {
+    min-height: 36px;
+    padding: 0 var(--v2-space-3);
+    border: 1px solid transparent !important;
+    border-radius: var(--v2-radius-sm) !important;
+    background: transparent !important;
+    color: var(--v2-text) !important;
+    font-weight: 500;
+  }
+
+  html[data-ui="v2"]
+    #appShell
+    > #sidebar
+    > #sidebarMore
+    > .sidebar-group
+    > summary:hover,
+  html[data-ui="v2"]
+    #appShell
+    > #sidebar
+    > #sidebarMore
+    > .sidebar-group[open]
+    > summary {
+    border-color: transparent !important;
+    background: var(--v2-surface-2) !important;
+  }
+
+  html[data-ui="v2"]
+    #appShell
+    > #sidebar
+    > #sidebarMore
+    > .sidebar-group
+    > button {
+    min-height: 36px;
+  }
+
+  html[data-ui="v2"] #appShell > #sidebar > .new-chat {
+    min-height: 40px;
+    border: 1px solid var(--v2-border) !important;
+    background: var(--v2-surface-2) !important;
+    color: var(--v2-text) !important;
+    box-shadow: none !important;
+  }
+
+  html[data-ui="v2"] #appShell > #sidebar > #toggleStatusBtn {
+    border-color: var(--v2-border) !important;
+    background: var(--v2-surface-2) !important;
+  }
+
+  html[data-ui="v2"] #appShell > #sidebar > .sidebar-brand .nv-rail-toggle {
+    border-color: var(--v2-border) !important;
+    background: var(--v2-surface-2) !important;
+    color: var(--v2-text) !important;
+  }
+
+  html[data-ui="v2"] #appShell > #sidebar > #sidebarMore > .sidebar-group {
+    border-color: var(--v2-border) !important;
+  }
+
+  /* Folded (>>): the logo and the toggle get their full height and room
+   * below, so the toggle never sits on top of "Чат". */
+  html[data-ui="v2"] #appShell.nv-left-folded > #sidebar > .sidebar-brand {
+    height: auto !important;
+    min-height: 0;
+    max-height: none;
+    gap: var(--v2-space-2);
+    margin-bottom: var(--v2-space-3);
+    padding-bottom: var(--v2-space-3);
+    border-bottom: 1px solid var(--v2-border);
+  }
+
+  html[data-ui="v2"] #appShell.nv-left-folded > #sidebar > .v2-tabbar {
+    margin-top: 0;
+  }
+
+  /* Старши режим keeps the big buttons. */
+  html[data-ui="v2"][data-senior-mode="true"]
+    #appShell
+    > #sidebar
+    > #sidebarMore
+    > .sidebar-group
+    > summary,
+  html[data-ui="v2"][data-senior-mode="true"]
+    #appShell
+    > #sidebar
+    > #sidebarMore
+    > .sidebar-group
+    > button {
+    min-height: var(--v2-tap);
+  }
+}

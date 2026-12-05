@@ -1064,6 +1064,10 @@ function blankPasswords(value) {
 // comma, in a list of buttons, or in brackets before ":" or "=>"), or with a
 // dash between two words (the login page—password reset, पन्ने—password,
 // Φάση ΙΙ—password reset, and the Chinese dash: 登录页面——password重置).
+// Each part reads the text once: a name is read from where it starts, not
+// again from each "password" in it, and a quoted key at the start of a
+// line from the start of its own line. So a long text (400 000 signs, also
+// "passwordpassword…" or many empty lines) is checked in milliseconds.
 function givesPassword(text) {
   const plain = text
     .replace(/[“”„‟«»″「」『』]/gu, '"')
@@ -1075,7 +1079,7 @@ function givesPassword(text) {
     // Small letters instead of the i flag: with that flag a Greek Ι or ι
     // would count as a mark (U+0345, an iota written under a letter, is one).
     .toLowerCase();
-  return /password(?:[\w.%[\]‒–—-]|["']\])*["']?\s*[:=]|\[[ \t]*["'](?=[^"'\n]*password)[^"'\n]*["'][ \t]*\](?:\.[\w$]+|\[[^\]"']*\])*[ \t]*=(?![=>])|(?:^|[{,])\s*["'][^"'\n]*password[^"'\n]*["'](?:\s*[:=]|\s+["'])|(?:^|[^\p{L}\p{M}\p{N}‒–—-])\p{M}*(?:--|[‒–—]+)password|[‒–—]\p{M}*--password|[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}](?:--|[‒–—])password/mu.test(
+  return /(?:^|[^\w.%[\]‒–—"'-]|["'](?!\]))(?=((?:[\w.%[\]‒–—-]|["']\])*?password(?:[\w.%[\]‒–—-]|["']\])*))\1["']?\s*[:=]|\[[ \t]*["'](?=[^"'\n]*password)[^"'\n]*["'][ \t]*\](?:\.[\w$]+|\[[^\]"']*\])*[ \t]*=(?![=>])|(?:^[^\S\n\r\u2028\u2029]*|[{,]\s*)["'](?=[^"'\n]*password)[^"'\n]*["'](?:\s*[:=]|\s+["'])|(?:^|[^\p{L}\p{M}\p{N}‒–—-])\p{M}*(?:--|[‒–—]+)password|[‒–—]\p{M}*--password|[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}](?:--|[‒–—])password/mu.test(
     plain,
   );
 }

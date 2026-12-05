@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import vm from "node:vm";
 
 function readPublic(name) {
   return readFileSync(resolve("public", name), "utf8");
@@ -2611,6 +2612,13 @@ test("a typed password leaves the box when the page is not seen, and stays while
     ["settings[ 'password' ][ key ] = 'hunter2'", ""],
     ["form[ 'password' ].new_value = 'hunter2'", ""],
     ["form[ 'password' ].value2 = 'hunter2'", ""],
+    // Any sign but a quote or "]" in an index, more than one index, an index
+    // after a property, and no space before "=".
+    ["$_POST[ 'password' ][ $i - 1 ] = 'hunter2';", ""],
+    ["settings[ 'password' ][ obj.key ] = 'hunter2'", ""],
+    ["data[ 'password' ][ 0 ][ 1 ] = 'hunter2'", ""],
+    ["form[ 'password' ].values[ 0 ] = 'hunter2'", ""],
+    ["data[ 'password' ]='hunter2'", ""],
   ]) {
     body.value = typed;
     await panel.hide();
@@ -2629,30 +2637,57 @@ test("a typed password leaves the box when the page is not seen, and stays while
 });
 
 test("a long body is checked for a password in time that grows with its length", async (t) => {
+  // The page's own check first, alone, with a hard limit of 1 second on each
+  // body: a slow check is stopped there and fails this test by its name.
+  // (Waiting for the page instead, a check that never finished would hold
+  // the whole file, and npm test would give up on the file after 2 minutes
+  // without naming this test.)
+  const page = readPublic("panel.js");
+  const from = page.indexOf("function givesPassword(");
+  const check = page.slice(from, page.indexOf("\n}\n", from) + 2);
+  const givesPassword = (text) =>
+    vm.runInNewContext(`${check}\ngivesPassword(text);`, { text }, { timeout: 1000 });
   const panel = await openPanel(t);
   const body = panel.window.document.getElementById("requestBody");
   // First a key with 30 steps after it and no "=" ([ 'password' ][0][0]…,
   // [ 'password' ].a.a…): a check that tried every way to split the steps
-  // would take seconds here, and on the long bodies after it would never
-  // finish. Then about 400 000 signs each: a key in brackets again and again,
-  // each with a step after it ([ 'password' ].a…), one key with many steps
-  // after it, and a quoted name before "]" again and again (password' ]…). A
-  // check that went over the rest of the text again from every key would
-  // take seconds here.
+  // would take seconds here. Then about 400 000 signs each, none of which
+  // gives a password: a key in brackets again and again, each with a step
+  // after it ([ 'password' ].a…); one key with many steps after it; one key
+  // with one long step that is not closed ([ 'password' ].aaa…,
+  // [ 'password' ][   …, [ 'password' ][000…); a quoted name that is not
+  // closed ([ 'password password …, also after "{" and at the start of a
+  // line); a quoted name before "]" again and again (password' ]…); one long
+  // word (passwordpassword…); and many empty lines before a word. A check
+  // that went over the rest of the text again from every key, step, word or
+  // line would take seconds here, or would never finish.
   for (const typed of [
     `[ 'password' ]${"[0]".repeat(30)}`,
     `[ 'password' ]${".a".repeat(30)}`,
     "[ 'password' ].a".repeat(25_000),
     '[ "password" ].a'.repeat(25_000),
     `[ 'password' ]${"[0]".repeat(130_000)}`,
+    `[ 'password' ]${".a".repeat(200_000)}`,
+    `[ 'password' ]${".a[0]".repeat(80_000)}`,
+    `[ 'password' ].${"a".repeat(400_000)}`,
+    `[ 'password' ][${" ".repeat(400_000)}`,
+    `[ 'password' ][${"0".repeat(400_000)}`,
+    `[ '${"password ".repeat(44_444)}`,
+    `{ '${"password ".repeat(44_444)}`,
+    `'${"password ".repeat(44_444)}`,
     "password' ]".repeat(36_364),
+    "password".repeat(50_000),
+    `${"\n".repeat(400_000)}password`,
+    `${" \n".repeat(200_000)}password`,
   ]) {
+    const shown = JSON.stringify(typed.slice(0, 24));
+    assert.equal(givesPassword(typed), false, shown);
     body.value = typed;
     const started = performance.now();
     await panel.hide();
     const took = performance.now() - started;
-    assert.ok(took < 1000, `${Math.round(took)} ms`);
-    assert.equal(body.value, typed);
+    assert.ok(took < 1000, `${shown}: ${Math.round(took)} ms`);
+    assert.equal(body.value, typed, shown);
     await panel.seen();
   }
 });

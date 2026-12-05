@@ -164,6 +164,14 @@ html[data-ui="v2"] .v2-tab[aria-busy="true"] {
     height: var(--v2-screen);
     max-height: var(--v2-screen);
   }
+
+  /* Keep community/media overlays above the v2 bottom bar so search stays usable. */
+  html[data-ui="v2"] .community-overlay,
+  html[data-ui="v2"] .community-drawer,
+  html[data-ui="v2"] #communityModal {
+    bottom: calc(var(--v2-bar-height) + env(safe-area-inset-bottom, 0px));
+    max-height: var(--v2-screen);
+  }
 }
 
 /* Before sign-in the start page stays as it is: no bar. */
@@ -376,8 +384,21 @@ html[data-ui="v2"] .v2-segment[aria-selected="true"] {
  * internal browser open; its divider sets the width.
  */
 @media (min-width: 901px) {
+  html[data-ui="v2"] #sidebar {
+    overflow-y: auto;
+  }
+
+  html[data-ui="v2"] #sidebar > #sidebarMore,
+  html[data-ui="v2"] #sidebar > .sidebar-nav {
+    flex: 0 0 auto;
+    min-height: fit-content;
+    max-height: none;
+    overflow: visible;
+  }
+
   html[data-ui="v2"] #sidebar > .v2-tabbar {
     position: static;
+    flex: 0 0 auto;
     display: grid;
     grid-template-columns: 1fr;
     gap: var(--v2-space-1);

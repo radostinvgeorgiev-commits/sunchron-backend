@@ -208,6 +208,10 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
         await page.click("#mobileMenuBtn");
         await page.waitForTimeout(300);
       }
+      const historyToggle = page.locator('.v2-history-toggle[aria-expanded="false"]');
+      if (await historyToggle.isVisible()) {
+        await historyToggle.click();
+      }
       // The latest five and the button are in sight, not in a small box of
       // their own that scrolls.
       const box = await page.locator("#conversationList").evaluate((list) => {

@@ -57,16 +57,35 @@ test("app-v2.css defines the four themes and Старши режим", () => {
 });
 
 test("every app-v2.css rule only applies when v2 is on", () => {
-  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//gu, "");
-  const selectors = [...withoutComments.matchAll(/(^|[}{;])\s*([^{}@;]+)\{/gu)]
-    .map((match) => match[2].trim())
-    .filter((selector) => selector && !/^(from|to|\d+%)$/u.test(selector));
-  assert.ok(selectors.length > 10);
-  for (const group of selectors) {
-    for (const selector of group.split(",")) {
-      assert.match(selector.trim(), /^html\[data-ui="v2"\]/u, selector);
+  const { window } = new JSDOM("<style></style>");
+  const style = window.document.querySelector("style");
+  style.textContent = css;
+
+  function checkRules(rules) {
+    let count = 0;
+    for (const rule of rules) {
+      if (rule.selectorText) {
+        let depth = 0;
+        let start = 0;
+        const selectors = `${rule.selectorText},`;
+        for (const [index, character] of Array.from(selectors).entries()) {
+          if (character === "(") depth += 1;
+          if (character === ")") depth -= 1;
+          if (character === "," && depth === 0) {
+            assert.match(selectors.slice(start, index).trim(), /^html\[data-ui="v2"\]/u);
+            start = index + 1;
+            count += 1;
+          }
+        }
+      } else if (rule.cssRules) {
+        count += checkRules(rule.cssRules);
+      }
     }
+    return count;
   }
+
+  assert.ok(checkRules(style.sheet.cssRules) > 10);
+  window.close();
 });
 
 test("the page loads the v2 shell deferred, without its stylesheet", () => {
@@ -209,6 +228,7 @@ test("„Още“ only fires existing events and is a module of its own", () =>
     "public/app-v2.js",
   ]) {
     const check = spawnSync(process.execPath, ["--check", file], {
+      cwd: new URL("..", import.meta.url),
       encoding: "utf8",
     });
     assert.equal(check.status, 0, check.stderr);

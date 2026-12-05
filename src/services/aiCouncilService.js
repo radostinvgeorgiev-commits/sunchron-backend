@@ -1,11 +1,9 @@
 import {
   requestAiResponse,
   getAiProviderTimeoutMs,
+  getDefaultChatModel,
+  isAiProviderConfigured,
 } from "./novariumService.js";
-import {
-  isVertexAiConfigured,
-  resolveVertexAiModel,
-} from "./vertexAiGeminiService.js";
 import { resolveWorkAgentModel } from "./workModeService.js";
 import { replyLanguageInstruction } from "../config/replyLanguage.js";
 
@@ -60,12 +58,15 @@ const COUNCIL_SCHEMA = Object.freeze({
   additionalProperties: false,
 });
 
-const PROVIDER_LABELS = Object.freeze({
-  gemini: "Vertex Gemini",
-  "vertex-open": "Vertex Gemma",
+// Keep "gemini" as the original Council ID for Vertex Gemini. The Gemini
+// API has a separate Council ID so both adapters can answer in the same run.
+const COUNCIL_PROVIDERS = Object.freeze({
+  gemini: { adapter: "vertex-gemini", label: "Vertex Gemini" },
+  "vertex-open": { adapter: "vertex-open", label: "Vertex Gemma" },
+  "gemini-api": { adapter: "gemini", label: "Gemini" },
+  claude: { adapter: "claude", label: "Claude" },
+  grok: { adapter: "grok", label: "Grok" },
 });
-const requestVertexResponse = (options) =>
-  requestAiResponse({ ...options, provider: "vertex-gemini" });
 
 export class AiCouncilError extends Error {
   constructor(message, status = 502, code = "AI_COUNCIL_ERROR", failures = []) {
@@ -208,7 +209,7 @@ function arbiterPrompt(message, responses, language) {
     responses
       .map(
         ({ provider, model, text }) =>
-          `[${PROVIDER_LABELS[provider] || provider} / ${model}]\n${text}`,
+          `[${COUNCIL_PROVIDERS[provider]?.label || provider} / ${model}]\n${text}`,
       )
       .join("\n\n"),
     "[КРАЙ НА ПРЕДЛОЖЕНИЯТА]",
@@ -246,16 +247,9 @@ export async function runAiCouncil({
   language,
   env = process.env,
   selectedProviders = ["gemini"],
-  advisorRequesters = {
-    gemini: requestVertexResponse,
-    "vertex-open": (options) => requestAiResponse({ ...options, provider: "vertex-open" }),
-  },
-  geminiModel = resolveVertexAiModel(env),
-  advisorTimeoutMs = getAiProviderTimeoutMs(
-    "vertex-gemini",
-    env,
-    DEFAULT_COUNCIL_ADVISOR_TIMEOUT_MS,
-  ),
+  advisorRequesters = {},
+  geminiModel = getDefaultChatModel("vertex-gemini", env),
+  advisorTimeoutMs,
 } = {}) {
   const task = cleanText(message, MAX_REQUEST_LENGTH, "заявка", {
     required: true,
@@ -268,20 +262,10 @@ export async function runAiCouncil({
   const providerIds = Array.isArray(selectedProviders)
     ? selectedProviders.map((id) => (id === "vertex-gemini" ? "gemini" : id))
     : [];
-  const available = {
-    gemini: {
-      provider: "gemini",
-      model: geminiModel,
-    },
-    "vertex-open": {
-      provider: "vertex-open",
-      model: resolveWorkAgentModel("vertex-gemma-4-26b"),
-    },
-  };
   if (
-    !providerIds.length || providerIds.length > 2 ||
+    !providerIds.length ||
     new Set(providerIds).size !== providerIds.length ||
-    providerIds.some((id) => !Object.hasOwn(available, id))
+    providerIds.some((id) => !Object.hasOwn(COUNCIL_PROVIDERS, id))
   ) {
     throw new AiCouncilError(
       "Невалиден избор на AI двигатели.",
@@ -289,35 +273,30 @@ export async function runAiCouncil({
       "AI_COUNCIL_INVALID_PROVIDERS",
     );
   }
-  const providers = providerIds.map((id) => available[id]);
-  if (!isVertexAiConfigured(env)) {
-    throw new AiCouncilError(
-      "Vertex AI Gemini не е конфигуриран.",
-      503,
-      "AI_COUNCIL_ADVISORS_FAILED",
-    );
-  }
   const settled = await Promise.allSettled(
-    providers.map(async ({ provider, model }) => {
+    providerIds.map(async (provider) => {
+      const { adapter } = COUNCIL_PROVIDERS[provider];
+      if (!isAiProviderConfigured(adapter, env)) {
+        throw new AiCouncilError("AI двигателят не е конфигуриран.", 503, "NOT_CONFIGURED");
+      }
+      const model = {
+        gemini: geminiModel,
+        "vertex-open": resolveWorkAgentModel("vertex-gemma-4-26b"),
+      }[provider] ?? getDefaultChatModel(adapter, env);
+      const requester = advisorRequesters[provider] ??
+        ((options) => requestAiResponse({ ...options, env, provider: adapter }));
       const response = await requestWithTimeout(
-        advisorRequesters[provider],
+        requester,
         {
           model,
           input,
           verbosity: "low",
           reasoningEffort: "medium",
         },
-        advisorTimeoutMs,
+        advisorTimeoutMs ?? getAiProviderTimeoutMs(adapter, env, DEFAULT_COUNCIL_ADVISOR_TIMEOUT_MS),
         "AI_COUNCIL_ADVISOR_TIMEOUT",
       );
       const text = boundedAdvisorText(response?.text);
-      if (!text) {
-        throw new AiCouncilError(
-          "Избраният модел не върна текстов отговор.",
-          502,
-          "AI_COUNCIL_ADVISOR_EMPTY",
-        );
-      }
       return Object.freeze({
         provider,
         model: cleanText(response?.model, 160, "модел") || "неизвестен модел",
@@ -330,18 +309,12 @@ export async function runAiCouncil({
       .filter((result) => result.status === "fulfilled")
       .map((result) => result.value),
   );
-  const unavailableProviders = Object.freeze(
-    providers
-      .filter((_, index) => settled[index].status === "rejected")
-      .map(({ provider }) => provider),
+  const failures = settled.flatMap((result, index) =>
+    result.status === "rejected"
+      ? [providerFailureSummary(providerIds[index], result.reason)]
+      : [],
   );
-  const failures = providers
-    .map(({ provider }, index) =>
-      settled[index].status === "rejected"
-        ? providerFailureSummary(provider, settled[index].reason)
-        : null,
-    )
-    .filter(Boolean);
+  const unavailableProviders = Object.freeze(failures.map(({ provider }) => provider));
   if (failures.length) {
     console.error(
       `[AI Council] Provider failures: ${failures
@@ -350,8 +323,13 @@ export async function runAiCouncil({
     );
   }
   if (!normalizedResponses.length) {
+    const vertexUnavailable = failures.every(({ provider, code }) =>
+      (provider === "gemini" || provider === "vertex-open") && code === "NOT_CONFIGURED",
+    );
     throw new AiCouncilError(
-      "Нито един AI двигател не върна отговор. Опитай отново.",
+      vertexUnavailable
+        ? "Vertex AI Gemini не е конфигуриран."
+        : "Нито един AI двигател не върна отговор. Опитай отново.",
       503,
       "AI_COUNCIL_ADVISORS_FAILED",
       failures,
@@ -367,11 +345,11 @@ export async function runAiCouncil({
     recommendation: multiple ? "" : response.text,
     rationale: multiple
       ? (language && language !== "bg"
-        ? "Two selected models answered separately. No combined recommendation was generated."
-        : "Двата избрани модела отговориха поотделно. Няма автоматична обща препоръка.")
+        ? "The models answered separately. No combined recommendation was generated."
+        : "Моделите отговориха поотделно. Няма автоматична обща препоръка.")
       : (language && language !== "bg"
-        ? "One Google model answered; independent verification is unavailable."
-        : "Отговори един модел на Google; няма независима проверка."),
+        ? "One model answered; independent verification is unavailable."
+        : "Отговори един модел; няма независима проверка."),
     risks: Object.freeze([]),
     nextSteps: Object.freeze([]),
     confidence: "low",
@@ -384,7 +362,7 @@ export function formatAiCouncilReply(council, language) {
   const answers = (council?.responses || [])
     .map(
       ({ provider, model, text }) =>
-        `### ${PROVIDER_LABELS[provider] || provider} · ${model}\n${text}`,
+        `### ${COUNCIL_PROVIDERS[provider]?.label || provider} · ${model}\n${text}`,
     )
     .join("\n\n");
   const risks = council?.risks?.length
@@ -396,7 +374,7 @@ export function formatAiCouncilReply(council, language) {
         .join("\n")}`
     : "";
   const unavailable = (council?.unavailableProviders || [])
-    .map((provider) => PROVIDER_LABELS[provider] || provider)
+    .map((provider) => COUNCIL_PROVIDERS[provider]?.label || provider)
     .join(", ");
   // With a single advisor the "combined recommendation" is the same text
   // again; show the answer once.
@@ -421,6 +399,9 @@ export function formatAiCouncilReply(council, language) {
   if ((council?.responses || []).length > 1 && !council.recommendation) {
     return [
       "## NovariumAI Council",
+      unavailable
+        ? english ? `No answer from: ${unavailable}.` : `Не отговориха: ${unavailable}.`
+        : "",
       answers,
       english ? "## Side-by-side answers" : "## Отговори за сравнение",
       council.rationale,

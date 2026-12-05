@@ -648,11 +648,25 @@ export function startStubServer(port = 0) {
           }
         }
         if (b.council) {
-          send("token", { token: "## NovariumAI Council\n\n### Claude · m1\nОтговор А.\n\n### Gemini · m2\nОтговор Б.\n\n### ✅ Съгласни\n- Да\n\n## Обща препоръка (high)\nДобре." });
-          send("done", { ok: true, mode: "council", council: { responses: [
-            { provider: "claude", model: "m1", text: "Отговор А." },
-            { provider: "gemini", model: "m2", text: "Отговор Б." },
-          ] } });
+          const labels = {
+            "vertex-gemini": "Vertex Gemini",
+            "vertex-open": "Vertex Gemma",
+            "gemini-api": "Gemini",
+            claude: "Claude",
+            grok: "Grok",
+          };
+          const responses = (b.councilProviders || ["vertex-gemini"]).map((provider) => ({
+            provider: provider === "vertex-gemini" ? "gemini" : provider,
+            label: labels[provider],
+            model: `fixture-${provider}`,
+            text: "Отговор от модела.",
+          }));
+          send("token", { token: [
+            "## NovariumAI Council",
+            ...responses.map(({ label, model, text }) => `### ${label} · ${model}\n${text}`),
+            "## Отговори за сравнение",
+          ].join("\n\n") });
+          send("done", { ok: true, mode: "council", council: { responses } });
           return res.end();
         }
         // A prepared write waits for the exact command; the command runs it.

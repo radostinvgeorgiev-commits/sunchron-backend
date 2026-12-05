@@ -35,6 +35,8 @@ html[data-ui="v2"] {
   --v2-radius-md: 14px;
   --v2-radius-lg: 20px;
   --v2-tap: 48px;
+  --v2-sidebar-tap: 36px;
+  --v2-color-scheme: dark;
   --v2-bar-height: 64px;
   --v2-shadow: 0 -1px 0 var(--v2-border);
   --v2-focus: 0 0 0 3px var(--v2-accent);
@@ -42,6 +44,7 @@ html[data-ui="v2"] {
 }
 
 html[data-ui="v2"][data-theme="day"] {
+  --v2-color-scheme: light;
   --v2-bg: #f6f7f9;
   --v2-surface: #ffffff;
   --v2-surface-2: #eef0f3;
@@ -82,6 +85,7 @@ html[data-ui="v2"][data-senior-mode="true"] {
   --v2-text-md: 1.2rem;
   --v2-text-lg: 1.45rem;
   --v2-tap: 56px;
+  --v2-sidebar-tap: var(--v2-tap);
   --v2-bar-height: 76px;
   --v2-muted: var(--v2-text);
   --v2-focus: 0 0 0 4px var(--v2-accent);
@@ -179,9 +183,306 @@ html[data-ui="v2"] body:has(#authGate:not([hidden])) .v2-tabbar {
   display: none;
 }
 
-/* The chat area on one solid colour instead of the classic glow. */
-html[data-ui="v2"] #appShell #chat-container.chatPanel {
+/* Keep shared controls on the v2 palette wherever they mount after sign-in. */
+html[data-ui="v2"] body:has(#appShell:not([hidden])),
+html[data-ui="v2"] #appShell:not([hidden]) {
+  --nv-night: var(--v2-bg);
+  --nv-deep: var(--v2-surface);
+  --nv-card: var(--v2-surface);
+  --nv-card-hover: var(--v2-surface-2);
+  --nv-field: var(--v2-bg);
+  --nv-text: var(--v2-text);
+  --nv-muted: var(--v2-muted);
+  --nv-line: var(--v2-border);
+  --nv-cyan: var(--v2-accent);
+  --nv-violet: var(--v2-accent);
+  --nv-pink: var(--v2-accent);
+  --desk-accent: var(--v2-accent);
+  --code-accent: var(--v2-accent);
+  --success: var(--v2-accent);
+  background: var(--v2-bg);
+  color: var(--v2-text);
+  color-scheme: var(--v2-color-scheme);
+}
+
+html[data-ui="v2"] #appShell > #sidebar {
+  overflow-y: auto;
+  padding: var(--v2-space-3) var(--v2-space-2) !important;
+  background: var(--v2-surface) !important;
+  border-color: var(--v2-border) !important;
+}
+
+html[data-ui="v2"] #appShell > #sidebar::-webkit-scrollbar {
+  width: 6px;
+}
+
+html[data-ui="v2"] #appShell > #sidebar::-webkit-scrollbar-track {
+  background: var(--v2-surface);
+}
+
+html[data-ui="v2"] #appShell > #sidebar::-webkit-scrollbar-thumb {
+  border-radius: var(--v2-radius-sm);
+  background: var(--v2-border);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  html[data-ui="v2"] #appShell > #sidebar {
+    scrollbar-width: thin;
+    scrollbar-color: var(--v2-border) var(--v2-surface);
+  }
+}
+
+html[data-ui="v2"] #appShell > #sidebar > #sidebarMore {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+html[data-ui="v2"] #appShell > #sidebar > .sidebar-brand {
+  padding: var(--v2-space-1) var(--v2-space-2) !important;
+}
+
+html[data-ui="v2"] #appShell > #sidebar > .sidebar-brand,
+html[data-ui="v2"] #appShell > #sidebar > .new-chat,
+html[data-ui="v2"] #appShell > #sidebar > #toggleStatusBtn {
+  flex: 0 0 auto;
+}
+
+html[data-ui="v2"] #appShell > #sidebar :is(
+  #newChatBtn,
+  #sidebarRailBtn,
+  #toggleStatusBtn,
+  #sidebarMore > .sidebar-group > :is(summary, button, a)
+) {
+  min-height: var(--v2-sidebar-tap);
+  padding-block: 0 !important;
+  border-color: var(--v2-border) !important;
+  background: var(--v2-surface) !important;
+  color: var(--v2-text) !important;
+  box-shadow: none;
+}
+
+html[data-ui="v2"] #appShell > #sidebar #sidebarRailBtn {
+  width: var(--v2-sidebar-tap) !important;
+  color: var(--v2-accent) !important;
+}
+
+html[data-ui="v2"] #appShell > #sidebar #sidebarMore > .sidebar-group {
+  border-top: 0;
+}
+
+html[data-ui="v2"] #appShell > #sidebar :is(.brand-icon, .chat-options-menu, .assistant-picker) {
+  background: var(--v2-surface) !important;
+  border-color: var(--v2-border);
+  box-shadow: none !important;
+}
+
+html[data-ui="v2"] #appShell > #sidebar #profileAvatar {
+  background: var(--v2-accent);
+  color: var(--v2-on-accent) !important;
+}
+
+html[data-ui="v2"] #appShell > #sidebar :is(
+  .v2-tab[aria-current="page"],
+  .v2-tab:hover,
+  #sidebarRailBtn:hover,
+  .new-chat:hover,
+  #toggleStatusBtn:hover,
+  #profileActions button:hover,
+  .conversation:is(:hover, .active),
+  #sidebarMore > .sidebar-group > :is(summary, button, a):hover,
+  #sidebarMore > .sidebar-group[open] > summary
+) {
+  background: var(--v2-surface-2) !important;
+  border-color: var(--v2-border) !important;
+}
+
+html[data-ui="v2"] #appShell > #sidebar :is(.conversation-state, .conversation-more, .conversation-older) {
+  background: var(--v2-surface-2);
+}
+
+html[data-ui="v2"] #appShell > #sidebar :is(#conversationList, .conversation-older) {
+  max-height: none;
+  overflow: visible;
+}
+
+html[data-ui="v2"] #appShell > #chat-container.chatPanel {
   background: var(--v2-bg) !important;
+  color: var(--v2-text);
+}
+
+html[data-ui="v2"] #appShell > #chat-container.chatPanel::before {
+  content: none;
+}
+
+html[data-ui="v2"] #appShell > #chat-container.chatPanel.is-busy .chat-input-area {
+  animation: none;
+}
+
+html[data-ui="v2"] #appShell > #chat-container :is(
+  .chat-toolbar,
+  .mobile-menu,
+  .chat-input-area,
+  .model-picker-menu,
+  .chat-options-menu,
+  .assistant-picker,
+  .plus-menu,
+  .slash-menu,
+  .retry-model-menu,
+  #councilProviderPicker,
+  .conversation-find,
+  .attachment-preview,
+  .quick-start button
+),
+html[data-ui="v2"] #appShell > #workspacePanel :is(
+  #dataDrawer,
+  .share-card,
+  .data-drawer-header,
+  .connection-control-card,
+  .permission-card,
+  .tool-status-card,
+  .workspace-dashboard button,
+  .task-add-form,
+  .task-column
+) {
+  background: var(--v2-surface) !important;
+  border-color: var(--v2-border) !important;
+  color: var(--v2-text) !important;
+  box-shadow: none !important;
+}
+
+html[data-ui="v2"] #appShell > #chat-container .chat-input-area:focus-within,
+html[data-ui="v2"] #appShell > #chat-container .quick-start button:hover {
+  border-color: var(--v2-accent) !important;
+}
+
+html[data-ui="v2"] #appShell > #chat-container .chat-input-area .composer-pickers {
+  background: transparent !important;
+  border-color: var(--v2-border) !important;
+}
+
+html[data-ui="v2"] #appShell > #chat-container .composer-pickers .assistant-title {
+  border-color: var(--v2-border);
+}
+
+html[data-ui="v2"] #appShell > #chat-container .chat-input-area :is(
+  #attachBtn,
+  #liveVoiceMenuBtn,
+  .model-picker-btn,
+  .assistant-picker-btn,
+  #councilModeBtn
+),
+html[data-ui="v2"] #appShell > #chat-container #chatOptions > summary {
+  background: var(--v2-surface-2) !important;
+  border-color: var(--v2-border) !important;
+  color: var(--v2-text) !important;
+  box-shadow: none !important;
+}
+
+html[data-ui="v2"] #appShell > #chat-container :is(#sendBtn, #councilModeBtn[aria-pressed="true"], .next-step-confirm),
+html[data-ui="v2"] #appShell > #workspacePanel :is(button.primary, .inbox-approve, .connection-revoke) {
+  background: var(--v2-accent) !important;
+  border-color: var(--v2-accent) !important;
+  color: var(--v2-on-accent) !important;
+  box-shadow: none !important;
+}
+
+html[data-ui="v2"] #appShell > #chat-container #chatInput {
+  background: transparent;
+  color: var(--v2-text) !important;
+  caret-color: var(--v2-accent);
+}
+
+html[data-ui="v2"] #appShell > #chat-container .message.agent {
+  background: var(--v2-surface) !important;
+}
+
+html[data-ui="v2"] #appShell > #chat-container :is(.user-turn .message, .council-card, .message.agent pre, .message.agent code) {
+  background: var(--v2-surface-2) !important;
+  border-color: var(--v2-border);
+  color: var(--v2-text) !important;
+  box-shadow: none;
+}
+
+html[data-ui="v2"] #appShell > #chat-container .message-actions button:hover {
+  background: var(--v2-surface-2) !important;
+}
+
+html[data-ui="v2"] #appShell > #workspacePanel {
+  background: var(--v2-bg);
+  border-color: var(--v2-border);
+  color: var(--v2-text);
+}
+
+html[data-ui="v2"] #appShell.workspace-open > #workspaceDivider {
+  border-color: var(--v2-border);
+  background: var(--v2-surface-2);
+}
+
+html[data-ui="v2"] #appShell.workspace-open > #workspaceDivider:is(:hover, :focus-visible) {
+  background: var(--v2-accent);
+}
+
+html[data-ui="v2"] #appShell > #workspacePanel :is(
+  .task-card,
+  .task-column-header,
+  .task-column-icon,
+  .task-count,
+  .task-priority,
+  .task-move-btn,
+  .nv-web-tab button[aria-pressed="true"]
+) {
+  background: var(--v2-surface-2) !important;
+  border-color: var(--v2-border);
+  color: var(--v2-text);
+}
+
+html[data-ui="v2"] #appShell > #workspacePanel :is(.task-add-row input, .nv-web-panel iframe) {
+  background: var(--v2-bg) !important;
+  border-color: var(--v2-border);
+  color: var(--v2-text);
+}
+
+html[data-ui="v2"] #appShell > #workspacePanel .nv-web-panel {
+  --web-bg: var(--v2-surface);
+  --web-card: var(--v2-surface-2);
+  --web-line: var(--v2-border);
+  --web-text: var(--v2-text);
+  --web-muted: var(--v2-muted);
+  --web-accent: var(--v2-accent);
+  color-scheme: var(--v2-color-scheme);
+}
+
+html[data-ui="v2"] .community-dialog {
+  --community-bg: var(--v2-bg);
+  --community-panel: var(--v2-surface);
+  --community-input: var(--v2-surface-2);
+  --community-line: var(--v2-border);
+  --community-text: var(--v2-text);
+  --community-muted: var(--v2-muted);
+  --community-accent: var(--v2-accent);
+  --community-violet: var(--v2-accent);
+}
+
+html[data-ui="v2"] .community-dialog .community-shell {
+  color-scheme: var(--v2-color-scheme);
+}
+
+html[data-ui="v2"] .community-dialog :is(
+  .community-tab[aria-pressed="true"],
+  .community-filters button[aria-pressed="true"],
+  .dm-directory-row[aria-current="true"],
+  .community-tab:hover,
+  .community-icon:hover,
+  .community-post-actions button:hover,
+  .community-filters button:hover,
+  .dm-directory-row:hover
+) {
+  background: var(--v2-surface-2);
+}
+
+html[data-ui="v2"] .community-dialog .community-primary {
+  background: var(--v2-accent);
+  color: var(--v2-on-accent);
 }
 
 /* ---------- "Още" sheet ---------- */
@@ -384,18 +685,6 @@ html[data-ui="v2"] .v2-segment[aria-selected="true"] {
  * internal browser open; its divider sets the width.
  */
 @media (min-width: 901px) {
-  html[data-ui="v2"] #sidebar {
-    overflow-y: auto;
-  }
-
-  html[data-ui="v2"] #sidebar > #sidebarMore,
-  html[data-ui="v2"] #sidebar > .sidebar-nav {
-    flex: 0 0 auto;
-    min-height: fit-content;
-    max-height: none;
-    overflow: visible;
-  }
-
   html[data-ui="v2"] #sidebar > .v2-tabbar {
     position: static;
     flex: 0 0 auto;
@@ -403,7 +692,7 @@ html[data-ui="v2"] .v2-segment[aria-selected="true"] {
     grid-template-columns: 1fr;
     gap: var(--v2-space-1);
     height: auto;
-    margin: var(--v2-space-2) 0;
+    margin: 0;
     padding: 0;
     background: transparent;
     box-shadow: none;
@@ -413,7 +702,7 @@ html[data-ui="v2"] .v2-segment[aria-selected="true"] {
     flex-direction: row;
     justify-content: flex-start;
     gap: var(--v2-space-3);
-    min-height: 44px;
+    min-height: var(--v2-sidebar-tap);
     padding: 0 var(--v2-space-3);
     font-size: var(--v2-text-md);
     font-weight: 500;
@@ -429,7 +718,15 @@ html[data-ui="v2"] .v2-segment[aria-selected="true"] {
     color: var(--v2-accent);
   }
 
-  /* Folded sidebar («): icons only. */
+  /* The folded brand stacks the logo and toggle above the first tab. */
+  html[data-ui="v2"] #appShell.nv-left-folded > #sidebar > .sidebar-brand {
+    padding: var(--v2-space-1) 0 var(--v2-space-2) !important;
+  }
+
+  html[data-ui="v2"][data-senior-mode="true"] #appShell.nv-left-folded {
+    --nv-left: 80px;
+  }
+
   html[data-ui="v2"] .nv-left-folded #sidebar > .v2-tabbar .v2-tab {
     justify-content: center;
     padding: 0;
@@ -440,8 +737,7 @@ html[data-ui="v2"] .v2-segment[aria-selected="true"] {
     display: none;
   }
 
-  /* "История": a folded button; open, the list scrolls inside its own space
-   * and the menus below stay where they are. */
+  /* "История" expands in the same scrollable sidebar as the menus. */
   html[data-ui="v2"]
     .sidebar-section[data-v2-history]
     .conversation-heading
@@ -453,7 +749,7 @@ html[data-ui="v2"] .v2-segment[aria-selected="true"] {
     flex: 1;
     align-items: center;
     gap: var(--v2-space-3);
-    min-height: 44px;
+    min-height: var(--v2-sidebar-tap);
     padding: 0 var(--v2-space-3);
     border: 0;
     border-radius: var(--v2-radius-sm);
@@ -485,13 +781,6 @@ html[data-ui="v2"] .v2-segment[aria-selected="true"] {
     .sidebar-section[data-v2-history="folded"]
     #conversationSearch {
     display: none !important;
-  }
-
-  html[data-ui="v2"]
-    .sidebar-section[data-v2-history="open"]
-    #conversationList {
-    max-height: min(40vh, 360px);
-    overflow-y: auto;
   }
 
   html[data-ui="v2"] .sidebar-section[data-v2-history] {

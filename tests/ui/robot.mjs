@@ -1112,12 +1112,17 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
   });
   await step(`${label}: Съвет в колони`, async () => {
     await page.locator(".composer-pickers #councilModeBtn").click();
-    await page.locator('input[name="councilProvider"][value="vertex-open"]').check();
+    const providers = page.locator('#councilProviderPicker input[name="councilProvider"]');
+    const choices = ["vertex-gemini", "vertex-open", "gemini-api", "claude", "grok"];
+    expect((await providers.evaluateAll((inputs) => inputs.map((input) => input.value))).join(",") === choices.join(","), "липсват AI двигатели");
+    for (const provider of choices) {
+      await providers.and(page.locator(`[value="${provider}"]`)).check();
+    }
     await send("Въпрос за Съвета");
     await page.waitForTimeout(900);
     expect(requests.at(-1).council === true, "Съветът не е включен в заявката");
-    expect(requests.at(-1).councilProviders?.join(",") === "vertex-gemini,vertex-open", "двата двигателя не са изпратени");
-    expect((await page.locator(".council-card").count()) === 2, "няма две колони");
+    expect(requests.at(-1).councilProviders?.join(",") === choices.join(","), "избраните двигатели не са изпратени");
+    expect((await last().locator(".council-card").count()) === choices.length, "липсват колони с отговори");
   });
   await step(`${label}: лайковете под отговора са скрити`, async () => {
     const like = page.locator('.assistant-turn[data-provider] [data-action="like"]').last();
@@ -1905,7 +1910,7 @@ if (publicOrigin) {
   await step("Моят аватар: уточнение и краен отговор на компютър", () => avatarConversationFlow(stub.origin, { width: 1280, height: 800 }));
   await step("Мрежа: браузър и чат едновременно на компютър", () => webPanel(browser, stub.origin, { width: 1280, height: 800 }));
   await step("Мрежа: браузър и чат едновременно на телефон", () => webPanel(browser, stub.origin, { width: 390, height: 844 }));
-  await step("Нов изглед v2: изключен по подразбиране, 4 раздела отдолу на телефон, три колони на компютър", () => appV2(browser, stub.origin));
+  await step("Нов изглед v2: включен по подразбиране, 4 раздела отдолу на телефон, три колони на компютър", () => appV2(browser, stub.origin));
   await communityChat(stub.origin, { width: 320, height: 740 });
   await communityChat(stub.origin, { width: 1280, height: 800 });
   await step("Чат с хора: входящо обаждане, видео и превод между двама", () => communityCalls(browser, stub.origin));

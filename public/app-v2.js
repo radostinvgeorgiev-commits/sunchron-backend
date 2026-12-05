@@ -13,7 +13,7 @@
 // classic windows keep working as they are.
 (() => {
   const STORAGE_KEY = "novariumUi";
-  const VERSION = "20261205-default";
+  const VERSION = "20261205-sidebar";
   const MODULES = Object.freeze({
     day: () => import(`/v2/day.mjs?v=${VERSION}`),
     people: () => import(`/v2/people.mjs?v=${VERSION}`),

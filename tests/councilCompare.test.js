@@ -45,15 +45,47 @@ test("the Google-only Council returns a Vertex answer without claiming independe
   assert.match(result.rationale, /няма независима проверка/u);
 });
 
-test("external providers are rejected by the Google-only Council", async () => {
-  await assert.rejects(
-    runAiCouncil({
-      message: "А или Б?",
-      env: VERTEX_ENV,
-      selectedProviders: ["claude", "gemini"],
-    }),
-    { code: "AI_COUNCIL_INVALID_PROVIDERS" },
-  );
+test("the Council can compare all five configured providers in picker order", async () => {
+  const selections = ["vertex-gemini", "vertex-open", "gemini-api", "claude", "grok"];
+  const expected = ["gemini", ...selections.slice(1)];
+  const result = await runAiCouncil({
+    message: "А или Б?",
+    env: {
+      ...VERTEX_ENV,
+      VERTEX_AI_MODEL: "vertex-model",
+      GEMINI_API_KEY: "test",
+      GEMINI_MODEL: "gemini-api-model",
+      ANTHROPIC_API_KEY: "test",
+      ANTHROPIC_MODEL: "claude-model",
+      GROK_API_KEY: "test",
+      GROK_MODEL: "grok-model",
+    },
+    selectedProviders: selections,
+    advisorRequesters: Object.fromEntries(expected.map((provider) => [
+      provider, async ({ model }) => ({ model, text: provider }),
+    ])),
+  });
+  assert.deepEqual(result.responses.map(({ provider }) => provider), expected);
+  const reply = formatAiCouncilReply(result);
+  assert.match(reply, /Vertex Gemini · vertex-model/u);
+  assert.match(reply, /Vertex Gemma · .*gemma-4/u);
+  assert.match(reply, /### Gemini · gemini-api-model/u);
+  assert.match(reply, /Claude · claude-model/u);
+  assert.match(reply, /Grok · grok-model/u);
+});
+
+test("a configured external advisor can answer without Vertex credentials", async () => {
+  const result = await runAiCouncil({
+    message: "А или Б?",
+    env: { ANTHROPIC_API_KEY: "test" },
+    selectedProviders: ["vertex-gemini", "claude"],
+    advisorRequesters: {
+      claude: async ({ model }) => ({ model, text: "А." }),
+    },
+  });
+  assert.equal(result.responses[0].provider, "claude");
+  assert.deepEqual(result.unavailableProviders, ["gemini"]);
+  assert.match(formatAiCouncilReply(result), /Не отговориха: Vertex Gemini/u);
 });
 
 test("the composer can send the same question to Gemini and Gemma independently", async () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-// The v2 shell (public/app-v2.js): off by default, on with ?ui=v2, four tabs
+// The v2 shell (public/app-v2.js): on by default, four tabs
 // on a phone; "Моят ден", "Хора" and "Още" load only when pressed, "Хора"
 // loads public/modules/* per section; and the way back to the classic look.
 // On a computer: three columns. The sections at the top of the sidebar, a
@@ -23,17 +23,78 @@ async function desktop(page, origin) {
   const history = page.locator("[data-v2-history-toggle]");
   assert.equal(await history.getAttribute("aria-expanded"), "false");
   assert.equal(await page.locator("#conversationList").isVisible(), false);
-  const menuBefore = await page.locator("#sidebarMore").boundingBox();
+  const menuPosition = () => page.locator("#sidebarMore").evaluate((node) => ({
+    top: node.offsetTop,
+    height: node.offsetHeight,
+  }));
+  const menuBefore = await menuPosition();
   await history.click();
   assert.equal(await history.getAttribute("aria-expanded"), "true");
   const menuAfter = await page.locator("#sidebarMore").boundingBox();
   assert.ok(menuAfter.height > 0, "the menus disappeared under История");
   await history.click();
   assert.deepEqual(
-    await page.locator("#sidebarMore").boundingBox(),
+    await menuPosition(),
     menuBefore,
     "folding История did not give the menus their place back",
   );
+
+  const sidebar = page.locator("#sidebar");
+  const groups = sidebar.locator("#sidebarMore");
+  const summary = groups.locator("summary").first();
+  assert.equal(await groups.evaluate((node) => getComputedStyle(node).flex), "0 0 auto");
+  assert.equal(await groups.evaluate((node) => getComputedStyle(node).overflowY), "visible");
+  assert.equal((await summary.boundingBox()).height, 36);
+  await page.evaluate(() => { document.documentElement.dataset.seniorMode = "true"; });
+  assert.ok((await summary.boundingBox()).height >= 56, "Старши режим shrinks sidebar buttons");
+  await page.evaluate(() => { delete document.documentElement.dataset.seniorMode; });
+  assert.equal(await sidebar.evaluate((node) => getComputedStyle(node, "::-webkit-scrollbar").width), "6px");
+
+  await sidebar.evaluate((node) => { node.scrollTop = 0; });
+  const toggle = sidebar.locator("#sidebarRailBtn");
+  const chatTab = rail.locator('[data-v2-tab="chat"]');
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  const foldedToggle = await toggle.boundingBox();
+  const foldedTab = await chatTab.boundingBox();
+  assert.ok(foldedTab.y > foldedToggle.y + foldedToggle.height, "the toggle overlaps Chat");
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+
+  await page.setViewportSize({ width: 1280, height: 480 });
+  const lastSummary = groups.locator("summary").last();
+  await lastSummary.click();
+  assert.ok(await sidebar.evaluate((node) => node.scrollTop > 0), "the sidebar did not scroll");
+  assert.ok(await lastSummary.evaluate((node) => node.parentElement.open));
+  await lastSummary.click();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await sidebar.evaluate((node) => { node.scrollTop = 0; });
+
+  for (const theme of ["cosmos", "day", "gold", "minimal"]) {
+    const colors = await page.evaluate((themeName) => {
+      const root = document.documentElement;
+      root.dataset.theme = themeName;
+      const palette = getComputedStyle(root);
+      return [
+        ["#sidebar", "--v2-surface"],
+        ["#chat-container", "--v2-bg"],
+        [".chat-input-area", "--v2-surface"],
+        ["#sendBtn", "--v2-accent"],
+        ["#workspacePanel", "--v2-bg"],
+      ].map(([selector, token]) => {
+        const node = document.querySelector(selector);
+        const style = getComputedStyle(node);
+        return [selector, style.backgroundImage, style.backgroundColor,
+          palette.getPropertyValue(token).trim()];
+      });
+    }, theme);
+    for (const [selector, image, color, token] of colors) {
+      assert.equal(image, "none", `${theme}: ${selector} has a gradient`);
+      const rgb = token.slice(1).match(/../gu).map((part) => parseInt(part, 16)).join(", ");
+      assert.equal(color, `rgb(${rgb})`, `${theme}: ${selector} uses the wrong color`);
+    }
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = "cosmos"; });
 
   const avatar = page.locator("#chat-container [data-v2-avatar]");
   assert.equal(await avatar.isVisible(), true);

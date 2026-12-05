@@ -61,11 +61,10 @@ test("Council uses only Vertex Gemini and makes its single-model limit clear", a
   assert.match(formatAiCouncilReply(council), /няма сравнение/u);
 });
 
-test("rejects external or multiple model selections", async () => {
+test("rejects unsupported, empty, or duplicate model selections", async () => {
   for (const selectedProviders of [
     [],
     ["openai"],
-    ["claude", "gemini"],
     ["gemini", "vertex-gemini"],
     ["unknown"],
   ]) {

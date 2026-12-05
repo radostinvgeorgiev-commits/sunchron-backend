@@ -2604,6 +2604,13 @@ test("a typed password leaves the box when the page is not seen, and stays while
     ['{ "task": "Φάση ΙΙ—password reset στο Safari', null],
     ['{ "task": "Κεφάλαιο ΙΙΙ--password reset', null],
     ['{ "task": "Βήμα ι—password reset', null],
+    // An index with spaces or a name in it, and a property with a digit or _
+    // in its name, are steps too.
+    ['data[ "password" ][ 0 ] = "hunter2";', ""],
+    ["$_POST[ 'password' ][ $i ] = 'hunter2';", ""],
+    ["settings[ 'password' ][ key ] = 'hunter2'", ""],
+    ["form[ 'password' ].new_value = 'hunter2'", ""],
+    ["form[ 'password' ].value2 = 'hunter2'", ""],
   ]) {
     body.value = typed;
     await panel.hide();
@@ -2624,13 +2631,17 @@ test("a typed password leaves the box when the page is not seen, and stays while
 test("a long body is checked for a password in time that grows with its length", async (t) => {
   const panel = await openPanel(t);
   const body = panel.window.document.getElementById("requestBody");
-  // About 400 000 signs each: a key in brackets again and again, each with a
-  // step after it ([ 'password' ].a…), one key with many steps after it and
-  // no "=" ([ 'password' ][0][0]…), and a quoted name before "]" again and
-  // again (password' ]…). A check that went over the rest of the text again
-  // from every key, or tried every way to split the steps, would take
-  // seconds here.
+  // First a key with 30 steps after it and no "=" ([ 'password' ][0][0]…,
+  // [ 'password' ].a.a…): a check that tried every way to split the steps
+  // would take seconds here, and on the long bodies after it would never
+  // finish. Then about 400 000 signs each: a key in brackets again and again,
+  // each with a step after it ([ 'password' ].a…), one key with many steps
+  // after it, and a quoted name before "]" again and again (password' ]…). A
+  // check that went over the rest of the text again from every key would
+  // take seconds here.
   for (const typed of [
+    `[ 'password' ]${"[0]".repeat(30)}`,
+    `[ 'password' ]${".a".repeat(30)}`,
     "[ 'password' ].a".repeat(25_000),
     '[ "password" ].a'.repeat(25_000),
     `[ 'password' ]${"[0]".repeat(130_000)}`,

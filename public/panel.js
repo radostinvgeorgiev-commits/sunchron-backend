@@ -170,8 +170,10 @@ const state = {
   // "looking" from when the page is not seen until a look says who is
   // signed in, "unknown" after a look that could not tell (see checkWho).
   veil: "",
-  // Why a request was not sent while the answer and the file are hidden: a
-  // line under the note that hides them, which stay as they are.
+  // Why a request was not sent while the answer and the file were hidden: a
+  // line under the note that hides them, and under them once a look shows
+  // them again. It goes with the next answer, „Изчисти“, a change of who is
+  // signed in, or when the page is not seen (see notSent).
   notice: "",
 };
 
@@ -316,9 +318,12 @@ function parseText(raw) {
   }
 }
 
+// Every answer comes from the server, never from the browser's memory: when
+// Back or Forward loads the panel again, the browser would otherwise give
+// the cards (and who is signed in) as they were for the person before.
 async function runApiRequest({ method, path, body }) {
   const headers = { Accept: "application/json, text/plain;q=0.9, */*;q=0.8" };
-  const options = { method, headers, credentials: "same-origin" };
+  const options = { method, headers, credentials: "same-origin", cache: "no-store" };
   if (body && !["GET", "HEAD"].includes(method)) {
     headers["Content-Type"] = "application/json";
     options.body = body;
@@ -365,24 +370,27 @@ function keepsSomething() {
   return Boolean(state.file || state.lastResponse?.status);
 }
 
-// Lets the answer and the file go, with a note in their place. An answer
-// still on its way stays hidden if they were (see state.veil).
+// Lets the answer, the file and the line about a request not sent go, with
+// a note in their place. An answer still on its way stays hidden if they
+// were (see state.veil).
 function clearOutput(note = "Няма изпълнена заявка.") {
   dropFileLink();
   state.lastResponse = null;
+  state.notice = "";
   state.emptyNote = note;
   render();
 }
 
 // Whose page this is changes, or may change now: the kept file, a password
 // typed into the console, a typed grant id and the answers still on their
-// way belong to the person before. What comes next is not hidden: it is
-// the person's after (the last answer is replaced next).
+// way belong to the person before. What comes next is the person's after
+// (the last answer is replaced next); while the page is not seen, it stays
+// hidden until a look says who is signed in (see unveil).
 function forgetPerson() {
   dropFileLink();
   forgetTypedPasswords();
   els.grantIdInput.value = "";
-  state.veil = "";
+  state.veil = document.visibilityState === "hidden" ? "looking" : "";
   state.whoChanges += 1;
 }
 
@@ -466,23 +474,25 @@ const WHY = {
 };
 
 // Shows the answer and the file again after a look said the person they
-// belong to is signed in; never while the page is not seen, so whoever
-// sees it next sees them only after a look of their own.
+// belong to is signed in, with the line about a request not sent while they
+// were hidden; never while the page is not seen, so whoever sees it next
+// sees them only after a look of their own.
 function unveil() {
   if (!state.veil || document.visibilityState === "hidden") return;
   state.veil = "";
-  state.notice = "";
   render();
 }
 
 // While the page is not seen, the answer and the file are hidden: whoever
 // sees it next sees them only after a look says they are the same person.
-// A password typed into the console goes at once: Back or Forward would
-// bring it back for the next person.
+// The line about a request not sent goes (the person has seen it). A
+// password typed into the console goes at once: Back or Forward would bring
+// it back for the next person.
 function hideForNow() {
   forgetTypedPasswords();
   if (!keepsSomething() && state.running === 0) return;
   state.veil = "looking";
+  state.notice = "";
   render();
 }
 
@@ -514,10 +524,14 @@ async function checkWho() {
 // hidden or nobody has said yet who is signed in: then only a read goes
 // (something made or paid for then would have to go once the panel learns
 // who it is). A sign-in or sign-out goes all the same: it only changes who
-// is signed in, and what the page keeps goes first (see sendRequest).
+// is signed in, and what the page keeps goes first (see sendRequest). When
+// a newer look took the page's things away while this one waited, the
+// request is not sent: it was read from the console of the person before.
 async function lookBeforeSending(request) {
+  const changes = state.whoChanges;
   let look = SUPERSEDED;
   for (let tries = 0; look === SUPERSEDED && tries < 3; tries += 1) look = await lookWho();
+  if (state.whoChanges !== changes) return `${state.emptyNote} Заявката не е изпратена.`;
   if (look === "same") {
     unveil();
     return "";
@@ -539,9 +553,9 @@ async function lookBeforeSending(request) {
   return "Не успях да проверя кой е влязъл в сайта, затова заявката не е изпратена. Опитай пак.";
 }
 
-// The last answer and, under it, the kept file's link. While they are
-// hidden (see state.veil), a note says why instead, and under it why a
-// request was not sent meanwhile.
+// The last answer and, under it, the kept file's link and why a request was
+// not sent while they were hidden. While they are hidden (see state.veil),
+// a note says why instead, with that line under it.
 function render() {
   const output = els.responseOutput;
   output.classList.remove("error");
@@ -591,6 +605,19 @@ function render() {
     link.textContent = `Свали ${state.file.name}`;
     output.append(`\n\nПоследният файл (${state.file.from}): `, link);
   }
+  if (state.notice) output.append(`\n\n${state.notice}`);
+}
+
+// A request the panel does not send says why: in the answer's place, or,
+// while the answer and the file are hidden (see state.veil), in a line
+// under the note that hides them, which stay as they are.
+function notSent(note, line = `Заявката ${[note.method, note.path].filter(Boolean).join(" ")} не е изпратена: ${note.body}`) {
+  if (state.veil && keepsSomething()) {
+    state.notice = line;
+    render();
+    return;
+  }
+  setResponse(note, note.statusText === "CLIENT_ERROR");
 }
 
 function setResponse(response, isError = false) {
@@ -674,13 +701,10 @@ async function sendRequest(request) {
   try {
     const refusal = await lookBeforeSending(request);
     if (refusal) {
-      if (state.veil && keepsSomething()) {
-        // What is hidden stays as it is; a line under it says why.
-        state.notice = `Заявката ${request.method} ${request.path} не е изпратена, докато това е скрито. Натисни „Провери пак“, или „Изчисти“, за да го махнеш.`;
-        render();
-      } else {
-        setResponse(consoleNote(request.method, request.path, "NOT_SENT", refusal));
-      }
+      notSent(
+        consoleNote(request.method, request.path, "NOT_SENT", refusal),
+        `Заявката ${request.method} ${request.path} не е изпратена: не беше ясно кой е влязъл в сайта.`,
+      );
       return null;
     }
     forgetTypedPasswords();
@@ -718,8 +742,9 @@ async function sendRequest(request) {
       state.looked = true;
     }
     await refreshCards();
-    // A look that started while the answer was on its way (the page was
-    // not seen meanwhile) ended with this read: a new look decides.
+    // The answer came while the page was not seen, or while a look was on
+    // its way (that look ended with this read): a new look decides, and
+    // shows it only once the page is seen.
     if (state.veil) await checkWho();
   }
   return response;
@@ -733,22 +758,21 @@ async function sendRequest(request) {
 // ask where it can (see watchThePage). Leaving, the panel lets the file go
 // and clears the answer, so Back does not bring them back for the next
 // person. While they are hidden (see state.veil), the question does not
-// say what they are.
+// say what they are; a request on its way is named all the same (its note
+// does not say what it is).
 function leavePage(path, where) {
   if (state.running > 0 || state.file) {
+    const hidden = Boolean(state.veil) && keepsSomething();
     const lost = [];
-    if (state.veil) {
-      lost.push("Скритото на тази страница ще се загуби.");
-    } else {
-      if (state.running > 0) {
-        lost.push("Заявка още чака отговор (например видео, което се прави). Ако страницата се смени, отговорът ще се загуби.");
-      }
-      if (state.file) lost.push(`Връзката за сваляне на ${state.file.name} е само на тази страница и ще се загуби.`);
+    if (state.running > 0) {
+      lost.push("Заявка още чака отговор (например видео, което се прави). Ако страницата се смени, отговорът ще се загуби.");
     }
+    if (hidden) lost.push("Скритото на тази страница ще се загуби.");
+    else if (state.file) lost.push(`Връзката за сваляне на ${state.file.name} е само на тази страница и ще се загуби.`);
     if (!window.confirm(`${lost.join(" ")} Да продължа ли към ${where}?`)) {
       // The note of a request still on its way stays, and so does what is
       // hidden.
-      if (state.running === 0 && !state.veil) setResponse(consoleNote("GET", path, "NOT_SENT", "Остана на страницата."));
+      if (state.running === 0 && !hidden) setResponse(consoleNote("GET", path, "NOT_SENT", "Остана на страницата."));
       return;
     }
   }
@@ -766,7 +790,10 @@ async function stopConnection(request, refresh, button) {
   if (state.running > 0 && signsInOrOut(request)) return;
   loadIntoConsole(request);
   if (!confirmChange(request.method, request.path)) {
-    setResponse(consoleNote(request.method, request.path, "NOT_SENT", "Заявката не е изпратена."));
+    notSent(
+      consoleNote(request.method, request.path, "NOT_SENT", "Заявката не е изпратена."),
+      `Заявката ${request.method} ${request.path} не е изпратена.`,
+    );
     return;
   }
   busyButtons.add(button);
@@ -910,8 +937,10 @@ function blankPasswords(value) {
 // name, at any depth) is sent once and cleared from the box as it goes, so
 // it is not left on the page for the next person, nor sent again with the
 // next request. It also goes when whose page this is changes, when the
-// page is not seen and when the panel leaves the page; a body that is no
-// JSON and names a password goes whole.
+// page is not seen and when the panel leaves the page. A body that is no
+// JSON goes whole when it gives a password, under a name with "password" in
+// it ("password": …, "newPassword": …, password=…), not when it only names
+// the word (a task about a password reset page stays).
 function forgetTypedPasswords() {
   const text = els.requestBody.value;
   if (!/password/iu.test(text)) return;
@@ -919,7 +948,7 @@ function forgetTypedPasswords() {
   try {
     data = JSON.parse(text);
   } catch {
-    els.requestBody.value = "";
+    if (/password[\w-]*["']?\s*[:=]/iu.test(text)) els.requestBody.value = "";
     return;
   }
   if (blankPasswords(data)) els.requestBody.value = JSON.stringify(data, null, 2);
@@ -934,11 +963,14 @@ function bindForm() {
     try {
       request = readConsole();
     } catch (error) {
-      setResponse(consoleNote(els.requestMethod.value, els.requestPath.value, "CLIENT_ERROR", error.message), true);
+      notSent(consoleNote(els.requestMethod.value, els.requestPath.value, "CLIENT_ERROR", error.message));
       return;
     }
     if (!confirmChange(request.method, request.path)) {
-      setResponse(consoleNote(request.method, request.path, "NOT_SENT", "Заявката не е изпратена."));
+      notSent(
+        consoleNote(request.method, request.path, "NOT_SENT", "Заявката не е изпратена."),
+        `Заявката ${request.method} ${request.path} не е изпратена.`,
+      );
       return;
     }
     await sendRequest(request);
@@ -995,7 +1027,7 @@ function bindConnectorButtons() {
     const request = { method: "POST", path: "/api/connections/revoke", body: { grantId } };
     if (!grantId) {
       loadIntoConsole(request);
-      setResponse(consoleNote(request.method, request.path, "CLIENT_ERROR", "Впиши grantId на връзката."), true);
+      notSent(consoleNote(request.method, request.path, "CLIENT_ERROR", "Впиши grantId на връзката."));
       return undefined;
     }
     return stopConnection(request, refreshConnectionsStatus, els.revokeConnectionBtn);

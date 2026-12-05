@@ -776,6 +776,7 @@ export function startStubServer(port = 0) {
     if (p === "/status") p = "/status.html";
     if (p === "/plans") p = "/plans.html";
     if (p === "/help") p = "/help.html";
+    if (p === "/panel") p = "/panel.html";
     if (p === "/") p = "/index.html";
     const file = path.join(root, path.normalize(p));
     if (!file.startsWith(root) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
@@ -786,6 +787,9 @@ export function startStubServer(port = 0) {
     // would block (inline, or from another site) fails here too.
     const headers = { "Content-Type": `${TYPES[path.extname(file)] || "application/octet-stream"}; charset=utf-8` };
     if (path.extname(file) === ".html") headers["Content-Security-Policy"] = "script-src 'self'";
+    // Not kept by the browser, as on the live site (server.js), so Back
+    // loads the panel again.
+    if (p === "/panel.html") headers["Cache-Control"] = "no-store, max-age=0";
     res.writeHead(200, headers);
     return fs.createReadStream(file).pipe(res);
   });

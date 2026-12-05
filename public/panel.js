@@ -1046,28 +1046,33 @@ function blankPasswords(value) {
 // minute). A cut run is still a run of marks after the same sign, but which
 // marks join the sign or come last may change, so for such a text the check
 // may differ from one on the whole run. No one types more than 30 marks over
-// one sign. A long run is passed over 1 000 marks at a time (see
-// givesPassword on why no loop is longer).
+// one sign. Each run is read once, from its first mark: up to 30 marks, and
+// only when another mark follows, the rest 1 000 at a time (see givesPassword
+// on why no loop is longer).
 function cutMarks(text) {
-  const long = /[\p{M}ﾞﾟ]{30}(?=[\p{M}ﾞﾟ])/gu;
+  const run = /[\p{M}ﾞﾟ]{1,30}/gu;
   const more = /[\p{M}ﾞﾟ]{1,1000}/uy;
   let cut = "";
   let from = 0;
-  while (long.exec(text)) {
-    let end = long.lastIndex;
-    cut += text.slice(from, end);
-    more.lastIndex = end;
+  for (let found = run.exec(text); found; found = run.exec(text)) {
+    // Shorter than 30 (an astral mark is two long): the whole run.
+    if (run.lastIndex - found.index < 30) continue;
+    more.lastIndex = run.lastIndex;
+    if (!more.test(text)) continue;
+    cut += text.slice(from, run.lastIndex);
+    let end = more.lastIndex;
     while (more.test(text)) end = more.lastIndex;
-    from = long.lastIndex = end;
+    from = run.lastIndex = end;
   }
   return cut + text.slice(from);
 }
 
 // A name with "password" in it before ":" or "=" (see givesPassword): the
-// whole run of name signs around a "password" (letters, digits, _ . % [ ]
-// and dashes; a quote right before "]" counts as one of them), then a quote
-// or not, spaces and ":" or "=". Read by hand, from each "password" to the
-// end of its run and on from there, so each sign is read once.
+// whole run of name signs around a "password" (the letters a to z, digits,
+// _ . % [ ] and dashes; a quote right before "]" counts as one of them),
+// then a quote or not, spaces and ":" or "=". Read by hand, from each
+// "password" to the end of its run and on from there, so each sign is read
+// once.
 function setsPasswordName(plain) {
   const text = plain.replace(/["'](?=\])/g, ".");
   const run = /[\w.%[\]‒–—-]*/y;

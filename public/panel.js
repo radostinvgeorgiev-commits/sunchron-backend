@@ -1029,7 +1029,7 @@ function blankPasswords(value) {
   if (!value || typeof value !== "object") return false;
   let blanked = false;
   for (const key of Object.keys(value)) {
-    if (/password/iu.test(key.normalize("NFKC")) && value[key] !== "") {
+    if (/password/iu.test(cutMarks(key).normalize("NFKC")) && value[key] !== "") {
       value[key] = "";
       blanked = true;
     } else if (blankPasswords(value[key])) {
@@ -1037,6 +1037,67 @@ function blankPasswords(value) {
     }
   }
   return blanked;
+}
+
+// A run of more than 30 marks over a sign is cut to 30 before NFKC (so is a
+// run with the half-width sound marks ﾞ and ﾟ in it, which NFKC makes such
+// marks): NFKC puts the marks of a run in order in time that grows with the
+// square of the run's length (100 000 marks take seconds, 400 000 nearly a
+// minute). A cut run is still a run of marks after the same sign, but which
+// marks join the sign or come last may change, so for such a text the check
+// may differ from one on the whole run. No one types more than 30 marks over
+// one sign. A long run is passed over 1 000 marks at a time (see
+// givesPassword on why no loop is longer).
+function cutMarks(text) {
+  const long = /[\p{M}ﾞﾟ]{30}(?=[\p{M}ﾞﾟ])/gu;
+  const more = /[\p{M}ﾞﾟ]{1,1000}/uy;
+  let cut = "";
+  let from = 0;
+  while (long.exec(text)) {
+    let end = long.lastIndex;
+    cut += text.slice(from, end);
+    more.lastIndex = end;
+    while (more.test(text)) end = more.lastIndex;
+    from = long.lastIndex = end;
+  }
+  return cut + text.slice(from);
+}
+
+// A name with "password" in it before ":" or "=" (see givesPassword): the
+// whole run of name signs around a "password" (letters, digits, _ . % [ ]
+// and dashes; a quote right before "]" counts as one of them), then a quote
+// or not, spaces and ":" or "=". Read by hand, from each "password" to the
+// end of its run and on from there, so each sign is read once.
+function setsPasswordName(plain) {
+  const text = plain.replace(/["'](?=\])/g, ".");
+  const run = /[\w.%[\]‒–—-]*/y;
+  const set = /["']?\s*[:=]/y;
+  for (let at = text.indexOf("password"); at !== -1; at = text.indexOf("password", run.lastIndex)) {
+    run.lastIndex = at;
+    run.test(text);
+    set.lastIndex = run.lastIndex;
+    if (set.test(text)) return true;
+  }
+  return false;
+}
+
+// A quoted key with "password" in it set in brackets with spaces (see
+// givesPassword): after each such key its steps one by one (.name, or an
+// index in brackets with no quote and no "]" in it), then "=" (not "==",
+// "===" or "=>"). Each key and each step is read once.
+function setsPasswordKey(plain) {
+  const key = /\[[ \t]*["'](?=[^"'\n]*password)[^"'\n]*["'][ \t]*\]/g;
+  const step = /\.[\w$]+|\[[^\]"']*\]/y;
+  const set = /[ \t]*=(?![=>])/y;
+  for (let found = key.exec(plain); found; found = key.exec(plain)) {
+    let end = key.lastIndex;
+    step.lastIndex = end;
+    while (step.test(plain)) end = step.lastIndex;
+    set.lastIndex = end;
+    if (set.test(plain)) return true;
+    key.lastIndex = found.index + 1;
+  }
+  return false;
 }
 
 // Text that gives a password: a name with "password" in it before ":" or "="
@@ -1064,23 +1125,40 @@ function blankPasswords(value) {
 // comma, in a list of buttons, or in brackets before ":" or "=>"), or with a
 // dash between two words (the login page—password reset, पन्ने—password,
 // Φάση ΙΙ—password reset, and the Chinese dash: 登录页面——password重置).
-// Each part reads the text once: a name is read from where it starts, not
-// again from each "password" in it, and a quoted key at the start of a
-// line from the start of its own line. So a long text (400 000 signs, also
-// "passwordpassword…" or many empty lines) is checked in milliseconds.
+// A name, and a key in brackets with steps after it, are read by hand (see
+// setsPasswordName and setsPasswordKey): a regular expression that repeats
+// a choice keeps a note for each round, and a long name or a long chain of
+// steps made the browser give up (Chrome with an error after about 8 million
+// rounds; Safari, which ran that expression without its JIT, after about
+// 800 000, finding no password), so the password stayed in the box. Chrome
+// does the same with a loop over a class like [^"'] in an expression with
+// the u flag, once the text has a sign beyond Latin-1 (a Cyrillic letter,
+// say). So only the part that needs \p{…} has that flag, and its loops stay
+// short: a run of marks is cut to 30 first (see cutMarks), a run of
+// typographic dashes reads as two. Each sign is read a fixed number of
+// times, so the time grows with the length of the text.
 function givesPassword(text) {
-  const plain = text
+  const plain = cutMarks(text)
     .replace(/[“”„‟«»″「」『』]/gu, '"')
     .replace(/[‘’‚‛′]/gu, "'")
     .replace(/【/gu, "[")
     .replace(/】/gu, "]")
     .normalize("NFKC")
-    .replace(/\\+(["'])/gu, "$1")
+    // Backslashes before a quote go; a run of them is read once, also when
+    // no quote comes after it.
+    .replace(/\\+(["']?)/g, (run, quote) => quote || run)
     // Small letters instead of the i flag: with that flag a Greek Ι or ι
     // would count as a mark (U+0345, an iota written under a letter, is one).
     .toLowerCase();
-  return /(?:^|[^\w.%[\]‒–—"'-]|["'](?!\]))(?=((?:[\w.%[\]‒–—-]|["']\])*?password(?:[\w.%[\]‒–—-]|["']\])*))\1["']?\s*[:=]|\[[ \t]*["'](?=[^"'\n]*password)[^"'\n]*["'][ \t]*\](?:\.[\w$]+|\[[^\]"']*\])*[ \t]*=(?![=>])|(?:^[^\S\n\r\u2028\u2029]*|[{,]\s*)["'](?=[^"'\n]*password)[^"'\n]*["'](?:\s*[:=]|\s+["'])|(?:^|[^\p{L}\p{M}\p{N}‒–—-])\p{M}*(?:--|[‒–—]+)password|[‒–—]\p{M}*--password|[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}](?:--|[‒–—])password/mu.test(
-    plain,
+  return (
+    setsPasswordName(plain) ||
+    setsPasswordKey(plain) ||
+    /(?:^[^\S\n\r\u2028\u2029]*|[{,]\s*)["'](?=[^"'\n]*password)[^"'\n]*["'](?:\s*[:=]|\s+["'])/m.test(plain) ||
+    // A run of more than two typographic dashes reads as two: an option
+    // counts after one such dash or after a run of them.
+    /(?:^|[^\p{L}\p{M}\p{N}‒–—-])\p{M}*(?:--|[‒–—]+)password|[‒–—]\p{M}*--password|[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}](?:--|[‒–—])password/mu.test(
+      plain.replace(/([‒–—]{2})[‒–—]+/g, "$1"),
+    )
   );
 }
 
@@ -1090,21 +1168,28 @@ function givesPassword(text) {
 // nor sent again with the next request. It also goes when whose page this
 // is changes, when the page is not seen and when the panel leaves the page.
 // A body that is no JSON object or list (or a JSON text in quotes) goes
-// whole when it gives a password (see givesPassword).
+// whole when it gives a password (see givesPassword). So does a body the
+// browser cannot check to the end (a list nested too deep for it, say): a
+// password must not stay in the box, and what comes after the check (the
+// rest of hiding the page, of a sign-in) still runs.
 function forgetTypedPasswords() {
   const text = els.requestBody.value;
-  if (!/password/iu.test(text.normalize("NFKC"))) return;
-  let data;
   try {
-    data = JSON.parse(text);
+    if (!/password/iu.test(cutMarks(text).normalize("NFKC"))) return;
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = text;
+    }
+    if (typeof data === "string") {
+      if (givesPassword(data)) els.requestBody.value = "";
+      return;
+    }
+    if (blankPasswords(data)) els.requestBody.value = JSON.stringify(data, null, 2);
   } catch {
-    data = text;
+    els.requestBody.value = "";
   }
-  if (typeof data === "string") {
-    if (givesPassword(data)) els.requestBody.value = "";
-    return;
-  }
-  if (blankPasswords(data)) els.requestBody.value = JSON.stringify(data, null, 2);
 }
 
 function bindForm() {

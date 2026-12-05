@@ -1039,20 +1039,24 @@ function blankPasswords(value) {
   return blanked;
 }
 
-// Text that gives a password: a name with "password" in it before ":" or
-// "=" ("password": …, "newPassword": …, password=…, user[password]=…,
-// user%5Bpassword%5D=…, data['password'] = …); a quoted name with
-// "password" in it where a key starts (at the start of a line, or after
-// "{" or ","), before ":" or "=", or before the next quoted value after a
-// space ("password confirmation": …, "password" "…"); or a --password
-// option (not right after a letter or a digit). Quotes a phone or a
-// document types (“…”, „…“, ‘…’), quotes escaped in code (\"…\"), what a
-// Chinese keyboard types (「…」, ＂…＂, ：, ＝, 【…】 and letters as wide as
-// a character) and the dash a phone or a document makes of "--" (—password,
-// –password) count as the plain ones. Text that only names the word gives
-// none: a task about a password reset page, about a „Reset password“
-// button (also after a comma, in a list of buttons), or with a dash between
-// two words (the login page—password reset).
+// Text that gives a password: a name with "password" in it before ":" or "="
+// ("password": …, "newPassword": …, password=…, user[password]=…,
+// user%5Bpassword%5D=…, data['password'] = …, data[ 'password' ] = …); a
+// quoted name with "password" in it where a key starts (at the start of a
+// line, or after "{" or ","), before ":" or "=", or before the next quoted
+// value after a space ("password confirmation": …, "password" "…"); or a
+// --password option. The option counts at the start of a line, after a sign
+// that is no part of a word (a space, a quote; not a letter, a mark on a
+// letter, a digit or another dash), and right after a letter of a script
+// written without spaces (Chinese, Japanese, Thai, Lao, Khmer, Burmese:
+// 加上--password). Quotes a phone or a document types (“…”, „…“, ‘…’), quotes
+// escaped in code (\"…\"), what a Chinese keyboard types (「…」, ＂…＂, ：, ＝,
+// 【…】, －－ and letters as wide as a character) and the dash a phone or a
+// document makes of "--" (—password, –password) count as the plain ones. Text
+// that only names the word gives none: a task about a password reset page,
+// about a „Reset password“ button (also after a comma, in a list of buttons),
+// or with a dash between two words (the login page—password reset,
+// पन्ने—password, and the Chinese dash: 登录页面——password重置).
 function givesPassword(text) {
   const plain = text
     .replace(/[“”„‟«»″「」『』]/gu, '"')
@@ -1060,9 +1064,8 @@ function givesPassword(text) {
     .replace(/【/gu, "[")
     .replace(/】/gu, "]")
     .normalize("NFKC")
-    .replace(/[‒–—]/gu, "--")
     .replace(/\\+(["'])/gu, "$1");
-  return /password(?:[\w.%[\]-]|["']\])*["']?\s*[:=]|(?:^|[{,])\s*["'][^"'\n]*password[^"'\n]*["'](?:\s*[:=]|\s+["'])|(?:^|[^\p{L}\p{N}])--password/imu.test(
+  return /password(?:[\w.%[\]‒–—-]|["']\s*\])*["']?\s*[:=]|(?:^|[{,])\s*["'][^"'\n]*password[^"'\n]*["'](?:\s*[:=]|\s+["'])|(?:^|[^\p{L}\p{M}\p{N}‒–—-])(?:--|[‒–—]+)password|[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}](?:--|[‒–—])password/imu.test(
     plain,
   );
 }

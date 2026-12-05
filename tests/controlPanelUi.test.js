@@ -2650,6 +2650,51 @@ test("a typed password leaves the box when the page is not seen, and stays while
     // bring in the option, between two words they do not.
     ["mysql -u root ———password hunter2", ""],
     ['{ "task": "登录页面———password重置失败"', null],
+    // More than one space inside a key's brackets, and a key in brackets
+    // after another one. A quoted name with "password" anywhere in it,
+    // before "=" (also after two spaces), after "{" and two spaces, or
+    // before a quoted value after one or two spaces; a quoted text with an
+    // apostrophe in it is none, nor are two quoted words with a word between
+    // them, nor a quote that goes on to the next line, in brackets or not. A
+    // quote ends a name (the password's: …), and "]" ends an index: a key
+    // compared with == stays so when another one is set after it.
+    ["data[  'password'  ] = 'hunter2'", ""],
+    ["{ ['email']: 'x', ['password']: 'hunter2' }", ""],
+    ["'password confirmation' = 'hunter2'", ""],
+    ["'new password confirmation': hunter2", ""],
+    ["{  'password confirmation': 'hunter2'}", ""],
+    ["'password confirmation'  'hunter2'", ""],
+    ["'password confirmation' 'hunter2'", ""],
+    ["{ 'task': 'It's the password reset page' }", null],
+    ["'password confirmation'  = 'hunter2'", ""],
+    ["'password' or 'passphrase': both work", null],
+    ['"password" or "passphrase": both work', null],
+    ["'password\nnote': x", null],
+    ["The password's: at least 8 signs", null],
+    ["data[ 'password\nnote' ] = x", null],
+    ["if ($a[ 'password' ][0] == $b[0]) $c[0] = 1;", null],
+    // Every quote a phone, a document or a Chinese keyboard types, each on
+    // its own, single quotes escaped in code, and a second key in 【 】.
+    ["„password confirmation“: hunter2", ""],
+    ["data[ „password“ ] = „hunter2“", ""],
+    ["‟password confirmation‟: hunter2", ""],
+    ["«password confirmation»: hunter2", ""],
+    ["″password confirmation″: hunter2", ""],
+    ["「password confirmation」: hunter2", ""],
+    ["『password confirmation』: hunter2", ""],
+    ["‘password confirmation’: hunter2", ""],
+    ["‚password confirmation’: hunter2", ""],
+    ["‛password confirmation’: hunter2", ""],
+    ["′password confirmation′: hunter2", ""],
+    [String.raw`{\'password\': \'hunter2\'}`, ""],
+    ["$cfg【 'user' 】 = 'a'; $cfg【 'password' 】 = 'hunter2';", ""],
+    // Two figure or en dashes right after a letter join two words, as the
+    // Chinese dash does; two marks before such a dash, or after it before
+    // "--", change nothing.
+    ["x‒‒password hunter2", null],
+    ["x––password hunter2", null],
+    ["x \u0300\u0301–password hunter2", ""],
+    ["–\u0300\u0301--password hunter2", ""],
   ]) {
     body.value = typed;
     await panel.hide();
@@ -2667,10 +2712,78 @@ test("a typed password leaves the box when the page is not seen, and stays while
   });
 });
 
+test("the check reads a run of more than 30 marks as its first 30, and a run of typographic dashes as two", () => {
+  // What the check reads after cutMarks: the first 30 marks of each longer
+  // run (a mark from beyond the first 65 536 signs of Unicode counts as one
+  // mark, though it is two signs long), every shorter run and every other
+  // sign as typed (null below). A cut at another place, or a long run left
+  // whole, changes what the check reads or makes NFKC slow (see the next
+  // test). Then what the part of the check with the u flag reads: a run of
+  // more than two typographic dashes as its first two.
+  const page = readPublic("panel.js");
+  const from = page.indexOf("function cutMarks(");
+  const check = page.slice(from, page.indexOf("\n}\n", page.indexOf("function givesPassword(")) + 2);
+  const read = (name, text) => vm.runInNewContext(`${check}\n${name}(text);`, { text }, { timeout: 1000 });
+  const [ACUTE, GRAVE_BELOW, SOUND, SEMI] = [0x301, 0x316, 0xff9e, 0xff9f].map((code) => String.fromCharCode(code));
+  const ASTRAL = String.fromCodePoint(0x1d167);
+  const marks = (count, mark = ACUTE) => mark.repeat(count);
+  for (const [typed, cut] of [
+    ["", null],
+    ["password", null],
+    [`x${ACUTE}y${ACUTE}${GRAVE_BELOW}z${marks(3)} password`, null],
+    [`x${marks(29)}y${marks(30)} password`, null],
+    [`x${marks(31)} password`, `x${marks(30)} password`],
+    [`x${marks(40)} password`, `x${marks(30)} password`],
+    [`x${marks(1040)}`, `x${marks(30)}`],
+    [`x${marks(2100)} password`, `x${marks(30)} password`],
+    [`${marks(40)}x password`, `${marks(30)}x password`],
+    [`x${marks(5)}y${marks(40)} password`, `x${marks(5)}y${marks(30)} password`],
+    [`x${marks(30)}y${marks(40)} password`, `x${marks(30)}y${marks(30)} password`],
+    [`x${marks(40)}y${marks(40)} password`, `x${marks(30)}y${marks(30)} password`],
+    [`x${(GRAVE_BELOW + ACUTE).repeat(20)}`, `x${(GRAVE_BELOW + ACUTE).repeat(15)}`],
+    [`x${marks(30, ASTRAL)} password`, null],
+    [`x${marks(40, ASTRAL)} password`, `x${marks(30, ASTRAL)} password`],
+    [`x${marks(15, ASTRAL)}y${marks(40)} password`, `x${marks(15, ASTRAL)}y${marks(30)} password`],
+    [`x${marks(15, ASTRAL)}${marks(40)} password`, `x${marks(15, ASTRAL)}${marks(15)} password`],
+    [`x${marks(40, SOUND)} password`, `x${marks(30, SOUND)} password`],
+    [`x${marks(40, SEMI)} password`, `x${marks(30, SEMI)} password`],
+    [`x${marks(20)}${marks(20, SEMI)}`, `x${marks(20)}${marks(10, SEMI)}`],
+  ]) {
+    assert.equal(read("cutMarks", typed), cut ?? typed, JSON.stringify(typed.slice(0, 40)));
+  }
+  // A text whose runs of marks are all one or two marks long is read in one
+  // search: cutMarks goes back to the page's own code only for a longer run.
+  const searches = (text) =>
+    vm.runInNewContext(
+      `const exec = RegExp.prototype.exec;
+      let count = 0;
+      RegExp.prototype.exec = function (string) {
+        count += 1;
+        return exec.call(this, string);
+      };
+      ${check}
+      cutMarks(text);
+      count;`,
+      { text },
+      { timeout: 1000 },
+    );
+  assert.equal(searches(`${("x" + ACUTE).repeat(1000)}${("x" + ACUTE + GRAVE_BELOW).repeat(1000)} password`), 1);
+  for (const [typed, dashes] of [
+    ["a—b a——b", "a—b a——b"],
+    ["a———b", "a——b"],
+    ["a————————b", "a——b"],
+    ["a‒‒‒b–––c———d", "a‒‒b––c——d"],
+    ["a–‒—‒–b", "a–‒b"],
+    ["a-—-—-b", "a-—-—-b"],
+  ]) {
+    assert.equal(read("twoDashes", typed), dashes, typed);
+  }
+});
+
 test("a long body is checked for a password in time that grows with its length", async (t) => {
   // The page's own check first, alone, with a hard limit on each body (1
-  // second; for a body of millions of signs 10 seconds, or 2 for letters
-  // with marks): a slow check is stopped there and fails this test by its
+  // second; for a body of millions of signs 10 seconds, and 2 for cutMarks
+  // alone on one): a slow check is stopped there and fails this test by its
   // name. (Waiting for the page instead, a check that never finished would
   // hold the whole file, and npm test would give up on the file after 2
   // minutes without naming this test.) NFKC alone cannot be stopped there,
@@ -2683,9 +2796,10 @@ test("a long body is checked for a password in time that grows with its length",
     vm.runInNewContext(`${check}\ngivesPassword(text);`, { text }, { timeout: limit });
   const panel = await openPanel(t);
   const body = panel.window.document.getElementById("requestBody");
-  const [LINE, PARAGRAPH, ACUTE, GRAVE_BELOW, SOUND] = [0x2028, 0x2029, 0x301, 0x316, 0xff9e].map((code) =>
-    String.fromCharCode(code),
+  const [LINE, PARAGRAPH, ACUTE, GRAVE_BELOW, SOUND, SEMI] = [0x2028, 0x2029, 0x301, 0x316, 0xff9e, 0xff9f].map(
+    (code) => String.fromCharCode(code),
   );
+  const ASTRAL = String.fromCodePoint(0x1d167);
   // First a key with 30 steps after it and no "=" ([ 'password' ][0][0]…,
   // [ 'password' ].a.a…): a check that tried every way to split the steps
   // would take seconds here. Then about 400 000 signs each, none of which
@@ -2699,11 +2813,13 @@ test("a long body is checked for a password in time that grows with its length",
   // runs of what a name, a line, an option or a key is made of: quotes
   // before "]", %5b, dashes, line and paragraph separators, typographic
   // dashes, hyphens, %, Chinese letters, commas, brackets; marks over a
-  // space, backslashes, marks out of order (NFKC sorts them), also in the
+  // space, backslashes, marks out of order (NFKC sorts them), also with the
+  // half-width sound marks in them, after a run of one, five or exactly 30
+  // marks over a letter (or of 15 marks two signs long each), and in the
   // name of a JSON key, and many runs of 31 marks. A check that went over
   // the rest of the text again from every key, step, word, line, dash,
-  // comma, bracket, backslash or cut run of marks would take seconds here,
-  // or would never finish.
+  // comma, bracket, backslash or cut run of marks, or that left a long run
+  // of marks whole, would take seconds here, or would never finish.
   for (const typed of [
     `[ 'password' ]${"[0]".repeat(30)}`,
     `[ 'password' ]${".a".repeat(30)}`,
@@ -2740,6 +2856,11 @@ test("a long body is checked for a password in time that grows with its length",
     `password ${"\\".repeat(400_000)}`,
     `password ${(GRAVE_BELOW + ACUTE).repeat(50_000)}`,
     `password ${(SOUND + ACUTE).repeat(50_000)}`,
+    `password ${(SEMI + ACUTE).repeat(50_000)}`,
+    `x${ACUTE} password ${(GRAVE_BELOW + ACUTE).repeat(50_000)}`,
+    `x${ACUTE.repeat(5)} password ${(GRAVE_BELOW + ACUTE).repeat(50_000)}`,
+    `x${ACUTE.repeat(30)} password ${(GRAVE_BELOW + ACUTE).repeat(50_000)}`,
+    `x${ASTRAL.repeat(15)} password ${(GRAVE_BELOW + ACUTE).repeat(50_000)}`,
     `${("x" + ACUTE.repeat(31)).repeat(12_500)} password`,
     `{ "a${(GRAVE_BELOW + ACUTE).repeat(50_000)}": "password" }`,
   ]) {
@@ -2763,9 +2884,11 @@ test("a long body is checked for a password in time that grows with its length",
   // long line, and after 800 000 signs of a token (Safari found no password
   // there). Then 9 million marks over a letter, and in a text with a
   // Cyrillic letter a key and an index of 9 million signs each, 9 million
-  // spaces before the "=" of a name and of a key, and 9 million mixed
-  // typographic dashes, so that no part of the check reads them in one long
-  // loop of the browser's own.
+  // spaces before the "=" of a name and of a key, 9 million mixed
+  // typographic dashes, 9 million figure dashes, and 9 million em dashes
+  // after a run of three, so that no part of the check reads them in one
+  // long loop of the browser's own. Last 9 million signs of letters with 30
+  // marks each, before and after a password.
   for (const [typed, gives] of [
     [`${"a".repeat(9_000_000)} password=hunter2`, true],
     [`[ 'password' ]${".a".repeat(4_500_000)} = 'hunter2'`, true],
@@ -2777,8 +2900,12 @@ test("a long body is checked for a password in time that grows with its length",
     [`Ж password${" ".repeat(9_000_000)}=hunter2`, true],
     [`Ж [ 'password' ]${" ".repeat(9_000_000)}= 'hunter2'`, true],
     [`Ж ${"–‒—".repeat(3_000_000)}password hunter2`, true],
+    [`Ж ${"‒".repeat(9_000_000)} x password`, false],
+    [`Ж ——— ${"—".repeat(9_000_000)} x password`, false],
     [`${"x".repeat(400_000)}\npassword=hunter2`, true],
     [`${"Aa0-_".repeat(160_000)}&password=hunter2`, true],
+    [`password ${("x" + ACUTE.repeat(30)).repeat(290_000)}`, false],
+    [`${("x" + ACUTE.repeat(30)).repeat(290_000)} password=hunter2`, true],
   ]) {
     const shown = JSON.stringify(typed.slice(0, 24));
     assert.equal(givesPassword(typed, 10_000), gives, shown);
@@ -2787,19 +2914,19 @@ test("a long body is checked for a password in time that grows with its length",
     assert.equal(body.value, gives ? "" : typed, shown);
     await panel.seen();
   }
-  // 9 million signs of letters with 30 marks each: each run of marks is read
-  // once, so the check takes under a second (a check that read a run again
-  // from each of its marks took about 4 seconds here).
-  for (const [typed, gives] of [
-    [`password ${("x" + ACUTE.repeat(30)).repeat(290_000)}`, false],
-    [`${("x" + ACUTE.repeat(30)).repeat(290_000)} password=hunter2`, true],
+  // cutMarks alone on 9 million signs of letters with 29, 30 or 31 marks
+  // each, or with one: each run of marks is read once, so it takes about a
+  // fifth of a second here (one that read a run again from each of its marks
+  // took 3 seconds on the first two).
+  const cutLength = (text) => vm.runInNewContext(`${check}\ncutMarks(text).length;`, { text }, { timeout: 2_000 });
+  for (const [unit, cut] of [
+    [`x${ACUTE.repeat(29)}`, 0],
+    [`x${ACUTE.repeat(30)}`, 0],
+    [`x${ACUTE.repeat(31)}`, 1],
+    [`x${ACUTE}`, 0],
   ]) {
-    const shown = JSON.stringify(typed.slice(0, 24));
-    assert.equal(givesPassword(typed, 2_000), gives, shown);
-    body.value = typed;
-    await panel.hide();
-    assert.equal(body.value, gives ? "" : typed, shown);
-    await panel.seen();
+    const runs = Math.floor(9_000_000 / unit.length);
+    assert.equal(cutLength(unit.repeat(runs)), (unit.length - cut) * runs, `${unit.length - 1} marks`);
   }
 });
 

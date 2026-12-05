@@ -423,19 +423,27 @@ async function changePerson(why) {
 // Who is signed in now (GET /api/auth/session): "owner" for the owner, who
 // has one id signed in with GitHub and another signed in with Google only;
 // the user id of anyone else; null for nobody; undefined when that is not
-// known (no answer, a limit). SUPERSEDED when a newer read has started,
-// which then decides. While the read after a sign-in or sign-out from the
-// panel is on its way, a read waits for it (see learnWho).
+// known (no answer, a limit). SUPERSEDED as soon as a newer read starts,
+// which then decides: whoever waits on the older one goes on with the newer
+// one at once, not when (or if) the older answer comes. While the read
+// after a sign-in or sign-out from the panel is on its way, a read waits
+// for it (see learnWho).
 const SUPERSEDED = Symbol("superseded");
 let whoReads = 0;
 let learning = null;
+let dropRead = () => {};
 async function readWho() {
   while (learning) await learning;
   whoReads += 1;
   const mine = whoReads;
+  dropRead();
+  const dropped = new Promise((resolve) => {
+    dropRead = () => resolve(SUPERSEDED);
+  });
   let who;
   try {
-    const result = await runApiRequest({ method: "GET", path: "/api/auth/session" });
+    const result = await Promise.race([runApiRequest({ method: "GET", path: "/api/auth/session" }), dropped]);
+    if (result === SUPERSEDED) return SUPERSEDED;
     if (result.ok && result.body && typeof result.body === "object") {
       const user = result.body.user;
       if (!user) who = null;
@@ -574,9 +582,9 @@ async function checkWho() {
 // look that takes it over: two requests that each read again would take
 // each other's reads over until neither could tell. Every request on one
 // look is told what it says before any of them goes; the one asked first
-// still goes first (see sendRequest).
-async function lookBeforeSending(request) {
-  const change = state.change;
+// still goes first (see sendRequest). `change` is state.change when the
+// request was asked.
+async function lookBeforeSending(request, change) {
   let look = SUPERSEDED;
   for (let tries = 0; look === SUPERSEDED && tries < 3; tries += 1) look = await (lookOnWay ?? startLook());
   if (state.change === change) {
@@ -586,10 +594,7 @@ async function lookBeforeSending(request) {
     }
     if (WHY[look]) await changePerson(WHY[look]);
   }
-  const named = `Заявката ${request.method} ${request.path} не е изпратена`;
-  if (state.change !== change) {
-    return { note: `${state.change.note} Заявката не е изпратена.`, line: `${named}: ${state.change.why}.` };
-  }
+  if (state.change !== change) return changedRefusal(request);
   if (signsInOrOut(request)) return null;
   // Something of a person before: a kept answer or file, or another
   // request on its way besides this one.
@@ -599,10 +604,28 @@ async function lookBeforeSending(request) {
     unveil();
     return null;
   }
-  if (before) state.veil = "unknown";
+  // What is kept is hidden now, not only once the request's turn comes.
+  if (before) {
+    state.veil = "unknown";
+    render();
+  }
+  // Until a look says who is signed in, only reads go, whatever is hidden.
+  const why =
+    state.who === undefined && !reads
+      ? "сайтът още не е казал кой е влязъл, а дотогава тръгват само четения. Изпрати я пак, щом „Провери пак“ разбере кой е"
+      : "не беше ясно кой е влязъл в сайта, а тук имаше скрито. Изпрати я пак, щом „Провери пак“ разбере кой е или „Изчисти“ го махне";
   return {
     note: "Не успях да проверя кой е влязъл в сайта, затова заявката не е изпратена. Опитай пак.",
-    line: `${named}: не беше ясно кой е влязъл в сайта, а тук имаше скрито. Изпрати я пак, щом „Провери пак“ го покаже или „Изчисти“ го махне.`,
+    line: `Заявката ${request.method} ${request.path} не е изпратена: ${why}.`,
+  };
+}
+
+// Why a request asked before the change of person a look noticed is not
+// sent: the note of that change, and its reason for under what is hidden.
+function changedRefusal(request) {
+  return {
+    note: `${state.change.note} Заявката не е изпратена.`,
+    line: `Заявката ${request.method} ${request.path} не е изпратена: ${state.change.why}.`,
   };
 }
 
@@ -763,12 +786,16 @@ async function sendRequest(request) {
   lastTurn = new Promise((resolve) => {
     endTurn = resolve;
   });
+  const change = state.change;
   let whoChanges = null;
   let response = null;
   let failure = null;
   try {
-    const refusal = await lookBeforeSending(request);
+    let refusal = await lookBeforeSending(request, change);
     await turn;
+    // A look that noticed another person while this request waited for its
+    // turn stops it too.
+    if (!refusal && state.change !== change) refusal = changedRefusal(request);
     if (refusal) {
       notSent(consoleNote(request.method, request.path, "NOT_SENT", refusal.note), refusal.line);
       return null;
@@ -997,17 +1024,24 @@ function blankPasswords(value) {
 }
 
 // Text that gives a password: a name with "password" in it before ":" or
-// "=" ("password": …, "newPassword": …, "password confirmation": …,
-// password=…), or before the next quoted value, or a --password option.
-// Quotes a phone or a document types (“…”, „…“, ‘…’) and quotes escaped in
-// code (\"…\") count as plain quotes. Text that only names the word (a task
-// about a password reset page) gives none.
+// "=" ("password": …, "newPassword": …, password=…, user[password]=…,
+// user%5Bpassword%5D=…); a quoted name with "password" in it where a key
+// starts (at the start of a line, or after "{" or ","), before ":", "=" or
+// the next quoted value ("password confirmation": …); or a --password
+// option. Quotes a phone or a document types (“…”, „…“, ‘…’), quotes
+// escaped in code (\"…\"), the quotes, ":" and "=" a Chinese keyboard
+// types (「…」, ＂…＂, ：, ＝) and the dash a phone or a document makes of
+// "--" (—password, –password) count as the plain ones. Text that only
+// names the word gives none: a task about a password reset page, or about a
+// „Reset password“ button.
 function givesPassword(text) {
   const plain = text
-    .replace(/[“”„‟«»″]/gu, '"')
+    .replace(/[“”„‟«»″「」『』]/gu, '"')
     .replace(/[‘’‚‛′]/gu, "'")
+    .normalize("NFKC")
+    .replace(/[‒–—]/gu, "--")
     .replace(/\\+(["'])/gu, "$1");
-  return /password[\w.-]*["']?\s*[:=]|["'][^"'\n]*password[^"'\n]*["']\s*[:="']|--password/iu.test(plain);
+  return /password[\w.%[\]-]*["']?\s*[:=]|(?:^|[{,])\s*["'][^"'\n]*password[^"'\n]*["']\s*[:="']|--password/imu.test(plain);
 }
 
 // A password typed into the body (under any key with "password" in its

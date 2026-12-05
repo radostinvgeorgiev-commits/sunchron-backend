@@ -2535,14 +2535,18 @@ test("a typed password leaves the box when the page is not seen, and stays while
     ['config["password"] = "hunter2"', ""],
     ["data[ 'password' ] = 'hunter2'", ""],
     ['$config[ "password" ] = "hunter2";', ""],
+    ['const body = { ["password"]: "hunter2" };', ""],
     // The option at the start, or after a quote; a dash between two words,
     // or a list of buttons after a comma, is no option and no key.
     ["—password hunter2", ""],
+    ["--password hunter2 --user a@example.com", ""],
     ['["--user", "a@example.com", "--password", "hunter2"', ""],
+    ["[“—user”, “a@example.com”, “—password”, “hunter2”]", ""],
     ['{ "task": "Fix the login page—password reset fails on Safari"', null],
     ['{ "task": "Fix the login page--password reset"', null],
     ['{ "text": "Вход–password reset страницата"', null],
     ['{ "task": "Pages 3–password reset"', null],
+    ['{ "task": "Pages 3--password reset"', null],
     ['{ "task": "Провери бутоните „Вход“, „Reset password“"', null],
     ['{ "task": "Check the “Sign in”, “Reset password”"', null],
     // Right after a letter of a script written without spaces (Chinese,
@@ -2563,7 +2567,28 @@ test("a typed password leaves the box when the page is not seen, and stays while
     ['{ "task": "登录页面——password重置失败"', null],
     ['{ "task": "Fix the login page——password reset"', null],
     ['{ "task": "लॉगिन वाले पन्ने—password reset ठीक करो', null],
+    ['{ "task": "लॉगिन वाले पन्ने--password reset ठीक करो', null],
     ['{ "task": "صفحةِ—password reset', null],
+    // Before "--" a typographic dash is no part of a word (the Chinese dash
+    // „——“ that brings in the option, a closed em dash, en dash or figure
+    // dash), and nor are ´ typed as a quote and an emoji with its variation
+    // selector; three hyphens are a dash as LaTeX writes it, and a hyphen
+    // before a typographic dash is a dash too. A button name in brackets
+    // before ":" or "=>", a key compared in brackets, or a key in brackets
+    // without "password" in it, gives no password.
+    ["需要加一个参数——--password hunter2，否则连不上", ""],
+    ["Pass it inline—--password hunter2—then run the dump", ""],
+    ["Hänge –--password hunter2– an den Befehl an", ""],
+    ["Run it with ‒--password hunter2 once more", ""],
+    ["Füge ´--password hunter2´ an den mysql-Befehl an", ""],
+    ["mysql ´—password hunter2´", ""],
+    ["\u26A0\uFE0F--password hunter2", ""],
+    ['{ "task": "Fix the login page---password reset"', null],
+    ['{ "task": "Fix the login page-—password reset"', null],
+    ['{ "task": "Click [ “Reset password” ]: nothing happens"', null],
+    ['{ "task": "Click [ “Reset password” ] => nothing happens"', null],
+    ["if ( $_POST[ 'password' ] === '' ) {", null],
+    ["$user[ 'name' ] = 'Bob'; // then the password reset page", null],
   ]) {
     body.value = typed;
     await panel.hide();

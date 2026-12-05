@@ -1046,11 +1046,12 @@ function blankPasswords(value) {
 // minute). A cut run is still a run of marks after the same sign, but which
 // marks join the sign or come last may change, so for such a text the check
 // may differ from one on the whole run. No one types more than 30 marks over
-// one sign. Each run is read once, from its first mark: up to 30 marks, and
-// only when another mark follows, the rest 1 000 at a time (see givesPassword
-// on why no loop is longer).
+// one sign. Each run of three or more marks is read once, from its first
+// mark: up to 30 marks, and only when another mark follows, the rest 1 000
+// at a time (see givesPassword on why no loop is longer). Shorter runs, as in
+// most text with marks, are passed over inside the search itself.
 function cutMarks(text) {
-  const run = /[\p{M}ﾞﾟ]{1,30}/gu;
+  const run = /[\p{M}ﾞﾟ]{3,30}/gu;
   const more = /[\p{M}ﾞﾟ]{1,1000}/uy;
   let cut = "";
   let from = 0;
@@ -1103,6 +1104,12 @@ function setsPasswordKey(plain) {
     key.lastIndex = found.index + 1;
   }
   return false;
+}
+
+// A run of more than two typographic dashes reads as two (see givesPassword),
+// so the part of the check with the u flag never loops over a long run.
+function twoDashes(plain) {
+  return plain.replace(/([‒–—]{2})[‒–—]+/g, "$1");
 }
 
 // Text that gives a password: a name with "password" in it before ":" or "="
@@ -1162,7 +1169,7 @@ function givesPassword(text) {
     // A run of more than two typographic dashes reads as two: an option
     // counts after one such dash or after a run of them.
     /(?:^|[^\p{L}\p{M}\p{N}‒–—-])\p{M}*(?:--|[‒–—]+)password|[‒–—]\p{M}*--password|[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}](?:--|[‒–—])password/mu.test(
-      plain.replace(/([‒–—]{2})[‒–—]+/g, "$1"),
+      twoDashes(plain),
     )
   );
 }

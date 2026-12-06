@@ -2469,6 +2469,26 @@ test("a typed password leaves the box when the page is not seen, and stays while
   await panel.hide();
   assert.deepEqual(JSON.parse(body.value), { email: "a@example.com", ｐａｓｓｗｏｒｄ: "" });
   await panel.seen();
+  // Each text below goes to the check alone first, with a second to end in
+  // (also a JSON text in quotes, as the page reads it): a check that never
+  // ended on one would hang the page, and the whole run with it, with no
+  // test named.
+  const page = readPublic("panel.js");
+  const from = page.indexOf("function cutMarks(");
+  const check = vm.createContext({});
+  vm.runInContext(page.slice(from, page.indexOf("\n}\n", page.indexOf("function givesPassword(")) + 2), check);
+  const ends = (typed) => {
+    let data = null;
+    try {
+      data = JSON.parse(typed);
+    } catch {
+      data = null;
+    }
+    for (const text of typeof data === "string" ? [typed, data] : [typed]) {
+      check.text = text;
+      vm.runInContext("givesPassword(text);", check, { timeout: 1000 });
+    }
+  };
   // A body that is no JSON goes whole only when it gives a password, not
   // when it only names the word: a task being typed stays. Quotes a phone
   // types (an iPhone turns " into “ ”), Bulgarian quotes and quotes escaped
@@ -2706,6 +2726,7 @@ test("a typed password leaves the box when the page is not seen, and stays while
     ["mysql -u root  —password hunter2", ""],
     ["Fix the login page ——\npassword reset fails", null],
   ]) {
+    ends(typed);
     body.value = typed;
     await panel.hide();
     assert.equal(body.value, left ?? typed, typed);

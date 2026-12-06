@@ -13,6 +13,11 @@ import {
   isNovariumConfigured,
 } from "../services/novariumService.js";
 import { isVertexAiConfigured } from "../services/vertexAiGeminiService.js";
+import {
+  createPage as createNotionPage,
+  searchPages as searchNotionPages,
+} from "../services/notionService.js";
+import { sendTelegramMessage } from "../services/telegramService.js";
 import { answerGitHubItemStatus, answerGitHubReadRequest } from "../services/githubService.js";
 import { useEnglishReplyFallback } from "../config/replyLanguage.js";
 import { getPersonalTodoService, isTodoDate } from "../services/personalTodoService.js";
@@ -312,6 +317,19 @@ export function getToolRuntimeAvailability(
       return configured(
         isMemoryBackendConfigured(env),
         "Постоянната памет не е конфигурирана.",
+      );
+    case "notion":
+      return configured(
+        Boolean(input.notionToken || env.NOTION_API_KEY || env.NOTION_TOKEN),
+        "Notion не е конфигуриран (липсва токен).",
+      );
+    case "telegram":
+      return configured(
+        Boolean(
+          (input.botToken || env.TELEGRAM_BOT_TOKEN) &&
+          (input.chatId || env.TELEGRAM_CHAT_ID),
+        ),
+        "Telegram не е конфигуриран (липсват botToken или chatId).",
       );
     default:
       return configured(false, "Инструментът няма runtime проверка.");
@@ -1269,6 +1287,60 @@ const executors = Object.freeze({
       return deleted
         ? `Изтрих от постоянната памет: ${input.fact}.`
         : "Не намерих такъв запис в постоянната памет.";
+    }
+    return null;
+  },
+  notion: async ({ capability, input }) => {
+    const token =
+      input.notionToken || process.env.NOTION_API_KEY || process.env.NOTION_TOKEN;
+    const fetchOpts = input.fetchImpl ? { fetchImpl: input.fetchImpl } : {};
+    if (capability === "notion.read") {
+      const pages = await searchNotionPages(input.query || "", {
+        token,
+        ...fetchOpts,
+      });
+      if (!pages.length) return "Не намерих страници в Notion.";
+      return [
+        "Notion страници:",
+        ...pages.slice(0, 10).map((page) => {
+          const title =
+            page?.properties?.title?.title?.[0]?.plain_text ||
+            page?.properties?.Name?.title?.[0]?.plain_text ||
+            page?.id ||
+            "Без заглавие";
+          return `• ${title}`;
+        }),
+      ].join("\n");
+    }
+    if (capability === "notion.write") {
+      const created = await createNotionPage(
+        {
+          token,
+          parentId: input.parentId,
+          title: input.title,
+          content: input.content || "",
+        },
+        fetchOpts,
+      );
+      return `Създадох Notion страница: ${input.title} (${created?.id || "ok"}).`;
+    }
+    return null;
+  },
+  telegram: async ({ capability, input }) => {
+    if (capability === "telegram.write") {
+      const botToken = input.botToken || process.env.TELEGRAM_BOT_TOKEN;
+      const chatId = input.chatId || process.env.TELEGRAM_CHAT_ID;
+      const fetchOpts = input.fetchImpl ? { fetchImpl: input.fetchImpl } : {};
+      const sent = await sendTelegramMessage(
+        {
+          botToken,
+          chatId,
+          text: input.text || input.message || "",
+          ...(input.parseMode ? { parseMode: input.parseMode } : {}),
+        },
+        fetchOpts,
+      );
+      return `Изпратих Telegram съобщение (ID: ${sent.messageId ?? "ok"}).`;
     }
     return null;
   },

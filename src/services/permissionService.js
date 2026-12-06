@@ -187,6 +187,21 @@ const POLICY = Object.freeze({
     reason:
       "Изпращането или публикуването от името на Радко изисква потвърждение.",
   }),
+  "notion.read": Object.freeze({
+    decision: "allow",
+    risk: "low",
+    reason: "Четенето е ограничено до изрично свързаното Notion пространство.",
+  }),
+  "notion.write": Object.freeze({
+    decision: "confirm",
+    risk: "medium",
+    reason: "Създаването на страници в Notion изисква отделно потвърждение.",
+  }),
+  "telegram.write": Object.freeze({
+    decision: "confirm",
+    risk: "high",
+    reason: "Изпращането на Telegram съобщение изисква отделно потвърждение.",
+  }),
   payment: Object.freeze({
     decision: "confirm",
     risk: "critical",

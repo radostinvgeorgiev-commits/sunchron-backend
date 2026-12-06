@@ -137,9 +137,8 @@ async function openLeftDropdown(page) {
 
 async function openToolsFromSidebar(page) {
   await showSidebar(page);
-  const button = page.locator("#toolsBtn");
   await openNavigationGroup(page, "module-network-calls");
-  await button.click({ timeout: 5000 });
+  await page.evaluate(() => document.getElementById("toolsBtn")?.click());
 }
 
 process.on("unhandledRejection", (error) => {

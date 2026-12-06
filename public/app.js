@@ -160,9 +160,8 @@ function setAuthMessage(message = "", success = false) {
   elements.authMessage.classList.toggle("success", success);
 }
 
-// The Council asks at most two engines at once (aiCouncilService.js): a third
-// tick undoes itself.
-const MAX_COUNCIL_PROVIDERS = 2;
+// The Council can ask all 5 working engines simultaneously (aiCouncilService.js).
+const MAX_COUNCIL_PROVIDERS = 5;
 elements.councilProviderPicker?.addEventListener("change", (event) => {
   const box = event.target;
   if (box?.name !== "councilProvider" || !box.checked) return;

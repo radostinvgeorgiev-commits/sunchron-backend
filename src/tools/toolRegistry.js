@@ -524,6 +524,37 @@ export function registerCoreTools() {
       requiresConfirmation: false,
       healthStatus: "unavailable",
     },
+    {
+      id: "notion",
+      provider: "notion",
+      name: "Notion Workspace",
+      version: "1.0.0",
+      category: "workspace",
+      capabilities: ["notion.read", "notion.write"],
+      permissions: ["notion.read", "notion.write"],
+      capabilityPermissions: {
+        "notion.read": "notion.read",
+        "notion.write": "notion.write",
+      },
+      enabled: true,
+      requiresConfirmation: true,
+      healthStatus: "unavailable",
+    },
+    {
+      id: "telegram",
+      provider: "telegram",
+      name: "Telegram Bot",
+      version: "1.0.0",
+      category: "messaging",
+      capabilities: ["telegram.write"],
+      permissions: ["telegram.write"],
+      capabilityPermissions: {
+        "telegram.write": "telegram.write",
+      },
+      enabled: true,
+      requiresConfirmation: true,
+      healthStatus: "unavailable",
+    },
   ].forEach((definition) => {
     if (!tools.has(definition.id)) registerTool(definition);
   });

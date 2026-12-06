@@ -489,7 +489,7 @@ export async function prepareCodeTask({
             verbosity: "low",
             reasoningEffort: "low",
             jsonMode: true,
-            maxTokens: 8192,
+            maxTokens: 16384,
             outputSchema: CODE_TASK_SCHEMA,
             outputSchemaName: "novarium_code_task",
             ...(preferredProvider ? { preferredProvider } : {}),
@@ -503,7 +503,7 @@ export async function prepareCodeTask({
             input: planInput,
             verbosity: "low",
             jsonMode: true,
-            maxTokens: 8192,
+            maxTokens: 16384,
             ...(preferredProvider ? { preferredProvider } : {}),
           });
         }

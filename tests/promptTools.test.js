@@ -83,7 +83,7 @@ test("every specialist lists its tools, and the role knows about them", async ()
     for (const tool of item.tools) assert.ok(ASSISTANT_TOOLS[tool.id], `${item.id}:${tool.id}`);
   }
   const accountant = listAssistantPresets().find(({ id }) => id === "accountant");
-  assert.deepEqual(accountant.tools.map(({ id }) => id), ["book", "web", "drive", "gmail", "files"]);
+  assert.deepEqual(accountant.tools.map(({ id }) => id), ["book", "web", "drive", "gmail", "files", "notion"]);
   // Every specialist has its own project memory, named in its own field.
   for (const item of listAssistantPresets()) assert.ok(item.tools.some(({ id }) => id === "book"), item.id);
   assert.equal(accountant.tools[0].label, "Паметта на фирмата");
@@ -98,7 +98,7 @@ test("the programmer specialist follows an engineering workflow, keeps full tool
   assert.equal(programmer?.hint, "Планира, пише и проверява сигурен код");
   assert.deepEqual(
     programmer.tools.map(({ id }) => id),
-    ["book", "files", "drive", "todos", "web", "youtube"],
+    ["book", "files", "drive", "todos", "web", "youtube", "notion", "telegram"],
   );
   assert.equal(programmer.tools[0].label, "Паметта на проекта");
   const resolved = resolveAssistantPreset("programmer");

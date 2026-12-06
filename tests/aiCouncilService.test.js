@@ -61,11 +61,11 @@ test("Council uses only Vertex Gemini and makes its single-model limit clear", a
   assert.match(formatAiCouncilReply(council), /няма сравнение/u);
 });
 
-test("rejects unknown, repeated or more than two model selections", async () => {
+test("rejects unknown, repeated or more than five model selections", async () => {
   for (const selectedProviders of [
     [],
     ["openai"],
-    ["claude", "grok", "gemini"],
+    ["vertex-gemini", "vertex-open", "gemini-api", "claude", "grok", "openai"],
     ["gemini", "vertex-gemini"],
     ["claude", "claude"],
     ["unknown"],
@@ -138,38 +138,29 @@ test("bounds a verbose Vertex Gemini answer", async () => {
   assert.equal(result.responses[0].text.length, 8_000);
 });
 
-test("Council can ask Claude, Grok and Gemini directly, two at a time", async () => {
+test("Council can ask all 5 working engines simultaneously", async () => {
   const asked = [];
   const answer = (provider) => async (options) => {
     asked.push({ provider, model: options.model });
     return { provider, model: `${provider}-model`, text: `Отговор от ${provider}.` };
   };
   const advisorRequesters = {
+    gemini: answer("gemini"),
+    "vertex-open": answer("vertex-open"),
+    "gemini-api": answer("gemini-api"),
     claude: answer("claude"),
     grok: answer("grok"),
-    "gemini-api": answer("gemini-api"),
   };
-  for (const pair of [
-    ["claude", "grok"],
-    ["gemini-api", "claude"],
-  ]) {
-    asked.length = 0;
-    const council = await runAiCouncil({
-      message: "Сравни двата подхода.",
-      env: vertexEnv,
-      selectedProviders: pair,
-      advisorRequesters,
-    });
-    // The two chosen engines are asked, each with its own default model.
-    assert.deepEqual(
-      asked.map((item) => item.provider).sort(),
-      [...pair].sort(),
-    );
-    assert.ok(asked.every((item) => item.model === undefined));
-    assert.equal(council.responses.length, 2);
-    const reply = formatAiCouncilReply(council);
-    for (const label of pair.map((id) => ({ claude: "Claude", grok: "Grok", "gemini-api": "Gemini" })[id])) {
-      assert.match(reply, new RegExp(`### ${label} ·`, "u"));
-    }
+  const allFive = ["vertex-gemini", "vertex-open", "gemini-api", "claude", "grok"];
+  const council = await runAiCouncil({
+    message: "Сравни петте подхода.",
+    env: vertexEnv,
+    selectedProviders: allFive,
+    advisorRequesters,
+  });
+  assert.equal(council.responses.length, 5);
+  const reply = formatAiCouncilReply(council);
+  for (const label of ["Vertex Gemini", "Vertex Gemma", "Gemini", "Claude", "Grok"]) {
+    assert.match(reply, new RegExp(`### ${label} ·`, "u"));
   }
 });

@@ -67,9 +67,8 @@ const PROVIDER_LABELS = Object.freeze({
   claude: "Claude",
   grok: "Grok",
 });
-// At most two advisors answer one question, whichever are chosen, so the
-// cost of a council stays the same as before.
-const MAX_COUNCIL_ADVISORS = 2;
+// Allow all configured working Council engines to answer one question at once.
+const MAX_COUNCIL_ADVISORS = 5;
 const requestVertexResponse = (options) =>
   requestAiResponse({ ...options, provider: "vertex-gemini" });
 

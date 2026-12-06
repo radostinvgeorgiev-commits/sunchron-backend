@@ -245,7 +245,7 @@ test("the old neon variables take the theme tokens in v2", () => {
   }
 });
 
-test("the Council offers every working engine and at most two at a time", () => {
+test("the Council offers every working engine and all 5 simultaneously", () => {
   const values = [
     ...index.matchAll(/name="councilProvider"\s+value="([a-z-]+)"/gu),
   ].map((match) => match[1]);
@@ -256,5 +256,5 @@ test("the Council offers every working engine and at most two at a time", () => 
     "claude",
     "grok",
   ]);
-  assert.match(index, /Избери до 2 двигателя/u);
+  assert.match(index, /Избери до 5 двигателя едновременно/u);
 });

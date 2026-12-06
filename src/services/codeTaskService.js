@@ -47,11 +47,26 @@ const FALLBACK_CODE_PROVIDERS = Object.freeze([
   "vertex-gemini",
   "gemini-api",
   "claude",
+  "grok",
   "vertex-open",
 ]);
-const requestGoogleResponse = async ({ apiKey: _apiKey, ...options }) => {
+function orderedCodeProviders(preferredProvider) {
+  const clean = typeof preferredProvider === "string" ? preferredProvider.trim().toLowerCase() : "";
+  const map = {
+    claude: "claude",
+    grok: "grok",
+    gemini: "gemini-api",
+    "gemini-api": "gemini-api",
+    "vertex-gemini": "vertex-gemini",
+    "vertex-open": "vertex-open",
+  };
+  const first = map[clean];
+  if (!first) return FALLBACK_CODE_PROVIDERS;
+  return [first, ...FALLBACK_CODE_PROVIDERS.filter((p) => p !== first)];
+}
+const requestGoogleResponse = async ({ apiKey: _apiKey, preferredProvider, ...options }) => {
   let lastError = null;
-  for (const provider of FALLBACK_CODE_PROVIDERS) {
+  for (const provider of orderedCodeProviders(preferredProvider)) {
     if (options.signal?.aborted) break;
     try {
       const result = await requestAiResponse({ ...options, provider });
@@ -352,6 +367,7 @@ export async function prepareCodeTask({
   githubSessionId,
   githubSession,
   message,
+  preferredProvider,
   reviewRepository,
   env = process.env,
   sourceDirectory = process.cwd(),
@@ -416,6 +432,7 @@ export async function prepareCodeTask({
           verbosity: "low",
           reasoningEffort: "low",
           maxTokens: 1200,
+          ...(preferredProvider ? { preferredProvider } : {}),
         });
         const text = typeof result?.text === "string" ? result.text.trim() : "";
         if (!text) throw new Error("Липсва отговор от двигателя.");
@@ -475,6 +492,7 @@ export async function prepareCodeTask({
             maxTokens: 8192,
             outputSchema: CODE_TASK_SCHEMA,
             outputSchemaName: "novarium_code_task",
+            ...(preferredProvider ? { preferredProvider } : {}),
           });
         } catch (schemaError) {
           if (planDeadline.aborted) throw schemaError;
@@ -486,6 +504,7 @@ export async function prepareCodeTask({
             verbosity: "low",
             jsonMode: true,
             maxTokens: 8192,
+            ...(preferredProvider ? { preferredProvider } : {}),
           });
         }
         plan = validatePlan(response?.text, process.env);

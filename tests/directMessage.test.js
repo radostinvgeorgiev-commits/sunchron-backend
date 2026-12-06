@@ -139,3 +139,42 @@ test("translation uses Vertex AI Gemini adapter without GEMINI_API_KEY", async (
   assert.deepEqual(res.body, { translated: "Здравей, приятелю", sameLanguage: false });
   assert.equal(calls, 1);
 });
+
+test("ice-servers returns Cloudflare Realtime TURN credentials and falls back to STUN on error", async () => {
+  const cfTurnServer = {
+    urls: ["turn:turn.cloudflare.com:3478?transport=udp", "turns:turn.cloudflare.com:5349?transport=tcp"],
+    username: "cf-user",
+    credential: "cf-pass",
+  };
+  const router = createDirectMessageRouter({
+    env: {
+      CF_TURN_TOKEN_ID: "token-123",
+      CF_TURN_API_TOKEN: "api-secret-456",
+    },
+    fetchImpl: async (url, init) => {
+      assert.equal(
+        url,
+        "https://rtc.live.cloudflare.com/v1/turn/keys/token-123/credentials/generate-ice-servers",
+      );
+      assert.equal(init.method, "POST");
+      assert.equal(init.headers.Authorization, "Bearer api-secret-456");
+      return Response.json({ iceServers: [cfTurnServer] });
+    },
+  });
+  const api = request(express().use(router));
+  const ok = await api.get("/ice-servers").expect(200);
+  assert.equal(ok.body.iceServers.some((s) => s.username === "cf-user"), true);
+
+  const failingRouter = createDirectMessageRouter({
+    env: {
+      CF_TURN_TOKEN_ID: "token-123",
+      CF_TURN_API_TOKEN: "api-secret-456",
+    },
+    fetchImpl: async () => {
+      throw new Error("network down");
+    },
+  });
+  const fallback = await request(express().use(failingRouter)).get("/ice-servers").expect(200);
+  assert.equal(fallback.body.iceServers.length, 2);
+  assert.equal(fallback.body.iceServers[0].urls, "stun:stun.l.google.com:19302");
+});

@@ -43,8 +43,27 @@ const CODE_PROVIDERS = {
   gemini: { label: "Vertex Gemini" },
 };
 const CODE_EXECUTOR_ORDER = Object.freeze(["gemini"]);
-const requestGoogleResponse = ({ apiKey: _apiKey, ...options }) =>
-  requestAiResponse({ ...options, provider: "vertex-gemini" });
+const FALLBACK_CODE_PROVIDERS = Object.freeze([
+  "vertex-gemini",
+  "gemini-api",
+  "claude",
+  "vertex-open",
+]);
+const requestGoogleResponse = async ({ apiKey: _apiKey, ...options }) => {
+  let lastError = null;
+  for (const provider of FALLBACK_CODE_PROVIDERS) {
+    if (options.signal?.aborted) break;
+    try {
+      const result = await requestAiResponse({ ...options, provider });
+      if (typeof result?.text === "string" && result.text.trim()) {
+        return result;
+      }
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError || new Error("Нито един AI двигател не върна отговор.");
+};
 let vertexCodeTaskRequester = requestGoogleResponse;
 
 export function setVertexCodeTaskRequesterForTests(requester) {
@@ -395,7 +414,8 @@ export async function prepareCodeTask({
           input: advisorInput,
           signal: advisorSignal,
           verbosity: "low",
-          reasoningEffort: "medium",
+          reasoningEffort: "low",
+          maxTokens: 1200,
         });
         const text = typeof result?.text === "string" ? result.text.trim() : "";
         if (!text) throw new Error("Липсва отговор от двигателя.");
@@ -450,7 +470,7 @@ export async function prepareCodeTask({
             signal: AbortSignal.any([planDeadline, AbortSignal.timeout(45_000)]),
             input: planInput,
             verbosity: "low",
-            reasoningEffort: "high",
+            reasoningEffort: "low",
             jsonMode: true,
             maxTokens: 8192,
             outputSchema: CODE_TASK_SCHEMA,

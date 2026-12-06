@@ -140,6 +140,21 @@ function fingerprint(label, value) {
     .digest("hex");
 }
 
+const SAFE_REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+
+function resolveTargetRepository(inputRepository) {
+  const candidate = typeof inputRepository === "string" ? inputRepository.trim() : "";
+  if (!candidate) return getConfiguredRepository();
+  if (!SAFE_REPOSITORY_PATTERN.test(candidate)) {
+    throw new GitHubActionError(
+      "Невалидно име на GitHub хранилище (очаква се owner/repo).",
+      400,
+      "GITHUB_REPOSITORY_INVALID",
+    );
+  }
+  return candidate;
+}
+
 function normalizeOperation(operation, input = {}) {
   const action = OPERATION_ACTIONS[operation];
   if (!action) {
@@ -149,7 +164,7 @@ function normalizeOperation(operation, input = {}) {
       "GITHUB_OPERATION_INVALID",
     );
   }
-  const repository = getConfiguredRepository();
+  const repository = resolveTargetRepository(input.repository);
 
   if (operation === "create_branch") {
     return {
@@ -272,15 +287,33 @@ function normalizeOperation(operation, input = {}) {
   };
 }
 
-function assertGitHubSession(githubSession) {
-  if (
-    !githubSession?.accessToken ||
-    !isAuthorizedGitHubLogin(githubSession.login)
-  ) {
+function assertGitHubSession(githubSession, repository = getConfiguredRepository()) {
+  if (!githubSession?.accessToken || typeof githubSession.login !== "string" || !githubSession.login.trim()) {
     throw new GitHubActionError(
       "Липсва потвърдена собственическа GitHub връзка.",
       401,
       "GITHUB_SESSION_REQUIRED",
+    );
+  }
+  const cleanLogin = githubSession.login.trim().toLowerCase();
+  const configured = getConfiguredRepository().toLowerCase();
+  const target = String(repository || configured).trim().toLowerCase();
+  if (target === configured) {
+    if (!isAuthorizedGitHubLogin(githubSession.login)) {
+      throw new GitHubActionError(
+        "Липсва потвърдена собственическа GitHub връзка.",
+        401,
+        "GITHUB_SESSION_REQUIRED",
+      );
+    }
+    return githubSession;
+  }
+  const targetOwner = target.split("/", 1)[0];
+  if (targetOwner !== cleanLogin) {
+    throw new GitHubActionError(
+      "Можеш да пишеш код само в собствените си GitHub хранилища.",
+      403,
+      "REPOSITORY_NOT_ALLOWED",
     );
   }
   return githubSession;
@@ -290,14 +323,15 @@ export async function prepareGitHubChange(
   { ownerId, sessionId, githubSession, operation, input } = {},
   { createConfirmation = createDurableConfirmation } = {},
 ) {
-  const session = assertGitHubSession(githubSession);
   const normalized = normalizeOperation(operation, input);
+  const session = assertGitHubSession(githubSession, normalized.resource.repository);
   let resource = normalized.resource;
   if (operation === "merge_pr") {
     const pullRequest = await getPullRequest({
       repository: resource.repository,
       pullNumber: resource.pullNumber,
       accessToken: session.accessToken,
+      githubLogin: session.login,
     });
     if (pullRequest.base?.ref !== "main") {
       throw new GitHubActionError(
@@ -362,8 +396,8 @@ export async function confirmGitHubChange(
     adapters = {},
   } = {},
 ) {
-  const session = assertGitHubSession(githubSession);
   const confirmation = await validateConfirmation(confirmationId, sessionId);
+  const session = assertGitHubSession(githubSession, confirmation.resource?.repository);
   if (!Object.values(ACTIONS).includes(confirmation.action)) {
     throw new GitHubActionError(
       "Потвърждението не е за GitHub промяна.",
@@ -418,6 +452,7 @@ export async function confirmGitHubChange(
             branchName: resource.branchName,
             fromBranch: resource.fromBranch,
             accessToken,
+            githubLogin: session.login,
           });
         case ACTIONS.CREATE_FILE:
           return createFileAdapter({
@@ -427,6 +462,7 @@ export async function confirmGitHubChange(
             content: params.content,
             message: params.message,
             accessToken,
+            githubLogin: session.login,
           });
         case ACTIONS.UPDATE_FILE:
           return updateFileAdapter({
@@ -437,6 +473,7 @@ export async function confirmGitHubChange(
             content: params.content,
             message: params.message,
             accessToken,
+            githubLogin: session.login,
           });
         case ACTIONS.CREATE_PULL_REQUEST:
           return createPrAdapter({
@@ -446,6 +483,7 @@ export async function confirmGitHubChange(
             head: resource.head,
             base: resource.base,
             accessToken,
+            githubLogin: session.login,
           });
         case ACTIONS.MERGE_PULL_REQUEST:
           return mergePrAdapter({
@@ -456,6 +494,7 @@ export async function confirmGitHubChange(
             base: resource.base,
             mergeMethod: params.mergeMethod || "merge",
             accessToken,
+            githubLogin: session.login,
           });
         case ACTIONS.CLOSE_ISSUE:
           return closeIssueAdapter({

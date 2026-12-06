@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
 import { approveTesterAccess } from "./testerAccessService.js";
+import { GOOGLE_MEMBER_SCOPES } from "./googleDriveService.js";
 import {
   createAuthClient,
   isPublicRegistration,
@@ -91,11 +92,13 @@ export function startGoogleSignIn({ env = process.env, moved = false } = {}) {
   }
   const state = `${moved ? MOVED_STATE_PREFIX : ""}${randomBytes(24).toString("base64url")}`;
   const url = new URL(GOOGLE_AUTHORIZE_URL);
+  const scopes = [...new Set(["openid", "email", "profile", ...GOOGLE_MEMBER_SCOPES])];
   url.search = new URLSearchParams({
     client_id: clientId(env),
     redirect_uri: googleSignInRedirectUri(env),
     response_type: "code",
-    scope: "openid email profile",
+    scope: scopes.join(" "),
+    access_type: "offline",
     state,
     prompt: "select_account",
   }).toString();
@@ -197,5 +200,15 @@ export async function finishGoogleSignIn(
     user: data.user,
     session: sessionPayload(data.session),
     created: data.isNewUser === true,
+    googleTokens:
+      typeof tokens.access_token === "string" && tokens.access_token
+        ? {
+            access_token: tokens.access_token,
+            ...(tokens.refresh_token ? { refresh_token: tokens.refresh_token } : {}),
+            ...(tokens.expires_in ? { expires_in: tokens.expires_in } : {}),
+            ...(tokens.scope ? { scope: tokens.scope } : {}),
+            ...(tokens.id_token ? { id_token: tokens.id_token } : {}),
+          }
+        : null,
   };
 }

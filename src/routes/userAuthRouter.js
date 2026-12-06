@@ -27,6 +27,10 @@ import {
   startGoogleSignIn,
 } from "../services/googleSignInService.js";
 import {
+  createSession as createGoogleWorkspaceSession,
+  googleSessionCookie,
+} from "../services/googleDriveService.js";
+import {
   isGitHubSignInEnabled,
   startGitHubSignIn,
 } from "../services/githubSignInService.js";
@@ -221,6 +225,7 @@ export function createGoogleSignInCallbackHandler({
   finish = finishGoogleSignIn,
   getSession = getGitHubSession,
   linkOwner = linkPrimaryOwnerAccount,
+  saveGoogleSession = createGoogleWorkspaceSession,
   logError = logSafeError,
 } = {}) {
   return async function googleSignInCallback(req, res) {
@@ -244,6 +249,28 @@ export function createGoogleSignInCallbackHandler({
       } catch (linkError) {
         logError("[Google sign-in] owner link", linkError);
       }
+      // Auto-connect Google Workspace (Gmail send, Calendar, Contacts) on
+      // sign-in itself so the user does not have to click "Connect" again.
+      const googleCookies = [];
+      if (result.googleTokens?.access_token && typeof saveGoogleSession === "function") {
+        try {
+          const googleOwner = result.user?.id
+            ? {
+                memoryOwnerId: ownerLinked ? "owner" : result.user.id,
+                role: ownerLinked ? "owner" : "tester",
+              }
+            : null;
+          const googleSessionId = await saveGoogleSession(
+            result.googleTokens,
+            googleOwner,
+          );
+          if (googleSessionId) {
+            googleCookies.push(googleSessionCookie(googleSessionId));
+          }
+        } catch (googleSessionError) {
+          logError("[Google sign-in] auto-connect session", googleSessionError);
+        }
+      }
       // A connect link opened before the sign-in continues by itself
       // (src/middleware/signInFirst.js).
       const next = afterSignInPath(req.headers.cookie);
@@ -251,12 +278,17 @@ export function createGoogleSignInCallbackHandler({
       if (ownerLinked) {
         // Keep the owner GitHub session; the new Google session is not needed
         // in this browser, and the owner should land as the owner.
-        res.setHeader("Set-Cookie", [clearGoogleSignInStateCookie(), ...clearNext]);
+        res.setHeader("Set-Cookie", [
+          clearGoogleSignInStateCookie(),
+          ...googleCookies,
+          ...clearNext,
+        ]);
         return res.redirect(302, next || "/?owner_google_linked=1");
       }
       res.setHeader("Set-Cookie", [
         userSessionCookie(result.session),
         clearGoogleSignInStateCookie(),
+        ...googleCookies,
         ...clearNext,
       ]);
       return res.redirect(302, next || "/");

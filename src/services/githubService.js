@@ -1,6 +1,7 @@
 const DEFAULT_REPOSITORY = "radostinvgeorgiev-commits/sunchron-backend";
 const DEFAULT_API_URL = "https://api.github.com";
 const DEFAULT_TIMEOUT_MS = 10000;
+const SAFE_REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
 export class GitHubServiceError extends Error {
   constructor(message, status = 500, code = "GITHUB_ERROR") {
@@ -15,15 +16,22 @@ function configuredRepository() {
   return (process.env.GITHUB_REPOSITORY || DEFAULT_REPOSITORY).trim();
 }
 
-function assertAllowedRepository(repository) {
+function assertAllowedRepository(repository, readOptions = {}) {
   const allowed = configuredRepository();
-  if (repository !== allowed) {
-    throw new GitHubServiceError(
-      "Това GitHub хранилище не е разрешено.",
-      403,
-      "REPOSITORY_NOT_ALLOWED",
-    );
+  if (repository === allowed) return;
+  const oauthToken = normalizeAccessToken(readOptions);
+  if (
+    oauthToken &&
+    typeof repository === "string" &&
+    SAFE_REPOSITORY_PATTERN.test(repository.trim())
+  ) {
+    return;
   }
+  throw new GitHubServiceError(
+    "Това GitHub хранилище не е разрешено.",
+    403,
+    "REPOSITORY_NOT_ALLOWED",
+  );
 }
 
 function githubHeaders() {
@@ -66,11 +74,32 @@ async function githubRequest(path, options = {}, readOptions = {}) {
   );
 
   try {
-    const response = await fetch(`${apiUrl}${path}`, {
+    const method = String(options.method || "GET").toUpperCase();
+    const oauthToken = normalizeAccessToken(readOptions);
+    let response = await fetch(`${apiUrl}${path}`, {
       headers: githubHeadersWithOptions(readOptions),
       signal: controller.signal,
       ...options,
     });
+    // If the server-level GITHUB_TOKEN is stale/expired (401) during a public
+    // read without a personal OAuth token, retry cleanly without Authorization.
+    if (
+      response.status === 401 &&
+      method === "GET" &&
+      !oauthToken &&
+      process.env.GITHUB_TOKEN
+    ) {
+      const publicHeaders = {
+        Accept: "application/vnd.github+json",
+        "User-Agent": "NovariumAI",
+        "X-GitHub-Api-Version": "2022-11-28",
+      };
+      response = await fetch(`${apiUrl}${path}`, {
+        headers: publicHeaders,
+        signal: controller.signal,
+        ...options,
+      });
+    }
     if (!response.ok) {
       console.error(`[GitHub] Upstream request failed: ${response.status}`);
       throw new GitHubServiceError(
@@ -113,7 +142,7 @@ export async function getRepositorySummary(
   repository = configuredRepository(),
   readOptions = {},
 ) {
-  assertAllowedRepository(repository);
+  assertAllowedRepository(repository, readOptions);
   const data = await githubRequest(`/repos/${repository}`, {}, readOptions);
   return {
     repository: data.full_name,

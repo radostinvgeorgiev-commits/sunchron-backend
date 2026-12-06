@@ -311,7 +311,11 @@ function validatePlan(value, env = process.env) {
     return Object.freeze({
       path,
       content,
-      reason: cleanText(change?.reason, 500, "reason"),
+      reason: cleanText(
+        String(change?.reason || "").trim().slice(0, 500) || `Промяна в ${path}`,
+        500,
+        "reason",
+      ),
     });
   });
   return Object.freeze({

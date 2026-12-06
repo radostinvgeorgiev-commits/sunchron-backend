@@ -11,6 +11,7 @@ import {
 import {
   createApiRateLimiter,
   createRateLimiters,
+  limitCallSignalsApart,
   limitReadsApart,
 } from "./src/middleware/rateLimits.js";
 import { startMemoryStartupVerification } from "./src/services/memoryStartupVerificationService.js";
@@ -130,8 +131,13 @@ import mcpRouter, { mcpJsonParseErrorHandler } from "./src/routes/mcpRouter.js";
 import { createChatGptMcpRouter, getChatGptMcpResourceMetadata } from "./src/routes/chatGptMcpRouter.js";
 import { createMcpOAuthRouter } from "./src/routes/mcpOAuthRouter.js";
 
-const { oauthRateLimiter, paidAiRateLimiter, privateApiRateLimiter, sessionReadRateLimiter } =
-  createRateLimiters();
+const {
+  oauthRateLimiter,
+  paidAiRateLimiter,
+  privateApiRateLimiter,
+  sessionReadRateLimiter,
+  callSignalRateLimiter,
+} = createRateLimiters();
 const mcpOAuthRouter = createMcpOAuthRouter({ oauthRateLimiter });
 
 const aiProviderStatus = getAiProviderStatus(process.env);
@@ -447,7 +453,7 @@ app.use(
 app.use(
   "/api/dm",
   requireOwnerSession,
-  sessionReadRateLimiter,
+  limitCallSignalsApart({ callLimiter: callSignalRateLimiter, otherLimiter: sessionReadRateLimiter }),
   createDirectMessageRouter(),
 );
 app.use(

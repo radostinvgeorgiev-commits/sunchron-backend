@@ -138,3 +138,32 @@ test("after the attempt limit a page the browser opened gets a page, the site's 
   const fetched = await request(app).get("/api/auth/google/start").set("Accept", "*/*").expect(429);
   assert.equal(fetched.body.code, "TEST_ATTEMPT_LIMIT");
 });
+
+test("chat and calls count per person on their own wide limit", async () => {
+  const { createRateLimiters } = await import("../src/middleware/rateLimits.js");
+  const limiters = createRateLimiters({ CHAT_RATE_LIMIT: "3" });
+  const app = express();
+  app.use((req, _res, next) => {
+    req.owner = { memoryOwnerId: req.get("x-test-person") };
+    next();
+  });
+  app.get("/api/dm/rtc/room", limiters.chatRateLimiter, (_req, res) => res.json({ ok: true }));
+  // One address, two people: each has their own count.
+  for (let i = 0; i < 3; i += 1) {
+    await request(app).get("/api/dm/rtc/room").set("x-test-person", "ana").expect(200);
+  }
+  const blocked = await request(app).get("/api/dm/rtc/room").set("x-test-person", "ana").expect(429);
+  assert.equal(blocked.body.code, "CHAT_RATE_LIMIT_EXCEEDED");
+  await request(app).get("/api/dm/rtc/room").set("x-test-person", "ivan").expect(200);
+  // Without a setting a call of 15 minutes (about one poll a second) fits.
+  const wide = createRateLimiters({});
+  const other = express();
+  other.get("/x", wide.chatRateLimiter, (_req, res) => res.json({ ok: true }));
+  assert.match(String((await request(other).get("/x")).headers["ratelimit-policy"]), /q=3000\b/u);
+});
+
+test("the chat with people and its calls do not use the sign-in read limit", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const server = await readFile(new URL("../server.js", import.meta.url), "utf8");
+  assert.match(server, /"\/api\/dm",\s*requireOwnerSession,\s*chatRateLimiter,/u);
+});

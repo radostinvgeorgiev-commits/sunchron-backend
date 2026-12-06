@@ -130,7 +130,7 @@ import mcpRouter, { mcpJsonParseErrorHandler } from "./src/routes/mcpRouter.js";
 import { createChatGptMcpRouter, getChatGptMcpResourceMetadata } from "./src/routes/chatGptMcpRouter.js";
 import { createMcpOAuthRouter } from "./src/routes/mcpOAuthRouter.js";
 
-const { oauthRateLimiter, paidAiRateLimiter, privateApiRateLimiter, sessionReadRateLimiter } =
+const { chatRateLimiter, oauthRateLimiter, paidAiRateLimiter, privateApiRateLimiter, sessionReadRateLimiter } =
   createRateLimiters();
 const mcpOAuthRouter = createMcpOAuthRouter({ oauthRateLimiter });
 
@@ -447,7 +447,7 @@ app.use(
 app.use(
   "/api/dm",
   requireOwnerSession,
-  sessionReadRateLimiter,
+  chatRateLimiter,
   createDirectMessageRouter(),
 );
 app.use(

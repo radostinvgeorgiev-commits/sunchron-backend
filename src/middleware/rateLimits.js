@@ -1,4 +1,4 @@
-import { rateLimit } from "express-rate-limit";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import { tooManyRequestsPage, wantsPage } from "./signInBusy.js";
 
 // A limit counts only as a whole number above zero. Anything else ("abc",
@@ -29,10 +29,12 @@ export function createApiRateLimiter({
   windowMs = 15 * 60 * 1000,
   code = "RATE_LIMIT_EXCEEDED",
   message = "Твърде много заявки. Опитай отново след малко.",
+  keyGenerator,
 } = {}) {
   return rateLimit({
     windowMs,
     limit: limitFromEnvironment(name, limit, fallback),
+    ...(keyGenerator ? { keyGenerator } : {}),
     standardHeaders: "draft-8",
     legacyHeaders: false,
     handler(req, res) {
@@ -64,6 +66,13 @@ export function limitReadsApart({ readPaths = [], readLimiter, otherLimiter }) {
   };
 }
 
+// The signed-in person, not the address: two people at one home (or on one
+// mobile network) talking to each other must not share one limit.
+export function personKey(req) {
+  const person = String(req.owner?.memoryOwnerId || req.owner?.id || req.owner?.email || "").trim();
+  return person ? `person:${person}` : `ip:${ipKeyGenerator(req.ip || "")}`;
+}
+
 export function createRateLimiters(env = process.env) {
   return {
     oauthRateLimiter: createApiRateLimiter({
@@ -78,6 +87,18 @@ export function createRateLimiters(env = process.env) {
       name: "SESSION_READ_RATE_LIMIT",
       fallback: 600,
       code: "SESSION_READ_RATE_LIMIT_EXCEEDED",
+    }),
+    // Chat with people and audio/video calls. A call asks the server for news
+    // about once a second for its whole length (plus network candidates and
+    // the chat's own refreshes), so 600 per 15 minutes shared with the
+    // sign-in reads cut every call after a few minutes (6.12: calls broke and
+    // then the whole chat answered 429). Own counter, per person.
+    chatRateLimiter: createApiRateLimiter({
+      limit: env.CHAT_RATE_LIMIT,
+      name: "CHAT_RATE_LIMIT",
+      fallback: 3000,
+      code: "CHAT_RATE_LIMIT_EXCEEDED",
+      keyGenerator: personKey,
     }),
     privateApiRateLimiter: createApiRateLimiter({
       limit: env.PRIVATE_API_RATE_LIMIT,

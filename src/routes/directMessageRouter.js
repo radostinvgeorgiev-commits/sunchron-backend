@@ -101,11 +101,39 @@ export function createDirectMessageRouter({
 } = {}) {
   const router = express.Router();
 
-  router.get("/ice-servers", (req, res) => {
+  router.get("/ice-servers", async (req, res) => {
     const iceServers = [
       { urls: "stun:stun.l.google.com:19302" },
       { urls: "stun:stun1.l.google.com:19302" },
     ];
+    const cfTokenId = String(env.CF_TURN_TOKEN_ID || "").trim();
+    const cfApiToken = String(env.CF_TURN_API_TOKEN || "").trim();
+    if (cfTokenId && cfApiToken) {
+      try {
+        const cfResponse = await fetchImpl(
+          `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(cfTokenId)}/credentials/generate-ice-servers`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${cfApiToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ ttl: 7200 }),
+            signal: AbortSignal.timeout(5_000),
+          },
+        );
+        if (cfResponse.ok) {
+          const cfPayload = await cfResponse.json().catch(() => ({}));
+          if (Array.isArray(cfPayload?.iceServers)) {
+            iceServers.push(...cfPayload.iceServers);
+          } else if (cfPayload?.iceServers && typeof cfPayload.iceServers === "object" && cfPayload.iceServers.urls) {
+            iceServers.push(cfPayload.iceServers);
+          }
+        }
+      } catch {
+        // Fall back gracefully to STUN / coturn.
+      }
+    }
     const host = String(env.TURN_HOST || "").trim();
     const port = String(env.TURN_PORT || "3478").trim();
     const secret = String(env.TURN_SECRET || "").trim();

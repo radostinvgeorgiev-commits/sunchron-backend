@@ -1070,19 +1070,24 @@ function cutMarks(text) {
 
 // A name with "password" in it before ":" or "=" (see givesPassword): the
 // whole run of name signs around a "password" (the letters a to z, digits,
-// _ . % [ ] and dashes; a quote right before "]" counts as one of them),
-// then a quote or not, spaces and ":" or "=". Read by hand, from each
+// _ . % [ ] and dashes; a quote or a backtick right before "]" counts as
+// one of them), then a quote, a backtick or neither, spaces and ":" or "="
+// (also "?=", "??=" or "||=", which set a value not set yet). A "password"
+// after a space or a tab whose run a quote or a backtick ends is a word in
+// a quoted label, no name (Click “Reset password”: …): a quoted name with a
+// space in it counts only where a key starts. Read by hand, from each
 // "password" to the end of its run and on from there, so each sign is read
 // once.
 function setsPasswordName(plain) {
-  const text = plain.replace(/["'](?=\])/g, ".");
+  const text = plain.replace(/["'`](?=\])/g, ".");
   const run = /[\w.%[\]‒–—-]*/y;
-  const set = /["']?\s*[:=]/y;
+  const set = /["'`]?\s*(?:[:=]|(?:\?\??|\|\|)=)/y;
   for (let at = text.indexOf("password"); at !== -1; at = text.indexOf("password", run.lastIndex)) {
     run.lastIndex = at;
     run.test(text);
+    const label = /[ \t]/.test(text.charAt(at - 1)) && /["'`]/.test(text.charAt(run.lastIndex));
     set.lastIndex = run.lastIndex;
-    if (set.test(text)) return true;
+    if (!label && set.test(text)) return true;
   }
   return false;
 }
@@ -1090,11 +1095,12 @@ function setsPasswordName(plain) {
 // A quoted key with "password" in it set in brackets with spaces (see
 // givesPassword): after each such key its steps one by one (.name, or an
 // index in brackets with no quote and no "]" in it), then "=" (not "==",
-// "===" or "=>"). Each key and each step is read once.
+// "===" or "=>"; also "?=", "??=" or "||="). Each key and each step is read
+// once.
 function setsPasswordKey(plain) {
   const key = /\[[ \t]*["'](?=[^"'\n]*password)[^"'\n]*["'][ \t]*\]/g;
   const step = /\.[\w$]+|\[[^\]"']*\]/y;
-  const set = /[ \t]*=(?![=>])/y;
+  const set = /[ \t]*(?:\?\??|\|\|)?=(?![=>])/y;
   for (let found = key.exec(plain); found; found = key.exec(plain)) {
     let end = key.lastIndex;
     step.lastIndex = end;
@@ -1114,7 +1120,9 @@ function twoDashes(plain) {
 
 // Text that gives a password: a name with "password" in it before ":" or "="
 // ("password": …, "newPassword": …, password=…, user[password]=…,
-// user%5Bpassword%5D=…, data['password'] = …); a quoted key with "password"
+// user%5Bpassword%5D=…, data['password'] = …, also in backticks as MySQL and
+// Markdown write a name, `password`=…, and with "?=", "??=" or "||=":
+// DB_PASSWORD ?= …); a quoted key with "password"
 // in it set in brackets with spaces (data[ 'password' ] = …, also with
 // .value, [0] or [] after the brackets; not compared with == or ===, nor
 // before =>); a quoted name with "password" in it where a
@@ -1133,8 +1141,8 @@ function twoDashes(plain) {
 // types (「…」, ＂…＂, ：, ＝, 【…】, －－ and letters as wide as a character)
 // and the dash a phone or a document makes of "--" (—password, –password)
 // count as the plain ones. Text that only names the word gives none: a task
-// about a password reset page, about a „Reset password“ button (also after a
-// comma, in a list of buttons, or in brackets before ":" or "=>"), or with a
+// about a password reset page, about a „Reset password“ button (also before
+// ":" or "=>", after a comma, in a list of buttons, or in brackets), or with a
 // dash between two words (the login page—password reset, पन्ने—password,
 // Φάση ΙΙ—password reset, and the Chinese dash: 登录页面——password重置).
 // A name, and a key in brackets with steps after it, are read by hand (see
@@ -1183,11 +1191,13 @@ function givesPassword(text) {
 // whole when it gives a password (see givesPassword). So does a body the
 // browser cannot check to the end (a list nested too deep for it, say): a
 // password must not stay in the box, and what comes after the check (the
-// rest of hiding the page, of a sign-in) still runs.
+// rest of hiding the page, of a sign-in) still runs. JSON can write a
+// letter as \u and its number ("pass\u0077ord"), so a body with "\u" in it
+// is read as JSON too, though "password" is not in it as typed.
 function forgetTypedPasswords() {
   const text = els.requestBody.value;
   try {
-    if (!/password/iu.test(cutMarks(text).normalize("NFKC"))) return;
+    if (!/password|\\u/iu.test(cutMarks(text).normalize("NFKC"))) return;
     let data;
     try {
       data = JSON.parse(text);

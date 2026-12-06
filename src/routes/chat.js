@@ -4558,14 +4558,21 @@ router.post("/chat", async (req, res) => {
         details: safeErrorCode(error, "TASK_WRITE_FAILED"),
         sessionId: cleanSessionId,
       });
+      const stepDetail = Array.isArray(error?.results)
+        ? error.results.find((item) => item?.error?.message)?.error?.message || ""
+        : "";
       sendEvent("error", {
         status: error?.status || 500,
         message:
           error?.status === 207 || error?.code === "OWNER_ONLY" || error?.code === "TOOL_SWITCHED_OFF"
             ? error.message
-            : useEnglishReplyFallback(language)
-              ? "The confirmed NovariumAI task could not be completed."
-              : "Потвърдената NovariumAI задача не можа да бъде изпълнена.",
+            : stepDetail
+              ? useEnglishReplyFallback(language)
+                ? `The confirmed NovariumAI task could not be completed: ${stepDetail}`
+                : `Потвърдената NovariumAI задача не можа да бъде изпълнена: ${stepDetail}`
+              : useEnglishReplyFallback(language)
+                ? "The confirmed NovariumAI task could not be completed."
+                : "Потвърдената NovariumAI задача не можа да бъде изпълнена.",
         code: error?.code || "TASK_WRITE_FAILED",
       });
     }

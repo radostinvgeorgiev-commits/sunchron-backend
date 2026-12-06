@@ -22,6 +22,7 @@ import {
 import { getConfiguredRepository } from "./githubService.js";
 import {
   getGitHubSession,
+  getLatestAuthorizedGitHubSession,
   isAuthorizedGitHubLogin,
 } from "./githubOAuthService.js";
 import { createCodeTaskPullRequest } from "./githubWriteService.js";
@@ -343,7 +344,11 @@ export async function prepareCodeTask({
 } = {}) {
   const task = cleanText(message, 8_000, "задача");
   const authorizedGitHubSession = assertGitHubSession(
-    githubSession || (await resolveGitHubSession(githubSessionId)),
+    githubSession ||
+      (githubSessionId ? await resolveGitHubSession(githubSessionId) : null) ||
+      (resolveGitHubSession === getGitHubSession
+        ? await getLatestAuthorizedGitHubSession()
+        : null),
   );
   const providers = Object.keys(CODE_PROVIDERS);
   const configured = providers.filter(
@@ -629,7 +634,10 @@ export async function confirmCodeTask({
   resolveGitHubSession = getGitHubSession,
 } = {}) {
   const githubSession = assertGitHubSession(
-    await resolveGitHubSession(githubSessionId),
+    (githubSessionId ? await resolveGitHubSession(githubSessionId) : null) ||
+      (resolveGitHubSession === getGitHubSession
+        ? await getLatestAuthorizedGitHubSession()
+        : null),
   );
   const confirmation = await validateConfirmation(confirmationId, sessionId);
   if (confirmation.action !== CODE_TASK_ACTION) {

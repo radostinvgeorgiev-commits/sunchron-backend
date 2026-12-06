@@ -81,13 +81,13 @@ async function githubRequest(path, options = {}, readOptions = {}) {
       signal: controller.signal,
       ...options,
     });
-    // If the server-level GITHUB_TOKEN is stale/expired (401) during a public
-    // read without a personal OAuth token, retry cleanly without Authorization.
+    // If either a stored OAuth token or the server-level GITHUB_TOKEN is
+    // stale/expired (401) during a GET read, retry cleanly without
+    // Authorization so public repositories always remain readable.
     if (
       response.status === 401 &&
       method === "GET" &&
-      !oauthToken &&
-      process.env.GITHUB_TOKEN
+      (oauthToken || process.env.GITHUB_TOKEN)
     ) {
       const publicHeaders = {
         Accept: "application/vnd.github+json",

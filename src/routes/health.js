@@ -573,6 +573,14 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
     "google-firestore-memory": {
       configured: isMemoryBackendConfigured(process.env),
     },
+    notion: {
+      configured: Boolean(process.env.NOTION_API_KEY || process.env.NOTION_TOKEN),
+    },
+    telegram: {
+      configured: Boolean(
+        process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID,
+      ),
+    },
   };
 
   return {

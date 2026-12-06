@@ -3,20 +3,30 @@ import { GitHubServiceError } from "./githubService.js";
 const DEFAULT_REPOSITORY = "radostinvgeorgiev-commits/sunchron-backend";
 const DEFAULT_API_URL = "https://api.github.com";
 const DEFAULT_TIMEOUT_MS = 10000;
+const SAFE_REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 
 function configuredRepository() {
   return (process.env.GITHUB_REPOSITORY || DEFAULT_REPOSITORY).trim();
 }
 
-function assertAllowedRepository(repository) {
+function assertAllowedRepository(repository, { accessToken, githubLogin } = {}) {
   const allowed = configuredRepository();
-  if (repository !== allowed) {
-    throw new GitHubServiceError(
-      "Това GitHub хранилище не е разрешено.",
-      403,
-      "REPOSITORY_NOT_ALLOWED",
-    );
+  if (repository === allowed) return;
+  const cleanRepo = typeof repository === "string" ? repository.trim() : "";
+  const cleanLogin = typeof githubLogin === "string" ? githubLogin.trim().toLowerCase() : "";
+  if (
+    accessToken &&
+    cleanLogin &&
+    SAFE_REPOSITORY_PATTERN.test(cleanRepo) &&
+    cleanRepo.split("/", 1)[0].toLowerCase() === cleanLogin
+  ) {
+    return;
   }
+  throw new GitHubServiceError(
+    "Това GitHub хранилище не е разрешено.",
+    403,
+    "REPOSITORY_NOT_ALLOWED",
+  );
 }
 
 function requireToken(accessToken) {
@@ -169,8 +179,12 @@ export async function createFile({
   content,
   message,
   accessToken,
+  githubLogin,
 }) {
-  assertAllowedRepository(repository ?? configuredRepository());
+  assertAllowedRepository(repository ?? configuredRepository(), {
+    accessToken,
+    githubLogin,
+  });
   assertValidPath(path);
   const writableBranch = assertWritableBranch(branch);
 
@@ -200,8 +214,12 @@ export async function updateFile({
   message,
   sha,
   accessToken,
+  githubLogin,
 }) {
-  assertAllowedRepository(repository ?? configuredRepository());
+  assertAllowedRepository(repository ?? configuredRepository(), {
+    accessToken,
+    githubLogin,
+  });
   assertValidPath(path);
   const writableBranch = assertWritableBranch(branch);
 
@@ -236,9 +254,10 @@ export async function createBranch({
   branchName,
   fromBranch = "main",
   accessToken,
+  githubLogin,
 }) {
   const repo = repository ?? configuredRepository();
-  assertAllowedRepository(repo);
+  assertAllowedRepository(repo, { accessToken, githubLogin });
 
   const writableBranch = assertWritableBranch(branchName);
   if (fromBranch !== "main") {
@@ -283,9 +302,10 @@ export async function createPullRequest({
   head,
   base = "main",
   accessToken,
+  githubLogin,
 }) {
   const repo = repository ?? configuredRepository();
-  assertAllowedRepository(repo);
+  assertAllowedRepository(repo, { accessToken, githubLogin });
 
   if (!title || typeof title !== "string") {
     throw new GitHubServiceError(
@@ -324,9 +344,14 @@ export async function createPullRequest({
  * Merges one owner-confirmed Pull Request after binding the exact head SHA
  * and verifying that GitHub reports successful checks and no known conflict.
  */
-export async function getPullRequest({ repository, pullNumber, accessToken }) {
+export async function getPullRequest({
+  repository,
+  pullNumber,
+  accessToken,
+  githubLogin,
+}) {
   const repo = repository ?? configuredRepository();
-  assertAllowedRepository(repo);
+  assertAllowedRepository(repo, { accessToken, githubLogin });
   const number = assertPullRequestNumber(pullNumber);
   return githubWriteRequest(`/repos/${repo}/pulls/${number}`, {}, accessToken);
 }
@@ -339,9 +364,10 @@ export async function mergePullRequest({
   base = "main",
   mergeMethod = "merge",
   accessToken,
+  githubLogin,
 }) {
   const repo = repository ?? configuredRepository();
-  assertAllowedRepository(repo);
+  assertAllowedRepository(repo, { accessToken, githubLogin });
   const number = assertPullRequestNumber(pullNumber);
   const headSha = assertCommitSha(expectedHeadSha);
   const baseSha = assertCommitSha(expectedBaseSha);
@@ -365,6 +391,7 @@ export async function mergePullRequest({
     repository: repo,
     pullNumber: number,
     accessToken,
+    githubLogin,
   });
   if (pullRequest.merged) {
     return {

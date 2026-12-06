@@ -26,7 +26,10 @@ test("start redirects to Google with a state that is also set as a cookie", () =
   const parsed = new URL(url);
   assert.equal(parsed.origin, "https://accounts.google.com");
   assert.equal(parsed.searchParams.get("redirect_uri"), "https://novariumai.com/api/auth/google/callback");
-  assert.equal(parsed.searchParams.get("scope"), "openid email profile");
+  assert.equal(
+    parsed.searchParams.get("scope"),
+    "openid email profile https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/contacts",
+  );
   const state = parsed.searchParams.get("state");
   assert.match(cookie, new RegExp(`synchron_google_signin_state=${state};`));
   assert.match(cookie, /HttpOnly; Secure; SameSite=Lax/u);

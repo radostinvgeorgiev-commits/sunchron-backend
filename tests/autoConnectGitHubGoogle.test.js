@@ -37,6 +37,15 @@ test("githubService falls back to public read when server GITHUB_TOKEN returns 4
     assert.equal(summary.repository, "radostinvgeorgiev-commits/sunchron-backend");
     assert.equal(summary.defaultBranch, "main");
     assert.deepEqual(seenAuth, ["Bearer ghp_expired_token_for_test", null]);
+
+    // Also falls back to public read when a stored personal OAuth token returns 401.
+    seenAuth.length = 0;
+    const summaryWithExpiredOAuth = await getRepositorySummary(
+      "radostinvgeorgiev-commits/sunchron-backend",
+      { accessToken: "gho_expired_oauth_token" },
+    );
+    assert.equal(summaryWithExpiredOAuth.defaultBranch, "main");
+    assert.deepEqual(seenAuth, ["Bearer gho_expired_oauth_token", null]);
   } finally {
     globalThis.fetch = prevFetch;
     if (prevToken === undefined) delete process.env.GITHUB_TOKEN;

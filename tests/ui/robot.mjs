@@ -397,7 +397,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     await page.locator(".assistant-tools .assistant-tool").first().waitFor({ timeout: 5000 });
     const tools = await page.locator(".assistant-tools").innerText();
     expect(tools.includes("Gmail") && tools.includes("Търсене в интернет"), `няма инструменти: ${tools}`);
-    expect(await page.locator(".assistant-tools .assistant-tool-connect").isVisible(), "няма „Свържи Google“");
+    expect(!(await page.locator(".assistant-tools .assistant-tool-connect").count()), "не трябва да показва „Свържи Google“");
     expect(await page.locator('.assistant-tools [data-tool="gmail"]').isDisabled(), "Gmail работи без връзка");
     await pickNone();
     expect(await page.locator(".assistant-tools").isHidden(), "инструментите останаха без асистент");

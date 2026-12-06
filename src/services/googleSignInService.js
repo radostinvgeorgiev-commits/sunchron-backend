@@ -1,7 +1,11 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
 import { approveTesterAccess } from "./testerAccessService.js";
-import { GOOGLE_MEMBER_SCOPES } from "./googleDriveService.js";
+import {
+  GOOGLE_EXTRA_SCOPES,
+  GOOGLE_LINKED_EXTRAS,
+  GOOGLE_MEMBER_SCOPES,
+} from "./googleDriveService.js";
 import {
   createAuthClient,
   isPublicRegistration,
@@ -92,7 +96,13 @@ export function startGoogleSignIn({ env = process.env, moved = false } = {}) {
   }
   const state = `${moved ? MOVED_STATE_PREFIX : ""}${randomBytes(24).toString("base64url")}`;
   const url = new URL(GOOGLE_AUTHORIZE_URL);
-  const scopes = [...new Set(["openid", "email", "profile", ...GOOGLE_MEMBER_SCOPES])];
+  const extraScopes = Object.entries(GOOGLE_EXTRA_SCOPES)
+    .filter(([name]) => !GOOGLE_LINKED_EXTRAS.includes(name))
+    .flatMap(([, value]) => String(value).split(/\s+/u))
+    .filter(Boolean);
+  const scopes = [
+    ...new Set(["openid", "email", "profile", ...GOOGLE_MEMBER_SCOPES, ...extraScopes]),
+  ];
   url.search = new URLSearchParams({
     client_id: clientId(env),
     redirect_uri: googleSignInRedirectUri(env),

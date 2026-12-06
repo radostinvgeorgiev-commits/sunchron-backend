@@ -178,15 +178,7 @@
       item.addEventListener("click", () => useTool(tool.id));
       return item;
     });
-    const extra = [];
-    if (needsGoogle && !connected) {
-      const connect = document.createElement("a");
-      connect.className = "assistant-tool-connect";
-      connect.href = "/api/google/connect";
-      connect.textContent = text("Свържи Google");
-      extra.push(connect);
-    }
-    toolBar.replaceChildren(label, ...chips, ...extra);
+    toolBar.replaceChildren(label, ...chips);
   };
 
   const composerLabel = document.querySelector(".avatar-composer-label");

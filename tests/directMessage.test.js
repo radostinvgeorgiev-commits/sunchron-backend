@@ -117,3 +117,25 @@ test("translation uses the chosen language and retries when the provider fails",
   assert.deepEqual((await translate()).body, { translated: "Guten Tag", sameLanguage: false });
   assert.equal(attempt, 2);
 });
+
+test("translation uses Vertex AI Gemini adapter without GEMINI_API_KEY", async () => {
+  let calls = 0;
+  const router = createDirectMessageRouter({
+    env: {
+      VERTEX_AI_ENABLED: "true",
+      VERTEX_AI_PROJECT_ID: "novarium-test",
+    },
+    vertexTranslateImpl: async ({ input }) => {
+      calls += 1;
+      assert.match(input[0].content, /language code "bg"/u);
+      return { text: "Здравей, приятелю" };
+    },
+    fetchImpl: async () => {
+      throw new Error("should not call API-key endpoint when Vertex AI succeeds");
+    },
+  });
+  const api = request(express().use(express.json(), router));
+  const res = await api.post("/translate").send({ text: "Hello, friend", targetLang: "bg" }).expect(200);
+  assert.deepEqual(res.body, { translated: "Здравей, приятелю", sameLanguage: false });
+  assert.equal(calls, 1);
+});

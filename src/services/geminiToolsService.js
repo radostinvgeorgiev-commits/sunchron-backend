@@ -1,5 +1,14 @@
+import {
+  createGoogleAuthClient,
+  GOOGLE_CLOUD_PLATFORM_SCOPE,
+} from "./googleAdcAuth.js";
 import { DEFAULT_GEMINI_API_URL, DEFAULT_GEMINI_CHAT_MODEL } from "./novariumService.js";
 import { reservePublicAiFile } from "./publicAiBudget.js";
+import {
+  buildVertexAiGenerateContentEndpoint,
+  isVertexAiConfigured,
+  resolveVertexAiConfig,
+} from "./vertexAiGeminiService.js";
 import { searchWeb } from "./webSearchService.js";
 
 // Two tools that ride on the Gemini key NovariumAI already has, so nothing new
@@ -65,13 +74,40 @@ function geminiConfig(env) {
   };
 }
 
-async function callGemini(body, { env, model, fetchImpl, signal, label }) {
-  const { apiKey, baseUrl } = geminiConfig(env);
+async function callGemini(body, { env, model, fetchImpl, signal, label, accessTokenImpl }) {
+  let endpoint;
+  let headers;
+  if (!env.GEMINI_API_KEY && isVertexAiConfigured(env)) {
+    const vertexConfig = resolveVertexAiConfig(env);
+    let token = "";
+    try {
+      token = accessTokenImpl
+        ? await accessTokenImpl()
+        : (await createGoogleAuthClient({ scopes: [GOOGLE_CLOUD_PLATFORM_SCOPE] }).getAccessToken())?.token || "";
+    } catch {
+      token = "";
+    }
+    if (!token) {
+      throw new GeminiToolError("Vertex AI не можа да вземе токен за достъп.", 503, "GEMINI_NOT_CONFIGURED");
+    }
+    endpoint = buildVertexAiGenerateContentEndpoint({
+      ...vertexConfig,
+      model: vertexConfig.model || model,
+    });
+    headers = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    };
+  } else {
+    const { apiKey, baseUrl } = geminiConfig(env);
+    endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`;
+    headers = { "Content-Type": "application/json", "x-goog-api-key": apiKey };
+  }
   let response;
   try {
-    response = await fetchImpl(`${baseUrl}/models/${encodeURIComponent(model)}:generateContent`, {
+    response = await fetchImpl(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      headers,
       body: JSON.stringify(body),
       signal,
     });
@@ -102,6 +138,7 @@ export async function summarizeYoutubeVideo(
   {
     env = process.env,
     fetchImpl = fetch,
+    accessTokenImpl,
     model = env.GEMINI_VIDEO_MODEL || env.GEMINI_MODEL || DEFAULT_GEMINI_CHAT_MODEL,
     signal = AbortSignal.timeout(120000),
   } = {},
@@ -130,7 +167,7 @@ export async function summarizeYoutubeVideo(
         },
       ],
     },
-    { env, model, fetchImpl, signal, label: "Четенето на видеото" },
+    { env, model, fetchImpl, accessTokenImpl, signal, label: "Четенето на видеото" },
   );
   return { text, sources: [{ title: "Видеото в YouTube", url }] };
 }
@@ -152,6 +189,7 @@ export async function askGoogleMaps(
   {
     env = process.env,
     fetchImpl = fetch,
+    accessTokenImpl,
     model = env.GEMINI_MAPS_MODEL || DEFAULT_MAPS_MODEL,
     signal = AbortSignal.timeout(60000),
     fallbackSearch = searchWeb,
@@ -182,7 +220,7 @@ export async function askGoogleMaps(
       ],
       tools: [{ googleMaps: {} }],
     },
-    { env, model, fetchImpl, signal, label: "Търсенето в картите" },
+    { env, model, fetchImpl, accessTokenImpl, signal, label: "Търсенето в картите" },
   );
   } catch (error) {
     // Maps grounding can be out of quota or not offered for the key; the

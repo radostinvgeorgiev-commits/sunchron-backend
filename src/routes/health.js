@@ -42,6 +42,7 @@ import {
 } from "../services/novariumService.js";
 import { createFirestoreMemoryStore } from "../services/firestoreMemoryStore.js";
 import { getGoogleCloudRuntimeStatus } from "../services/googleCloudService.js";
+import { isVertexAiConfigured } from "../services/vertexAiGeminiService.js";
 
 const router = express.Router();
 const DEFAULT_READINESS_TIMEOUT_MS = 2_000;
@@ -508,10 +509,12 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
       configured: Boolean(process.env.OPENAI_API_KEY),
     },
     "gemini-youtube": {
-      configured: Boolean(process.env.GEMINI_API_KEY),
+      configured:
+        Boolean(process.env.GEMINI_API_KEY) || isVertexAiConfigured(process.env),
     },
     "gemini-maps": {
-      configured: Boolean(process.env.GEMINI_API_KEY),
+      configured:
+        Boolean(process.env.GEMINI_API_KEY) || isVertexAiConfigured(process.env),
     },
     "openai-codex": {
       configured: isCodexAgentConfigured(),

@@ -24,7 +24,7 @@ function validateToken(token) {
   return clean;
 }
 
-async function notionFetch(endpoint, { token, method = "GET", body, signal } = {}, fetchImpl = fetch) {
+async function notionFetch(endpoint, { token, method = "GET", body, signal, fetchImpl: optFetch } = {}, fetchImpl = optFetch || fetch) {
   const authToken = validateToken(token);
   const controller = new AbortController();
   const timeoutSignal = AbortSignal.timeout(DEFAULT_TIMEOUT_MS);

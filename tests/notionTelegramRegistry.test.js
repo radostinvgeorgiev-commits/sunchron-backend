@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  ASSISTANT_TOOLS,
+  listAssistantPresets,
+} from "../src/services/assistantPresets.js";
+import {
   CapabilityError,
   executeCapability,
   isToolExecutable,
@@ -132,4 +136,25 @@ test("Notion and Telegram adapters execute cleanly when confirmed with mocked fe
     { confirmed: true },
   );
   assert.match(telegramResult.output, /777/);
+});
+
+test("Specialists expose Notion and Telegram tools in assistantPresets", () => {
+  assert.ok(ASSISTANT_TOOLS.notion, "ASSISTANT_TOOLS.notion should exist");
+  assert.ok(ASSISTANT_TOOLS.telegram, "ASSISTANT_TOOLS.telegram should exist");
+
+  const byId = Object.fromEntries(
+    listAssistantPresets().map((preset) => [
+      preset.id,
+      preset.tools.map((t) => t.id),
+    ]),
+  );
+
+  for (const id of ["business", "marketing", "programmer"]) {
+    assert.equal(byId[id].includes("notion"), true, `${id} should include notion`);
+    assert.equal(byId[id].includes("telegram"), true, `${id} should include telegram`);
+  }
+  for (const id of ["writer", "editor", "teacher", "accountant", "lawyer"]) {
+    assert.equal(byId[id].includes("notion"), true, `${id} should include notion`);
+  }
+  assert.equal(byId.coach.includes("telegram"), true, "coach should include telegram");
 });

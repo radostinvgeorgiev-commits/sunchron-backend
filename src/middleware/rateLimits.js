@@ -1,4 +1,4 @@
-import { rateLimit } from "express-rate-limit";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import { tooManyRequestsPage, wantsPage } from "./signInBusy.js";
 
 // A limit counts only as a whole number above zero. Anything else ("abc",
@@ -29,10 +29,12 @@ export function createApiRateLimiter({
   windowMs = 15 * 60 * 1000,
   code = "RATE_LIMIT_EXCEEDED",
   message = "Твърде много заявки. Опитай отново след малко.",
+  keyGenerator,
 } = {}) {
   return rateLimit({
     windowMs,
     limit: limitFromEnvironment(name, limit, fallback),
+    ...(keyGenerator ? { keyGenerator } : {}),
     standardHeaders: "draft-8",
     legacyHeaders: false,
     handler(req, res) {
@@ -64,6 +66,33 @@ export function limitReadsApart({ readPaths = [], readLimiter, otherLimiter }) {
   };
 }
 
+// A live call polls its room about once a second on each side and sends a
+// burst of network candidates at the start, so call signals cannot share the
+// per-address read limit: two accounts on one home network ran it out after
+// about 5.5 minutes of one call (429, then "Връзката за обаждане е временно
+// недостъпна"). Signals count per signed-in account instead, wide enough for a
+// call of the full 15-minute window in two tabs.
+export const CALL_SIGNAL_LIMIT = 3000;
+
+function signedInAccountKey(req) {
+  const owner = req.owner || {};
+  const account = String(owner.email || owner.memoryOwnerId || owner.id || "")
+    .trim()
+    .toLowerCase();
+  return account ? `account:${account}` : `ip:${ipKeyGenerator(req.ip || "")}`;
+}
+
+// Call signals (/rtc/...) get the per-account call limit; every other request
+// keeps `otherLimiter`.
+export function limitCallSignalsApart({ callLimiter, otherLimiter }) {
+  return (req, res, next) =>
+    (/^\/rtc\//iu.test(String(req.path || "")) ? callLimiter : otherLimiter)(
+      req,
+      res,
+      next,
+    );
+}
+
 export function createRateLimiters(env = process.env) {
   return {
     oauthRateLimiter: createApiRateLimiter({
@@ -78,6 +107,13 @@ export function createRateLimiters(env = process.env) {
       name: "SESSION_READ_RATE_LIMIT",
       fallback: 600,
       code: "SESSION_READ_RATE_LIMIT_EXCEEDED",
+    }),
+    callSignalRateLimiter: createApiRateLimiter({
+      limit: env.CALL_SIGNAL_RATE_LIMIT,
+      name: "CALL_SIGNAL_RATE_LIMIT",
+      fallback: CALL_SIGNAL_LIMIT,
+      code: "CALL_SIGNAL_RATE_LIMIT_EXCEEDED",
+      keyGenerator: signedInAccountKey,
     }),
     privateApiRateLimiter: createApiRateLimiter({
       limit: env.PRIVATE_API_RATE_LIMIT,

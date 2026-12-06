@@ -6,6 +6,10 @@ import { getPushNotificationService } from "../services/pushNotificationService.
 import { logSafeError } from "../utils/safeLogging.js";
 
 import { DEFAULT_GEMINI_CHAT_MODEL } from "../services/novariumService.js";
+import {
+  isVertexAiConfigured,
+  requestVertexAiGeminiResponse,
+} from "../services/vertexAiGeminiService.js";
 
 const RTC_COLLECTION = "synchron-rtc-signals-v1";
 // The cleanup removes a call room whose last signal is older than this: a
@@ -92,6 +96,7 @@ export function createDirectMessageRouter({
   rtcStore,
   env = process.env,
   fetchImpl = globalThis.fetch,
+  vertexTranslateImpl = requestVertexAiGeminiResponse,
   now = Date.now,
 } = {}) {
   const router = express.Router();
@@ -211,33 +216,51 @@ export function createDirectMessageRouter({
       const cacheKey = `${targetLang}::${text}`;
       const cached = cachedTranslation(cacheKey);
       if (cached) return res.json(cached);
-      const apiKey = String(env.GEMINI_API_KEY || "").trim();
-      if (!apiKey) return res.json({ translated: text, sameLanguage: true, unavailable: true });
-      const model = env.GEMINI_MODEL || DEFAULT_GEMINI_CHAT_MODEL;
-      const response = await fetchImpl(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-          signal: AbortSignal.timeout(10_000),
-          body: JSON.stringify({
-            contents: [
-              {
-                role: "user",
-                parts: [
+      const prompt = `Translate the following chat message into language code "${targetLang}". If it is already in "${targetLang}", return it unchanged. Reply ONLY with the translated text, nothing else:\n\n${text}`;
+      let translated = "";
+      if (isVertexAiConfigured(env)) {
+        try {
+          const vertexResult = await vertexTranslateImpl({
+            input: [{ role: "user", content: prompt }],
+            temperature: 0.1,
+            maxTokens: 400,
+            signal: AbortSignal.timeout(10_000),
+            env,
+            fetchImpl,
+          });
+          translated = String(vertexResult?.text || "").trim();
+        } catch {
+          translated = "";
+        }
+      }
+      if (!translated) {
+        const apiKey = String(env.GEMINI_API_KEY || "").trim();
+        if (apiKey) {
+          const model = env.GEMINI_MODEL || DEFAULT_GEMINI_CHAT_MODEL;
+          const response = await fetchImpl(
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+              signal: AbortSignal.timeout(10_000),
+              body: JSON.stringify({
+                contents: [
                   {
-                    text: `Translate the following chat message into language code "${targetLang}". If it is already in "${targetLang}", return it unchanged. Reply ONLY with the translated text, nothing else:\n\n${text}`,
+                    role: "user",
+                    parts: [{ text: prompt }],
                   },
                 ],
-              },
-            ],
-            generationConfig: { temperature: 0.1, maxOutputTokens: 400 },
-          }),
-        },
-      );
-      const payload = await response.json().catch(() => ({}));
-      const translated = payload?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      if (!response.ok || !translated) return res.json({ translated: text, sameLanguage: true, unavailable: true });
+                generationConfig: { temperature: 0.1, maxOutputTokens: 400 },
+              }),
+            },
+          );
+          const payload = await response.json().catch(() => ({}));
+          if (response.ok) {
+            translated = String(payload?.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
+          }
+        }
+      }
+      if (!translated) return res.json({ translated: text, sameLanguage: true, unavailable: true });
       const result = {
         translated,
         sameLanguage: translated.toLowerCase() === text.toLowerCase(),

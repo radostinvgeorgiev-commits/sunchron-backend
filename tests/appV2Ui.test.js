@@ -93,39 +93,24 @@ function run(url, stored = {}) {
   return dom.window;
 }
 
-test("v2 is ON by default on / and ?ui=classic turns it off", () => {
+test("the unified interface is always ON even with ?ui=classic or legacy storage", () => {
   const window = run("https://novariumai.com/");
   assert.equal(window.document.documentElement.dataset.ui, "v2");
   assert.ok(window.document.querySelector('link[href^="/app-v2.css"]'));
   assert.equal(window.document.querySelectorAll(".v2-tab").length, 4);
 
-  const classic = run("https://novariumai.com/?ui=classic");
-  assert.equal(classic.document.documentElement.dataset.ui, undefined);
-  assert.equal(classic.document.querySelector(".v2-tabbar"), null);
-  assert.equal(
-    classic.document.querySelector('link[href^="/app-v2.css"]'),
-    null,
-  );
-  assert.equal(classic.NovariumV2, undefined);
-});
-
-test("?ui=v2 adds the stylesheet and the four tabs, and is remembered", () => {
-  const window = run("https://novariumai.com/?ui=v2");
-  assert.equal(window.document.documentElement.dataset.ui, "v2");
-  assert.ok(window.document.querySelector('link[href^="/app-v2.css"]'));
   const tabs = [...window.document.querySelectorAll(".v2-tab")].map(
     (tab) => tab.textContent,
   );
   assert.deepEqual(tabs, ["Чат", "Моят ден", "Хора", "Още"]);
-  assert.equal(window.localStorage.getItem("novariumUi"), "v2");
 
-  const again = run("https://novariumai.com/", { novariumUi: "v2" });
-  assert.equal(again.document.querySelectorAll(".v2-tab").length, 4);
   const classic = run("https://novariumai.com/?ui=classic", {
-    novariumUi: "v2",
+    novariumUi: "classic",
   });
-  assert.equal(classic.document.querySelector(".v2-tabbar"), null);
-  assert.equal(classic.localStorage.getItem("novariumUi"), "classic");
+  assert.equal(classic.document.documentElement.dataset.ui, "v2");
+  assert.equal(classic.document.querySelectorAll(".v2-tab").length, 4);
+  assert.ok(classic.document.querySelector('link[href^="/app-v2.css"]'));
+  assert.doesNotMatch(more, /Класически изглед|v2Classic/u);
 });
 
 test("Моят ден, Хора, Още и Специалисти are sheets loaded only when pressed", () => {

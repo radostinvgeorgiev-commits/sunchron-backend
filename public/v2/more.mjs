@@ -1,6 +1,6 @@
-// "Още" for the v2 shell (app-v2.js), loaded only when the tab is first
-// pressed: the other sections, the four themes, Старши режим and the way back
-// to the classic look. Every entry fires an event the app already handles.
+// "Още" for the unified shell (app-v2.js), loaded only when the tab is first
+// pressed: the other sections, the four themes and Старши режим. Every entry
+// fires an event the app already handles.
 import { createSheet, heading, sheetButton, show } from "./sheet.mjs";
 
 const SCREENS = [
@@ -133,14 +133,6 @@ function build(context) {
     heading("Изглед"),
     themeChoices(),
     seniorSwitch(),
-    sheetButton(
-      "Класически изглед",
-      "fa-rotate-left",
-      () => context.setClassic(),
-      {
-        v2Classic: "",
-      },
-    ),
   );
   return dialog;
 }

@@ -102,14 +102,15 @@ export async function fetchSpecialists(fetchImpl = globalThis.fetch) {
 
 function selectSpecialist(item, dialog, context) {
   const id = String(item?.id || "");
-  const select = document.getElementById("assistantSelect");
-  if (select && id) {
-    select.value = id;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  }
   document.dispatchEvent(
     new CustomEvent("novarium:select-assistant", {
-      detail: { id, label: String(item?.label || "") },
+      detail: {
+        id,
+        label: String(item?.label || ""),
+        icon: typeof item?.icon === "string" ? item.icon : "fa-user-tie",
+        tools: Array.isArray(item?.tools) ? item.tools : [],
+        item: item && typeof item === "object" ? item : null,
+      },
     }),
   );
   dialog.close();

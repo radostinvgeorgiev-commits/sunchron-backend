@@ -1,19 +1,15 @@
-// NovariumAI v2 shell (Фаза 1): a bottom bar with four tabs — Чат, Моят ден,
-// Хора, Още — over the existing app, with the clean tokens of app-v2.css.
-//
-// It is ON by default on novariumai.com: "?ui=classic" turns it off in this
-// browser (also from "Още"), and "?ui=v2" turns it back on.
+// NovariumAI unified interface shell: a bottom bar (mobile) / left rail
+// (desktop) with four tabs — Чат, Моят ден, Хора, Още — and the clean tokens
+// of app-v2.css. Always active as the single site version (no legacy classic
+// switch).
 //
 // "Моят ден", "Хора" and "Още" are sheets (public/v2/*.mjs) loaded only when
 // their tab is first pressed, through NovariumV2.load(name). On a computer they
 // open in the right work area instead, beside the chat (public/v2/workspace.mjs
 // sets up that three-column layout); "Хора" in turn
-// loads public/modules/{messages,calls,feed,channels}.js per section. Every
-// entry opens the module that already does the work, so sign-in, chat and the
-// classic windows keep working as they are.
+// loads public/modules/{messages,calls,feed,channels}.js per section.
 (() => {
-  const STORAGE_KEY = "novariumUi";
-  const VERSION = "20261205-themes";
+  const VERSION = "20261206-single";
   const MODULES = Object.freeze({
     day: () => import(`/v2/day.mjs?v=${VERSION}`),
     people: () => import(`/v2/people.mjs?v=${VERSION}`),
@@ -23,28 +19,6 @@
     trust: () => import(`/v2/trust.mjs?v=${VERSION}`),
     workspace: () => import(`/v2/workspace.mjs?v=${VERSION}`),
   });
-
-  function readMode() {
-    try {
-      return globalThis.localStorage?.getItem(STORAGE_KEY) || "";
-    } catch {
-      return "";
-    }
-  }
-
-  function writeMode(value) {
-    try {
-      globalThis.localStorage?.setItem(STORAGE_KEY, value);
-    } catch {
-      // Private windows may refuse storage; the URL switch still works once.
-    }
-  }
-
-  const asked = new URLSearchParams(globalThis.location?.search || "").get(
-    "ui",
-  );
-  if (asked === "v2" || asked === "classic") writeMode(asked);
-  if ((asked || readMode() || "v2") !== "v2") return;
 
   const doc = globalThis.document;
   const root = doc.documentElement;
@@ -96,10 +70,6 @@
     closeMobileMenu,
     showChat,
     openSheet: (name) => load(name).then((module) => module.open(context)),
-    setClassic() {
-      writeMode("classic");
-      globalThis.location.replace(globalThis.location.pathname);
-    },
   };
 
   // A sheet module loads on the first press of its tab and is reused after.

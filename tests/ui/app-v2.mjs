@@ -212,22 +212,10 @@ export async function appV2(browser, origin) {
     }),
   );
   try {
-    await page.goto(`${origin}/?ui=classic`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
     await page
       .locator("#chatInput")
       .waitFor({ state: "visible", timeout: 10000 });
-    assert.equal(
-      await page.locator(".v2-tabbar").count(),
-      0,
-      "v2 stays on despite ?ui=classic",
-    );
-    assert.equal(
-      await page.evaluate(() => document.documentElement.dataset.ui),
-      undefined,
-    );
-
-    await page.evaluate(() => localStorage.removeItem("novariumUi"));
-    await page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
     await page
       .locator(".v2-tabbar")
       .waitFor({ state: "visible", timeout: 10000 });
@@ -346,19 +334,14 @@ export async function appV2(browser, origin) {
     await sheet.waitFor({ timeout: 5000 });
     assert.equal(moreRequests.length, 1, "„Още“ loaded twice");
 
-    await sheet.locator("[data-v2-classic]").click();
-    await page.waitForLoadState("domcontentloaded");
-    await page
-      .locator("#chatInput")
-      .waitFor({ state: "visible", timeout: 10000 });
     assert.equal(
-      await page.locator(".v2-tabbar").count(),
+      await sheet.locator("[data-v2-classic]").count(),
       0,
-      "the classic look did not come back",
+      "legacy classic switch should be removed",
     );
+    await sheet.locator(".v2-sheet-close").click();
 
     await desktop(page, origin);
-    await page.goto(`${origin}/?ui=classic`, { waitUntil: "domcontentloaded" });
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

@@ -205,8 +205,14 @@ function validatePlan(value, env = process.env) {
   let parsed;
   try {
     const text = String(value ?? "").trim();
-    const fenced = text.match(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/iu);
-    parsed = JSON.parse(fenced?.[1] ?? text);
+    const fenced = text.match(/\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}/iu);
+    if (fenced?.[1]) {
+      parsed = JSON.parse(fenced[1]);
+    } else {
+      const start = text.indexOf("{");
+      const end = text.lastIndexOf("}");
+      parsed = JSON.parse(start >= 0 && end > start ? text.slice(start, end + 1) : text);
+    }
   } catch {
     throw new CodeTaskError(
       "NovariumAI върна невалиден кодов план.",
@@ -433,16 +439,30 @@ export async function prepareCodeTask({
       if (!answered.has(provider) || planDeadline.aborted) continue;
       const requester = advisorRequesters[provider];
       try {
-        const response = await requester({
-          signal: AbortSignal.any([planDeadline, AbortSignal.timeout(45_000)]),
-          input: planInput,
-          verbosity: "low",
-          reasoningEffort: "high",
-          jsonMode: true,
-          maxTokens: 8192,
-          outputSchema: CODE_TASK_SCHEMA,
-          outputSchemaName: "novarium_code_task",
-        });
+        let response;
+        try {
+          response = await requester({
+            signal: AbortSignal.any([planDeadline, AbortSignal.timeout(45_000)]),
+            input: planInput,
+            verbosity: "low",
+            reasoningEffort: "high",
+            jsonMode: true,
+            maxTokens: 8192,
+            outputSchema: CODE_TASK_SCHEMA,
+            outputSchemaName: "novarium_code_task",
+          });
+        } catch (schemaError) {
+          if (planDeadline.aborted) throw schemaError;
+          // Some Vertex Gemini models reject JSON Schema keywords like
+          // additionalProperties/minLength; retry cleanly in plain JSON mode.
+          response = await requester({
+            signal: AbortSignal.any([planDeadline, AbortSignal.timeout(45_000)]),
+            input: planInput,
+            verbosity: "low",
+            jsonMode: true,
+            maxTokens: 8192,
+          });
+        }
         plan = validatePlan(response?.text, process.env);
         executor = {
           role: "coding",

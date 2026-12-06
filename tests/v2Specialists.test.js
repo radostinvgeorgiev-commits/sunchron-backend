@@ -92,3 +92,27 @@ test("fetchSpecialists handles ok, non-ok, and network errors safely", async () 
   });
   assert.equal(errItems, null);
 });
+
+test("specialists sheet wires into prompt-tools, composer label and mobileNewChatBtn", () => {
+  const specSrc = fs.readFileSync(SOURCE_PATH, "utf8");
+  const promptToolsSrc = fs.readFileSync(
+    path.join(ROOT, "public", "prompt-tools.js"),
+    "utf8",
+  );
+  assert.doesNotMatch(specSrc, /assistantSelect/u);
+  assert.match(specSrc, /novarium:select-assistant/u);
+  assert.match(promptToolsSrc, /novarium:select-assistant/u);
+  assert.match(promptToolsSrc, /mobileNewChatBtn/u);
+  assert.match(promptToolsSrc, /avatar-composer-label/u);
+});
+
+test("lawyer requires legal disclaimer and teacher forbids raw LaTeX", async () => {
+  const { resolveAssistantPreset } = await import(
+    "../src/services/assistantPresets.js"
+  );
+  const lawyer = resolveAssistantPreset("lawyer");
+  assert.match(lawyer.instruction, /обща информация, а не официален правен съвет/u);
+  const teacher = resolveAssistantPreset("teacher");
+  assert.match(teacher.instruction, /LaTeX/u);
+  assert.match(teacher.instruction, /a² \+ b² = c²/u);
+});

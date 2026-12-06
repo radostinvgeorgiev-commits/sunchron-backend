@@ -189,6 +189,7 @@
     toolBar.replaceChildren(label, ...chips, ...extra);
   };
 
+  const composerLabel = document.querySelector(".avatar-composer-label");
   const setAssistant = (assistant) => {
     current = assistant || null;
     // The header button already says who answers; the chip stays only as
@@ -198,12 +199,18 @@
       chip.querySelector("i").className = `fa-solid ${current.icon || "fa-user-tie"}`;
       chip.querySelector("span").textContent = `${text("Асистент")}: ${text(current.label)}`;
     }
+    if (composerLabel) {
+      composerLabel.textContent = current
+        ? `${text("Пишеш на")}: ${text(current.label)}`
+        : text("Пишеш на: Моят аватар");
+    }
     headerButton.querySelector("i").className = `fa-solid ${current?.icon || "fa-user-tie"}`;
     headerButton.querySelector("strong").textContent = current ? text(current.label) : text("Специалист");
     headerButton.classList.toggle("chosen", Boolean(current));
     headerButton.title = current ? text(current.label) : text("Избери специалист");
     void renderTools(current);
   };
+  ui().setAssistant = setAssistant;
   setAssistant(null);
   headerButton.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -215,6 +222,35 @@
   });
   chip.querySelector("button").addEventListener("click", () => setAssistant(null));
   $("newChatBtn")?.addEventListener("click", () => setAssistant(null));
+  $("mobileNewChatBtn")?.addEventListener("click", () => setAssistant(null));
+  document.addEventListener("novarium:select-assistant", (event) => {
+    const detail = event?.detail || {};
+    const id = typeof detail.id === "string" ? detail.id.trim() : "";
+    if (!id) {
+      setAssistant(null);
+      return;
+    }
+    const own = library.assistants.map((assistant) => ({
+      id: `custom:${assistant.id}`,
+      rawId: assistant.id,
+      label: assistant.name,
+      hint: assistant.instruction.slice(0, 60),
+      icon: "fa-user-pen",
+      own: true,
+    }));
+    const match =
+      assistants.find((item) => item?.id === id) ||
+      own.find((item) => item.id === id) ||
+      (detail.item && typeof detail.item === "object" ? detail.item : null) || {
+        id,
+        label: detail.label || id,
+        icon: detail.icon || "fa-user-tie",
+        tools: Array.isArray(detail.tools) ? detail.tools : [],
+      };
+    setAssistant(match);
+    openPicker(false);
+    input.focus();
+  });
 
   const renderPicker = () => {
     const own = library.assistants.map((assistant) => ({
@@ -326,6 +362,10 @@
       .then((data) => {
         if (!Array.isArray(data?.items)) return;
         assistants = data.items;
+        if (current?.id && !String(current.id).startsWith("custom:")) {
+          const full = assistants.find((item) => item?.id === current.id);
+          if (full) setAssistant(full);
+        }
         if (!picker.hidden) renderPicker();
       })
       .catch(() => {});

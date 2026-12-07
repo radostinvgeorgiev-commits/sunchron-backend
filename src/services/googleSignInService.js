@@ -3,7 +3,6 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { approveTesterAccess } from "./testerAccessService.js";
 import {
   GOOGLE_EXTRA_SCOPES,
-  GOOGLE_LINKED_EXTRAS,
   GOOGLE_MEMBER_SCOPES,
 } from "./googleDriveService.js";
 import {
@@ -96,12 +95,17 @@ export function startGoogleSignIn({ env = process.env, moved = false } = {}) {
   }
   const state = `${moved ? MOVED_STATE_PREFIX : ""}${randomBytes(24).toString("base64url")}`;
   const url = new URL(GOOGLE_AUTHORIZE_URL);
-  const extraScopes = Object.entries(GOOGLE_EXTRA_SCOPES)
-    .filter(([name]) => !GOOGLE_LINKED_EXTRAS.includes(name))
-    .flatMap(([, value]) => String(value).split(/\s+/u))
-    .filter(Boolean);
+  // Request ONLY the exact non-restricted scopes configured in Google Cloud
+  // Console Data Access (gmail.send, calendar.events, contacts, youtube.readonly;
+  // drive.file stays on ?add=save) for 100% OAuth Scope Matching (no Restricted scopes).
   const scopes = [
-    ...new Set(["openid", "email", "profile", ...GOOGLE_MEMBER_SCOPES, ...extraScopes]),
+    ...new Set([
+      "openid",
+      "email",
+      "profile",
+      ...GOOGLE_MEMBER_SCOPES,
+      GOOGLE_EXTRA_SCOPES.youtube,
+    ]),
   ];
   url.search = new URLSearchParams({
     client_id: clientId(env),

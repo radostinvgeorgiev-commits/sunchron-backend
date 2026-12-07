@@ -32,14 +32,18 @@ test("start redirects to Google with a state that is also set as a cookie", () =
     "email",
     "profile",
     "https://www.googleapis.com/auth/gmail.send",
-    "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/calendar.events",
     "https://www.googleapis.com/auth/contacts",
-    "https://www.googleapis.com/auth/drive.readonly",
-    "https://www.googleapis.com/auth/tasks",
     "https://www.googleapis.com/auth/youtube.readonly",
   ]) {
     assert.ok(scopes.has(required), `missing scope: ${required}`);
+  }
+  // Never request Restricted scopes on sign-in (keeps 100% OAuth Scope Matching with Cloud Console).
+  for (const forbidden of [
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/drive.readonly",
+  ]) {
+    assert.equal(scopes.has(forbidden), false, `unexpected restricted scope: ${forbidden}`);
   }
   const state = parsed.searchParams.get("state");
   assert.match(cookie, new RegExp(`synchron_google_signin_state=${state};`));

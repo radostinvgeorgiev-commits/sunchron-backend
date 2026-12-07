@@ -132,3 +132,30 @@ test("a city, the usual word forms and plain statements are read right", () => {
   assert.equal(isPlacesRequest("Ресторантът беше близо до дома ми"), false);
   assert.equal(isPlacesRequest("Не искам ресторант наблизо"), false);
 });
+
+test("YouTube video summary works via Vertex AI Service Account without GEMINI_API_KEY", async () => {
+  const seen = [];
+  const result = await summarizeYoutubeVideo("Обобщи https://youtu.be/dQw4w9WgXcQ", {
+    env: {
+      VERTEX_AI_ENABLED: "true",
+      VERTEX_AI_PROJECT_ID: "novarium-test",
+      VERTEX_AI_LOCATION: "us-central1",
+      VERTEX_AI_MODEL: "gemini-2.5-flash",
+    },
+    accessTokenImpl: async () => "vertex-bearer-token",
+    fetchImpl: async (url, init) => {
+      seen.push({ url, auth: init.headers.Authorization });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: "Кратко обобщение от Vertex AI." }] } }],
+        }),
+      };
+    },
+  });
+  assert.equal(result.text, "Кратко обобщение от Vertex AI.");
+  assert.equal(seen.length, 1);
+  assert.match(seen[0].url, /aiplatform\.googleapis\.com/u);
+  assert.equal(seen[0].auth, "Bearer vertex-bearer-token");
+});

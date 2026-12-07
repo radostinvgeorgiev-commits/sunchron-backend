@@ -273,7 +273,7 @@ export function getToolRuntimeAvailability(
     case "gemini-youtube":
     case "gemini-maps":
       return configured(
-        hasEnvironment(env, "GEMINI_API_KEY"),
+        hasEnvironment(env, "GEMINI_API_KEY") || isVertexAiConfigured(env),
         "Gemini не е конфигуриран.",
       );
     case "openai-web-search":

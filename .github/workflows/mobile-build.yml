@@ -27,6 +27,19 @@ jobs:
       - name: Build Android APK & AAB (for Huawei AppGallery & Google Play Closed Testing)
         working-directory: mobile/android
         run: |
+          mkdir -p ~/.gradle/init.d
+          cat << 'EOF' > ~/.gradle/init.d/maven-mirror.gradle
+          allprojects {
+            buildscript {
+              repositories {
+                maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+              }
+            }
+            repositories {
+              maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+            }
+          }
+          EOF
           chmod +x gradlew
           ./gradlew assembleDebug bundleRelease
       - name: Upload Android APK & AAB artifacts

@@ -890,3 +890,167 @@ html[data-ui="v2"] #appShell #workspaceDivider {
     min-height: var(--v2-tap);
   }
 }
+
+/* ---------- Unified single-bar chat layout (no sidebar drawer, no bottom tabbar) ---------- */
+html[data-ui="v2"] .v2-tabbar,
+html[data-ui="v2"] #appShell > #sidebar,
+html[data-ui="v2"] #sidebarBackdrop,
+html[data-ui="v2"] #appShell #chat-container .chat-toolbar {
+  display: none !important;
+}
+
+html[data-ui="v2"] {
+  --v2-screen: 100dvh;
+}
+
+html[data-ui="v2"] #appShell {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+html[data-ui="v2"] #appShell.workspace-open {
+  grid-template-columns: minmax(280px, 1fr) 6px var(--nv-right, 420px) !important;
+}
+
+html[data-ui="v2"] #appShell .chat-input-area .composer-pickers {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+  padding: 2px 4px;
+}
+
+html[data-ui="v2"] #appShell .chat-input-area .composer-pickers::-webkit-scrollbar {
+  display: none;
+}
+
+html[data-ui="v2"] #appShell .chat-input-area .composer-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--v2-border);
+  border-radius: var(--v2-radius-sm);
+  background: var(--v2-surface);
+  color: var(--v2-text);
+  font: 600 var(--v2-text-sm) / 1 var(--v2-font);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--v2-speed) ease, border-color var(--v2-speed) ease;
+}
+
+html[data-ui="v2"] #appShell .chat-input-area .composer-bar-btn:hover {
+  background: var(--v2-surface-2);
+  border-color: var(--v2-accent);
+}
+
+html[data-ui="v2"] #appShell .chat-input-area .composer-bar-btn i {
+  font-size: 0.9em;
+  color: var(--v2-accent);
+}
+
+html[data-ui="v2"] .v2-history-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v2-space-2);
+  margin-top: var(--v2-space-3);
+}
+
+html[data-ui="v2"] .v2-history-sheet-body .conversation-search {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--v2-space-3);
+  border: 1px solid var(--v2-border);
+  border-radius: var(--v2-radius-sm);
+  background: var(--v2-surface-2);
+  color: var(--v2-text);
+  font: 400 var(--v2-text-md) / 1.2 var(--v2-font);
+}
+
+html[data-ui="v2"] .v2-history-sheet-body .conversation-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v2-space-1);
+}
+
+html[data-ui="v2"] .v2-services-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v2-space-2);
+  margin-bottom: var(--v2-space-3);
+}
+
+html[data-ui="v2"] .brand-account-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: var(--v2-space-2) var(--v2-space-3);
+  z-index: 40;
+}
+
+html[data-ui="v2"] .brand-account-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--v2-space-2);
+  padding: 4px 10px 4px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--v2-radius-md);
+  background: transparent;
+  color: var(--v2-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--v2-speed) ease, border-color var(--v2-speed) ease;
+}
+
+html[data-ui="v2"] .brand-account-btn:hover,
+html[data-ui="v2"] .brand-account-btn[aria-expanded="true"] {
+  background: var(--v2-surface);
+  border-color: var(--v2-border);
+}
+
+html[data-ui="v2"] .brand-account-btn img {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--v2-radius-sm);
+  object-fit: cover;
+}
+
+html[data-ui="v2"] .brand-account-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+html[data-ui="v2"] .brand-account-text strong {
+  font-size: var(--v2-text-md);
+  font-weight: 700;
+  color: var(--v2-text);
+}
+
+html[data-ui="v2"] .brand-account-text small {
+  font-size: var(--v2-text-sm);
+  color: var(--v2-muted);
+}
+
+html[data-ui="v2"] .brand-account-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: var(--v2-space-3);
+  width: min(320px, calc(100vw - 24px));
+  padding: var(--v2-space-3);
+  border: 1px solid var(--v2-border);
+  border-radius: var(--v2-radius-md);
+  background: var(--v2-surface);
+  color: var(--v2-text);
+  z-index: 70;
+}
+
+html[data-ui="v2"] .brand-account-menu .profile-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v2-space-2);
+}

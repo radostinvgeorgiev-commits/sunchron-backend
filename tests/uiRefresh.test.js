@@ -15,7 +15,7 @@ test("the public page has one message, two entry actions, three cards and the re
   assert.match(html, /<h1 id="publicTitle">[\s\S]*?NovariumAI/u);
   assert.match(html, /data-open-auth="start">Започни безплатно/u);
   assert.match(header, /data-open-auth="signin">Вход/u);
-  for (const label of ["Как помни", "Провери глава", "Цени", "Специалисти", "Въпроси"]) {
+  for (const label of ["Как помни", "Провери глава", "Цени", "Плъгини", "Въпроси"]) {
     assert.match(header, new RegExp(`>${label}<`, "u"));
   }
   assert.match(html, /class="landing-info-cards"[\s\S]*?<article>[\s\S]*?<article>[\s\S]*?<article>/u);
@@ -62,7 +62,7 @@ test("navigation has eight unique module groups and user menu keeps profile, pla
   assert.ok(profile);
   assert.equal((sidebar.match(/class="sidebar-group"/gu) || []).length, 8);
   for (const label of [
-    "Аватар &amp; Специалисти", "Задачи &amp; Ден", "Памет &amp; Файлове",
+    "Аватар &amp; Плъгини", "Задачи &amp; Ден", "Памет &amp; Файлове",
     "Мрежа &amp; Обаждания", "Медия", "Магазин &amp; Каузи",
     "Проекти &amp; Код &amp; Терминал", "Браузър &amp; Връзки",
   ]) assert.equal(sidebar.split(label).length - 1, 1, label);

@@ -9,12 +9,13 @@
 // sets up that three-column layout); "Хора" in turn
 // loads public/modules/{messages,calls,feed,channels}.js per section.
 (() => {
-  const VERSION = "20261206-single";
+  const VERSION = "20261207-unified";
   const MODULES = Object.freeze({
     day: () => import(`/v2/day.mjs?v=${VERSION}`),
     people: () => import(`/v2/people.mjs?v=${VERSION}`),
     more: () => import(`/v2/more.mjs?v=${VERSION}`),
     specialists: () => import(`/v2/specialists.mjs?v=${VERSION}`),
+    history: () => import(`/v2/history.mjs?v=${VERSION}`),
     search: () => import(`/v2/search.mjs?v=${VERSION}`),
     trust: () => import(`/v2/trust.mjs?v=${VERSION}`),
     workspace: () => import(`/v2/workspace.mjs?v=${VERSION}`),
@@ -135,7 +136,6 @@
   }
 
   function start() {
-    buildBar();
     load("workspace")
       .then((module) => module.setup(context))
       .catch((error) => console.error("[v2] workspace", error));
@@ -146,6 +146,7 @@
 
   globalThis.NovariumV2 = Object.freeze({
     load,
+    openSheet: (name) => context.openSheet(name),
     propose,
     modules: Object.keys(MODULES),
   });

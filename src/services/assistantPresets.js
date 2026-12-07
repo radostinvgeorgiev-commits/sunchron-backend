@@ -16,16 +16,17 @@ export const ASSISTANT_TOOLS = Object.freeze({
   book: { label: "Паметта на проекта", icon: "fa-book-open", needs: "" },
   notion: { label: "Notion", icon: "fa-book", needs: "notion" },
   telegram: { label: "Telegram", icon: "fa-brands fa-telegram", needs: "telegram" },
+  discord: { label: "Discord", icon: "fa-brands fa-discord", needs: "discord" },
 });
 
 const TOOLS_BY_ASSISTANT = Object.freeze({
   lawyer: ["web", "files", "drive", "notion"],
-  marketing: ["web", "image", "video", "youtube", "files", "drive", "todos", "notion", "telegram"],
+  marketing: ["web", "image", "video", "youtube", "files", "drive", "todos", "notion", "telegram", "discord"],
   teacher: ["web", "image", "youtube", "files", "notion"],
   translator: ["files", "drive"],
-  programmer: ["book", "files", "drive", "todos", "web", "youtube", "notion", "telegram"],
+  programmer: ["book", "files", "drive", "todos", "web", "youtube", "notion", "telegram", "discord"],
   editor: ["files", "drive", "gmail", "notion"],
-  business: ["web", "calendar", "maps", "drive", "gmail", "todos", "notion", "telegram"],
+  business: ["web", "calendar", "maps", "drive", "gmail", "todos", "notion", "telegram", "discord"],
   architect: ["web", "image", "maps", "files", "todos"],
   doctor: ["web", "maps", "files"],
   accountant: ["web", "drive", "gmail", "files", "notion"],
@@ -48,7 +49,7 @@ const TOOLS_BY_ASSISTANT = Object.freeze({
   photographer: ["book", "image", "files", "drive", "web"],
   petcare: ["book", "web", "maps", "calendar", "todos"],
   hiker: ["book", "maps", "web", "calendar", "todos"],
-  gamer: ["book", "web", "youtube", "todos"],
+  gamer: ["book", "web", "youtube", "todos", "discord"],
 });
 
 // Ready-made roles a person can pick for a conversation, like GPTs in

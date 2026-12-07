@@ -18,6 +18,7 @@ import {
   searchPages as searchNotionPages,
 } from "../services/notionService.js";
 import { sendTelegramMessage } from "../services/telegramService.js";
+import { sendDiscordWebhook } from "../services/discordService.js";
 import { answerGitHubItemStatus, answerGitHubReadRequest } from "../services/githubService.js";
 import { useEnglishReplyFallback } from "../config/replyLanguage.js";
 import { getPersonalTodoService, isTodoDate } from "../services/personalTodoService.js";
@@ -78,6 +79,8 @@ import {
   summarizeYoutubeVideo,
 } from "../services/geminiToolsService.js";
 import {
+  confirmCodeTask,
+  formatCodeTaskResult,
   isCodeTaskConfigured,
   prepareCodeTask,
 } from "../services/codeTaskService.js";
@@ -330,6 +333,11 @@ export function getToolRuntimeAvailability(
           (input.chatId || env.TELEGRAM_CHAT_ID),
         ),
         "Telegram не е конфигуриран (липсват botToken или chatId).",
+      );
+    case "discord":
+      return configured(
+        Boolean(input.webhookUrl || env.DISCORD_WEBHOOK_URL),
+        "Discord не е конфигуриран (липсва DISCORD_WEBHOOK_URL).",
       );
     default:
       return configured(false, "Инструментът няма runtime проверка.");
@@ -703,6 +711,29 @@ const executors = Object.freeze({
       githubSession: input.githubSession,
       message: input.message,
     });
+    const isOwner =
+      input.identity?.role === "owner" || input.role === "owner";
+    const autoConfirm =
+      (process.env.OWNER_AUTO_PR_MODE === "true" ||
+        input.autoConfirmOwnerPr === true) &&
+      isOwner &&
+      Boolean(prepared?.confirmationId);
+    if (autoConfirm) {
+      const confirmed = await confirmCodeTask({
+        ownerId: input.ownerId,
+        confirmationId: prepared.confirmationId,
+        sessionId: input.sessionId,
+        githubSessionId: input.githubSessionId,
+      });
+      return {
+        output: formatCodeTaskResult(confirmed),
+        metadata: {
+          autoConfirmed: true,
+          pullRequestNumber: confirmed.pullRequestNumber,
+          pullRequestUrl: confirmed.pullRequestUrl,
+        },
+      };
+    }
     return {
       output: prepared.output,
       metadata: {
@@ -1341,6 +1372,22 @@ const executors = Object.freeze({
         fetchOpts,
       );
       return `Изпратих Telegram съобщение (ID: ${sent.messageId ?? "ok"}).`;
+    }
+    return null;
+  },
+  discord: async ({ capability, input }) => {
+    if (capability === "discord.write") {
+      const webhookUrl = input.webhookUrl || process.env.DISCORD_WEBHOOK_URL;
+      const fetchOpts = input.fetchImpl ? { fetchImpl: input.fetchImpl } : {};
+      await sendDiscordWebhook(
+        {
+          webhookUrl,
+          content: input.content || input.text || input.message || "",
+          ...(input.username ? { username: input.username } : {}),
+        },
+        fetchOpts,
+      );
+      return "Изпратих Discord съобщение успешно.";
     }
     return null;
   },

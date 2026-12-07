@@ -98,7 +98,7 @@ test("the programmer specialist follows an engineering workflow, keeps full tool
   assert.equal(programmer?.hint, "Планира, пише и проверява сигурен код");
   assert.deepEqual(
     programmer.tools.map(({ id }) => id),
-    ["book", "files", "drive", "todos", "web", "youtube", "notion", "telegram"],
+    ["book", "files", "drive", "todos", "web", "youtube", "notion", "telegram", "discord"],
   );
   assert.equal(programmer.tools[0].label, "Паметта на проекта");
   const resolved = resolveAssistantPreset("programmer");

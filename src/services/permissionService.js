@@ -202,6 +202,11 @@ const POLICY = Object.freeze({
     risk: "high",
     reason: "Изпращането на Telegram съобщение изисква отделно потвърждение.",
   }),
+  "discord.write": Object.freeze({
+    decision: "confirm",
+    risk: "high",
+    reason: "Изпращането на Discord съобщение изисква отделно потвърждение.",
+  }),
   payment: Object.freeze({
     decision: "confirm",
     risk: "critical",

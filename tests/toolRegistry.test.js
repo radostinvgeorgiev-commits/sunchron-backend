@@ -13,7 +13,7 @@ test.beforeEach(() => resetToolRegistryForTests());
 
 test("регистрира съществуващите интеграции с пълни метаданни", () => {
   registerCoreTools();
-  assert.equal(listTools().length, 24);
+  assert.equal(listTools().length, 25);
   // „Моите задачи“, each person's own list (item 3, fix 4).
   assert.deepEqual(getTool("personal-todos").capabilities, ["todos.read", "todos.add"]);
   assert.equal(getTool("personal-todos").requiresConfirmation, false);

@@ -1572,6 +1572,24 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
         action: "web.read",
         message: subtask,
       });
+    } else if (!noPaidTools && /(?:какво\s+е\s+времето|прогноза\s+за\s+времето|времето\s+(?:в(?:ъв)?|за)\s+[А-ЯЁA-Z])/iu.test(subtask)) {
+      requests.push({
+        capability: "weather.read",
+        action: "weather.read",
+        message: subtask,
+      });
+    } else if (!noPaidTools && /(?:валутн[а-яё]*\s+курс|курс[а-яё]*\s+(?:на\s+)?(?:евро|долар|паунд|лев|eur|usd|gbp|bgn|ецб)|конвертирай\s+\d+)/iu.test(subtask)) {
+      requests.push({
+        capability: "fx.read",
+        action: "fx.read",
+        message: subtask,
+      });
+    } else if (!noPaidTools && /(?:цен[а-яё]*\s+(?:на\s+)?(?:bitcoin|btc|биткойн|ethereum|eth|етериум|solana|sol|крипто)|крипто\s+(?:цени|пазар))/iu.test(subtask)) {
+      requests.push({
+        capability: "market.read",
+        action: "market.read",
+        message: subtask,
+      });
     } else if (!noPaidTools && isWebSearchRequest(subtask)) {
       requests.push({
         capability: "web.search",
@@ -1832,7 +1850,7 @@ const PLAIN_WORDS_CAPABILITIES = Object.freeze(new Set([...PLAIN_CAPABILITIES, "
 // телефона на счетоводителя“ went to Google Maps): left out only when the
 // reader found one of these, so „покажи пощата ми и намери ресторант
 // наблизо“ still runs both.
-const PUBLIC_SEARCHES = Object.freeze(new Set(["places.search", "web.search", "video.read"]));
+const PUBLIC_SEARCHES = Object.freeze(new Set(["places.search", "web.search", "video.read", "weather.read", "fx.read", "market.read"]));
 const TAKEN_FOR_SEARCH = Object.freeze(
   new Set(["contacts.read", "contacts.create", "calendar.read", "todos.read", "todos.add"]),
 );
@@ -2379,6 +2397,9 @@ function capabilityLabel(capability) {
   if (capability === "memory.read") return "памет";
   if (capability === "memory.verify") return "автоматичен тест на паметта";
   if (capability === "web.search") return "интернет търсене";
+  if (capability === "weather.read") return "Open-Meteo Времето";
+  if (capability === "fx.read") return "ЕЦБ валутни курсове";
+  if (capability === "market.read") return "CoinGecko крипто цени";
   if (capability === "video.read") return "YouTube видео";
   if (capability === "places.search") return "Google Карти";
   if (capability === "infrastructure.googlecloud.read") return "Google Cloud";
@@ -4975,6 +4996,7 @@ router.post("/chat", async (req, res) => {
       googleSessionId,
       githubSessionId,
       ownerId,
+      identity: req.owner,
       sessionId: cleanSessionId,
       workContext: cleanWorkContext,
       ...(language ? { language } : {}),

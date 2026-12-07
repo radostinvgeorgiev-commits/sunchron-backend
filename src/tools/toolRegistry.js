@@ -570,6 +570,51 @@ export function registerCoreTools() {
       requiresConfirmation: true,
       healthStatus: "unavailable",
     },
+    {
+      id: "open-meteo-weather",
+      provider: "open-meteo",
+      name: "Open-Meteo Weather",
+      version: "1.0.0",
+      category: "information",
+      capabilities: ["weather.read"],
+      permissions: ["weather.read"],
+      capabilityPermissions: {
+        "weather.read": "weather.read",
+      },
+      enabled: true,
+      requiresConfirmation: false,
+      healthStatus: "unavailable",
+    },
+    {
+      id: "ecb-fx-rates",
+      provider: "frankfurter",
+      name: "ECB FX Rates",
+      version: "1.0.0",
+      category: "information",
+      capabilities: ["fx.read"],
+      permissions: ["fx.read"],
+      capabilityPermissions: {
+        "fx.read": "fx.read",
+      },
+      enabled: true,
+      requiresConfirmation: false,
+      healthStatus: "unavailable",
+    },
+    {
+      id: "coingecko-market",
+      provider: "coingecko",
+      name: "CoinGecko Market Data",
+      version: "1.0.0",
+      category: "information",
+      capabilities: ["market.read"],
+      permissions: ["market.read"],
+      capabilityPermissions: {
+        "market.read": "market.read",
+      },
+      enabled: true,
+      requiresConfirmation: false,
+      healthStatus: "unavailable",
+    },
   ].forEach((definition) => {
     if (!tools.has(definition.id)) registerTool(definition);
   });

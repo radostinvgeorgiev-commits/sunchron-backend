@@ -207,6 +207,21 @@ const POLICY = Object.freeze({
     risk: "high",
     reason: "Изпращането на Discord съобщение изисква отделно потвърждение.",
   }),
+  "weather.read": Object.freeze({
+    decision: "allow",
+    risk: "low",
+    reason: "Публична прогноза за времето от Open-Meteo без лични данни.",
+  }),
+  "fx.read": Object.freeze({
+    decision: "allow",
+    risk: "low",
+    reason: "Публични валутни курсове на ЕЦБ без лични данни.",
+  }),
+  "market.read": Object.freeze({
+    decision: "allow",
+    risk: "low",
+    reason: "Публични пазарни котировки само за четене без сделки.",
+  }),
   payment: Object.freeze({
     decision: "confirm",
     risk: "critical",

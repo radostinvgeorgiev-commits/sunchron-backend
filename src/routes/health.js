@@ -584,6 +584,9 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
         process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID,
       ),
     },
+    discord: {
+      configured: Boolean(process.env.DISCORD_WEBHOOK_URL),
+    },
   };
 
   return {

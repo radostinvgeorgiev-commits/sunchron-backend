@@ -555,6 +555,21 @@ export function registerCoreTools() {
       requiresConfirmation: true,
       healthStatus: "unavailable",
     },
+    {
+      id: "discord",
+      provider: "discord",
+      name: "Discord Webhook",
+      version: "1.0.0",
+      category: "messaging",
+      capabilities: ["discord.write"],
+      permissions: ["discord.write"],
+      capabilityPermissions: {
+        "discord.write": "discord.write",
+      },
+      enabled: true,
+      requiresConfirmation: true,
+      healthStatus: "unavailable",
+    },
   ].forEach((definition) => {
     if (!tools.has(definition.id)) registerTool(definition);
   });

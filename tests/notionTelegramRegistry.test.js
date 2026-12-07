@@ -158,3 +158,41 @@ test("Specialists expose Notion and Telegram tools in assistantPresets", () => {
   }
   assert.equal(byId.coach.includes("telegram"), true, "coach should include telegram");
 });
+
+test("registerCoreTools registers Discord with confirmation, adapter, and specialist wiring", async () => {
+  registerCoreTools();
+  const discord = getTool("discord");
+  assert.ok(discord, "discord tool should be registered");
+  assert.equal(discord.requiresConfirmation, true);
+  assert.deepEqual(discord.capabilities, ["discord.write"]);
+  assert.equal(isToolExecutable("discord"), true);
+  assert.ok(ASSISTANT_TOOLS.discord, "ASSISTANT_TOOLS.discord should exist");
+
+  const byId = Object.fromEntries(
+    listAssistantPresets().map((preset) => [preset.id, preset.tools.map((t) => t.id)]),
+  );
+  for (const id of ["business", "marketing", "programmer", "gamer"]) {
+    assert.equal(byId[id].includes("discord"), true, `${id} should include discord`);
+  }
+
+  await assert.rejects(
+    () =>
+      executeCapability(
+        "discord.write",
+        { webhookUrl: "https://discord.com/api/webhooks/1/abc", content: "Hi" },
+        { confirmed: false },
+      ),
+    (error) => error instanceof CapabilityError && error.code === "CAPABILITY_CONFIRMATION_REQUIRED",
+  );
+
+  const sent = await executeCapability(
+    "discord.write",
+    {
+      webhookUrl: "https://discord.com/api/webhooks/1/abc",
+      content: "Здравей от NovariumAI",
+      fetchImpl: async () => ({ ok: true, status: 204 }),
+    },
+    { confirmed: true },
+  );
+  assert.match(sent.output, /Discord/u);
+});

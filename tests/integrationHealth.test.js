@@ -37,7 +37,7 @@ test("integration status exposes Google Cloud and Vertex code readiness without 
       { id: "vertex-gemini", configured: false },
     );
     assert.equal(status.core.memory.backend, "firestore");
-    assert.equal(status.tools.length, 24);
+    assert.equal(status.tools.length, 25);
     const codeWrite = status.tools.find(({ id }) => id === "github-write");
     assert.equal(codeWrite.configured, false);
     assert.equal(codeWrite.authenticated, true);
@@ -95,6 +95,7 @@ test("every tool a person can switch has its own state, so none shows as not set
     "NOTION_API_KEY",
     "TELEGRAM_BOT_TOKEN",
     "TELEGRAM_CHAT_ID",
+    "DISCORD_WEBHOOK_URL",
     "NODE_ENV",
   ];
   const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]));

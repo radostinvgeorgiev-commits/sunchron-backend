@@ -587,6 +587,18 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
     discord: {
       configured: Boolean(process.env.DISCORD_WEBHOOK_URL),
     },
+    "open-meteo-weather": {
+      configured: true,
+      authenticated: true,
+    },
+    "ecb-fx-rates": {
+      configured: true,
+      authenticated: true,
+    },
+    "coingecko-market": {
+      configured: true,
+      authenticated: true,
+    },
   };
 
   return {

@@ -10,10 +10,10 @@ import {
 } from "./publicAiBudget.js";
 
 const DEFAULT_VERTEX_AI_LOCATION = "us-central1";
-const DEFAULT_VERTEX_AI_MODEL = "gemini-3.5-flash-lite";
+const DEFAULT_VERTEX_AI_MODEL = "gemini-2.5-flash";
 const DEFAULT_VERTEX_AI_TIMEOUT_MS = 30_000;
 const CLOUD_RUN_VERTEX_AI_LOCATION = "global";
-const CLOUD_RUN_VERTEX_AI_MODEL = "gemini-3.5-flash-lite";
+const CLOUD_RUN_VERTEX_AI_MODEL = "gemini-2.5-flash";
 const MIN_VERTEX_AI_TIMEOUT_MS = 1_000;
 const MAX_VERTEX_AI_TIMEOUT_MS = 120_000;
 const VERTEX_PROJECT_ID_PATTERN = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/u;
@@ -289,8 +289,8 @@ export function normalizeVertexAiMessages(input) {
 
 export function extractVertexAiOutputText(data) {
   return (Array.isArray(data?.candidates) ? data.candidates : [])
-    .flatMap((candidate) =>
-      Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [],
+    .flatMap((candidate)
+      => Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [],
     )
     .map((part) => (typeof part?.text === "string" ? part.text : ""))
     .join("");

@@ -370,8 +370,8 @@
 })();
 
 (() => {
-  // Keep only model and advice controls in the composer. Specialist and work
-  // mode choices live in their navigation groups.
+  // Keep unified composer actions in one row; account menu lives under the logo.
+  const text = (value) => globalThis.NovariumLocale?.text?.(value) ?? value;
   const header = document.querySelector(".chat-toolbar");
   const inputArea = document.querySelector(".chat-input-area");
   if (!header || !inputArea) return;

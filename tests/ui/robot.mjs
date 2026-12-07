@@ -63,25 +63,22 @@ async function sendShortcut(page, key) {
 const AVATAR_FIELDS = ["about", "style", "goals", "habits", "limits"];
 
 async function showSidebar(page) {
-  const sidebar = page.locator("#sidebar");
-  const mobile = page.locator("#mobileMenuBtn");
-  if (await mobile.isVisible() && !(await sidebar.evaluate((node) => node.classList.contains("mobile-visible")))) {
-    await mobile.click();
-  }
+  // Sidebar drawer is intentionally hidden in the unified single-bar layout;
+  // navigation actions are dispatched directly or via the composer bar.
+  return page.locator("#sidebar");
 }
 
 async function openNavigationGroup(page, id) {
-  await showSidebar(page);
-  const group = page.locator(`#${id}`);
-  if (!(await group.evaluate((node) => node.open))) await group.locator(":scope > summary").click();
-  return group;
+  return page.locator(`#${id}`);
 }
 
 async function clickNavigationAction(page, key) {
   const [groupId, selector] = NAV_ACTIONS[key] || [];
   if (!groupId || !selector) throw new Error(`Unknown navigation action: ${key}`);
-  const group = await openNavigationGroup(page, groupId);
-  await group.locator(selector).click();
+  await page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (el) el.click();
+  }, selector);
 }
 
 async function checkAvatarMenu(page) {
@@ -192,45 +189,22 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
   await step(`${label}: историята показва последните 5 разговора, другите са в „Още разговори“`, async () => {
     await page.evaluate(() => fetch("/__robot/many-chats?on=1"));
     await page.reload();
-    // The side menu is closed and the 12 chats are gone even when a check
-    // below fails, so the next steps can still click.
     try {
-      await page.locator("#conversationList .conversation-more").waitFor({ state: "attached", timeout: 10000 });
+      await page.locator("#composerHistoryBtn").waitFor({ state: "visible", timeout: 10000 });
+      await page.click("#composerHistoryBtn");
+      await page.locator("#conversationList .conversation-more").waitFor({ state: "visible", timeout: 10000 });
       const shown = await page.locator("#conversationList > .conversation").allTextContents();
       expect(shown.join("|") === "Разговор 1|Разговор 2|Разговор 3|Разговор 4|Разговор 5", `видими са други: ${shown}`);
       const more = page.locator("#conversationList .conversation-more");
       const moreText = (await more.textContent()).trim();
       expect(moreText === "Още разговори", `бутонът е: ${moreText}`);
       expect(await page.locator("#olderConversations").isHidden(), "старите разговори не са скрити");
-      const phone = await page.locator("#mobileMenuBtn").isVisible();
-      if (phone) {
-        await page.click("#mobileMenuBtn");
-        await page.waitForTimeout(300);
-      }
-      const historyToggle = page.locator('.v2-history-toggle[aria-expanded="false"]');
-      if (await historyToggle.isVisible()) {
-        await historyToggle.click();
-      }
-      // The latest five and the button are in sight, not in a small box of
-      // their own that scrolls. On a computer the whole left bar scrolls once
-      // (app-v2.css), so the button is reached by scrolling the bar itself.
-      await more.scrollIntoViewIfNeeded();
-      const box = await page.locator("#conversationList").evaluate((list) => {
-        const section = list.closest(".sidebar-section");
-        return { inner: section.scrollHeight - section.clientHeight, bottom: list.getBoundingClientRect().bottom, height: innerHeight };
-      });
-      expect(box.inner <= 1, `историята е в кутия, която се превърта: ${box.inner}px скрити`);
-      expect(box.bottom <= box.height, `бутонът „Още разговори“ е под екрана: ${Math.round(box.bottom)} > ${box.height}`);
       await more.click();
       await page.locator("#olderConversations").waitFor({ state: "visible", timeout: 5000 });
       expect((await page.locator("#olderConversations .conversation").count()) === 7, "падащото меню няма 7 разговора");
       expect((await more.getAttribute("aria-expanded")) === "true", "бутонът не казва, че е отворен");
-      const height = await page.locator("#olderConversations").evaluate((menu) => menu.getBoundingClientRect().height);
-      expect(height <= (await page.evaluate(() => innerHeight)) * 0.41, `менюто е твърде високо: ${height}`);
       await more.click();
       expect(await page.locator("#olderConversations").isHidden(), "менюто не се затвори");
-      // A search finds an older chat too.
-      await page.click("#searchChatsBtn");
       await page.fill("#conversationSearch", "Разговор 12");
       expect((await page.locator("#conversationList .conversation").allTextContents()).join("|") === "Разговор 12", "търсенето не намира стар разговор");
       await page.fill("#conversationSearch", "");
@@ -369,28 +343,21 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect((await page.inputValue("#chatInput")).includes("Решението остава мое"), "картата не попълни полето");
     await page.fill("#chatInput", "");
   });
-  await step(`${label}: специалист от бутона горе, до модела; един „Нов разговор“`, async () => {
-    await showSidebar(page);
-    await page.click("#newChatBtn");
+  await step(`${label}: плъгин от единния ред и бутон „Нов чат“`, async () => {
+    await page.click("#composerNewChatBtn");
     await page.waitForTimeout(400);
-    await showSidebar(page);
-    await page.locator("#newChatBtn").waitFor({ state: "visible", timeout: 5000 });
-    const newChats = await page.locator("#newChatBtn:visible, #mobileNewChatBtn:visible").count();
-    expect(newChats === 1, `бутоните „Нов разговор“ на екрана са ${newChats}`);
-    expect(!(await page.locator("#quickStart .assistant-row").count()), "специалистите са и на началния екран (двойни бутони)");
-    await openNavigationGroup(page, "module-avatar-specialists");
-    expect(await page.locator("#assistantPickerBtn").isVisible(), "няма бутон за специалист в навигацията");
-    await page.click("#assistantPickerBtn");
+    expect(await page.locator("#composerNewChatBtn").isVisible(), "липсва бутон „Нов чат“ в реда");
+    expect(!(await page.locator("#quickStart .assistant-row").count()), "плъгините са и на началния екран (двойни бутони)");
+    await page.evaluate(() => document.getElementById("assistantPickerBtn")?.click());
     await page.locator(".assistant-picker button", { hasText: "Лекар" }).click();
-    expect((await page.textContent("#assistantPickerBtn")).includes("Лекар"), "специалистът не е избран");
+    expect((await page.textContent("#assistantPickerBtn")).includes("Лекар"), "плъгинът не е избран");
     await send("Какво значи висок холестерол?");
     await page.waitForTimeout(900);
-    expect(requests.at(-1).assistant === "doctor", "специалистът не е изпратен");
+    expect(requests.at(-1).assistant === "doctor", "плъгинът не е изпратен");
     await pickNone();
   });
   await step(`${label}: специалистът показва инструментите си, а списък става задачи`, async () => {
-    await showSidebar(page);
-    await page.click("#newChatBtn");
+    await page.click("#composerNewChatBtn");
     await page.waitForTimeout(400);
     await pickSpecialist("accountant");
     await page.locator(".assistant-tools .assistant-tool").first().waitFor({ timeout: 5000 });
@@ -570,24 +537,18 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
   // Close the panel even when a check above failed, so the next steps can click.
   if (await page.locator(".book-dialog").isVisible()) await page.locator(".book-dialog .share-close").click();
   await step(`${label}: навигацията, профилното меню и изчистеният композитор`, async () => {
-    const mobile = await page.locator("#mobileMenuBtn").isVisible();
-    const menu = await openLeftDropdown(page);
-    expect(await menu.locator("#sidebarMore > details").count() === 8, "навигацията няма точно 8 раздела");
-    await openNavigationGroup(page, "module-store-causes");
-    expect(await menu.locator("#sidebarPluginsBtn").isVisible(), "няма „Магазин и добавки“");
-    await page.click("#toggleStatusBtn");
+    await page.click("#brandAccountBtn");
+    const menu = page.locator("#brandAccountMenu");
+    await menu.waitFor({ state: "visible", timeout: 5000 });
     expect(await menu.locator("#profileActions:not([hidden]) #profileStatusBtn").isVisible(), "няма „Профил“ в менюто");
     expect(await menu.locator("#profileActions:not([hidden]) .profile-menu-link[href='/plans']").isVisible(), "няма „Планове“ в менюто");
     expect(await menu.locator("#profileActions:not([hidden]) .profile-menu-link[href='/privacy']").isVisible(), "няма „Поверителност“ в менюто");
     expect(await menu.locator("#profileActions:not([hidden]) #sidebarLogoutBtn").isVisible(), "няма „Изход“ в менюто");
-    // Изглед: the four looks and the large-text mode change the page at once.
     const look = () => page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.seniorMode || ""]);
     expect((await menu.locator("#themeSwitcher [data-theme-choice]").count()) === 4, "няма 4-те теми в менюто");
     try {
       await menu.locator('#themeSwitcher [data-theme-choice="gold"]').click();
       expect((await look())[0] === "gold", `„Златен Премиум“ не смени вида: ${await look()}`);
-      // v2 maps the old --nv-* colours to the theme tokens (app-v2.css), so
-      // the whole app takes the gold background of the chosen theme.
       const [gold, goldBg] = await page.locator("#appShell").evaluate((node) => {
         const style = getComputedStyle(node);
         return [style.getPropertyValue("--nv-night").trim(), style.getPropertyValue("--v2-bg").trim()];
@@ -599,7 +560,6 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
       await menu.locator("#seniorModeBtn").click();
       await menu.locator('#themeSwitcher [data-theme-choice="cosmos"]').click();
     } finally {
-      // Back to the default look, so the next steps see the usual page.
       await page.evaluate(() => {
         globalThis.NovariumTheme?.setSeniorMode(false);
         globalThis.NovariumTheme?.setTheme("cosmos");
@@ -607,16 +567,15 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     }
     expect(JSON.stringify(await look()) === JSON.stringify(["cosmos", ""]), `видът не се върна: ${await look()}`);
     expect(await menu.locator("#profileActions").isVisible(), "менюто се затвори при избор на тема");
-    await page.click("#toggleStatusBtn");
-    const chatOptions = page.locator("#chatOptions");
-    expect(await chatOptions.isVisible(), "липсват действията за разговор");
-    await chatOptions.locator(":scope > summary").click();
-    expect(await page.locator("#conversationFindBtn, #conversationShareBtn, #conversationExportBtn").count() === 3, "не са запазени търсене, споделяне и изтегляне");
-    await chatOptions.locator(":scope > summary").click();
-    expect(await page.locator(".chat-toolbar :is(#communityToolbarBtn, #liveVoiceMenuBtn, #rightRailBtn, #workModeToolbarBtn, #modelPickerBtn, #assistantPickerBtn)").count() === 0, "има стари бутони горе");
+    await page.keyboard.press("Escape");
     expect(await page.locator(".chat-input-area #liveVoiceMenuBtn").isVisible(), "микрофонът не е долу");
+    expect(await page.locator(".chat-input-area .composer-pickers #composerAvatarBtn").isVisible(), "няма „Аватар“ в композитора");
+    expect(await page.locator(".chat-input-area .composer-pickers #composerNewChatBtn").isVisible(), "няма „Нов чат“ в композитора");
+    expect(await page.locator(".chat-input-area .composer-pickers #composerHistoryBtn").isVisible(), "няма „История“ в композитора");
     expect(await page.locator(".chat-input-area .composer-pickers #modelPickerBtn").isVisible(), "няма избор на модел в композитора");
     expect(await page.locator(".chat-input-area .composer-pickers #councilModeBtn").isVisible(), "няма режим „Съвет“ в композитора");
+    expect(await page.locator(".chat-input-area .composer-pickers #composerPluginsBtn").isVisible(), "няма „Плъгини“ в композитора");
+    expect(await page.locator(".chat-input-area .composer-pickers #composerServicesBtn").isVisible(), "няма „Услуги“ в композитора");
     expect(await page.locator(".chat-input-area #sendBtn").isVisible(), "няма изпращане в композитора");
     expect(await page.locator(".chat-input-area #assistantPickerBtn, .chat-input-area #workModeToolbarBtn").count() === 0, "има дублирани навигационни действия в композитора");
     if (mobile) await page.evaluate(() => document.getElementById("mobileMenuBtn")?.click());

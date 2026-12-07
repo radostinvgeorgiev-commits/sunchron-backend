@@ -286,8 +286,13 @@ test("a site key that is missing turns its tools off; it never asks the person t
     // The Google app's keys: every Google tool, even with a stored connection.
     [["GOOGLE_CLIENT_SECRET"], member, memberGoogle, ["calendar", "contacts", "gmail", "gmail-read", "drive", "drive-read", "youtube"]],
     [["GOOGLE_CLIENT_ID"], owner, ownerGoogle, ["calendar", "contacts", "gmail", "drive", "youtube"]],
-    // Google/Vertex: YouTube videos, maps and web search.
-    [["GEMINI_API_KEY"], owner, ownerGoogle, ["youtube-video", "places"]],
+    // Google/Vertex: without both Gemini key and Vertex/Cloud Run, YouTube, maps, web-search and cloud tools turn off.
+    [
+      ["GEMINI_API_KEY", "GOOGLE_CLOUD_PROJECT", "K_SERVICE", "VERTEX_AI_ENABLED", "VERTEX_AI_PROJECT_ID"],
+      owner,
+      ownerGoogle,
+      ["cloud", "files", "media", "memory", "places", "tasks", "todos", "web", "youtube-video"],
+    ],
     // No Firestore and not on Cloud Run: what is stored, and Google Cloud.
     [["GOOGLE_CLOUD_PROJECT", "K_SERVICE"], owner, ownerGoogle, ["tasks", "todos", "memory", "files", "cloud"]],
   ];

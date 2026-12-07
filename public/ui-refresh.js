@@ -272,9 +272,9 @@
     const chosen = choices.find((choice) => choice.id === current) || choices[0];
     label.textContent = chosen
       ? chosen.id === "auto"
-        ? text("Автоматичен")
+        ? text("Модели")
         : chosen.label
-      : "NovariumAI";
+      : text("Модели");
     // On a phone the button is a circle: its name shows on hover.
     button.title = `${text("Модел")}: ${label.textContent}`;
     menu.replaceChildren(
@@ -353,7 +353,10 @@
     .then((response) => (response.ok ? response.json() : null))
     .then((data) => {
       choices = Array.isArray(data?.items) ? data.items : [];
-      if (!choices.some((choice) => choice.id === current && choice.available !== false)) current = "auto";
+      if (!choices.some((choice) => choice.id === current && choice.available !== false)) {
+        const firstAvailable = choices.find((choice) => choice.available !== false);
+        current = firstAvailable ? firstAvailable.id : "vertex-gemini-2.5-flash";
+      }
       render();
     })
     .catch(() => render());

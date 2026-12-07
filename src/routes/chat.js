@@ -617,7 +617,7 @@ export function buildAvatarMessages(
       language: interaction.language,
     }),
     interaction.primaryAvatar
-      ? "Ти си личният аватар на човека. Моделът и специалистите са вътрешни инструменти, не отделни събеседници. Разбирай кратките реплики от наличния контекст, без да показваш вътрешната формулировка. Ако контекстът не стига, попитай кратко вместо да предполагаш."
+      ? "Ти си личният аватар на човека. Давай директен, конкретен, изчерпателен и практичен отговор веднага (като опитен експерт), без празни уводни фрази и без да разпитваш излишно. Задай уточняващ въпрос само ако наистина липсва решаващ факт, и дори тогава първо дай най-полезния отговор."
       : "",
     interaction.driveMemoryRule || "",
     interaction.topicMemoryRule || "",
@@ -1572,28 +1572,31 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
         action: "web.read",
         message: subtask,
       });
-    } else if (!noPaidTools && /(?:какво\s+е\s+времето|прогноза\s+за\s+времето|времето\s+(?:в(?:ъв)?|за)\s+[А-ЯЁA-Z])/iu.test(subtask)) {
+    } else if (!noPaidTools && isWebSearchRequest(subtask)) {
+      requests.push({
+        capability: "web.search",
+        action: "web.read",
+        message: subtask,
+      });
+    }
+    if (!noPaidTools && /(?:какво\s+е\s+времето|прогноза\s+за\s+времето|времето\s+(?:в(?:ъв)?|за)\s+[А-ЯЁA-Z])/iu.test(subtask)) {
       requests.push({
         capability: "weather.read",
         action: "weather.read",
         message: subtask,
       });
-    } else if (!noPaidTools && /(?:валутн[а-яё]*\s+курс|курс[а-яё]*\s+(?:на\s+)?(?:евро|долар|паунд|лев|eur|usd|gbp|bgn|ецб)|конвертирай\s+\d+)/iu.test(subtask)) {
+    }
+    if (!noPaidTools && /(?:валутн[а-яё]*\s+курс|курс[а-яё]*\s+(?:на\s+)?(?:евро|долар|паунд|лев|eur|usd|gbp|bgn|ецб)|конвертирай\s+\d+)/iu.test(subtask)) {
       requests.push({
         capability: "fx.read",
         action: "fx.read",
         message: subtask,
       });
-    } else if (!noPaidTools && /(?:цен[а-яё]*\s+(?:на\s+)?(?:bitcoin|btc|биткойн|ethereum|eth|етериум|solana|sol|крипто)|крипто\s+(?:цени|пазар))/iu.test(subtask)) {
+    }
+    if (!noPaidTools && /(?:цен[а-яё]*\s+(?:на\s+)?(?:bitcoin|btc|биткойн|ethereum|eth|етериум|solana|sol|крипто)|крипто\s+(?:цени|пазар))/iu.test(subtask)) {
       requests.push({
         capability: "market.read",
         action: "market.read",
-        message: subtask,
-      });
-    } else if (!noPaidTools && isWebSearchRequest(subtask)) {
-      requests.push({
-        capability: "web.search",
-        action: "web.read",
         message: subtask,
       });
     }

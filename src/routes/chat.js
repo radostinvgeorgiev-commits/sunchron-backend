@@ -4996,7 +4996,7 @@ router.post("/chat", async (req, res) => {
       googleSessionId,
       githubSessionId,
       ownerId,
-      identity,
+      identity: req.owner,
       sessionId: cleanSessionId,
       workContext: cleanWorkContext,
       ...(language ? { language } : {}),

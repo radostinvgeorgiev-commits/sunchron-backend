@@ -8,12 +8,12 @@ import {
   resolveWorkAgentProvider,
 } from "../src/services/workModeService.js";
 
-test("chat model picker offers only Google Cloud models", () => {
-  assert.equal(CHAT_MODEL_CHOICES[0].id, "auto");
-  for (const choice of CHAT_MODEL_CHOICES.slice(1)) {
+test("chat model picker offers direct engine/model choices without auto", () => {
+  assert.equal(CHAT_MODEL_CHOICES.some((choice) => choice.id === "auto"), false);
+  for (const choice of CHAT_MODEL_CHOICES) {
     assert.ok(resolveWorkAgentProvider(choice.id), choice.id);
     assert.ok(
-      ["vertex-gemini", "vertex-open"].includes(
+      ["vertex-gemini", "claude", "grok", "openai", "vertex-open"].includes(
         resolveWorkAgentProvider(choice.id),
       ),
       choice.id,

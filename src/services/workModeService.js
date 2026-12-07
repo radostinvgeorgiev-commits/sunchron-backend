@@ -44,13 +44,25 @@ const PROJECT_RUN_STATUSES = new Set([
 ]);
 
 const AGENT_MODELS = Object.freeze({
-  auto: { label: "Автоматичен", apiModel: null },
+  auto: { label: "Модели", apiModel: null },
   "vertex-gemini-2.5-flash": {
-    label: "Vertex Gemini (Google Cloud)",
+    label: "Gemini 2.5 Flash",
     provider: "vertex-gemini",
   },
+  claude: {
+    label: "Claude",
+    provider: "claude",
+  },
+  grok: {
+    label: "Grok",
+    provider: "grok",
+  },
+  openai: {
+    label: "ChatGPT (OpenAI)",
+    provider: "openai",
+  },
   "vertex-gemma-4-26b": {
-    label: "Vertex Gemma (Google Cloud)",
+    label: "Vertex Gemma",
     provider: "vertex-open",
     apiModel: "google/gemma-4-26b-a4b-it-maas",
   },
@@ -315,8 +327,10 @@ export function routeSelectedWorkAgentCapabilities(requests, value, message, { t
 // Models offered in the chat header picker: the economical ones, so a reply
 // keeps the same credit price for everyone. "auto" uses the site default.
 export const CHAT_MODEL_CHOICES = Object.freeze([
-  { id: "auto", label: "Автоматичен", hint: "Gemini през Google Cloud" },
-  { id: "vertex-gemini-2.5-flash", label: "Vertex Gemini", hint: "Google Cloud" },
+  { id: "vertex-gemini-2.5-flash", label: "Gemini 2.5 Flash", hint: "Google Cloud · препоръчан" },
+  { id: "claude", label: "Claude", hint: "Anthropic" },
+  { id: "grok", label: "Grok", hint: "xAI" },
+  { id: "openai", label: "ChatGPT", hint: "OpenAI" },
   { id: "vertex-gemma-4-26b", label: "Vertex Gemma", hint: "Google Cloud" },
 ]);
 

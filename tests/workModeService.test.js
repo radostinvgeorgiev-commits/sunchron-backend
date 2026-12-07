@@ -82,7 +82,7 @@ test("work prompt keeps user context below permissions and real execution", () =
   assert.match(prompt, /не отменя разрешенията, потвържденията/u);
   assert.match(prompt, /без реално изпълнение/u);
   assert.match(prompt, /Активен проект: Сайт/u);
-  assert.match(prompt, /Модел: Vertex Gemini \(Google Cloud\)/u);
+  assert.match(prompt, /Модел: Gemini 2\.5 Flash/u);
   assert.match(prompt, /Последен проверен резултат: Проверена е структурата/u);
   assert.match(prompt, /Предложена следваща стъпка: Добави един тест/u);
 });
@@ -93,6 +93,9 @@ test("the available personal-agent models are explicit and server-owned", () => 
     [
       "auto",
       "vertex-gemini-2.5-flash",
+      "claude",
+      "grok",
+      "openai",
       "vertex-gemma-4-26b",
     ],
   );
@@ -262,7 +265,7 @@ test("active work context questions use verified state instead of chat history",
     reply,
     [
       "Агент: NovariumAI Ръководител SOL",
-      "Модел: Vertex Gemini (Google Cloud)",
+      "Модел: Gemini 2.5 Flash",
       "Роля: Организатор",
       "Изпълнител: NovariumAI",
       "Проект: NovariumAI развитие",

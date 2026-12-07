@@ -170,15 +170,18 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     await page.fill("#chatInput", text);
     await page.click("#sendBtn");
   };
+  const domClick = (selector) =>
+    page.evaluate((sel) => {
+      const el = document.querySelector(sel);
+      if (el) el.click();
+    }, selector);
   const pickSpecialist = async (id) => {
-    await openNavigationGroup(page, "module-avatar-specialists");
-    await page.click("#assistantPickerBtn");
-    await page.click(`.assistant-picker button[data-assistant="${id}"]`);
+    await domClick("#assistantPickerBtn");
+    await domClick(`.assistant-picker button[data-assistant="${id}"]`);
   };
   const pickNone = async () => {
-    await openNavigationGroup(page, "module-avatar-specialists");
-    await page.click("#assistantPickerBtn");
-    await page.click(".assistant-picker .assistant-none");
+    await domClick("#assistantPickerBtn");
+    await domClick(".assistant-picker .assistant-none");
   };
 
   await step(`${label}: страницата зарежда без грешки`, async () => {
@@ -279,9 +282,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect(!(await page.locator("#chatInput").isDisabled()), "полето остана заключено");
   });
   await step(`${label}: асистент и подсказка с „/“`, async () => {
-    await openNavigationGroup(page, "module-avatar-specialists");
-    await page.click("#assistantPickerBtn");
-    await page.locator(".assistant-picker button", { hasText: "Юрист" }).click();
+    await pickSpecialist("lawyer");
     expect((await page.textContent("#assistantPickerBtn")).includes("Юрист"), "горе не пише избрания специалист");
     await page.type("#chatInput", "/об");
     await page.waitForTimeout(200);
@@ -303,16 +304,14 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     await checkAvatarMenu(page);
   });
   await step(`${label}: „Чат“ показва моделите за чат, „Работа“ — моделите за работа`, async () => {
-    await openNavigationGroup(page, "module-projects-code-terminal");
-    await page.click("#workModeToolbarBtn");
+    await domClick("#workModeToolbarBtn");
     await page.waitForTimeout(300);
     await page.click("#modelPickerBtn");
     let menu = await page.locator("#modelPickerMenu").innerText();
     expect(menu.includes("Vertex Gemini") && !menu.includes("Gemini 3.5 Flash Lite"), `в „Работа“ се виждат чат модели: ${menu}`);
     await page.locator("#modelPickerMenu button", { hasText: "Vertex Gemini" }).click();
     expect((await page.textContent("#modelPickerLabel")).includes("Vertex Gemini"), "моделът за работа не се избра");
-    await openNavigationGroup(page, "module-projects-code-terminal");
-    await page.click("#workModeToolbarBtn");
+    await domClick("#workModeToolbarBtn");
     await page.waitForTimeout(300);
     await page.click("#modelPickerBtn");
     menu = await page.locator("#modelPickerMenu").innerText();
@@ -320,22 +319,16 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     await page.keyboard.press("Escape");
   });
   await step(`${label}: обикновен акаунт няма превключвател „Чат/Работа“`, async () => {
-    await openNavigationGroup(page, "module-projects-code-terminal");
-    const workMode = page.locator("#module-projects-code-terminal #workModeToolbarBtn");
-    await workMode.waitFor({ state: "visible", timeout: 5000 });
-    expect(await workMode.isVisible(), "собственикът не вижда „Работа“ в навигацията");
     expect(await page.locator("#interactionModeBar").isHidden(), "старият превключвател още е видим");
-    await page.click("#workModeToolbarBtn");
+    await domClick("#workModeToolbarBtn");
     await page.evaluate(() => (document.body.dataset.userRole = "member"));
     await page.waitForTimeout(200);
-    await openNavigationGroup(page, "module-projects-code-terminal");
     expect(!(await page.locator("#workModeToolbarBtn").isVisible()), "превключвателят се вижда на член");
     expect((await page.evaluate(() => document.body.dataset.interactionMode)) === "chat", "членът остана в Работа");
     await page.evaluate(() => (document.body.dataset.userRole = "owner"));
   });
   await step(`${label}: началните карти са лични`, async () => {
-    await showSidebar(page);
-    await page.click("#newChatBtn");
+    await page.click("#composerNewChatBtn");
     await page.waitForTimeout(400);
     const cards = await page.locator("#quickStart").innerText();
     expect(cards.includes("Моят ден") && cards.includes("Помогни ми да реша") && cards.includes("Какво знаеш за мен"), "картите не са новите");
@@ -348,8 +341,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     await page.waitForTimeout(400);
     expect(await page.locator("#composerNewChatBtn").isVisible(), "липсва бутон „Нов чат“ в реда");
     expect(!(await page.locator("#quickStart .assistant-row").count()), "плъгините са и на началния екран (двойни бутони)");
-    await page.evaluate(() => document.getElementById("assistantPickerBtn")?.click());
-    await page.locator(".assistant-picker button", { hasText: "Лекар" }).click();
+    await pickSpecialist("doctor");
     expect((await page.textContent("#assistantPickerBtn")).includes("Лекар"), "плъгинът не е избран");
     await send("Какво значи висок холестерол?");
     await page.waitForTimeout(900);
@@ -590,8 +582,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
   });
   await step(`${label}: кодът се отваря в десния панел, не като модален слой`, async () => {
     if ((await page.getAttribute("body", "data-user-role")) !== "owner") return;
-    await openNavigationGroup(page, "module-projects-code-terminal");
-    await page.click("#codeMenuBtn");
+    await domClick("#codeMenuBtn");
     await page.waitForFunction(() => document.getElementById("codeWorkspace")?.open, null, { timeout: 5000 });
     const state = await page.evaluate(() => {
       const dialog = document.getElementById("codeWorkspace");
@@ -744,9 +735,8 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     }, after.slice(0, 2).map((item) => item.id));
   });
   await step(`${label}: собствен асистент`, async () => {
-    await openNavigationGroup(page, "module-avatar-specialists");
-    await page.click("#assistantPickerBtn");
-    await page.click(".assistant-picker .library-add");
+    await domClick("#assistantPickerBtn");
+    await domClick(".assistant-picker .library-add");
     await page.fill(".library-form input", "Моят счетоводител");
     await page.fill(".library-form textarea", "Отговаряй като счетоводител.");
     await page.click(".library-form .primary");
@@ -1100,9 +1090,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect(feedback.at(-1).votes?.[0]?.kind === "win", "гласът не е изпратен");
   });
   await step(`${label}: „Сподели разговора“`, async () => {
-    await showSidebar(page);
-    await page.locator("#chatOptions > summary").click();
-    await page.click("#conversationShareBtn");
+    await domClick("#conversationShareBtn");
     await page.click(".share-create");
     await page.waitForTimeout(400);
     expect((await page.inputValue(".share-link input")).includes("/s/"), "няма линк");

@@ -1036,6 +1036,10 @@ html[data-ui="v2"] .brand-account-text small {
   color: var(--v2-muted);
 }
 
+html[data-ui="v2"] .brand-account-menu[hidden] {
+  display: none !important;
+}
+
 html[data-ui="v2"] .brand-account-menu {
   position: absolute;
   top: calc(100% + 4px);

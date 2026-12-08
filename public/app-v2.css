@@ -907,33 +907,6 @@ html[data-ui="v2"] {
 html[data-ui="v2"] #appShell,
 html[data-ui="v2"] #appShell:not([hidden]) {
   --nv-left: 0px !important;
-  grid-template-columns: minmax(0, 1fr) !important;
-}
-
-html[data-ui="v2"] #appShell > #chat-container,
-html[data-ui="v2"] #appShell:not([hidden]) > #chat-container {
-  grid-column: 1 !important;
-  width: 100% !important;
-  max-width: 100% !important;
-}
-
-html[data-ui="v2"] #appShell > #workspacePanel[hidden],
-html[data-ui="v2"] #appShell:not(.workspace-open) > #workspaceDivider,
-html[data-ui="v2"] #appShell:not(.workspace-open) > #workspacePanel {
-  display: none !important;
-}
-
-html[data-ui="v2"] #appShell.workspace-open,
-html[data-ui="v2"] #appShell:not([hidden]).workspace-open {
-  grid-template-columns: minmax(280px, 1fr) 6px minmax(260px, var(--nv-workspace-width, 420px)) !important;
-}
-
-html[data-ui="v2"] #appShell.workspace-open > #workspaceDivider {
-  grid-column: 2 !important;
-}
-
-html[data-ui="v2"] #appShell.workspace-open > #workspacePanel {
-  grid-column: 3 !important;
 }
 
 html[data-ui="v2"] #appShell #chat-container .composer-wrap {

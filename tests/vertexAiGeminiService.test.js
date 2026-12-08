@@ -456,12 +456,12 @@ test("On Cloud Run Vertex is on by default with the service's own project", () =
   assert.equal(config.configured, true);
   assert.equal(config.projectId, "project-123");
   assert.equal(config.location, "global");
-  assert.equal(config.model, "gemini-3.5-flash-lite");
+  assert.equal(config.model, "gemini-3.8-flash");
   assert.equal(resolveVertexAiEnabled({ ...cloudRun, VERTEX_AI_ENABLED: "false" }), false);
   assert.equal(resolveVertexAiEnabled({ GOOGLE_CLOUD_PROJECT: "project-123" }), false);
   assert.equal(
     buildVertexAiGenerateContentEndpoint(config),
-    "https://aiplatform.googleapis.com/v1/projects/project-123/locations/global/publishers/google/models/gemini-3.5-flash-lite:generateContent",
+    "https://aiplatform.googleapis.com/v1/projects/project-123/locations/global/publishers/google/models/gemini-3.8-flash:generateContent",
   );
 });
 

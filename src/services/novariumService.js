@@ -25,12 +25,12 @@ export const AI_PROVIDERS = new Set([
   "vertex-open",
 ]);
 
-export const DEFAULT_OPENAI_CHAT_MODEL = "gpt-4.1-mini";
+export const DEFAULT_OPENAI_CHAT_MODEL = "gpt-5.3-codex";
 export const DEFAULT_CODEX_COUNCIL_MODEL = "gpt-5.3-codex";
 export const DEFAULT_OPENAI_PLANNER_MODEL = "gpt-4.1-mini";
-export const DEFAULT_GEMINI_CHAT_MODEL = "gemini-3.5-flash-lite";
-export const DEFAULT_GROK_CHAT_MODEL = "grok-3-mini";
-export const DEFAULT_CLAUDE_CHAT_MODEL = "claude-haiku-5-5";
+export const DEFAULT_GEMINI_CHAT_MODEL = "gemini-3.8-flash";
+export const DEFAULT_GROK_CHAT_MODEL = "grok-4.5";
+export const DEFAULT_CLAUDE_CHAT_MODEL = "claude-sonnet-5-5";
 // Used when AI_CORE_PROVIDER is not set in Cloud Run. Keep provider and model
 // choices here in code; only API keys belong in the runtime environment.
 export const DEFAULT_AI_PROVIDER = "gemini";

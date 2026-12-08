@@ -929,13 +929,24 @@ html[data-ui="v2"] #appShell.workspace-open > #workspacePanel {
   grid-column: 3 !important;
 }
 
+html[data-ui="v2"] body #appShell #chat-container .chat-input-area {
+  grid-template-columns: 42px minmax(0, 1fr) 42px 42px !important;
+  grid-template-areas:
+    "input input input input"
+    "attach pick mic send" !important;
+}
+
 html[data-ui="v2"] body #appShell #chat-container .chat-input-area .composer-pickers {
+  grid-area: pick !important;
   display: flex !important;
   align-items: center;
   gap: 5px;
   flex-wrap: wrap !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
   min-width: 0 !important;
   max-width: 100% !important;
+  border-radius: var(--v2-radius-md) !important;
   padding: 4px 6px;
 }
 

@@ -58,8 +58,8 @@ async function verifyViewport(page, origin, viewport) {
     }
 
     // Плъгини opens on demand.
+    const sheet = page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
     await page.locator("#composerPluginsBtn").click();
-    const sheet = page.locator(".v2-sheet[open]");
     await sheet.waitFor({ timeout: 5000 });
     assert.ok(specialistsRequests.length <= 1);
     await sheet.locator(".v2-sheet-close").click();

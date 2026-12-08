@@ -489,6 +489,7 @@
     });
 
     dropdown.addEventListener("click", (event) => {
+      event.stopPropagation();
       if (event.target.closest("button, a")) {
         if (!event.target.closest("#themeSwitcher")) closeDropdown();
       }

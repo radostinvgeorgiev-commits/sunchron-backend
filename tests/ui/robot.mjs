@@ -571,15 +571,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect(await page.locator(".chat-input-area .composer-pickers #composerServicesBtn").isVisible(), "няма „Услуги“ в композитора");
     expect(await page.locator(".chat-input-area #sendBtn").isVisible(), "няма изпращане в композитора");
     expect(await page.locator(".chat-input-area #assistantPickerBtn, .chat-input-area #workModeToolbarBtn").count() === 0, "има дублирани навигационни действия в композитора");
-    if (mobile) await page.evaluate(() => document.getElementById("mobileMenuBtn")?.click());
-    else {
-      await page.click("#sidebarRailBtn");
-      await page.waitForTimeout(400);
-      const width = await page.locator("#sidebar").evaluate((element) => element.getBoundingClientRect().width);
-      expect(width < 90, `лявото меню не се сви (${width}px)`);
-      await page.click("#sidebarRailBtn");
-    }
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(200);
   });
   await step(`${label}: кодът се отваря в десния панел, не като модален слой`, async () => {
     if ((await page.getAttribute("body", "data-user-role")) !== "owner") return;

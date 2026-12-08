@@ -213,6 +213,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
       await page.fill("#conversationSearch", "");
     } finally {
       await page.keyboard.press("Escape").catch(() => {});
+      await page.evaluate(() => document.querySelector(".v2-panel:not([hidden]) .share-close")?.click()).catch(() => {});
       await page.evaluate(() => fetch("/__robot/many-chats?on=0")).catch(() => {});
       await page.reload().catch(() => {});
       await page.waitForTimeout(1200);

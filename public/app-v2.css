@@ -907,6 +907,18 @@ html[data-ui="v2"] #appShell {
   grid-template-columns: minmax(0, 1fr) !important;
 }
 
+html[data-ui="v2"] #appShell > #chat-container {
+  grid-column: 1 !important;
+}
+
+html[data-ui="v2"] #appShell > #workspaceDivider {
+  grid-column: 2 !important;
+}
+
+html[data-ui="v2"] #appShell > #workspacePanel {
+  grid-column: 3 !important;
+}
+
 html[data-ui="v2"] #appShell.workspace-open {
   grid-template-columns: minmax(280px, 1fr) 6px var(--nv-right, 420px) !important;
 }
@@ -914,25 +926,19 @@ html[data-ui="v2"] #appShell.workspace-open {
 html[data-ui="v2"] #appShell .chat-input-area .composer-pickers {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
+  gap: 5px;
+  flex-wrap: wrap;
   min-width: 0;
-  padding: 2px 4px;
-}
-
-html[data-ui="v2"] #appShell .chat-input-area .composer-pickers::-webkit-scrollbar {
-  display: none;
+  padding: 2px 2px;
 }
 
 html[data-ui="v2"] #appShell .chat-input-area .composer-bar-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex: 0 0 auto;
-  height: 34px;
-  padding: 0 10px;
+  height: 32px;
+  padding: 0 9px;
   border: 1px solid var(--v2-border);
   border-radius: var(--v2-radius-sm);
   background: var(--v2-surface);
@@ -1045,6 +1051,8 @@ html[data-ui="v2"] .brand-account-menu {
   top: calc(100% + 4px);
   left: var(--v2-space-3);
   width: min(320px, calc(100vw - 24px));
+  max-height: calc(100dvh - 80px);
+  overflow-y: auto;
   padding: var(--v2-space-3);
   border: 1px solid var(--v2-border);
   border-radius: var(--v2-radius-md);

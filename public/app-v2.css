@@ -893,6 +893,7 @@ html[data-ui="v2"] #appShell #workspaceDivider {
 
 /* ---------- Unified single-bar chat layout (no sidebar drawer, no bottom tabbar) ---------- */
 html[data-ui="v2"] .v2-tabbar,
+html[data-ui="v2"] .v2-chat-head,
 html[data-ui="v2"] #appShell > #sidebar,
 html[data-ui="v2"] #sidebarBackdrop,
 html[data-ui="v2"] #appShell #chat-container .chat-toolbar {
@@ -903,30 +904,42 @@ html[data-ui="v2"] {
   --v2-screen: 100dvh;
 }
 
-html[data-ui="v2"] #appShell {
+html[data-ui="v2"] body:has(#appShell:not([hidden])) #appShell.app-shell:not(.workspace-open) {
+  --nv-left: 0px !important;
   grid-template-columns: minmax(0, 1fr) !important;
 }
 
-html[data-ui="v2"] #appShell > #chat-container {
-  grid-column: 1 !important;
-}
-
-html[data-ui="v2"] #appShell > #workspacePanel[hidden],
-html[data-ui="v2"] #appShell:not(.workspace-open) > #workspaceDivider,
-html[data-ui="v2"] #appShell:not(.workspace-open) > #workspacePanel {
-  display: none !important;
-}
-
-html[data-ui="v2"] #appShell.workspace-open {
+html[data-ui="v2"] body:has(#appShell:not([hidden])) #appShell.app-shell.workspace-open {
+  --nv-left: 0px !important;
   grid-template-columns: minmax(280px, 1fr) 6px minmax(260px, var(--nv-workspace-width, 420px)) !important;
 }
 
-html[data-ui="v2"] #appShell.workspace-open > #workspaceDivider {
+html[data-ui="v2"] body #appShell > #chat-container {
+  grid-column: 1 !important;
+}
+
+html[data-ui="v2"] body #appShell.workspace-open > #workspaceDivider {
   grid-column: 2 !important;
 }
 
-html[data-ui="v2"] #appShell.workspace-open > #workspacePanel {
+html[data-ui="v2"] body #appShell.workspace-open > #workspacePanel {
   grid-column: 3 !important;
+}
+
+html[data-ui="v2"] body #appShell:not(.workspace-open) > #workspaceDivider,
+html[data-ui="v2"] body #appShell:not(.workspace-open) > #workspacePanel {
+  display: none !important;
+}
+
+html[data-ui="v2"] #appShell #chat-container .composer-wrap {
+  width: min(860px, calc(100% - 24px)) !important;
+  margin-inline: auto !important;
+}
+
+html[data-ui="v2"] #appShell #chat-container .assistant-tools .assistant-tool {
+  color: var(--v2-text) !important;
+  background: var(--v2-surface-2) !important;
+  border-color: var(--v2-border) !important;
 }
 
 html[data-ui="v2"] body #appShell #chat-container .chat-input-area {

@@ -9,7 +9,7 @@
 // sets up that three-column layout); "Хора" in turn
 // loads public/modules/{messages,calls,feed,channels}.js per section.
 (() => {
-  const VERSION = "20261207-unified";
+  const VERSION = "20261208-fullwidth";
   const MODULES = Object.freeze({
     day: () => import(`/v2/day.mjs?v=${VERSION}`),
     people: () => import(`/v2/people.mjs?v=${VERSION}`),

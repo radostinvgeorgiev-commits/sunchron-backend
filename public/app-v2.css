@@ -930,10 +930,28 @@ html[data-ui="v2"] #appShell.workspace-open > #workspacePanel {
 }
 
 html[data-ui="v2"] body #appShell #chat-container .chat-input-area {
+  display: grid !important;
   grid-template-columns: 42px minmax(0, 1fr) 42px 42px !important;
   grid-template-areas:
     "input input input input"
-    "attach pick mic send" !important;
+    "attach . mic send"
+    "pick pick pick pick" !important;
+}
+
+html[data-ui="v2"] body #appShell #chat-container .chat-input-area #chatInput {
+  grid-area: input !important;
+}
+
+html[data-ui="v2"] body #appShell #chat-container .chat-input-area #attachBtn {
+  grid-area: attach !important;
+}
+
+html[data-ui="v2"] body #appShell #chat-container .chat-input-area #liveVoiceMenuBtn {
+  grid-area: mic !important;
+}
+
+html[data-ui="v2"] body #appShell #chat-container .chat-input-area #sendBtn {
+  grid-area: send !important;
 }
 
 html[data-ui="v2"] body #appShell #chat-container .chat-input-area .composer-pickers {

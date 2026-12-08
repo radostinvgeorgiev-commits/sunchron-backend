@@ -495,13 +495,16 @@
       }
     });
     document.addEventListener("click", (event) => {
-      if (!dropdown.hidden && !bar.contains(event.target)) closeDropdown();
+      if (!dropdown.hidden && !bar.contains(event.target) && !dropdown.contains(event.target)) {
+        closeDropdown();
+      }
     });
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && !dropdown.hidden) closeDropdown();
     });
 
-    bar.append(logoBtn, dropdown);
+    bar.append(logoBtn);
+    document.body.append(dropdown);
     chatContainer.prepend(bar);
   }
 

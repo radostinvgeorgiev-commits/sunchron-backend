@@ -929,13 +929,20 @@ html[data-ui="v2"] #appShell.workspace-open > #workspacePanel {
   grid-column: 3 !important;
 }
 
-html[data-ui="v2"] #appShell .chat-input-area .composer-pickers {
-  display: flex;
+html[data-ui="v2"] body #appShell #chat-container .chat-input-area .composer-pickers {
+  display: flex !important;
   align-items: center;
   gap: 5px;
-  flex-wrap: wrap;
-  min-width: 0;
-  padding: 2px 2px;
+  flex-wrap: wrap !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  padding: 4px 6px;
+}
+
+html[data-ui="v2"] body #appShell #chat-container .chat-input-area #sendBtn,
+html[data-ui="v2"] body #appShell #chat-container .chat-input-area #liveVoiceMenuBtn {
+  position: relative;
+  z-index: 3;
 }
 
 html[data-ui="v2"] #appShell .chat-input-area .composer-bar-btn {
@@ -1064,7 +1071,7 @@ html[data-ui="v2"] .brand-account-menu {
   border-radius: var(--v2-radius-md);
   background: var(--v2-surface);
   color: var(--v2-text);
-  z-index: 200;
+  z-index: 9999;
 }
 
 html[data-ui="v2"] .brand-account-menu .profile-actions {

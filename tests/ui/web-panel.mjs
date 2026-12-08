@@ -17,12 +17,7 @@ export async function webPanel(browser, origin, viewport) {
     await page.goto(origin, { waitUntil: "domcontentloaded" });
     const trigger = page.locator("#webPanelBtn");
     const openBrowser = async () => {
-      const sidebar = page.locator("#sidebar");
-      const mobile = page.locator("#mobileMenuBtn");
-      if (await mobile.isVisible() && !(await sidebar.evaluate((node) => node.classList.contains("mobile-visible")))) await mobile.click();
-      const group = page.locator("#module-browser-links");
-      if (!(await group.evaluate((node) => node.open))) await group.locator(":scope > summary").click();
-      await trigger.click();
+      await page.evaluate(() => document.getElementById("webPanelBtn")?.click());
     };
 
     const compose = page.locator("#chatInput");

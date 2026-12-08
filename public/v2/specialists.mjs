@@ -162,7 +162,7 @@ function renderList(container, items, query, dialog, context) {
   } else {
     const { top, rest } = partitionSpecialists(filtered);
     if (top.length) {
-      nodes.push(heading("Топ 8 специалисти"));
+      nodes.push(heading("Топ 8 плъгина"));
       top.forEach(appendCard);
     }
     if (rest.length) {
@@ -175,12 +175,12 @@ function renderList(container, items, query, dialog, context) {
 }
 
 function build(context) {
-  const dialog = createSheet("Специалисти и умения");
+  const dialog = createSheet("Плъгини и умения");
   const search = document.createElement("input");
   search.type = "search";
   search.className = "v2-sheet-search";
-  search.placeholder = "Търси специалист или умение…";
-  search.setAttribute("aria-label", "Търси специалист или умение");
+  search.placeholder = "Търси плъгин или умение…";
+  search.setAttribute("aria-label", "Търси плъгин или умение");
 
   const list = document.createElement("div");
   list.className = "v2-sheet-list";
@@ -190,7 +190,7 @@ function build(context) {
     if (cachedItems) renderList(list, cachedItems, search.value, dialog, context);
   });
 
-  dialog.append(heading("Специалисти (30) · Скилове"), search, list);
+  dialog.append(heading("Плъгини (33) · Скилове"), search, list);
   return dialog;
 }
 
@@ -198,11 +198,11 @@ export function open(context, { fetchImpl } = {}) {
   if (!sheet) sheet = build(context);
   const list = sheet.querySelector("[data-v2-specialists-list]");
   const search = sheet.querySelector('input[type="search"]');
-  list.replaceChildren(note("Зареждам специалистите…"));
+  list.replaceChildren(note("Зареждам плъгините…"));
   show(sheet);
   return fetchSpecialists(fetchImpl).then((items) => {
     if (!items) {
-      list.replaceChildren(note("Не можах да заредя списъка със специалисти."));
+      list.replaceChildren(note("Не можах да заредя списъка с плъгини."));
       return sheet;
     }
     cachedItems = items;

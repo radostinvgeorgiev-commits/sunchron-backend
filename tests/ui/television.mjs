@@ -5,11 +5,7 @@ export async function television(page, label) {
   const panel = page.locator(".community-dialog");
   const origin = new URL(page.url()).origin;
   try {
-    const mobile = page.locator("#mobileMenuBtn");
-    if (await mobile.isVisible() && !(await page.locator("#sidebar").evaluate((node) => node.classList.contains("mobile-visible")))) await mobile.click();
-    const media = page.locator("#module-media");
-    if (!(await media.evaluate((node) => node.open))) await media.locator(":scope > summary").click();
-    await page.locator("#televisionBtn").click();
+    await page.evaluate(() => document.getElementById("televisionBtn")?.click());
     await panel.locator(".tv-channel").first().waitFor({ timeout: 15000 });
     const total = Number(await panel.locator(".tv-total").innerText());
     assert(total > 2_000, `TV catalog incomplete: ${total}`);

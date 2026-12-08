@@ -17,7 +17,7 @@ test("the start page leads with NovariumAI, a short description and two entry ac
   assert.match(html, /data-open-auth="start">Започни безплатно/u);
   const header = html.match(/<header class="landing-header">[\s\S]*?<\/header>/u)?.[0];
   assert.match(header, /data-open-auth="signin">Вход/u);
-  for (const label of ["Как помни", "Провери глава", "Цени", "Специалисти", "Въпроси"]) {
+  for (const label of ["Как помни", "Провери глава", "Цени", "Плъгини", "Въпроси"]) {
     assert.match(header, new RegExp(`>${label}<`, "u"));
   }
   assert.match(html, /class="landing-info-cards"[\s\S]*?<article>[\s\S]*?<article>[\s\S]*?<article>/u);

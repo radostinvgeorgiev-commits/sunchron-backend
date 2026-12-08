@@ -990,10 +990,11 @@ html[data-ui="v2"] body #appShell #chat-container .chat-input-area #liveVoiceMen
 html[data-ui="v2"] #appShell .chat-input-area .composer-bar-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex: 0 0 auto;
-  height: 32px;
-  padding: 0 9px;
+  height: 34px !important;
+  min-height: 34px !important;
+  padding: 0 8px !important;
   border: 1px solid var(--v2-border);
   border-radius: var(--v2-radius-sm);
   background: var(--v2-surface);

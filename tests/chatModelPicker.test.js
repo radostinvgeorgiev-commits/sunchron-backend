@@ -23,9 +23,10 @@ test("chat model picker offers direct engine/model choices without auto", () => 
 
 test("only known, non-auto model ids are accepted from the chat body", () => {
   assert.equal(
-    resolveChatModelChoice("vertex-gemini-2.5-flash"),
-    "vertex-gemini-2.5-flash",
+    resolveChatModelChoice("vertex-gemini-3.8-flash"),
+    "vertex-gemini-3.8-flash",
   );
+  assert.equal(resolveChatModelChoice("claude-opus"), "claude-opus");
   assert.equal(resolveChatModelChoice("auto"), undefined);
   assert.equal(resolveChatModelChoice("grok-4.5"), undefined);
   assert.equal(resolveChatModelChoice("gpt-5.6-sol"), undefined);

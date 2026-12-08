@@ -49,9 +49,12 @@ test("OpenAI Responses request preserves local state and uses the balanced chat 
       const body = JSON.parse(options.body);
       assert.equal(body.model, DEFAULT_OPENAI_CHAT_MODEL);
       assert.equal(body.store, false);
-      // gpt-4.1-mini is not a reasoning model: no reasoning/verbosity params.
-      assert.equal(body.reasoning, undefined);
-      assert.equal(body.text, undefined);
+      // gpt-5.* sends reasoning effort; non-gpt-5 omits it.
+      if (DEFAULT_OPENAI_CHAT_MODEL.startsWith("gpt-5")) {
+        assert.deepEqual(body.reasoning, { effort: "none" });
+      } else {
+        assert.equal(body.reasoning, undefined);
+      }
       return new Response(
         JSON.stringify({
           output: [

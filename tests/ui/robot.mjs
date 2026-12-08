@@ -22,7 +22,7 @@ async function step(name, run) {
     results.push(`✅ ${name}`);
   } catch (error) {
     failed += 1;
-    const reason = String(error.message).split("\n")[0].slice(0, 200);
+    const reason = String(error.message).split("\n").slice(0, 6).join(" | ").slice(0, 450);
     results.push(`❌ ${name} — ${reason}`);
     // Shows up as an annotation on the GitHub check.
     if (process.env.GITHUB_ACTIONS) console.log(`::error title=UI robot::${name} — ${reason}`);

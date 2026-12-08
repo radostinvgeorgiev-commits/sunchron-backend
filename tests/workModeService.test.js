@@ -82,7 +82,7 @@ test("work prompt keeps user context below permissions and real execution", () =
   assert.match(prompt, /не отменя разрешенията, потвържденията/u);
   assert.match(prompt, /без реално изпълнение/u);
   assert.match(prompt, /Активен проект: Сайт/u);
-  assert.match(prompt, /Модел: Gemini 2\.5 Flash/u);
+  assert.match(prompt, /Модел: Gemini 3\.8 Flash/u);
   assert.match(prompt, /Последен проверен резултат: Проверена е структурата/u);
   assert.match(prompt, /Предложена следваща стъпка: Добави един тест/u);
 });
@@ -92,17 +92,22 @@ test("the available personal-agent models are explicit and server-owned", () => 
     listWorkAgentModels().map(({ id }) => id),
     [
       "auto",
+      "vertex-gemini-3.8-flash",
       "vertex-gemini-2.5-flash",
       "claude",
+      "claude-opus",
+      "claude-haiku",
       "grok",
       "openai",
       "vertex-gemma-4-26b",
     ],
   );
-  assert.equal(resolveWorkAgentModel("gpt-5.6-sol"), undefined);
-  assert.equal(resolveWorkAgentModel("claude-opus-5-5"), undefined);
+  assert.equal(resolveWorkAgentModel("gpt-5.6-sol"), "gemini-3.8-flash");
+  assert.equal(resolveWorkAgentModel("claude-opus-5-5"), "gemini-3.8-flash");
+  assert.equal(resolveWorkAgentModel("claude-opus"), "claude-opus-5-5");
   assert.equal(resolveWorkAgentModel("vertex-gemma-4-26b"), "google/gemma-4-26b-a4b-it-maas");
-  assert.equal(resolveWorkAgentModel("vertex-gemini-2.5-flash"), undefined);
+  assert.equal(resolveWorkAgentModel("vertex-gemini-3.8-flash"), "gemini-3.8-flash");
+  assert.equal(resolveWorkAgentModel("vertex-gemini-2.5-flash"), "gemini-3.8-flash");
   assert.equal(resolveWorkAgentProvider("claude-sonnet-5-5"), "vertex-gemini");
   assert.equal(resolveWorkAgentProvider("gpt-5.6-sol"), "vertex-gemini");
   assert.equal(resolveWorkAgentProvider("gemini-2.5-flash"), "vertex-gemini");
@@ -265,7 +270,7 @@ test("active work context questions use verified state instead of chat history",
     reply,
     [
       "Агент: NovariumAI Ръководител SOL",
-      "Модел: Gemini 2.5 Flash",
+      "Модел: Gemini 3.8 Flash",
       "Роля: Организатор",
       "Изпълнител: NovariumAI",
       "Проект: NovariumAI развитие",

@@ -223,6 +223,27 @@ test("recognizes common Bulgarian GitHub spellings as a real tool request", () =
   }
 });
 
+test("Copilot delegation is a separate confirmed GitHub task capability", () => {
+  const message =
+    "Възложи на Copilot cloud agent задача: Добави тестове за статуса на задачите.";
+  const requests = detectCapabilityRequests(message);
+  assert.deepEqual(
+    requests.map(({ capability, action }) => ({ capability, action })),
+    [{ capability: "code.copilot-task", action: "github.write" }],
+  );
+  assert.equal(requests[0].message, message);
+  assert.deepEqual(
+    detectCapabilityRequests(
+      "Assign this task to the Copilot cloud agent: add tests for issue status.",
+    ).map(({ capability, action }) => ({ capability, action })),
+    [{ capability: "code.copilot-task", action: "github.write" }],
+  );
+  assert.deepEqual(
+    filterCapabilityRequestsForIdentity(requests, { role: "member" }),
+    [],
+  );
+});
+
 test("общ въпрос за инструментите задейства реална системна проверка", () => {
   for (const message of [
     "А инструментите работят ли?",

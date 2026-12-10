@@ -58,6 +58,9 @@
 6. Browser acceptance след PR промени трябва да се изпълни преди merge/deploy.
 7. Claude и кодовият агент не се приемат за работещи само защото са показани в UI;
    трябва да имат конфигурация, capability gate, audit и краен тест.
+8. Copilot cloud agent task cycle is not production-accepted until an owner
+   confirms a real GitHub assignment, verifies the resulting Issue/PR/checks,
+   and completes browser acceptance. Assignment never merges or deploys.
 
 ## Задължителни проверки преди deployment
 

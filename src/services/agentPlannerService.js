@@ -15,7 +15,9 @@ const CAPABILITY_ACTIONS = Object.freeze({
   "calendar.write": "calendar.write",
   "code.read": "github.read",
   "code.task-status": "github.read",
+  "code.copilot-task-status": "github.read",
   "code.write": "github.write",
+  "code.copilot-task": "github.write",
   "github.pull-request.merge": "github.write",
   "infrastructure.googlecloud.read": "infrastructure.read",
   "infrastructure.googlecloud.diagnostics.read": "infrastructure.read",
@@ -44,6 +46,8 @@ const PLANNER_INSTRUCTIONS = [
   "- system.configuration.read: защитена проверка на ядрото и Google Cloud runtime настройките без техните стойности",
   "- code.read: четене и проверка на разрешеното GitHub хранилище",
   "- code.task-status: реално проследяване на конкретна GitHub задача или Pull Request по номер, проверките и production статуса",
+  "- code.copilot-task: подготвяне на конкретна GitHub задача за Copilot cloud agent; изпращането изисква точно потвърждение",
+  "- code.copilot-task-status: прочит на GitHub Issue по номер, включително състоянието му и проверките на свързан PR",
   "- code.write: промяна в GitHub; може да е недостъпна и винаги изисква потвърждение",
   "- github.pull-request.merge: сливане на конкретен Pull Request към main след зелени проверки; винаги изисква точно потвърждение",
   "- infrastructure.googlecloud.read: реална проверка на текущия Google Cloud / Cloud Run runtime без стойности на secrets",
@@ -71,6 +75,8 @@ const PLANNER_INSTRUCTIONS = [
   "- Когато потребителят изрично иска паметта да се тества сама или да се докаже реално, използвай memory.verify, а не memory.read.",
   "- За проектна промяна планирай най-много една code.read проверка и една code.write стъпка.",
   "- За въпрос какво става с конкретна GitHub задача или Pull Request по номер използвай code.task-status, а не code.read.",
+  "- Използвай code.copilot-task само когато човек изрично поиска да възложиш или предадеш конкретна кодова задача на Copilot; никога не възлагай само защото задачата е била обсъдена или решена.",
+  "- За възлагане изпращай точната последна заявка на човека; не добавяй тайни, профилна памет или неподкрепени изисквания.",
   "- Не дублирай една и съща способност за една и съща подзадача.",
   '- Ако не е нужен инструмент, върни {"calls":[]}.',
 ].join("\n");
@@ -196,7 +202,7 @@ export function sanitizeCapabilityPlan(plan, originalMessage) {
       continue;
     }
     if (
-      ["code.write", "github.pull-request.merge"].includes(capability) &&
+      ["code.write", "code.copilot-task", "github.pull-request.merge"].includes(capability) &&
       hasExplicitReadOnlyBoundary(originalMessage)
     ) {
       continue;
@@ -204,7 +210,7 @@ export function sanitizeCapabilityPlan(plan, originalMessage) {
 
     const plannedRequest =
       typeof call?.request === "string" ? call.request.trim() : "";
-    const requestMessage = ["code.write", "github.pull-request.merge"].includes(
+    const requestMessage = ["code.write", "code.copilot-task", "github.pull-request.merge"].includes(
       capability,
     )
       ? originalMessage

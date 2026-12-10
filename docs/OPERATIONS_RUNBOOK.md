@@ -74,6 +74,20 @@ confirmation.
 5. Провери PR diff и CI.
 6. След merge изчакай exact-SHA Cloud Run deployment и тествай в браузър.
 
+## Copilot cloud agent task
+
+Този поток е preview и не се приема за production-ready без реален owner
+acceptance. От чата поискай изрично възлагане към Copilot cloud agent и провери
+подготвените заглавие, описание, хранилище и `main` branch. Не включвай ключове,
+пароли, токени или други тайни. Само след точната еднократна confirmation
+команда създава NovariumAI GitHub Issue и го възлага на `copilot-swe-agent`.
+
+Проследи Issue номера за резултат, свързан PR и CI проверки. Провери diff-а и
+пусни необходимите проверки; системата не слива PR и не deploy-ва. При неясен
+отговор от GitHub първо провери дали Issue вече съществува, преди да опиташ
+отново. Първият реален dispatch може да изисква GitHub/Copilot preview и OAuth
+права, които не се доказват от локалните тестове.
+
 ## Rollback
 
 За лош application commit създай отделен PR с `git revert <sha>`, пусни всички

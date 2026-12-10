@@ -77,6 +77,40 @@ test("planner creates a single GitHub read and write plan for one implementation
       ),
   });
 
+  test("planner preserves explicit Copilot delegation and removes it at a read-only boundary", () => {
+    const task =
+      "Възложи на Copilot cloud agent задача: Добави тест за status endpoint.";
+    assert.deepEqual(
+      sanitizeCapabilityPlan(
+        {
+          calls: [
+            {
+              capability: "code.copilot-task",
+              request: "Възложи тази задача на Copilot.",
+            },
+          ],
+        },
+        task,
+      ),
+      [
+        {
+          capability: "code.copilot-task",
+          action: "github.write",
+          message: task,
+        },
+      ],
+    );
+    assert.deepEqual(
+      sanitizeCapabilityPlan(
+        {
+          calls: [{ capability: "code.copilot-task", request: task }],
+        },
+        "Само за четене: провери дали Copilot cloud agent е активен.",
+      ),
+      [],
+    );
+  });
+
   assert.deepEqual(
     requests.map(({ capability, message: requestMessage }) => ({
       capability,

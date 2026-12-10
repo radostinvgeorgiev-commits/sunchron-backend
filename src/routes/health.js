@@ -441,6 +441,10 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
       availabilityCode: null,
       availabilityReason: null,
     },
+    "github-copilot-agent": {
+      configured: isGitHubOAuthConfigured(),
+      authenticated: githubAuthenticated,
+    },
     "github-confirmed-write": {
       configured: isGitHubOAuthConfigured(),
       authenticated: githubAuthenticated,

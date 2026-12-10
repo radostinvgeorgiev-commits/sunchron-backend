@@ -348,6 +348,8 @@ const DIRECT_CAPABILITY_REPLIES = new Set([
   "calendar.write",
   "code.read",
   "code.task-status",
+  "code.copilot-task-status",
+  "code.copilot-task",
   "code.write",
   "github.pull-request.merge",
   "infrastructure.googlecloud.read",
@@ -1225,7 +1227,11 @@ function gitHubWriteIntent(message, subtasks, toolInventory) {
 }
 
 // The GitHub changes the site chat runs only when the message asks for one.
-const GITHUB_WRITES = new Set(["code.write", "github.pull-request.merge"]);
+const GITHUB_WRITES = new Set([
+  "code.write",
+  "code.copilot-task",
+  "github.pull-request.merge",
+]);
 
 // The planner's calls without a GitHub change the message does not ask for:
 // its change words are only inside a question about the tools (review r6:
@@ -1263,17 +1269,25 @@ export function splitCapabilitySubtasks(message) {
   return byLine.length ? byLine : [normalized];
 }
 
+function isCopilotDelegationRequest(message) {
+  const text = typeof message === "string" ? message.trim() : "";
+  return /(?:copilot|копилот).{0,100}(?:възлож|предай|дай.{0,24}задач|изпълн|направи|assign|delegate|send|hand\s+off)|(?:възлож|предай|дай.{0,24}задач|assign|delegate|send|hand\s+off).{0,100}(?:copilot|копилот)/iu.test(
+    text,
+  );
+}
+
 export function isGitHubWriteRequest(message) {
   const text = typeof message === "string" ? message.trim().toLowerCase() : "";
   if (!text) return false;
   if (hasExplicitReadOnlyBoundary(text)) return false;
 
+  const copilotDelegation = isCopilotDelegationRequest(text);
   const hasWriteOutcome =
-    /(?:промени|подобри|обнови|редактирай|поправи|направи\s+промян|създай\s+(?:клон|branch|pull\s*request|pr)|слей|слий|improve)/iu.test(
+    /(?:промени|подобри|обнови|редактирай|поправи|направи\s+промян|създай\s+(?:клон|branch|pull\s*request|pr|issue|задач)|възложи|предай.{0,30}(?:copilot|код)|assign.{0,30}copilot|hand\s+off.{0,20}copilot|слей|слий|improve)/iu.test(
       text,
-    ) || isGitHubPullRequestMergeRequest(text);
+    ) || isGitHubPullRequestMergeRequest(text) || copilotDelegation;
   const hasCodeTarget =
-    /(?:github|хранилищ|репозитор|код|интерфейс|файл|commit|комит|pull\s*request|\bpr\b|клон|branch|main|deployment|деплой)/iu.test(
+    /(?:github|хранилищ|репозитор|код|интерфейс|файл|commit|комит|pull\s*request|\bpr\b|клон|branch|main|copilot|deployment|деплой)/iu.test(
       text,
     );
   return hasWriteOutcome && hasCodeTarget;
@@ -1637,7 +1651,10 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
     // задачи“, „кви задачи имам отворени“ read the list; „добави задача да се
     // обадя на банката утре“ adds „Да се обадя на банката“ for tomorrow. Work
     // tasks keep their own words („работна задача“, „в проекта“, GitHub).
-    const todo = githubTaskStatusRequest ? null : readTodoWords(subtask);
+    const todo =
+      githubTaskStatusRequest || isCopilotDelegationRequest(subtask)
+        ? null
+        : readTodoWords(subtask);
     if (todo?.type === "read" && !excludesTodos(subtask)) {
       requests.push({ capability: "todos.read", action: "todos.read", message: subtask });
     } else if (todo?.type === "add") {
@@ -1651,6 +1668,7 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
       }
     } else if (
       !githubTaskStatusRequest &&
+      !isCopilotDelegationRequest(subtask) &&
       /(?<!\p{L})(?:покажи|изброй|какви|кои|статус|напредък).{0,40}(?:задач|tasks?)|(?:задач|tasks?).{0,40}(?<!\p{L})(?:покажи|изброй|какви|кои|статус|напредък)/iu.test(
         subtask,
       )
@@ -1663,6 +1681,7 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
         message: subtask,
       });
     } else if (
+      !isCopilotDelegationRequest(subtask) &&
       /(?:създай|добави|запиши|направи|планирай).{0,35}(?:нова\s+)?задач/iu.test(
         subtask,
       )
@@ -1710,9 +1729,11 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
     }
   }
   if (hasGitHubWriteIntent && !onlyToolQuestions) {
-    const capability = isGitHubPullRequestMergeRequest(message)
-      ? "github.pull-request.merge"
-      : "code.write";
+    const capability = isCopilotDelegationRequest(message)
+      ? "code.copilot-task"
+      : isGitHubPullRequestMergeRequest(message)
+        ? "github.pull-request.merge"
+        : "code.write";
     requests.push({
       capability,
       action: "github.write",

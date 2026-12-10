@@ -684,9 +684,52 @@ export async function answerGitHubItemStatus(number, readOptions = {}) {
   if (issue.pull_request) {
     return formatPullRequestDetails(await getPullRequestDetails(item, repository, readOptions));
   }
+  const copilotAssigned = (issue.assignees || []).some(
+    (assignee) => assignee?.login === "copilot-swe-agent",
+  );
+  const copilotLines = [];
+  if (copilotAssigned) {
+    copilotLines.push("Изпълнител: Copilot cloud agent.");
+    try {
+      const timeline = await githubRequest(
+        `/repos/${repository}/issues/${item}/timeline?per_page=100`,
+        {},
+        readOptions,
+      );
+      const linkedPullNumbers = [
+        ...new Set(
+          (Array.isArray(timeline) ? timeline : [])
+            .filter(
+              (event) =>
+                event?.event === "cross-referenced" &&
+                event?.source?.issue?.pull_request &&
+                Number.isSafeInteger(event.source.issue.number),
+            )
+            .map((event) => event.source.issue.number),
+        ),
+      ];
+      for (const pullNumber of linkedPullNumbers.slice(0, 3)) {
+        const pull = await getPullRequestDetails(
+          pullNumber,
+          repository,
+          readOptions,
+        );
+        copilotLines.push("", formatPullRequestDetails(pull));
+      }
+      if (!linkedPullNumbers.length) {
+        copilotLines.push("Свързан Pull Request още не се вижда в GitHub историята на задачата.");
+      }
+    } catch (error) {
+      if (!(error instanceof GitHubServiceError)) throw error;
+      copilotLines.push(
+        `Статусът на свързан Pull Request и проверките му не можа да бъде прочетен: ${error.message}`,
+      );
+    }
+  }
   return [
     `GitHub задача #${issue.number} — ${issue.title || ""}`,
     `Състояние: ${issue.state === "open" ? "отворена" : "затворена"}.`,
+    ...copilotLines,
     ...(issue.html_url ? [issue.html_url] : []),
   ].join("\n");
 }

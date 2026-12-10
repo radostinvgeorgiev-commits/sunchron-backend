@@ -541,3 +541,56 @@ test("the status of a task or pull request by its number reads that item, not th
   assert.ok(!urls.some((url) => url.includes("/commits?")), urls.join("\n"));
   await assert.rejects(answerGitHubItemStatus(0), GitHubServiceError);
 });
+
+test("Copilot issue status includes a linked pull request and its CI checks", async () => {
+  const repo = `${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}`;
+  global.fetch = async (url) => {
+    if (url === `${repo}/issues/88`) {
+      return jsonResponse({
+        number: 88,
+        title: "Свържи Copilot",
+        state: "open",
+        html_url: "https://github.test/issues/88",
+        assignees: [{ login: "copilot-swe-agent" }],
+      });
+    }
+    if (url === `${repo}/issues/88/timeline?per_page=100`) {
+      return jsonResponse([
+        {
+          event: "cross-referenced",
+          source: { issue: { number: 99, pull_request: {} } },
+        },
+      ]);
+    }
+    if (url === `${repo}/pulls/99`) {
+      return jsonResponse({
+        number: 99,
+        title: "Свързване на Copilot",
+        state: "open",
+        merged: false,
+        head: { ref: "copilot/agent-task", sha: HEAD },
+        base: { ref: "main" },
+        html_url: "https://github.test/pull/99",
+        additions: 2,
+        deletions: 1,
+        changed_files: 1,
+      });
+    }
+    if (url === `${repo}/pulls/99/files?per_page=100`) {
+      return jsonResponse([{ filename: "src/example.js", status: "modified" }]);
+    }
+    if (url === `${repo}/commits/${HEAD}/check-runs?per_page=100`) {
+      return jsonResponse({
+        check_runs: [
+          { name: "test", status: "completed", conclusion: "success" },
+        ],
+      });
+    }
+    throw new Error(`unexpected ${url}`);
+  };
+
+  const status = await answerGitHubItemStatus(88);
+  assert.match(status, /Изпълнител: Copilot cloud agent/u);
+  assert.match(status, /PR #99 — Свързване на Copilot/u);
+  assert.match(status, /Проверки: 1 от 1 минаха/u);
+});

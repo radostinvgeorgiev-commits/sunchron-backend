@@ -685,7 +685,9 @@ export async function answerGitHubItemStatus(number, readOptions = {}) {
     return formatPullRequestDetails(await getPullRequestDetails(item, repository, readOptions));
   }
   const copilotAssigned = (issue.assignees || []).some(
-    (assignee) => assignee?.login === "copilot-swe-agent",
+    (assignee) =>
+      assignee?.type === "Bot" &&
+      /^(?:copilot|copilot-swe-agent(?:\[bot\])?)$/iu.test(assignee.login || ""),
   );
   const copilotLines = [];
   if (copilotAssigned) {

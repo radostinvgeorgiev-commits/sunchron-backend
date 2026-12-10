@@ -13,6 +13,8 @@ import {
 
 const COPILOT_ASSIGNMENT_ACTION = "github.write:copilot_assignment";
 const COPILOT_LOGIN = "copilot-swe-agent";
+const COPILOT_INSTRUCTIONS =
+  "Follow AGENTS.md and .github/copilot-instructions.md. Implement only this issue, run the focused tests, and open a pull request against the requested base branch. Do not merge or deploy.";
 const API_VERSION = "2026-03-10";
 const MAX_TITLE_LENGTH = 160;
 const MAX_BODY_LENGTH = 8_000;
@@ -99,7 +101,7 @@ function githubHeaders(token) {
   };
 }
 
-async function graphRequest(query, variables, { token, env, fetchImpl }) {
+async function graphRequest(query, variables, { token, env, fetchImpl, mutation = false }) {
   let response;
   try {
     response = await fetchImpl(apiUrl(env), {
@@ -110,16 +112,23 @@ async function graphRequest(query, variables, { token, env, fetchImpl }) {
     });
   } catch (error) {
     throw new CopilotIssueError(
-      error?.name === "TimeoutError"
-        ? "GitHub не отговори навреме. Провери състоянието преди повторен опит."
-        : "Връзката с GitHub прекъсна. Провери състоянието преди повторен опит.",
+      mutation
+        ? "GitHub може да е създал задачата. Провери хранилището преди повторен опит."
+        : "Неуспешна връзка с GitHub преди създаването на задачата.",
       error?.name === "TimeoutError" ? 504 : 503,
-      "COPILOT_GITHUB_RESULT_UNCERTAIN",
+      mutation ? "COPILOT_GITHUB_RESULT_UNCERTAIN" : "COPILOT_GITHUB_READ_FAILED",
     );
   }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || (Array.isArray(payload.errors) && payload.errors.length)) {
-    const status = response.status || 502;
+    const status = response.ok ? 502 : response.status || 502;
+    if (mutation && (response.ok || status >= 500)) {
+      throw new CopilotIssueError(
+        "GitHub може да е създал задачата. Провери хранилището преди повторен опит.",
+        status,
+        "COPILOT_GITHUB_RESULT_UNCERTAIN",
+      );
+    }
     const code =
       status === 401
         ? "COPILOT_GITHUB_AUTH_FAILED"
@@ -160,7 +169,7 @@ const CREATE_ISSUE_MUTATION = `
         number
         title
         url
-        assignees(first: 10) { nodes { login } }
+        assignees(first: 10) { nodes { id login } }
       }
     }
   }
@@ -211,13 +220,12 @@ async function createAssignedIssue({
         agentAssignment: {
           targetRepositoryId: repo.id,
           baseRef: baseBranch,
-          customInstructions:
-            "Follow AGENTS.md and .github/copilot-instructions.md. Implement only this issue, run the focused tests, and open a pull request against the requested base branch. Do not merge or deploy.",
+          customInstructions: COPILOT_INSTRUCTIONS,
           customAgent: "",
         },
       },
     },
-    { token: githubSession.accessToken, env, fetchImpl },
+    { token: githubSession.accessToken, env, fetchImpl, mutation: true },
   );
   const issue = result.createIssue?.issue;
   if (!Number.isSafeInteger(issue?.number) || !issue?.url) {
@@ -231,6 +239,7 @@ async function createAssignedIssue({
     number: issue.number,
     title: issue.title || title,
     url: issue.url,
+    assigned: (issue.assignees?.nodes || []).some((item) => item?.id === agent.id),
     assignees: Object.freeze(
       (issue.assignees?.nodes || [])
         .map((item) => item?.login)
@@ -289,6 +298,12 @@ export async function prepareCopilotIssue({
     },
     params: { title, body },
   });
+  const summary = [
+    `Създаване на GitHub Issue и възлагане към Copilot cloud agent в ${repository} за клона main.`,
+    `Заглавие: ${title}`,
+    `Описание: ${body}`,
+    `Допълнителни инструкции към Copilot: ${COPILOT_INSTRUCTIONS}`,
+  ].join("\n");
   return Object.freeze({
     confirmationId: confirmation.id,
     expiresAt: confirmation.expiresAt,
@@ -296,12 +311,11 @@ export async function prepareCopilotIssue({
     baseBranch: "main",
     title,
     body,
+    summary,
     output: [
       "Подготвих GitHub Issue и възлагане към Copilot cloud agent. Нищо не е изпратено още.",
-      `Хранилище: ${repository}; клон: main.`,
-      `Задача: ${title}`,
-      `Описание: ${body}`,
-      `Потвърди, за да създам Issue и да го възложа на Copilot: Потвърждавам NovariumAI Copilot задача: ${confirmation.id}`,
+      summary,
+      "Потвърждението се извършва чрез общото потвърждение на задачата.",
     ].join("\n"),
   });
 }
@@ -393,9 +407,10 @@ export async function confirmCopilotIssue({
 
 export function formatCopilotIssueResult(issue) {
   return [
-    `Създадох GitHub Issue #${issue.number} и го възложих на Copilot cloud agent.`,
+    issue.assigned
+      ? `Създадох GitHub Issue #${issue.number} и GitHub потвърди възлагането на Copilot cloud agent.`
+      : `Създадох GitHub Issue #${issue.number}, но GitHub не потвърди възлагането към Copilot. Провери задачата, преди да опиташ отново.`,
     `Задача: ${issue.title}`,
-    `Изпълнител: ${issue.assignees.includes(COPILOT_LOGIN) ? COPILOT_LOGIN : "възлагането е прието от GitHub"}.`,
     `Проверявай Issue #${issue.number} за статуса и свързания PR; кодът няма да се слива или deploy-ва автоматично.`,
     issue.url,
   ].join("\n");

@@ -551,7 +551,7 @@ test("Copilot issue status includes a linked pull request and its CI checks", as
         title: "Свържи Copilot",
         state: "open",
         html_url: "https://github.test/issues/88",
-        assignees: [{ login: "copilot-swe-agent" }],
+        assignees: [{ login: "Copilot", type: "Bot" }],
       });
     }
     if (url === `${repo}/issues/88/timeline?per_page=100`) {

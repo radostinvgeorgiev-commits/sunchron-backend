@@ -4,8 +4,10 @@ import { createHash } from "node:crypto";
 
 import {
   confirmCopilotIssue,
+  formatCopilotIssueResult,
   prepareCopilotIssue,
 } from "../src/services/copilotIssueService.js";
+import { buildCapabilityReplies } from "../src/routes/chat.js";
 
 const ownerId = "owner-1";
 const sessionId = "session-1";
@@ -45,7 +47,22 @@ test("prepares an exact Copilot issue assignment and blocks secret-like prompts"
   assert.equal(saved.resource.baseBranch, "main");
   assert.match(saved.params.body, /Проект: NovariumAI/u);
   assert.match(prepared.output, /Нищо не е изпратено още/u);
-  assert.match(prepared.output, /confirmation-1/u);
+  const reply = buildCapabilityReplies([{
+    status: "fulfilled",
+    request: { capability: "code.copilot-task" },
+    result: { requiresConfirmation: true, output: prepared.output, metadata: { summary: prepared.summary } },
+  }], {
+    taskConfirmation: {
+      confirmationId: "12345678-1234-1234-1234-123456789012",
+      expiresAt: "2026-12-10T10:00:00Z",
+      items: [{}],
+    },
+  }).join("\n");
+  assert.ok(reply.includes(saved.params.title));
+  assert.ok(reply.includes(saved.params.body));
+  assert.match(reply, /Do not merge or deploy/u);
+  assert.match(reply, /Потвърждавам NovariumAI задача:/u);
+  assert.doesNotMatch(reply, /Потвърждавам NovariumAI Copilot задача:/u);
 
   await assert.rejects(
     () =>
@@ -127,7 +144,7 @@ test("creates one confirmed issue with the Copilot agent assignment", async () =
                 number: 123,
                 title: "Добави тестове",
                 url: "https://github.com/radostinvgeorgiev-commits/sunchron-backend/issues/123",
-                assignees: { nodes: [{ login: "copilot-swe-agent" }] },
+                assignees: { nodes: [{ id: "copilot-bot-node-id", login: "Copilot" }] },
               },
             },
           },
@@ -139,7 +156,10 @@ test("creates one confirmed issue with the Copilot agent assignment", async () =
 
   assert.equal(consumed, 1);
   assert.equal(result.number, 123);
-  assert.equal(result.assignees[0], "copilot-swe-agent");
+  assert.equal(result.assignees[0], "Copilot");
+  assert.equal(result.assigned, true);
+  assert.match(formatCopilotIssueResult(result), /потвърди възлагането/u);
+  assert.match(formatCopilotIssueResult({ ...result, assigned: false }), /не потвърди възлагането/u);
   assert.equal(requests.length, 2);
   assert.equal(requests[0].url, "https://api.github.com/graphql");
   assert.deepEqual(requests[1].body.variables.input.assigneeIds, [
@@ -157,6 +177,43 @@ test("creates one confirmed issue with the Copilot agent assignment", async () =
     requests[1].body.variables.input.agentAssignment.customInstructions,
     /Do not merge or deploy/u,
   );
+});
+
+test("a lost response after mutation is reported as uncertain without retrying", async () => {
+  let requests = 0;
+  await assert.rejects(
+    () => confirmCopilotIssue({
+      ownerId,
+      sessionId,
+      githubSessionId: "github-session-1",
+      confirmationId: "confirmation-1",
+      env,
+      resolveGitHubSession: async () => githubSession,
+      validateConfirmation: async () => ({
+        action: "github.write:copilot_assignment",
+        resource: {
+          ownerFingerprint: fingerprint("owner", ownerId),
+          githubLoginFingerprint: fingerprint("login", githubSession.login),
+          repository: env.GITHUB_REPOSITORY,
+          baseBranch: "main",
+        },
+        params: { title: "Test", body: "Test" },
+      }),
+      consumeConfirmation: async () => {},
+      executeWrite: async ({ execute }) => execute(),
+      fetchImpl: async () => {
+        requests += 1;
+        if (requests === 1) {
+          return new Response(JSON.stringify({
+            data: { repository: { id: "repo", suggestedActors: { nodes: [{ id: "agent", login: "copilot-swe-agent" }] } } },
+          }));
+        }
+        throw new Error("connection lost");
+      },
+    }),
+    (error) => error.code === "COPILOT_GITHUB_RESULT_UNCERTAIN",
+  );
+  assert.equal(requests, 2);
 });
 
 test("rejects a confirmation belonging to another owner before contacting GitHub", async () => {

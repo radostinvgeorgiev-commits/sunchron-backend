@@ -302,6 +302,7 @@ test("a step whose result could not be written down is told as maybe done, never
       name: "AuditSafetyError",
       code: "AUDIT_OUTCOME_UNCERTAIN",
     });
+
   const refused = () => Object.assign(new Error("Gmail отказа."), { code: "GOOGLE_PERMISSION_DENIED" });
   const run = async (outcomes, language) => {
     const group = await createTaskConfirmation({
@@ -378,5 +379,26 @@ test("a step whose result could not be written down is told as maybe done, never
   assert.equal(
     englishMixed.message,
     "The task finished in part: 1 of 3 steps succeeded. 1 of 3 steps may have been carried out, but its result could not be recorded. Check it before you repeat it. 1 of 3 steps was not carried out.",
+  );
+});
+
+test("a lost Copilot assignment response is not reported as not done", async () => {
+  const group = await createTaskConfirmation({
+    ownerId: "owner-1",
+    sessionId: "session-1",
+    taskId: "task-1",
+    items: [{ confirmationId: "copilot-1", capability: "code.copilot-task", toolId: "github-copilot-agent" }],
+    createConfirmation,
+  });
+  await assert.rejects(
+    () => confirmTaskWrite({
+      ownerId: "owner-1",
+      sessionId: "session-1",
+      taskConfirmationId: group.confirmationId,
+      executeCapability: async () => {
+        throw Object.assign(new Error("Connection lost"), { code: "COPILOT_GITHUB_RESULT_UNCERTAIN" });
+      },
+    }),
+    (error) => error.code === "TASK_WRITE_UNCERTAIN" && /преди да я повториш/u.test(error.message),
   );
 });

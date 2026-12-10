@@ -16,7 +16,9 @@ function confirmationError(message, code, status = 400) {
 // AUDIT_OUTCOME_UNCERTAIN) may have been done: it is counted neither as done
 // nor as not done, and the person is told to check it before trying again.
 function taskWriteError(total, failed, english = false) {
-  const uncertain = failed.filter((item) => item.code === "AUDIT_OUTCOME_UNCERTAIN").length;
+  const uncertain = failed.filter((item) =>
+    ["AUDIT_OUTCOME_UNCERTAIN", "COPILOT_GITHUB_RESULT_UNCERTAIN"].includes(item.code),
+  ).length;
   const done = total - failed.length;
   const notDone = failed.length - uncertain;
   const partly = english

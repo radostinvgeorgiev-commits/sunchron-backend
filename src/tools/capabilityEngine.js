@@ -806,7 +806,7 @@ const executors = Object.freeze({
       metadata: {
         confirmationId: prepared.confirmationId,
         confirmationType: "capability",
-        summary: `Създаване на GitHub Issue и възлагане към Copilot cloud agent в ${prepared.repository} за клона ${prepared.baseBranch}.`,
+        summary: prepared.summary,
       },
     };
   },

@@ -55,7 +55,7 @@ import {
   selectRelevantSkills,
 } from "../services/skillCatalogService.js";
 import {
-  adaptBookMemoryToLibrary,
+  adaptAvatarMemoriesToLibrary,
   buildLibraryContext,
   selectRelevantBooks,
 } from "../services/libraryCatalogService.js";
@@ -3883,22 +3883,16 @@ router.post("/chat", async (req, res) => {
       specialistMemory = "";
     }
   }
-  // The catalog is a bounded retrieval index over the person's real saved
-  // books. Only 1–3 relevant books enter the model context; source paths and
-  // sourceRef values remain outside the prompt.
+  // `visibleMemories` has already been isolated by owner and active project.
+  // Build the catalog from this same trusted set; specialist writing books
+  // are a separate feature and must not leak into the avatar's memory.
   let libraryContext = "";
   if (memoryAvailable && !image) {
-    try {
-      const storedBooks = await getBookMemoryService().list(ownerId);
-      const libraryBooks = adaptBookMemoryToLibrary(storedBooks);
-      const relevantBooks = selectRelevantBooks(libraryBooks, cleanMessage, {
-        maxBooks: 3,
-      });
-      libraryContext = buildLibraryContext(relevantBooks);
-    } catch (error) {
-      libraryContext = "";
-      logSafeError("[Avatar library] Retrieval failed", error);
-    }
+    const libraryBooks = adaptAvatarMemoriesToLibrary(visibleMemories);
+    const relevantBooks = selectRelevantBooks(libraryBooks, cleanMessage, {
+      maxBooks: 3,
+    });
+    libraryContext = buildLibraryContext(relevantBooks);
   }
   // Passages from the person's own files that match this question.
   const filePassages =

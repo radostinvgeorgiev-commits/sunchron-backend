@@ -1542,12 +1542,16 @@ async function liveSignedIn(origin) {
     }
   });
   await step("Жив сайт: плугините/специалистите се отварят, гласовите бутони са скрити", async () => {
-    await openNavigationGroup(page, "module-avatar-specialists");
-    await page.click("#assistantPickerBtn");
-    await page.waitForFunction(() => document.querySelectorAll(".assistant-picker [data-assistant]").length >= 13, null, { timeout: 8000 }).catch(() => {});
-    const shown = await page.locator(".assistant-picker [data-assistant]").count();
-    expect(shown >= 13, `няма 13 специалиста (вижда: ${shown})`);
-    await page.keyboard.press("Escape");
+    const sheet = page.locator(".v2-sheet[open]");
+    try {
+      await page.locator("#composerPluginsBtn").click();
+      await sheet.waitFor({ state: "visible", timeout: 5000 });
+      await sheet.locator("[data-v2-specialist]").first().waitFor({ timeout: 8000 });
+      const shown = await sheet.locator("[data-v2-specialist]").count();
+      expect(shown >= 13, `няма 13 специалиста (вижда: ${shown})`);
+    } finally {
+      if (await sheet.isVisible()) await sheet.locator(".v2-sheet-close").click();
+    }
     expect(await page.locator("#talkBtn").isHidden(), "гласовият бутон не е скрит");
   });
   await step("Жив сайт: групата „Още“ събира личните настройки", async () => {

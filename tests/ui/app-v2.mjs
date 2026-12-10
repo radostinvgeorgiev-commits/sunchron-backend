@@ -90,6 +90,16 @@ async function verifyViewport(page, origin, viewport) {
     await sheet.locator("[data-v2-senior]").uncheck();
     await sheet.locator('.v2-theme[data-theme="cosmos"]').click();
     await sheet.locator(".v2-sheet-close").click();
+
+    // The internal browser is launched from the same Services sheet users see,
+    // not from the legacy sidebar button (which is hidden in the v2 layout).
+    await page.locator("#composerServicesBtn").click();
+    await sheet.waitFor({ timeout: 5000 });
+    await sheet.getByRole("button", { name: "Браузър", exact: true }).click();
+    const browserPanel = page.locator("#nvWebPanel");
+    await browserPanel.waitFor({ state: "visible", timeout: 5000 });
+    await browserPanel.locator('[data-web="close"]').click();
+    await browserPanel.waitFor({ state: "hidden", timeout: 5000 });
   } finally {
     page.off("request", onRequest);
   }

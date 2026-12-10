@@ -18,6 +18,7 @@
     auto: "Автоматичен · препоръчано",
     "vertex-gemini-2.5-flash": "Vertex Gemini · Google Cloud",
     "vertex-gemma-4-26b": "Vertex Gemma · Google Cloud",
+    "vertex-deepseek-v4.1-flash": "DeepSeek V4.1 Flash · Google Cloud",
   });
   const PROJECT_TOOL_OPTIONS = Object.freeze([
     Object.freeze({ id: "synchron-agent-chat", label: "AI разговор" }),

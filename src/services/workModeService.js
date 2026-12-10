@@ -85,6 +85,11 @@ const AGENT_MODELS = Object.freeze({
     provider: "vertex-open",
     apiModel: "google/gemma-4-26b-a4b-it-maas",
   },
+  "vertex-deepseek-v4.1-flash": {
+    label: "DeepSeek V4.1 Flash",
+    provider: "vertex-open",
+    apiModel: "deepseek-ai/deepseek-v4.1-flash-maas",
+  },
 });
 
 const LEGACY_AGENT_MODELS = new Set([
@@ -99,7 +104,6 @@ const LEGACY_AGENT_MODELS = new Set([
   "gemini-2.5-flash",
   "grok-3-mini",
   "vertex-gpt-oss-120b",
-  "vertex-deepseek-v4.1-flash",
   "vertex-glm-5.2",
   "grok-4.5",
 ]);
@@ -353,6 +357,7 @@ export const CHAT_MODEL_CHOICES = Object.freeze([
   { id: "grok", label: "Grok 4.5", hint: "xAI · силен" },
   { id: "openai", label: "GPT-5.3 Codex", hint: "OpenAI · силен" },
   { id: "vertex-gemma-4-26b", label: "Vertex Gemma", hint: "Google Cloud · икономичен" },
+  { id: "vertex-deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", hint: "Google Cloud · силен" },
 ]);
 
 // Models offered in the header picker while in "Работа" (the work agent's
@@ -365,6 +370,7 @@ export const WORK_MODEL_CHOICES = Object.freeze([
   { id: "grok", label: "Grok 4.5", hint: "xAI" },
   { id: "openai", label: "GPT-5.3 Codex", hint: "OpenAI" },
   { id: "vertex-gemma-4-26b", label: "Vertex Gemma", hint: "Google Cloud" },
+  { id: "vertex-deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", hint: "Google Cloud" },
 ]);
 
 export function resolveChatModelChoice(value) {

@@ -33,6 +33,7 @@ const VALID_MODELS = new Set([
   "auto",
   "vertex-gemini-2.5-flash",
   "vertex-gemma-4-26b",
+  "vertex-deepseek-v4.1-flash",
 ]);
 const LEGACY_MODEL_MIGRATIONS = new Map([
   ...[
@@ -48,7 +49,6 @@ const LEGACY_MODEL_MIGRATIONS = new Map([
     "grok-3-mini",
     "grok-4.5",
     "vertex-gpt-oss-120b",
-    "vertex-deepseek-v4.1-flash",
     "vertex-glm-5.2",
   ].map((model) => [model, "vertex-gemini-2.5-flash"]),
 ]);

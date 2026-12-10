@@ -126,12 +126,6 @@ async function withAvatarProfile(page, openMine, testProfile) {
   }
 }
 
-async function openLeftDropdown(page) {
-  await page.locator("#chatInput").waitFor({ state: "visible", timeout: 10000 });
-  await openNavigationGroup(page, "module-browser-links");
-  return page.locator("#sidebar");
-}
-
 async function openToolsFromSidebar(page) {
   await showSidebar(page);
   await openNavigationGroup(page, "module-network-calls");
@@ -1475,7 +1469,8 @@ async function liveSignedIn(origin) {
   });
   await step("Жив сайт: телевизията се отваря с бутон и пази гледането в сайта", () => television(page, "live"));
   await step("Жив сайт: аватарът уточнява в долния чат", async () => {
-    const fresh = page.locator("#newChatBtn:visible, #mobileNewChatBtn:visible").first();
+    const fresh = page.locator("#composerNewChatBtn");
+    await fresh.waitFor({ state: "visible", timeout: 10000 });
     await fresh.click();
     expect(await page.locator(".avatar-composer-label").isVisible(), "аватарът не се вижда в композитора");
     const send = async (value) => {
@@ -1496,8 +1491,11 @@ async function liveSignedIn(origin) {
     const panel = page.locator("#nvWebPanel");
     const compose = page.locator("#chatInput");
     try {
-      await openLeftDropdown(page);
-      await page.locator("#webPanelBtn").click();
+      await page.locator("#composerServicesBtn").click();
+      const services = page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
+      await services.waitFor({ state: "visible", timeout: 5000 });
+      await services.getByRole("button", { name: "Браузър", exact: true }).click();
+      await panel.waitFor({ state: "visible", timeout: 10000 });
       expect((await panel.locator('[data-web="question"]').count()) === 0, "има втори AI разговор в панела");
       await panel.locator('[data-web="browser"]').click();
       const preview = panel.frameLocator(".nv-web-browser iframe:not([hidden])").frameLocator("#nvWebContent");

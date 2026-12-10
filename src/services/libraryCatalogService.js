@@ -79,3 +79,34 @@ export function buildLibraryContext(books) {
   });
   return ["[БИБЛИОТЕКА НА АВАТАРА]", ...lines].join("\n");
 }
+
+// Adapts the existing per-person Book Memory records to the compact catalog.
+// Physical locations stay in the existing records and are never sent to the AI.
+export function adaptBookMemoryToLibrary(books) {
+  return (Array.isArray(books) ? books : [])
+    .filter((book) => book && typeof book === "object")
+    .map((book) => {
+      const facts = (Array.isArray(book.facts) ? book.facts : [])
+        .map((fact) => (typeof fact?.text === "string" ? fact.text : ""))
+        .filter(Boolean);
+      const section =
+        typeof book.domain === "string" && LIBRARY_SECTIONS.includes(book.domain)
+          ? book.domain
+          : "general";
+      return {
+        title: typeof book.title === "string" ? book.title : "",
+        section,
+        sourceType: "firestore",
+        keywords: [
+          typeof book.domain === "string" ? book.domain : "",
+          typeof book.title === "string" ? book.title : "",
+          ...((Array.isArray(book.facts) ? book.facts : [])
+            .flatMap((fact) => [fact?.kind, fact?.name])
+            .filter((value) => typeof value === "string")),
+        ],
+        summary: facts.slice(0, 3).join(" "),
+        facts,
+      };
+    })
+    .filter((book) => book.title || book.summary || book.keywords.some(Boolean));
+}

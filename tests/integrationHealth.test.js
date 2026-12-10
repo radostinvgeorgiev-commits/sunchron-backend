@@ -37,7 +37,7 @@ test("integration status exposes Google Cloud and Vertex code readiness without 
       { id: "vertex-gemini", configured: false },
     );
     assert.equal(status.core.memory.backend, "firestore");
-    assert.equal(status.tools.length, 28);
+    assert.equal(status.tools.length, 29);
     const codeWrite = status.tools.find(({ id }) => id === "github-write");
     assert.equal(codeWrite.configured, false);
     assert.equal(codeWrite.authenticated, true);

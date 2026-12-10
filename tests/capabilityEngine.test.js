@@ -96,6 +96,14 @@ test("регистрира директния NovariumAI Code Write адапте
   assert.equal(isToolExecutable("github-write"), true);
 });
 
+test("Copilot Cloud Agent is a separate confirmed GitHub capability", () => {
+  const result = resolveCapability("code.copilot-task");
+  assert.equal(result.tool.id, "github-copilot-agent");
+  assert.equal(result.permission.action, "github.write");
+  assert.equal(result.requiresConfirmation, true);
+  assert.equal(isToolExecutable("github-copilot-agent"), true);
+});
+
 test("Calendar Write има изпълним адаптер и изисква потвърждение", () => {
   const result = resolveCapability("calendar.write");
   assert.equal(result.tool.id, "google-calendar-write");

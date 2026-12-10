@@ -13,7 +13,7 @@ test.beforeEach(() => resetToolRegistryForTests());
 
 test("регистрира съществуващите интеграции с пълни метаданни", () => {
   registerCoreTools();
-  assert.equal(listTools().length, 28);
+  assert.equal(listTools().length, 29);
   // „Моите задачи“, each person's own list (item 3, fix 4).
   assert.deepEqual(getTool("personal-todos").capabilities, ["todos.read", "todos.add"]);
   assert.equal(getTool("personal-todos").requiresConfirmation, false);
@@ -31,6 +31,7 @@ test("регистрира съществуващите интеграции с 
     "code.search",
     "commit.read",
     "code.task-status",
+    "code.copilot-task-status",
     "issues.read",
     "pull-requests.read",
     "actions.read",
@@ -38,6 +39,10 @@ test("регистрира съществуващите интеграции с 
   assert.equal(getTool("github-write").enabled, true);
   assert.equal(getTool("github-write").requiresConfirmation, true);
   assert.equal(getTool("github-write").healthStatus, "unavailable");
+  assert.deepEqual(getTool("github-copilot-agent").capabilities, [
+    "code.copilot-task",
+  ]);
+  assert.equal(getTool("github-copilot-agent").requiresConfirmation, true);
   assert.equal(getTool("github-confirmed-write").requiresConfirmation, true);
   assert.deepEqual(getTool("github-confirmed-write").capabilities, [
     "github.branch.create",

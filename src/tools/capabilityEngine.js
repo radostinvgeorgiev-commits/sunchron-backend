@@ -88,6 +88,11 @@ import {
   prepareCodeTask,
 } from "../services/codeTaskService.js";
 import {
+  confirmCopilotIssue,
+  formatCopilotIssueResult,
+  prepareCopilotIssue,
+} from "../services/copilotIssueService.js";
+import {
   isMergedBranchCleanupPlanRequest,
   prepareMergedBranchCleanup,
 } from "../services/githubBranchCleanupService.js";
@@ -217,6 +222,18 @@ export function getToolRuntimeAvailability(
       return configured(
         Boolean(input.githubSessionId || input.githubSession),
         "GitHub Write изисква удостоверена собственическа сесия.",
+        "CAPABILITY_AUTH_REQUIRED",
+      );
+    case "github-copilot-agent":
+      if (!hasEnvironment(env, "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET")) {
+        return configured(
+          false,
+          "GitHub Copilot връзката не е конфигурирана.",
+        );
+      }
+      return configured(
+        Boolean(input.githubSessionId || input.githubSession),
+        "Възлагането към Copilot изисква удостоверена собственическа GitHub сесия.",
         "CAPABILITY_AUTH_REQUIRED",
       );
     case "github-confirmed-write":
@@ -705,6 +722,16 @@ const executors = Object.freeze({
       }
       return answerGitHubItemStatus(issueNumber, readOptions);
     }
+    if (capability === "code.copilot-task-status") {
+      const issueNumber = extractGitHubTaskNumber(input.message);
+      if (!issueNumber) {
+        throw new CapabilityError(
+          "Посочи номера на GitHub Issue или Pull Request за проверка.",
+          "MISSING_ISSUE_NUMBER",
+        );
+      }
+      return answerGitHubItemStatus(issueNumber, readOptions);
+    }
     if (isMergedBranchCleanupPlanRequest(input.message)) {
       return prepareMergedBranchCleanup({ ownerId: input.ownerId });
     }
@@ -746,6 +773,40 @@ const executors = Object.freeze({
       metadata: {
         confirmationId: prepared.confirmationId,
         confirmationType: "code-task",
+      },
+    };
+  },
+  "github-copilot-agent": async ({ input, confirmed }) => {
+    if (confirmed) {
+      const issue = await confirmCopilotIssue({
+        ownerId: input.ownerId,
+        sessionId: input.sessionId,
+        githubSessionId: input.githubSessionId,
+        confirmationId: requiredInput(input.confirmationId, "confirmationId"),
+      });
+      return {
+        output: formatCopilotIssueResult(issue),
+        metadata: {
+          issueNumber: issue.number,
+          issueUrl: issue.url,
+        },
+      };
+    }
+    const githubSession =
+      input.githubSession || (await getGitHubSession(input.githubSessionId));
+    const prepared = await prepareCopilotIssue({
+      ownerId: input.ownerId,
+      sessionId: input.sessionId,
+      githubSession,
+      message: input.message,
+      workContext: input.workContext,
+    });
+    return {
+      output: prepared.output,
+      metadata: {
+        confirmationId: prepared.confirmationId,
+        confirmationType: "capability",
+        summary: prepared.summary,
       },
     };
   },
@@ -1467,6 +1528,7 @@ export async function executeCapability(capability, input = {}, options = {}) {
       options.prepareConfirmation === true &&
       [
         "github-write",
+        "github-copilot-agent",
         "github-confirmed-write",
         "google-calendar-write",
         "gmail-read",

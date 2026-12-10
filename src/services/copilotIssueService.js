@@ -214,7 +214,6 @@ async function createAssignedIssue({
           customInstructions:
             "Follow AGENTS.md and .github/copilot-instructions.md. Implement only this issue, run the focused tests, and open a pull request against the requested base branch. Do not merge or deploy.",
           customAgent: "",
-          model: "",
         },
       },
     },

@@ -145,6 +145,10 @@ test("creates one confirmed issue with the Copilot agent assignment", async () =
   assert.deepEqual(requests[1].body.variables.input.assigneeIds, [
     "copilot-bot-node-id",
   ]);
+  assert.deepEqual(
+    Object.keys(requests[1].body.variables.input.agentAssignment).sort(),
+    ["baseRef", "customAgent", "customInstructions", "targetRepositoryId"],
+  );
   assert.equal(
     requests[1].body.variables.input.agentAssignment.baseRef,
     "main",

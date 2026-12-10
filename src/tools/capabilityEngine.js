@@ -19,6 +19,9 @@ import {
 } from "../services/notionService.js";
 import { sendTelegramMessage } from "../services/telegramService.js";
 import { sendDiscordWebhook } from "../services/discordService.js";
+import { getWeatherForecast } from "../services/weatherService.js";
+import { getExchangeRates } from "../services/fxRatesService.js";
+import { getCryptoPrices } from "../services/marketDataService.js";
 import { answerGitHubItemStatus, answerGitHubReadRequest } from "../services/githubService.js";
 import { useEnglishReplyFallback } from "../config/replyLanguage.js";
 import { getPersonalTodoService, isTodoDate } from "../services/personalTodoService.js";
@@ -339,6 +342,10 @@ export function getToolRuntimeAvailability(
         Boolean(input.webhookUrl || env.DISCORD_WEBHOOK_URL),
         "Discord не е конфигуриран (липсва DISCORD_WEBHOOK_URL).",
       );
+    case "open-meteo-weather":
+    case "ecb-fx-rates":
+    case "coingecko-market":
+      return configured(true, "");
     default:
       return configured(false, "Инструментът няма runtime проверка.");
   }
@@ -1390,6 +1397,65 @@ const executors = Object.freeze({
       return "Изпратих Discord съобщение успешно.";
     }
     return null;
+  },
+  "open-meteo-weather": async ({ capability, input }) => {
+    if (capability !== "weather.read") return null;
+    const raw = String(input.city || input.message || "").trim();
+    const cityMatch = raw.match(/(?:в(?:ъв)?|за)\s+([А-ЯЁA-Z][а-яёa-zA-Z-]{2,30})/u);
+    const city = input.city || cityMatch?.[1] || "София";
+    const fetchOpts = input.fetchImpl ? { fetchImpl: input.fetchImpl } : {};
+    const forecast = await getWeatherForecast(
+      {
+        city,
+        ...(Number.isFinite(input.latitude) ? { latitude: input.latitude } : {}),
+        ...(Number.isFinite(input.longitude) ? { longitude: input.longitude } : {}),
+      },
+      fetchOpts,
+    );
+    const loc = forecast?.location?.name || city;
+    const cur = forecast?.current;
+    const daily = Array.isArray(forecast?.daily) ? forecast.daily.slice(0, 3) : [];
+    const lines = [
+      `Времето в ${loc} (Open-Meteo):`,
+      cur ? `• Сега: ${cur.temperature ?? "—"}°C, вятър ${cur.windSpeed ?? cur.windspeed ?? "—"} km/h` : null,
+      ...daily.map((d) => `• ${d.date}: ${d.temperatureMin ?? d.min ?? "—"}°C – ${d.temperatureMax ?? d.max ?? "—"}°C`),
+    ].filter(Boolean);
+    return lines.join("\n");
+  },
+  "ecb-fx-rates": async ({ capability, input }) => {
+    if (capability !== "fx.read") return null;
+    const msg = String(input.message || "");
+    const amtMatch = msg.match(/\b(\d+(?:[.,]\d+)?)\s*(EUR|USD|GBP|BGN|CHF)\b/iu);
+    const amount = input.amount || (amtMatch ? Number(amtMatch[1].replace(",", ".")) : 1);
+    const base = input.base || (amtMatch ? amtMatch[2].toUpperCase() : "EUR");
+    const symbols = input.symbols || ["EUR", "BGN", "USD", "GBP", "CHF"].filter((c) => c !== base);
+    const fetchOpts = input.fetchImpl ? { fetchImpl: input.fetchImpl } : {};
+    const data = await getExchangeRates({ base, symbols, amount }, fetchOpts);
+    const lines = [
+      `Валутни курсове на ЕЦБ (${data.date || "актуални"}) за ${data.amount} ${data.base}:`,
+      ...Object.entries(data.rates || {}).map(([cur, val]) => `• ${cur}: ${val}`),
+    ];
+    return lines.join("\n");
+  },
+  "coingecko-market": async ({ capability, input }) => {
+    if (capability !== "market.read") return null;
+    const msg = String(input.message || "").toLowerCase();
+    const detected = [];
+    if (/\b(?:btc|bitcoin|биткойн)\b/u.test(msg)) detected.push("bitcoin");
+    if (/\b(?:eth|ethereum|етериум)\b/u.test(msg)) detected.push("ethereum");
+    if (/\b(?:sol|solana|солана)\b/u.test(msg)) detected.push("solana");
+    if (/\b(?:xrp|ripple)\b/u.test(msg)) detected.push("ripple");
+    const ids = input.ids || (detected.length ? detected : ["bitcoin", "ethereum", "solana"]);
+    const fetchOpts = input.fetchImpl ? { fetchImpl: input.fetchImpl } : {};
+    const data = await getCryptoPrices({ ids, vsCurrencies: input.vsCurrencies || ["eur", "usd"] }, fetchOpts);
+    const lines = [
+      "Актуални крипто цени (CoinGecko, само за информация):",
+      ...Object.entries(data.prices || {}).map(([coin, p]) => {
+        const ch = typeof p?.eur_24h_change === "number" ? ` (${p.eur_24h_change >= 0 ? "+" : ""}${p.eur_24h_change.toFixed(2)}% 24ч)` : "";
+        return `• ${coin.toUpperCase()}: €${p?.eur ?? "—"} / $${p?.usd ?? "—"}${ch}`;
+      }),
+    ];
+    return lines.join("\n");
   },
 });
 

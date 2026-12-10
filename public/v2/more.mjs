@@ -1,43 +1,65 @@
-// "Още" for the unified shell (app-v2.js), loaded only when the tab is first
-// pressed: the other sections, the four themes and Старши режим. Every entry
-// fires an event the app already handles.
+// "Услуги" — single unified hub containing every section, tool, setting,
+// theme and account action in NovariumAI, replacing both the old bottom bar
+// and the slide-out sidebar menu.
 import { createSheet, heading, sheetButton, show } from "./sheet.mjs";
 
-const SCREENS = [
-  {
-    label: "Специалисти (30) · Скилове",
-    icon: "fa-user-tie",
-    sheet: "specialists",
-  },
-  {
-    label: "Търсене в моите неща",
-    icon: "fa-magnifying-glass",
-    sheet: "search",
-  },
+const EVERYDAY = [
+  { label: "Моят ден", icon: "fa-sun", sheet: "day" },
+  { label: "Моята седмица", icon: "fa-calendar-week", event: "novarium:weekly-plan" },
+  { label: "Задачи и напомняния", icon: "fa-list-check", clickId: "focusBtn" },
+  { label: "Рутини", icon: "fa-repeat", event: "novarium:routines" },
+  { label: "История на разговорите", icon: "fa-clock-rotate-left", sheet: "history" },
+];
+
+const PEOPLE = [
+  { label: "Хора", icon: "fa-user-group", sheet: "people" },
+  { label: "Социална мрежа", icon: "fa-users", event: "novarium:community" },
+  { label: "Съобщения и Видео", icon: "fa-comments", event: "novarium:dm" },
+  { label: "Входящи", icon: "fa-inbox", clickId: "inboxBtn" },
+  { label: "Сравни модели", icon: "fa-scale-balanced", event: "novarium:blind-compare" },
+];
+
+const MEMORY_MEDIA = [
+  { label: "Памет", icon: "fa-brain", clickId: "memoryBtn" },
+  { label: "Моите файлове", icon: "fa-folder-open", event: "novarium:knowledge-files" },
+  { label: "Търсене в моите неща", icon: "fa-magnifying-glass", sheet: "search" },
+  { label: "Моите данни", icon: "fa-shield-halved", clickId: "myDataBtn" },
+  { label: "Телевизия и Радио", icon: "fa-tv", clickId: "televisionBtn" },
+  { label: "Снимки", icon: "fa-image", event: "novarium:draw-image" },
+  { label: "Запис от среща", icon: "fa-microphone-lines", event: "novarium:meeting" },
+];
+
+const SERVICES = [
+  { label: "Плъгини (33) · Скилове", icon: "fa-wand-magic-sparkles", sheet: "specialists" },
+  { label: "Услуги", icon: "fa-screwdriver-wrench", event: "novarium:services" },
+  { label: "Пазар", icon: "fa-store", event: "novarium:market" },
+  { label: "Добавки", icon: "fa-puzzle-piece", clickId: "sidebarPluginsBtn" },
+  { label: "Каузи (80%)", icon: "fa-hand-holding-heart", event: "novarium:causes" },
+  { label: "Дневна викторина", icon: "fa-star", event: "novarium:daily-quiz" },
+  { label: "Търси в интернет", icon: "fa-magnifying-glass", event: "novarium:web-search" },
+  { label: "Браузър", icon: "fa-globe", clickId: "webPanelBtn" },
   { label: "Център за доверие", icon: "fa-shield-halved", sheet: "trust" },
 ];
 
-const SECTIONS = [
-  { label: "Пазар", icon: "fa-store", event: "novarium:market" },
-  {
-    label: "Услуги",
-    icon: "fa-screwdriver-wrench",
-    event: "novarium:services",
-  },
-  { label: "Каузи", icon: "fa-hand-holding-heart", event: "novarium:causes" },
-  {
-    label: "Моите файлове",
-    icon: "fa-folder-open",
-    event: "novarium:knowledge-files",
-  },
-  {
-    label: "Търси в интернет",
-    icon: "fa-magnifying-glass",
-    event: "novarium:web-search",
-  },
+const OWNER_TOOLS = [
+  { label: "Проекти", icon: "fa-folder-tree", clickId: "projectsMenuBtn" },
+  { label: "Код", icon: "fa-code", clickId: "codeMenuBtn" },
+  { label: "Работен център", icon: "fa-table-cells-large", clickId: "workCenterBtn" },
+  { label: "Активност", icon: "fa-chart-column", clickId: "activityBtn" },
+];
+
+const ACCOUNT = [
+  { label: "Моят аватар", icon: "fa-user-astronaut", event: "novarium:avatar-profile" },
+  { label: "Публичен линк", icon: "fa-link", event: "novarium:avatar-link" },
+  { label: "Профил", icon: "fa-user", clickId: "profileStatusBtn" },
+  { label: "Планове", icon: "fa-wallet", href: "/plans" },
+  { label: "Поверителност", icon: "fa-shield-halved", href: "/privacy" },
+  { label: "Помощ и връзки", icon: "fa-circle-question", href: "/help" },
+  { label: "Изход", icon: "fa-arrow-right-from-bracket", clickId: "sidebarLogoutBtn" },
 ];
 
 let sheet = null;
+let ownerSection = null;
 
 function themeChoices() {
   const theme = globalThis.NovariumTheme;
@@ -88,48 +110,56 @@ function seniorSwitch() {
   return label;
 }
 
-function build(context) {
-  const dialog = createSheet("Още");
+function appendItems(container, items, dialog, context) {
+  for (const item of items) {
+    const dataset = item.sheet
+      ? { v2Sheet: item.sheet }
+      : item.event
+        ? { v2Event: item.event }
+        : {};
+    container.append(
+      sheetButton(
+        item.label,
+        item.icon,
+        () => {
+          dialog.close();
+          context.closeMobileMenu();
+          if (item.sheet) {
+            context.openSheet(item.sheet);
+          } else if (item.event) {
+            context.dispatch(item.event);
+          } else if (item.clickId) {
+            document.getElementById(item.clickId)?.click();
+          } else if (item.href) {
+            globalThis.location.assign(item.href);
+          }
+        },
+        dataset,
+      ),
+    );
+  }
+}
+
+function buildGroup(title, items, dialog, context) {
+  const wrap = document.createElement("div");
+  wrap.className = "v2-services-group";
   const list = document.createElement("div");
   list.className = "v2-sheet-list";
-  // Screens of their own, each loaded only when pressed.
-  for (const screen of SCREENS) {
-    list.append(
-      sheetButton(
-        screen.label,
-        screen.icon,
-        () => {
-          dialog.close();
-          context.closeMobileMenu();
-          context.openSheet(screen.sheet);
-        },
-        { v2Sheet: screen.sheet },
-      ),
-    );
-  }
-  for (const section of SECTIONS) {
-    list.append(
-      sheetButton(
-        section.label,
-        section.icon,
-        () => {
-          dialog.close();
-          context.closeMobileMenu();
-          context.dispatch(section.event);
-        },
-        { v2Event: section.event },
-      ),
-    );
-  }
-  list.append(
-    sheetButton("Всички менюта", "fa-bars", () => {
-      dialog.close();
-      document.getElementById("mobileMenuBtn")?.click();
-    }),
-  );
+  appendItems(list, items, dialog, context);
+  wrap.append(heading(title), list);
+  return wrap;
+}
+
+function build(context) {
+  const dialog = createSheet("Услуги");
+  ownerSection = buildGroup("Проекти & Код", OWNER_TOOLS, dialog, context);
   dialog.append(
-    heading("Още"),
-    list,
+    buildGroup("Услуги, Пазар & Плъгини", SERVICES, dialog, context),
+    buildGroup("Ежедневие & Задачи", EVERYDAY, dialog, context),
+    buildGroup("Хора & Комуникация", PEOPLE, dialog, context),
+    buildGroup("Памет, Файлове & Медия", MEMORY_MEDIA, dialog, context),
+    ownerSection,
+    buildGroup("Профил & Акаунт", ACCOUNT, dialog, context),
     heading("Изглед"),
     themeChoices(),
     seniorSwitch(),
@@ -139,6 +169,10 @@ function build(context) {
 
 export function open(context) {
   if (!sheet) sheet = build(context);
+  if (ownerSection) {
+    const ownerBtn = document.getElementById("projectsMenuBtn");
+    ownerSection.hidden = !ownerBtn || ownerBtn.hidden;
+  }
   const senior = sheet.querySelector("[data-v2-senior]");
   if (senior && globalThis.NovariumTheme)
     senior.checked = globalThis.NovariumTheme.isSeniorMode();

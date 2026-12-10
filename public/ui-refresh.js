@@ -272,9 +272,9 @@
     const chosen = choices.find((choice) => choice.id === current) || choices[0];
     label.textContent = chosen
       ? chosen.id === "auto"
-        ? text("Автоматичен")
+        ? text("Модели")
         : chosen.label
-      : "NovariumAI";
+      : text("Модели");
     // On a phone the button is a circle: its name shows on hover.
     button.title = `${text("Модел")}: ${label.textContent}`;
     menu.replaceChildren(
@@ -353,7 +353,10 @@
     .then((response) => (response.ok ? response.json() : null))
     .then((data) => {
       choices = Array.isArray(data?.items) ? data.items : [];
-      if (!choices.some((choice) => choice.id === current && choice.available !== false)) current = "auto";
+      if (!choices.some((choice) => choice.id === current && choice.available !== false)) {
+        const firstAvailable = choices.find((choice) => choice.available !== false);
+        current = firstAvailable ? firstAvailable.id : "vertex-gemini-2.5-flash";
+      }
       render();
     })
     .catch(() => render());
@@ -367,8 +370,8 @@
 })();
 
 (() => {
-  // Keep only model and advice controls in the composer. Specialist and work
-  // mode choices live in their navigation groups.
+  // Keep unified composer actions in one row; account menu lives under the logo.
+  const text = (value) => globalThis.NovariumLocale?.text?.(value) ?? value;
   const header = document.querySelector(".chat-toolbar");
   const inputArea = document.querySelector(".chat-input-area");
   if (!header || !inputArea) return;
@@ -380,6 +383,131 @@
   const slot = document.createElement("div");
   slot.className = "composer-pickers";
   inputArea.querySelector("#attachBtn")?.after(slot);
+
+  const makeComposerBtn = (id, label, iconClass, onClick) => {
+    let btn = document.getElementById(id);
+    if (!btn) {
+      btn = document.createElement("button");
+      btn.id = id;
+      btn.type = "button";
+      btn.className = "composer-bar-btn";
+      btn.title = text(label);
+      btn.setAttribute("aria-label", text(label));
+      const icon = document.createElement("i");
+      icon.className = `fa-solid ${iconClass}`;
+      icon.setAttribute("aria-hidden", "true");
+      const span = document.createElement("span");
+      span.textContent = text(label);
+      btn.append(icon, span);
+      btn.addEventListener("click", onClick);
+    }
+    return btn;
+  };
+
+  const avatarBtn = makeComposerBtn("composerAvatarBtn", "Аватар", "fa-user-astronaut", () => {
+    document.dispatchEvent(new CustomEvent("novarium:avatar-profile"));
+  });
+  const newChatBarBtn = makeComposerBtn("composerNewChatBtn", "Нов чат", "fa-pen-to-square", () => {
+    document.getElementById("newChatBtn")?.click();
+  });
+  const historyBtn = makeComposerBtn("composerHistoryBtn", "История", "fa-clock-rotate-left", () => {
+    if (globalThis.NovariumV2?.openSheet) {
+      globalThis.NovariumV2.openSheet("history");
+    } else {
+      document.getElementById("mobileMenuBtn")?.click();
+    }
+  });
+  const pluginsBtn = makeComposerBtn("composerPluginsBtn", "Плъгини", "fa-wand-magic-sparkles", () => {
+    if (globalThis.NovariumV2?.openSheet) {
+      globalThis.NovariumV2.openSheet("specialists");
+    } else {
+      document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
+    }
+  });
+  const servicesBtn = makeComposerBtn("composerServicesBtn", "Услуги", "fa-screwdriver-wrench", () => {
+    if (globalThis.NovariumV2?.openSheet) {
+      globalThis.NovariumV2.openSheet("more");
+    } else {
+      document.dispatchEvent(new CustomEvent("novarium:services"));
+    }
+  });
+
+  // Top-left NovariumAI logo button that opens the account/settings menu
+  // (Profile, Plans, Privacy, Theme, Senior mode, Logout + spend ring).
+  const chatContainer = document.getElementById("chat-container");
+  if (chatContainer && !document.getElementById("brandAccountBar")) {
+    const bar = document.createElement("div");
+    bar.id = "brandAccountBar";
+    bar.className = "brand-account-bar";
+
+    const logoBtn = document.createElement("button");
+    logoBtn.id = "brandAccountBtn";
+    logoBtn.type = "button";
+    logoBtn.className = "brand-account-btn";
+    logoBtn.setAttribute("aria-haspopup", "menu");
+    logoBtn.setAttribute("aria-expanded", "false");
+    logoBtn.setAttribute("aria-controls", "brandAccountMenu");
+
+    const logoImg = document.createElement("img");
+    logoImg.src = "/novariumai-mark.png";
+    logoImg.alt = "";
+    const logoText = document.createElement("span");
+    logoText.className = "brand-account-text";
+    const logoTitle = document.createElement("strong");
+    logoTitle.textContent = "NovariumAI";
+    const logoSub = document.createElement("small");
+    logoSub.textContent = text("Личен AI аватар");
+    logoText.append(logoTitle, logoSub);
+    logoBtn.append(logoImg, logoText);
+
+    const dropdown = document.createElement("div");
+    dropdown.id = "brandAccountMenu";
+    dropdown.className = "brand-account-menu";
+    dropdown.hidden = true;
+
+    const closeDropdown = () => {
+      dropdown.hidden = true;
+      logoBtn.setAttribute("aria-expanded", "false");
+    };
+
+    logoBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const willOpen = dropdown.hidden;
+      if (willOpen) {
+        const profileActions = document.getElementById("profileActions");
+        if (profileActions) {
+          profileActions.hidden = false;
+          if (profileActions.parentElement !== dropdown) {
+            dropdown.append(profileActions);
+          }
+        }
+        dropdown.hidden = false;
+        logoBtn.setAttribute("aria-expanded", "true");
+      } else {
+        closeDropdown();
+      }
+    });
+
+    dropdown.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (event.target.closest("button, a")) {
+        if (!event.target.closest("#themeSwitcher")) closeDropdown();
+      }
+    });
+    document.addEventListener("click", (event) => {
+      if (!dropdown.hidden && !bar.contains(event.target) && !dropdown.contains(event.target)) {
+        closeDropdown();
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !dropdown.hidden) closeDropdown();
+    });
+
+    bar.append(logoBtn);
+    document.body.append(dropdown);
+    chatContainer.prepend(bar);
+  }
+
   const placeNavigationControls = () => {
     const assistant = document.querySelector(".assistant-title");
     const workMode = document.getElementById("workModeToolbarBtn");
@@ -393,8 +521,13 @@
   };
   const place = () => {
     const pickers = [
+      avatarBtn,
+      newChatBarBtn,
+      historyBtn,
       document.querySelector(".model-title"),
       document.getElementById("councilModeBtn"),
+      pluginsBtn,
+      servicesBtn,
     ].filter(Boolean);
     for (const [index, picker] of pickers.entries()) {
       if (slot.children[index] !== picker) slot.insertBefore(picker, slot.children[index] || null);

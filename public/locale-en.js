@@ -1099,7 +1099,8 @@ NovariumAI никога не запомня сам. Записва само ко
 Разреши Gmail|Allow Gmail
 Преместването в кошчето иска още едно разрешение за Gmail.|Moving a letter to the bin needs one more Gmail permission.
 Как работи|How it works
-Специалисти|Specialists
+Плъгини|Plugins
+Специалисти|Plugins
 Цени|Pricing
 Започни безплатно|Start free
 Личен AI аватар за разговори, задачи и памет — под твой контрол.|A personal AI avatar for conversations, tasks and memory — under your control.
@@ -1114,7 +1115,36 @@ NovariumAI никога не запомня сам. Записва само ко
 Контакт|Contact
 Прозрачност|Transparency
 Планове|Plans
-Аватар & Специалисти|Avatar & Specialists
+Аватар & Плъгини|Avatar & Plugins
+Аватар & Специалисти|Avatar & Plugins
+Аватар|Avatar
+Нов чат|New chat
+История|History
+Услуги|Services
+Офис|Office
+Ден|Day
+Паметта на офиса|Office memory
+Контакт|Contact
+Среща|Meeting
+Процедура|Procedure
+Срок|Deadline
+Пазар|Market
+Анализ|Analysis
+Паметта на пазарите|Market memory
+Инструмент|Instrument
+Риск правило|Risk rule
+Сделка|Trade
+Спорт|Sports
+Мач|Fixture
+Спортната памет|Sports memory
+Отбор или играч|Team or player
+Турнир|Tournament
+Тактика|Tactics
+Офис секретар|Office Secretary
+Трейдинг & Пазари|Trading & Markets
+Спортен анализатор|Sports Analyst
+Това е обща информативна и образователна информация, а не финансов или инвестиционен съвет.|This is general informational and educational content, not financial or investment advice.
+Само информативен спортен анализ и статистика — без залагания, прогнози за пари или хазарт.|Informational sports analysis and statistics only — no betting, gambling, or wagering advice.
 Задачи & Ден|Tasks & Day
 Памет & Файлове|Memory & Files
 Мрежа & Обаждания|Network & Calls

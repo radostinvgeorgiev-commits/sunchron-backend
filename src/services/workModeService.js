@@ -44,13 +44,44 @@ const PROJECT_RUN_STATUSES = new Set([
 ]);
 
 const AGENT_MODELS = Object.freeze({
-  auto: { label: "Автоматичен", apiModel: null },
-  "vertex-gemini-2.5-flash": {
-    label: "Vertex Gemini (Google Cloud)",
+  auto: { label: "Модели", apiModel: null },
+  "vertex-gemini-3.8-flash": {
+    label: "Gemini 3.8 Flash",
     provider: "vertex-gemini",
+    apiModel: "gemini-3.8-flash",
+  },
+  "vertex-gemini-2.5-flash": {
+    label: "Gemini 3.8 Flash",
+    provider: "vertex-gemini",
+    apiModel: "gemini-3.8-flash",
+  },
+  claude: {
+    label: "Claude Sonnet 5.5",
+    provider: "claude",
+    apiModel: "claude-sonnet-5-5",
+  },
+  "claude-opus": {
+    label: "Claude Opus 5.5",
+    provider: "claude",
+    apiModel: "claude-opus-5-5",
+  },
+  "claude-haiku": {
+    label: "Claude Haiku 5.5",
+    provider: "claude",
+    apiModel: "claude-haiku-5-5",
+  },
+  grok: {
+    label: "Grok 4.5",
+    provider: "grok",
+    apiModel: "grok-4.5",
+  },
+  openai: {
+    label: "GPT-5.3 Codex",
+    provider: "openai",
+    apiModel: "gpt-5.3-codex",
   },
   "vertex-gemma-4-26b": {
-    label: "Vertex Gemma (Google Cloud)",
+    label: "Vertex Gemma",
     provider: "vertex-open",
     apiModel: "google/gemma-4-26b-a4b-it-maas",
   },
@@ -315,16 +346,24 @@ export function routeSelectedWorkAgentCapabilities(requests, value, message, { t
 // Models offered in the chat header picker: the economical ones, so a reply
 // keeps the same credit price for everyone. "auto" uses the site default.
 export const CHAT_MODEL_CHOICES = Object.freeze([
-  { id: "auto", label: "Автоматичен", hint: "Gemini през Google Cloud" },
-  { id: "vertex-gemini-2.5-flash", label: "Vertex Gemini", hint: "Google Cloud" },
-  { id: "vertex-gemma-4-26b", label: "Vertex Gemma", hint: "Google Cloud" },
+  { id: "vertex-gemini-3.8-flash", label: "Gemini 3.8 Flash", hint: "Google Cloud · препоръчан" },
+  { id: "claude", label: "Claude Sonnet 5.5", hint: "Anthropic · силен" },
+  { id: "claude-opus", label: "Claude Opus 5.5", hint: "Anthropic · макс" },
+  { id: "claude-haiku", label: "Claude Haiku 5.5", hint: "Anthropic · бърз" },
+  { id: "grok", label: "Grok 4.5", hint: "xAI · силен" },
+  { id: "openai", label: "GPT-5.3 Codex", hint: "OpenAI · силен" },
+  { id: "vertex-gemma-4-26b", label: "Vertex Gemma", hint: "Google Cloud · икономичен" },
 ]);
 
 // Models offered in the header picker while in "Работа" (the work agent's
 // model). Same ids as the agent editor in public/work-mode.js.
 export const WORK_MODEL_CHOICES = Object.freeze([
   { id: "auto", label: "Автоматичен", hint: "Препоръчано" },
-  { id: "vertex-gemini-2.5-flash", label: "Vertex Gemini", hint: "Google Cloud" },
+  { id: "vertex-gemini-3.8-flash", label: "Vertex Gemini", hint: "Google Cloud · 3.8 Flash" },
+  { id: "claude", label: "Claude Sonnet 5.5", hint: "Anthropic" },
+  { id: "claude-opus", label: "Claude Opus 5.5", hint: "Anthropic" },
+  { id: "grok", label: "Grok 4.5", hint: "xAI" },
+  { id: "openai", label: "GPT-5.3 Codex", hint: "OpenAI" },
   { id: "vertex-gemma-4-26b", label: "Vertex Gemma", hint: "Google Cloud" },
 ]);
 

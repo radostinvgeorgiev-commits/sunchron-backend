@@ -89,12 +89,12 @@
     <link rel="stylesheet" href="/theme-switcher.css?v=20261204-wire" />
     <link rel="stylesheet" href="/pr6-split-screen.css?v=20261202-pr6" />
     <script src="/themes-and-senior-mode.js?v=20261204-wire"></script>
-    <script src="/locale-en.js?v=20261130-web-panel-avatar-preview"></script>
+    <script src="/locale-en.js?v=20261207-unified"></script>
     <script src="/locale.js?v=20261201-menu-cleanup"></script>
     <script src="/landing.js?v=20261128c" defer></script>
     <script src="/nv-rails.js?v=20261201-compact-header" defer></script>
     <!-- v2 shell, off unless ?ui=v2 (public/app-v2.js) -->
-    <script src="/app-v2.js?v=20261205-themes" defer></script>
+    <script src="/app-v2.js?v=20261207-unified" defer></script>
   </head>
   <body>
     <section class="auth-gate landing" id="authGate" aria-labelledby="publicTitle">
@@ -113,7 +113,7 @@
             <a href="#how">Как помни</a>
             <a href="#free-check">Провери глава</a>
             <a href="#prices">Цени</a>
-            <a href="#specialists">Специалисти</a>
+            <a href="#specialists">Плъгини</a>
             <a href="#faq">Въпроси</a>
           </nav>
           <div class="landing-header-actions">
@@ -215,9 +215,9 @@
 
         <section class="landing-section" id="specialists" aria-labelledby="specialistsTitle">
           <a class="landing-panel-close" href="#" aria-label="Затвори"><i class="fa-solid fa-xmark" aria-hidden="true"></i></a>
-          <p class="landing-kicker">Специалисти</p>
+          <p class="landing-kicker">Плъгини</p>
           <h2 id="specialistsTitle">Един аватар. Много умения.</h2>
-          <p class="landing-section-lead">Избери специалист за разговора. Паметта остава една и е твоя.</p>
+          <p class="landing-section-lead">Избери плъгин за разговора. Паметта остава една и е твоя.</p>
           <ul class="landing-specialists">
             <li class="landing-new"><i class="fa-solid fa-feather-pointed" aria-hidden="true"></i><strong>Писател</strong><em>Ново</em><span>Пази героите, местата и правилата на книгата и показва противоречията в нова глава. <a href="#free-check">Пробвай безплатно</a></span></li>
             <li><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i><strong>Юрист</strong><span>Обяснява закони и договори ясно.</span></li>
@@ -532,9 +532,9 @@
         </div>
         <nav class="sidebar-nav" id="sidebarMore" aria-label="Основно меню">
           <details class="sidebar-group" id="module-avatar-specialists">
-            <summary><i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>Аватар &amp; Специалисти</span></summary>
+            <summary><i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>Аватар &amp; Плъгини</span></summary>
             <button type="button" data-nav-event="novarium:avatar-profile"><i class="fa-solid fa-user-astronaut" aria-hidden="true"></i><span>Моят аватар</span></button>
-            <button type="button" data-nav-event="novarium:pick-assistant"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span>Специалисти</span></button>
+            <button type="button" data-nav-event="novarium:pick-assistant"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span>Плъгини</span></button>
             <button type="button" data-nav-event="novarium:routines"><i class="fa-solid fa-repeat" aria-hidden="true"></i><span>Рутини</span></button>
             <button type="button" data-nav-event="novarium:avatar-link"><i class="fa-solid fa-link" aria-hidden="true"></i><span>Публичен линк</span></button>
           </details>
@@ -743,30 +743,6 @@
               <i class="fa-solid fa-user-check" aria-hidden="true"></i
               ><strong>Какво знаеш за мен</strong
               ><span>Виж и поправи какво помни аватарът</span>
-            </button>
-            <button
-              type="button"
-              data-starter="Извади задачи, решения и срокове от бележките ми или ми помогни да запиша нова бележка."
-            >
-              <i class="fa-solid fa-note-sticky" aria-hidden="true"></i
-              ><strong>Бележки &amp; Задачи</strong
-              ><span>Резюме, срокове и бързи бележки</span>
-            </button>
-            <button
-              type="button"
-              data-starter="Покажи актуалните валутни курсове на ЕЦБ, крипто пазарите и ми помогни с план за управление на риска."
-            >
-              <i class="fa-solid fa-chart-line" aria-hidden="true"></i
-              ><strong>Пазари &amp; Курсове</strong
-              ><span>ЕЦБ курсове, пазари и риск план</span>
-            </button>
-            <button
-              type="button"
-              data-starter="Направи ми 7-дневен план за постове и рекламна кампания за Facebook, Instagram, TikTok и LinkedIn."
-            >
-              <i class="fa-solid fa-bullhorn" aria-hidden="true"></i
-              ><strong>Реклами &amp; Социални мрежи</strong
-              ><span>Календар, клипове и кампании</span>
             </button>
           </div>
         </section>
@@ -1026,7 +1002,7 @@
     <script src="/web-panel.js?v=20261205-v2-links"></script>
     <script src="/ai-spend.js?v=20261129-clean4"></script>
     <script src="/pwa.js?v=20261201-compact-header"></script>
-    <script src="/ui-refresh.js?v=20261201-menu-cleanup"></script>
+    <script src="/ui-refresh.js?v=20261207-unified"></script>
     <script src="/prompt-tools.js?v=20261129-clean2-avatar-preview"></script>
     <script src="/share.js?v=20261126"></script>
     <script src="/compare.js?v=20261129a"></script>

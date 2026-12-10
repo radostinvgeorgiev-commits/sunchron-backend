@@ -890,3 +890,235 @@ html[data-ui="v2"] #appShell #workspaceDivider {
     min-height: var(--v2-tap);
   }
 }
+
+/* ---------- Unified single-bar chat layout (no sidebar drawer, no bottom tabbar) ---------- */
+html[data-ui="v2"] .v2-tabbar,
+html[data-ui="v2"] .v2-chat-head,
+html[data-ui="v2"] #appShell > #sidebar,
+html[data-ui="v2"] #sidebarBackdrop,
+html[data-ui="v2"] #appShell #chat-container .chat-toolbar {
+  display: none !important;
+}
+
+html[data-ui="v2"] {
+  --v2-screen: 100dvh;
+}
+
+html[data-ui="v2"] body:has(#appShell:not([hidden])) #appShell.app-shell:not(.workspace-open) {
+  --nv-left: 0px !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+html[data-ui="v2"] body:has(#appShell:not([hidden])) #appShell.app-shell.workspace-open {
+  --nv-left: 0px !important;
+  grid-template-columns: minmax(280px, 1fr) 6px minmax(260px, var(--nv-workspace-width, 420px)) !important;
+}
+
+html[data-ui="v2"] body #appShell > #chat-container {
+  grid-column: 1 !important;
+}
+
+html[data-ui="v2"] body #appShell.workspace-open > #workspaceDivider {
+  grid-column: 2 !important;
+}
+
+html[data-ui="v2"] body #appShell.workspace-open > #workspacePanel {
+  grid-column: 3 !important;
+}
+
+html[data-ui="v2"] body #appShell:not(.workspace-open) > #workspaceDivider,
+html[data-ui="v2"] body #appShell:not(.workspace-open) > #workspacePanel {
+  display: none !important;
+}
+
+html[data-ui="v2"] #appShell #chat-container .composer-wrap {
+  width: min(860px, calc(100% - 24px)) !important;
+  margin-inline: auto !important;
+}
+
+html[data-ui="v2"] #appShell #chat-container .assistant-tools .assistant-tool {
+  color: var(--v2-text) !important;
+  background: var(--v2-surface-2) !important;
+  border-color: var(--v2-border) !important;
+}
+
+html[data-ui="v2"] body #appShell #chat-container .chat-input-area {
+  display: grid !important;
+  grid-template-columns: 42px minmax(0, 1fr) 42px 42px !important;
+  grid-template-areas:
+    "input input input input"
+    "attach . mic send"
+    "pick pick pick pick" !important;
+}
+
+html[data-ui="v2"] body #appShell #chat-container .chat-input-area #chatInput {
+  grid-area: input !important;
+}
+
+html[data-ui="v2"] body #appShell #chat-container .chat-input-area #attachBtn {
+  grid-area: attach !important;
+}
+
+html[data-ui="v2"] body #appShell #chat-container .chat-input-area #liveVoiceMenuBtn {
+  grid-area: mic !important;
+}
+
+html[data-ui="v2"] body #appShell #chat-container .chat-input-area #sendBtn {
+  grid-area: send !important;
+}
+
+html[data-ui="v2"] body #appShell #chat-container .chat-input-area .composer-pickers {
+  grid-area: pick !important;
+  display: flex !important;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  border-radius: var(--v2-radius-md) !important;
+  padding: 4px 6px;
+}
+
+html[data-ui="v2"] body #appShell #chat-container .chat-input-area #sendBtn,
+html[data-ui="v2"] body #appShell #chat-container .chat-input-area #liveVoiceMenuBtn {
+  position: relative;
+  z-index: 3;
+}
+
+html[data-ui="v2"] #appShell .chat-input-area .composer-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  height: 34px !important;
+  min-height: 34px !important;
+  padding: 0 8px !important;
+  border: 1px solid var(--v2-border);
+  border-radius: var(--v2-radius-sm);
+  background: var(--v2-surface);
+  color: var(--v2-text);
+  font: 600 var(--v2-text-sm) / 1 var(--v2-font);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--v2-speed) ease, border-color var(--v2-speed) ease;
+}
+
+html[data-ui="v2"] #appShell .chat-input-area .composer-bar-btn:hover {
+  background: var(--v2-surface-2);
+  border-color: var(--v2-accent);
+}
+
+html[data-ui="v2"] #appShell .chat-input-area .composer-bar-btn i {
+  font-size: 0.9em;
+  color: var(--v2-accent);
+}
+
+html[data-ui="v2"] .v2-history-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v2-space-2);
+  margin-top: var(--v2-space-3);
+}
+
+html[data-ui="v2"] .v2-history-sheet-body .conversation-search {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--v2-space-3);
+  border: 1px solid var(--v2-border);
+  border-radius: var(--v2-radius-sm);
+  background: var(--v2-surface-2);
+  color: var(--v2-text);
+  font: 400 var(--v2-text-md) / 1.2 var(--v2-font);
+}
+
+html[data-ui="v2"] .v2-history-sheet-body .conversation-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v2-space-1);
+}
+
+html[data-ui="v2"] .v2-services-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v2-space-2);
+  margin-bottom: var(--v2-space-3);
+}
+
+html[data-ui="v2"] .brand-account-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: var(--v2-space-2) var(--v2-space-3);
+  z-index: 40;
+}
+
+html[data-ui="v2"] .brand-account-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--v2-space-2);
+  padding: 4px 10px 4px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--v2-radius-md);
+  background: transparent;
+  color: var(--v2-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--v2-speed) ease, border-color var(--v2-speed) ease;
+}
+
+html[data-ui="v2"] .brand-account-btn:hover,
+html[data-ui="v2"] .brand-account-btn[aria-expanded="true"] {
+  background: var(--v2-surface);
+  border-color: var(--v2-border);
+}
+
+html[data-ui="v2"] .brand-account-btn img {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--v2-radius-sm);
+  object-fit: cover;
+}
+
+html[data-ui="v2"] .brand-account-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+html[data-ui="v2"] .brand-account-text strong {
+  font-size: var(--v2-text-md);
+  font-weight: 700;
+  color: var(--v2-text);
+}
+
+html[data-ui="v2"] .brand-account-text small {
+  font-size: var(--v2-text-sm);
+  color: var(--v2-muted);
+}
+
+html[data-ui="v2"] .brand-account-menu[hidden] {
+  display: none !important;
+}
+
+html[data-ui="v2"] .brand-account-menu {
+  position: fixed;
+  top: 56px;
+  left: 12px;
+  width: min(320px, calc(100vw - 24px));
+  max-height: calc(100dvh - 72px);
+  overflow-y: auto;
+  padding: var(--v2-space-3);
+  border: 1px solid var(--v2-border);
+  border-radius: var(--v2-radius-md);
+  background: var(--v2-surface);
+  color: var(--v2-text);
+  z-index: 9999;
+}
+
+html[data-ui="v2"] .brand-account-menu .profile-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v2-space-2);
+}

@@ -310,9 +310,9 @@ test("every specialist keeps its own project memory in its own words, from one s
   const { buildCheckPrompt, buildDraftPrompt, buildSuggestPrompt, buildVerifyPrompt, splitManuscript } = await import(
     "../src/services/bookMemoryService.js"
   );
-  // One profile for each of the 30 specialists, each naming the four kinds.
+  // One profile for each of the 33 specialists, each naming the four kinds.
   const presets = listAssistantPresets().map(({ id }) => id);
-  assert.equal(presets.length, 30);
+  assert.equal(presets.length, 33);
   for (const id of presets) {
     const profile = SPECIALIST_PROFILES[id];
     assert.ok(profile, id);

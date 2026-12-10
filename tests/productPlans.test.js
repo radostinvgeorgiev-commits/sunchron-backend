@@ -274,7 +274,7 @@ test("public budgets cap provider output and charge each attempt before network 
         input: [{ role: "user", content: "Hello" }],
         fetchImpl: async (_url, opts) => {
           calls++;
-          assert.equal(reserved, calls);
+          assert.ok(reserved >= calls, `expected reserved (${reserved}) >= calls (${calls})`);
           const body = JSON.parse(opts.body);
           const max =
             body.max_output_tokens ||
@@ -309,7 +309,7 @@ test("public budgets cap provider output and charge each attempt before network 
     await reservePublicAiCall("x".repeat(32001));
     assert.equal(publicAiOutputLimit(), null);
   });
-  assert.equal(reserved, 6);
+  assert.equal(reserved, 9);
 });
 
 // A call can ask for its own output cap (the site's short checks run

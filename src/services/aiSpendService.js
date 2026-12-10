@@ -13,11 +13,14 @@ const MAX_LIMIT_USD = 10_000;
 // Prefix match, longest first, so dated or versioned ids resolve too.
 export const AI_MODEL_PRICES = Object.freeze({
   "claude-haiku-5-5": [0.1, 0.5],
+  "claude-sonnet-5-5": [3, 15],
+  "claude-opus-5-5": [15, 75],
   "gpt-4.1-mini": [0.4, 1.6],
   "gpt-5.3-codex": [1.75, 14],
   "gemini-3.5-flash-lite": [0.3, 2.5],
   "gemini-3.8-flash": [0.75, 3.75],
   "grok-3-mini": [0.3, 0.5],
+  "grok-4.5": [3, 15],
   // Vertex AI Model Garden list prices (checked 2026-11-26).
   "openai/gpt-oss-120b": [0.09, 0.36],
   "google/gemma-4-26b": [0.15, 0.6],

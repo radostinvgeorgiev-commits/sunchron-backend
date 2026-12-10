@@ -97,33 +97,30 @@ test("the unified interface is always ON even with ?ui=classic or legacy storage
   const window = run("https://novariumai.com/");
   assert.equal(window.document.documentElement.dataset.ui, "v2");
   assert.ok(window.document.querySelector('link[href^="/app-v2.css"]'));
-  assert.equal(window.document.querySelectorAll(".v2-tab").length, 4);
-
-  const tabs = [...window.document.querySelectorAll(".v2-tab")].map(
-    (tab) => tab.textContent,
-  );
-  assert.deepEqual(tabs, ["Чат", "Моят ден", "Хора", "Още"]);
+  assert.equal(window.document.querySelectorAll(".v2-tab").length, 0);
+  assert.equal(typeof window.NovariumV2.openSheet, "function");
 
   const classic = run("https://novariumai.com/?ui=classic", {
     novariumUi: "classic",
   });
   assert.equal(classic.document.documentElement.dataset.ui, "v2");
-  assert.equal(classic.document.querySelectorAll(".v2-tab").length, 4);
+  assert.equal(classic.document.querySelectorAll(".v2-tab").length, 0);
   assert.ok(classic.document.querySelector('link[href^="/app-v2.css"]'));
   assert.doesNotMatch(more, /Класически изглед|v2Classic/u);
 });
 
-test("Моят ден, Хора, Още и Специалисти are sheets loaded only when pressed", () => {
+test("Моят ден, Хора, Услуги, История и Плъгини are sheets loaded only when pressed", () => {
   const window = run("https://novariumai.com/?ui=v2");
   assert.deepEqual(
     [...window.NovariumV2.modules],
-    ["day", "people", "more", "specialists", "search", "trust", "workspace"],
+    ["day", "people", "more", "specialists", "history", "search", "trust", "workspace"],
   );
   for (const name of [
     "day",
     "people",
     "more",
     "specialists",
+    "history",
     "search",
     "trust",
   ]) {
@@ -173,26 +170,42 @@ test("Моят ден gathers the day plan, tasks, reminders and routines", () =
   }
 });
 
-test("„Още“ only fires existing events and is a module of its own", () => {
+test("„Услуги“ only fires existing events and is a module of its own", () => {
   assert.match(more, /^export function open\(context\)/mu);
   for (const event of [...more.matchAll(/event: "(novarium:[a-z-]+)"/gu)].map(
     (match) => match[1],
   )) {
     const handled = [
+      "app.js",
       "community.js",
       "causes.js",
       "knowledge-files.js",
       "compare.js",
-    ].some((file) =>
-      readFileSync(
-        new URL(`../public/${file}`, import.meta.url),
-        "utf8",
-      ).includes(`"${event}"`),
-    );
+      "avatar-profile.js",
+      "daily-plan.js",
+      "routines.js",
+      "meeting.js",
+      "draw-image.js",
+      "avatar-link.js",
+      "daily-quiz.js",
+      "dm.js",
+      "ui-refresh.js",
+      "prompt-tools.js",
+    ].some((file) => {
+      try {
+        return readFileSync(
+          new URL(`../public/${file}`, import.meta.url),
+          "utf8",
+        ).includes(`"${event}"`);
+      } catch {
+        return false;
+      }
+    });
     assert.ok(handled, `${event} has no listener`);
   }
   for (const file of [
     "public/v2/more.mjs",
+    "public/v2/history.mjs",
     "public/v2/day.mjs",
     "public/v2/people.mjs",
     "public/v2/sheet.mjs",

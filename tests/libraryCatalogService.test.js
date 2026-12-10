@@ -33,7 +33,7 @@ const books = [
 ];
 
 test("единичен въпрос връща правилната книга", () => {
-  const result = selectRelevantBooks("Как се чете баланс в счетоводство?", books);
+  const result = selectRelevantBooks(books, "Как се чете баланс в счетоводство?");
   assert.ok(Array.isArray(result));
   assert.ok(result.length >= 1);
   assert.equal(result[0].id, "fin-1");
@@ -41,8 +41,8 @@ test("единичен въпрос връща правилната книга",
 
 test("комплексен въпрос от два раздела връща най-много 3 книги", () => {
   const result = selectRelevantBooks(
-    "Как да планирам бюджет и финанси за софтуер и архитектура на инфраструктура?",
     books,
+    "Как да планирам бюджет и финанси за софтуер и архитектура на инфраструктура?",
   );
   assert.ok(Array.isArray(result));
   assert.ok(result.length >= 1);
@@ -50,7 +50,7 @@ test("комплексен въпрос от два раздела връща н
 });
 
 test("празен списък връща празен масив", () => {
-  assert.deepEqual(selectRelevantBooks("Въпрос за финанси", []), []);
+  assert.deepEqual(selectRelevantBooks([], "Въпрос за финанси"), []);
 });
 
 test("buildLibraryContext започва с [БИБЛИОТЕКА НА АВАТАРА]", () => {

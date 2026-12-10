@@ -1,0 +1,81 @@
+// Lightweight catalog of the Avatar's Library: picks the books most relevant
+// to a question and renders a short context block. Pure functions, no I/O.
+
+export const LIBRARY_SECTIONS = Object.freeze(["identity", "project", "business", "health", "people", "general"]);
+export const LIBRARY_SOURCES = Object.freeze(["firestore", "drive", "files", "github"]);
+
+const STOP_WORDS = new Set([
+  "the", "and", "for", "are", "was", "what", "who", "how", "with", "that", "this", "you", "has", "have",
+  "как", "какво", "кой", "коя", "кои", "има", "или", "за", "със", "при", "към", "това", "той", "тя", "те", "ли",
+]);
+
+function tokens(value) {
+  if (typeof value !== "string") return [];
+  const words = value.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u);
+  return [...new Set(words.filter((word) => word.length >= 3 && !STOP_WORDS.has(word)))];
+}
+
+function strings(value) {
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+
+// Full-word match earns the weight; a shared prefix of 4+ letters (declension)
+// earns half of it.
+function fieldScore(queryTokens, text, weight) {
+  const words = tokens(text);
+  let score = 0;
+  for (const query of queryTokens) {
+    if (words.includes(query)) score += weight;
+    else if (
+      query.length >= 4 &&
+      words.some((word) => word.length >= 4 && (word.startsWith(query) || query.startsWith(word)))
+    ) {
+      score += weight / 2;
+    }
+  }
+  return score;
+}
+
+function scoreBook(book, queryTokens) {
+  return (
+    fieldScore(queryTokens, strings(book.keywords).join(" "), 3) +
+    fieldScore(queryTokens, book.title, 2) +
+    fieldScore(queryTokens, book.summary, 1) +
+    fieldScore(queryTokens, strings(book.facts).join(" "), 1)
+  );
+}
+
+export function selectRelevantBooks(books, query, { maxBooks = 3 } = {}) {
+  if (!Array.isArray(books)) return [];
+  const limit = Number.isFinite(maxBooks) ? Math.max(0, Math.min(Math.trunc(maxBooks), 20)) : 3;
+  const queryTokens = tokens(query);
+  if (!limit || !queryTokens.length) return [];
+  return books
+    .filter((book) => book && typeof book === "object")
+    .map((book, index) => ({ book, index, score: scoreBook(book, queryTokens) }))
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, limit)
+    .map((entry) => entry.book);
+}
+
+// Book data is untrusted text: no control characters or line breaks, bounded.
+function clean(value, max) {
+  return typeof value === "string"
+    ? value.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/gu, " ").replace(/\s+/gu, " ").trim().slice(0, max)
+    : "";
+}
+
+// sourceRef (a path or an id) is deliberately not part of the text.
+export function buildLibraryContext(books) {
+  const list = (Array.isArray(books) ? books : []).filter((book) => book && typeof book === "object");
+  if (!list.length) return "";
+  const lines = list.map((book) => {
+    const section = LIBRARY_SECTIONS.includes(book.section) ? book.section : "general";
+    const source = LIBRARY_SOURCES.includes(book.sourceType) ? book.sourceType : "неизвестен";
+    const title = clean(book.title, 80) || "Без заглавие";
+    const facts = strings(book.facts).slice(0, 3).map((fact) => clean(fact, 160)).filter(Boolean);
+    return `- [${section}] ${title} (източник: ${source})${facts.length ? ` — ${facts.join("; ")}` : ""}`;
+  });
+  return ["[БИБЛИОТЕКА НА АВАТАРА]", ...lines].join("\n");
+}

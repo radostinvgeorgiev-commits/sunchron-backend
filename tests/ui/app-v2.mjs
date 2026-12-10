@@ -61,6 +61,9 @@ async function verifyViewport(page, origin, viewport) {
     const sheet = page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
     await page.locator("#composerPluginsBtn").click();
     await sheet.waitFor({ timeout: 5000 });
+    const specialists = sheet.locator("[data-v2-specialist]");
+    await specialists.first().waitFor({ timeout: 8000 });
+    assert.ok((await specialists.count()) >= 13);
     assert.ok(specialistsRequests.length <= 1);
     await sheet.locator(".v2-sheet-close").click();
 

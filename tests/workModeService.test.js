@@ -100,12 +100,14 @@ test("the available personal-agent models are explicit and server-owned", () => 
       "grok",
       "openai",
       "vertex-gemma-4-26b",
+      "vertex-deepseek-v4.1-flash",
     ],
   );
   assert.equal(resolveWorkAgentModel("gpt-5.6-sol"), "gemini-3.8-flash");
   assert.equal(resolveWorkAgentModel("claude-opus-5-5"), "gemini-3.8-flash");
   assert.equal(resolveWorkAgentModel("claude-opus"), "claude-opus-5-5");
   assert.equal(resolveWorkAgentModel("vertex-gemma-4-26b"), "google/gemma-4-26b-a4b-it-maas");
+  assert.equal(resolveWorkAgentModel("vertex-deepseek-v4.1-flash"), "deepseek-ai/deepseek-v4.1-flash-maas");
   assert.equal(resolveWorkAgentModel("vertex-gemini-3.8-flash"), "gemini-3.8-flash");
   assert.equal(resolveWorkAgentModel("vertex-gemini-2.5-flash"), "gemini-3.8-flash");
   assert.equal(resolveWorkAgentProvider("claude-sonnet-5-5"), "vertex-gemini");

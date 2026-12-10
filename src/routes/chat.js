@@ -724,6 +724,7 @@ export const FREE_CHAT_MODELS = Object.freeze([
   // Open models via Google that cost less per answer than Claude Haiku.
   "vertex-gpt-oss-120b",
   "vertex-gemma-4-26b",
+  "vertex-deepseek-v4.1-flash",
 ]);
 export function isFreeChatTurnRequest({ identity, mode, model, council, image }) {
   return (

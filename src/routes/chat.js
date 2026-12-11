@@ -1301,7 +1301,7 @@ export function isGitHubWriteRequest(message) {
     isGitHubPullRequestMergeRequest(text) ||
     copilotDelegation;
   const hasCodeTarget =
-    /(?:github|хранилищ|репозитор|код|code|интерфейс|\bui\b|файл|file|readme|тест|tests?|test|api|endpoint|commit|комит|pull\s*request|\bpr\b|клон|branch|main|copilot|deployment|деплой)/iu.test(
+    /(?:github|repository|repo|хранилищ|репозитор|код|code|интерфейс|\bui\b|readme|тест|tests?|test|api|endpoint|commit|комит|pull\s*request|\bpr\b|клон|branch|main|copilot|deployment|деплой)/iu.test(
       text,
     );
   return hasWriteOutcome && hasCodeTarget;

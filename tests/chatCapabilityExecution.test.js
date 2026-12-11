@@ -11,6 +11,7 @@ import {
   extractConfirmedMemoryDeleteCommand,
   mergeMemoryTaskStatus,
   mergeCapabilityRequests,
+  isGitHubWriteRequest,
   isGitHubPullRequestMergeRequest,
   shouldReplyWithVerifiedToolOutput,
   splitCapabilitySubtasks,
@@ -262,6 +263,24 @@ test("direct code-change requests dispatch automatically, while code questions s
     ),
     [],
   );
+});
+
+test("generic profile and cloud-drive file changes do not dispatch GitHub writes", () => {
+  for (const message of [
+    "Please update my profile.",
+    "Please remove this file from Google Drive.",
+  ]) {
+    assert.equal(isGitHubWriteRequest(message), false, message);
+    assert.equal(
+      detectCapabilityRequests(message).some(
+        ({ capability }) => capability === "code.copilot-task",
+      ),
+      false,
+      message,
+    );
+  }
+
+  assert.equal(isGitHubWriteRequest("Please remove this file from this repository."), true);
 });
 
 test("общ въпрос за инструментите задейства реална системна проверка", () => {

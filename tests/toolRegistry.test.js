@@ -42,7 +42,14 @@ test("регистрира съществуващите интеграции с 
   assert.deepEqual(getTool("github-copilot-agent").capabilities, [
     "code.copilot-task",
   ]);
-  assert.equal(getTool("github-copilot-agent").requiresConfirmation, true);
+  assert.equal(getTool("github-copilot-agent").requiresConfirmation, false);
+  assert.deepEqual(getTool("github-copilot-agent").permissions, [
+    "github.copilot.assignment",
+  ]);
+  assert.equal(
+    getTool("github-copilot-agent").capabilityPermissions["code.copilot-task"],
+    "github.copilot.assignment",
+  );
   assert.equal(getTool("github-confirmed-write").requiresConfirmation, true);
   assert.deepEqual(getTool("github-confirmed-write").capabilities, [
     "github.branch.create",

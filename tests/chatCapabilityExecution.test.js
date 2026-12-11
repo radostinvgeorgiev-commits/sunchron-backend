@@ -223,23 +223,43 @@ test("recognizes common Bulgarian GitHub spellings as a real tool request", () =
   }
 });
 
-test("Copilot delegation is a separate confirmed GitHub task capability", () => {
+test("Copilot delegation is available for explicitly requested GitHub changes", () => {
   const message =
     "Възложи на Copilot cloud agent задача: Добави тестове за статуса на задачите.";
   const requests = detectCapabilityRequests(message);
   assert.deepEqual(
     requests.map(({ capability, action }) => ({ capability, action })),
-    [{ capability: "code.copilot-task", action: "github.write" }],
+    [{ capability: "code.copilot-task", action: "github.copilot.assignment" }],
   );
   assert.equal(requests[0].message, message);
   assert.deepEqual(
     detectCapabilityRequests(
       "Assign this task to the Copilot cloud agent: add tests for issue status.",
     ).map(({ capability, action }) => ({ capability, action })),
-    [{ capability: "code.copilot-task", action: "github.write" }],
+    [{ capability: "code.copilot-task", action: "github.copilot.assignment" }],
   );
   assert.deepEqual(
     filterCapabilityRequestsForIdentity(requests, { role: "member" }),
+    [],
+  );
+});
+
+test("direct code-change requests dispatch automatically, while code questions stay read-only", () => {
+  assert.deepEqual(
+    detectCapabilityRequests("Please fix the tests in this repository.").map(
+      ({ capability, action }) => ({ capability, action }),
+    ),
+    [
+      {
+        capability: "code.copilot-task",
+        action: "github.copilot.assignment",
+      },
+    ],
+  );
+  assert.deepEqual(
+    detectCapabilityRequests("What code should I update in this repository?").map(
+      ({ capability }) => capability,
+    ),
     [],
   );
 });
@@ -818,24 +838,24 @@ test("a GitHub implementation task creates one read check and one honest write a
   const requests = detectCapabilityRequests(message);
   assert.deepEqual(
     requests.map(({ capability }) => capability),
-    ["code.read", "system.integrations.status", "code.write"],
+    ["code.read", "system.integrations.status", "code.copilot-task"],
   );
   assert.equal(
     requests.filter(({ capability }) => capability === "code.read").length,
     1,
   );
   assert.equal(
-    requests.filter(({ capability }) => capability === "code.write").length,
+    requests.filter(({ capability }) => capability === "code.copilot-task").length,
     1,
   );
 });
 
-test("an avatar interface improvement routes directly to the code executor", () => {
+test("an avatar interface improvement dispatches to Copilot without a second prompt", () => {
   const requests = detectCapabilityRequests(
     "Подобри интерфейса за избор на аватар и добави тест.",
   );
   assert.equal(
-    requests.filter(({ capability }) => capability === "code.write").length,
+    requests.filter(({ capability }) => capability === "code.copilot-task").length,
     1,
   );
 });

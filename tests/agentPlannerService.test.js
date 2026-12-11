@@ -77,7 +77,7 @@ test("planner creates a single GitHub read and write plan for one implementation
       ),
   });
 
-  test("planner preserves explicit Copilot delegation and removes it at a read-only boundary", () => {
+  test("planner routes GitHub code writes through Copilot and removes them at a read-only boundary", () => {
     const task =
       "Възложи на Copilot cloud agent задача: Добави тест за status endpoint.";
     assert.deepEqual(
@@ -95,7 +95,7 @@ test("planner creates a single GitHub read and write plan for one implementation
       [
         {
           capability: "code.copilot-task",
-          action: "github.write",
+          action: "github.copilot.assignment",
           message: task,
         },
       ],
@@ -121,7 +121,7 @@ test("planner creates a single GitHub read and write plan for one implementation
         capability: "code.read",
         message: "Провери актуалния main и бутона Памет.",
       },
-      { capability: "code.write", message },
+      { capability: "code.copilot-task", message },
     ],
   );
 });

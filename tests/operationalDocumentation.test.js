@@ -53,6 +53,8 @@ test("code task documentation preserves multi-engine and confirmation boundaries
   }
   assert.match(ownerRunbook, /Потвърждавам NovariumAI кодова задача:/u);
   assert.match(ownerRunbook, /Не стартирай write\s+acceptance от CI/u);
+  assert.match(runbook, /без\s+допълнително потвърждение за всяка задача/u);
+  assert.match(runbook, /Потокът не слива PR и не deploy-ва/u);
 });
 
 test("operations keep exact-SHA, rollback and destructive boundaries explicit", () => {

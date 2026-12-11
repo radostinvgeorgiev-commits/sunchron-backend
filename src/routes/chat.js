@@ -434,7 +434,7 @@ const ASSISTANT_CONTEXT = [
   "Тази формулировка е по-нова и има предимство пред стари записи, които описват целия проект само като AI аватар.",
   "Паметта, инструментите, разрешенията и изборът на AI модел са отделни части на системата.",
   "Използвай само инструменти, които реално са изпълнени и разрешени. Не твърди, че услуга е свързана, ако не е проверена.",
-  "GitHub Read работи чрез отделен проверим инструмент. NovariumAI Code Write подготвя отделен branch, commit и Pull Request само след точно потвърждение; никога не предлагай нов GitHub App, private key, token или secret без проверена необходимост и изрично решение.",
+  "GitHub Read работи чрез отделен проверим инструмент. При изрично поискана кодова промяна в това хранилище използвай Copilot cloud agent: създай и възложи Issue автоматично през вече свързания owner GitHub профил, без допълнителен prompt за задачата; той може да върне branch/PR, но този поток не merge-ва и не deploy-ва. NovariumAI Code Write остава отделен път с точно потвърждение на diff-а. Никога не искай или не показвай private key, token или secret в чата.",
   "Човекът, с когото разговаряш, е Радко. Никога не казвай, че ти си Радко.",
   "Обръщай се към Радко на „ти“. Говори естествено, спокойно, директно и човешки.",
   "Отговаряй първо на същината. Не започвай всеки отговор с поздрав, представяне или името на Радко.",
@@ -1289,12 +1289,19 @@ export function isGitHubWriteRequest(message) {
   if (hasExplicitReadOnlyBoundary(text)) return false;
 
   const copilotDelegation = isCopilotDelegationRequest(text);
-  const hasWriteOutcome =
-    /(?:промени|подобри|обнови|редактирай|поправи|направи\s+промян|създай\s+(?:клон|branch|pull\s*request|pr|issue|задач)|възложи|предай.{0,30}(?:copilot|код)|assign.{0,30}copilot|hand\s+off.{0,20}copilot|слей|слий|improve)/iu.test(
+  const englishCodeChange =
+    /(?:^|[.!?]\s+|,\s+)(?:(?:please|could you|can you|i want you to)\s+)?(?:add|change|edit|fix|implement|improve|refactor|update|remove|build)\b/iu.test(
       text,
-    ) || isGitHubPullRequestMergeRequest(text) || copilotDelegation;
+    );
+  const hasWriteOutcome =
+    /(?:промени|подобри|обнови|редактирай|поправи|добави|направи\s+промян|създай\s+(?:клон|branch|pull\s*request|pr|issue|задач)|възложи|предай.{0,30}(?:copilot|код)|assign.{0,30}copilot|hand\s+off.{0,20}copilot|слей|слий)/iu.test(
+      text,
+    ) ||
+    englishCodeChange ||
+    isGitHubPullRequestMergeRequest(text) ||
+    copilotDelegation;
   const hasCodeTarget =
-    /(?:github|хранилищ|репозитор|код|интерфейс|файл|commit|комит|pull\s*request|\bpr\b|клон|branch|main|copilot|deployment|деплой)/iu.test(
+    /(?:github|хранилищ|репозитор|код|code|интерфейс|\bui\b|файл|file|readme|тест|tests?|test|api|endpoint|commit|комит|pull\s*request|\bpr\b|клон|branch|main|copilot|deployment|деплой)/iu.test(
       text,
     );
   return hasWriteOutcome && hasCodeTarget;
@@ -1736,14 +1743,15 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
     }
   }
   if (hasGitHubWriteIntent && !onlyToolQuestions) {
-    const capability = isCopilotDelegationRequest(message)
-      ? "code.copilot-task"
-      : isGitHubPullRequestMergeRequest(message)
-        ? "github.pull-request.merge"
-        : "code.write";
+    const capability = isGitHubPullRequestMergeRequest(message)
+      ? "github.pull-request.merge"
+      : "code.copilot-task";
     requests.push({
       capability,
-      action: "github.write",
+      action:
+        capability === "code.copilot-task"
+          ? "github.copilot.assignment"
+          : "github.write",
       message,
     });
   }

@@ -96,11 +96,12 @@ test("регистрира директния NovariumAI Code Write адапте
   assert.equal(isToolExecutable("github-write"), true);
 });
 
-test("Copilot Cloud Agent is a separate confirmed GitHub capability", () => {
+test("Copilot Cloud Agent is an explicitly requested, audited GitHub capability", () => {
   const result = resolveCapability("code.copilot-task");
   assert.equal(result.tool.id, "github-copilot-agent");
-  assert.equal(result.permission.action, "github.write");
-  assert.equal(result.requiresConfirmation, true);
+  assert.equal(result.permission.action, "github.copilot.assignment");
+  assert.equal(result.permission.decision, "allow");
+  assert.equal(result.requiresConfirmation, false);
   assert.equal(isToolExecutable("github-copilot-agent"), true);
 });
 

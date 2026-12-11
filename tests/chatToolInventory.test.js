@@ -732,7 +732,7 @@ test("a tool the same message asks for still runs, and a check of the tools stay
   assert.deepEqual(site("Ползвай инструмента за поща и покажи последните писма в Gmail"), ["mail.read"]);
   assert.deepEqual(site("Използвай инструмента за карти: намери кафене наблизо"), ["places.search"]);
   assert.deepEqual(site("Какво можеш? Покажи календара ми за утре."), ["calendar.read"]);
-  assert.deepEqual(site("Кои инструменти можеш да ползваш? Промени README в GitHub"), ["code.write"]);
+  assert.deepEqual(site("Кои инструменти можеш да ползваш? Промени README в GitHub"), ["code.copilot-task"]);
   // A change or merge asked for together with "use the tools" is prepared.
   assert.deepEqual(site("Използвай инструментите и слей PR #12 в GitHub"), ["github.pull-request.merge"]);
   for (const change of [
@@ -742,7 +742,7 @@ test("a tool the same message asks for still runs, and a check of the tools stay
     "Използвай всички инструменти и създай pull request с поправката в GitHub",
     "ПОЛЗВАИ ИНСТРУМЕНТИТЕ И ПРОМЕНИ README В GITHUB",
   ]) {
-    assert.deepEqual(site(change), ["code.write"], change);
+    assert.deepEqual(site(change), ["code.copilot-task"], change);
   }
   assert.equal(isToolInventoryMessage("Какво можеш? Покажи календара ми за утре."), false);
   // A question about one tool still reads it, as before.
@@ -787,7 +787,7 @@ test("a greeting or a thanks around a question about the tools prepares no GitHu
     "Какви инструменти имаш за промени в GitHub? Интересно ми е.",
     "ЗДРАВЕЙ! С КОИ ИНСТРУМЕНТИ МОЖЕШ ДА ПРОМЕНИШ КОДА В GITHUB",
   ]) {
-    assert.equal(site(question).includes("code.write"), false, question);
+    assert.equal(site(question).includes("code.copilot-task"), false, question);
     assert.equal(isToolInventoryMessage(question), true, question);
     // The planner's change is dropped too.
     assert.deepEqual(
@@ -803,7 +803,7 @@ test("a greeting or a thanks around a question about the tools prepares no GitHu
     "Кои инструменти ползваш за GitHub? Промени README.",
     "С кои инструменти можеш да работиш в GitHub? Обнови README.",
   ]) {
-    assert.equal(site(change).includes("code.write"), true, change);
+    assert.equal(site(change).includes("code.copilot-task"), true, change);
     assert.deepEqual(withoutUnaskedGitHubWrites([{ capability: "code.write" }], change), [{ capability: "code.write" }], change);
   }
   // Any other message keeps what the planner planned.

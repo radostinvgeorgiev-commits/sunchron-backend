@@ -59,8 +59,10 @@
 7. Claude и кодовият агент не се приемат за работещи само защото са показани в UI;
    трябва да имат конфигурация, capability gate, audit и краен тест.
 8. Copilot cloud agent task cycle is not production-accepted until an owner
-   confirms a real GitHub assignment, verifies the resulting Issue/PR/checks,
-   and completes browser acceptance. Assignment never merges or deploys.
+   verifies a real assignment, the resulting Issue/PR/checks, and browser
+   acceptance. Explicit code-change requests dispatch automatically to the
+   configured repository after owner GitHub OAuth is connected; the flow does
+   not merge or deploy.
 
 ## Задължителни проверки преди deployment
 

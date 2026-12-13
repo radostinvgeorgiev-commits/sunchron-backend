@@ -42,6 +42,7 @@ const SERVICES = [
 ];
 
 const OWNER_TOOLS = [
+  { label: "Контролен панел", icon: "fa-sliders", href: "/panel" },
   { label: "Проекти", icon: "fa-folder-tree", clickId: "projectsMenuBtn" },
   { label: "Код", icon: "fa-code", clickId: "codeMenuBtn" },
   { label: "Работен център", icon: "fa-table-cells-large", clickId: "workCenterBtn" },

@@ -13,6 +13,7 @@ import { callbackForStart } from "./startOnCallbackOrigin.js";
 //   itself), the payment webhook and the calls of a page already open there;
 // - the app's own calls outside /api (/chat, /memory, /permissions, /cloud,
 //   /github, /calendar, /search) and the owner's lists under /admin;
+// - the owner's panel and owner pages (/panel and /owner);
 // - /mcp, /.well-known/... and /oauth/...: the AI connectors (ChatGPT,
 //   Claude) added with the old address, whose sign-in still lives there;
 // - /health: the checks that watch the site;
@@ -35,6 +36,7 @@ export const GOOGLE_REVIEW_PAGES = /^\/(?:(?:privacy|terms)\/?)?$/iu;
 const KEPT_ON_OLD_NAME = [
   /^\/api(?:\/|$)/iu,
   /^\/(?:chat|memory|permissions|cloud|github|calendar|search|admin)(?:\/|$)/iu,
+  /^\/(?:panel|owner)(?:\/|$)/iu,
   /^\/mcp(?:\/|$)/iu,
   /^\/\.well-known(?:\/|$)/iu,
   /^\/oauth(?:\/|$)/iu,

@@ -15,6 +15,8 @@ export async function webPanel(browser, origin, viewport) {
     await page.route("https://www.iana.org/", (route) =>
       route.fulfill({ contentType: "text/html; charset=utf-8", body: "<h1>Втори тестов сайт</h1>" }));
     await page.goto(origin, { waitUntil: "domcontentloaded" });
+    const paneSwitch = page.locator(".mobile-pane-switch");
+    if (viewport.width <= 653) assert.equal(await paneSwitch.isVisible(), false);
     const trigger = page.locator("#webPanelBtn");
     const openBrowser = async () => {
       await page.evaluate(() => document.getElementById("webPanelBtn")?.click());
@@ -28,6 +30,7 @@ export async function webPanel(browser, origin, viewport) {
     const home = panel.locator('[data-web="home"]');
     await address.waitFor();
     if (viewport.width <= 653) {
+      assert.equal(await paneSwitch.isVisible(), true);
       const panelSwitch = page.locator('.mobile-pane-switch [data-mobile-pane="panel"]');
       const chatSwitch = page.locator('.mobile-pane-switch [data-mobile-pane="chat"]');
       assert.equal(await panelSwitch.getAttribute("aria-pressed"), "true");
@@ -107,6 +110,7 @@ export async function webPanel(browser, origin, viewport) {
     assert.equal(await panel.locator('[data-web="new-tab"]').isEnabled(), true);
     await panel.locator('[data-web="close"]').click();
     assert.equal(await panel.isVisible(), false);
+    if (viewport.width <= 653) await paneSwitch.waitFor({ state: "hidden" });
     assert.equal(await panel.locator(".nv-web-browser iframe").count(), 0);
     assert.equal(await compose.inputValue(), "Незавършена чернова в чата");
     await openBrowser();

@@ -169,6 +169,20 @@ test("the app's own calls outside /api and the owner's lists stay on the old nam
   assert.deepEqual(run({ host: "cloudaicore.com", url: "/searching" }), moved("https://novariumai.com/searching"));
 });
 
+test("the owner panel and owner pages stay on the old name", () => {
+  for (const host of ["cloudaicore.com", "www.cloudaicore.com"]) {
+    for (const url of ["/panel", "/panel/", "/panel/settings?tab=1", "/owner", "/OWNER/", "/owner/settings"]) {
+      for (const method of ["GET", "HEAD"]) {
+        assert.equal(run({ host, url, method, dest: "document" }), "next", `${method} ${host}${url}`);
+        assert.equal(run({ host, url, method, dest: "empty", mode: "navigate" }), "next", `${method} ${host}${url}`);
+      }
+    }
+    for (const url of ["/panels", "/ownership"]) {
+      assert.deepEqual(run({ host, url }), moved(`https://novariumai.com${url}`), `${host}${url}`);
+    }
+  }
+});
+
 test("without Sec-Fetch-Dest a page moves by its path, whatever it asks for: Bing asks for anything", () => {
   // null: no Accept header at all. Bingbot sends */* and no Sec-Fetch-Dest.
   for (const accept of ["*/*", "application/json", "", null, "text/html", "TEXT/HTML", "application/xhtml+xml, text/html;q=0.9"]) {

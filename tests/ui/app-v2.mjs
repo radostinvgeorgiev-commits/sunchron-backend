@@ -103,6 +103,20 @@ async function verifyViewport(page, origin, viewport) {
     await browserPanel.waitFor({ state: "visible", timeout: 5000 });
     await browserPanel.locator('[data-web="close"]').click();
     await browserPanel.waitFor({ state: "hidden", timeout: 5000 });
+
+    await page.evaluate(() => { document.getElementById("projectsMenuBtn").hidden = true; });
+    await page.locator("#composerServicesBtn").click();
+    await sheet.waitFor({ timeout: 5000 });
+    const controlPanel = sheet.getByRole("button", { name: "Контролен панел", exact: true });
+    assert.equal(await controlPanel.isVisible(), false);
+    await sheet.locator(".v2-sheet-close").click();
+
+    await page.evaluate(() => { document.getElementById("projectsMenuBtn").hidden = false; });
+    await page.locator("#composerServicesBtn").click();
+    await sheet.waitFor({ timeout: 5000 });
+    assert.equal(await controlPanel.isVisible(), true);
+    await controlPanel.click();
+    await page.waitForURL(new URL("/panel", origin).href);
   } finally {
     page.off("request", onRequest);
   }

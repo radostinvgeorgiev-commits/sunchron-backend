@@ -59,6 +59,7 @@ import {
   buildLibraryContext,
   selectRelevantBooks,
 } from "../services/libraryCatalogService.js";
+import { adaptDriveFilesToLibrary } from "../services/driveLibraryAdapter.js";
 import { searchWeb } from "../services/webSearchService.js";
 import {
   formatMeetingNotes,
@@ -3913,22 +3914,28 @@ router.post("/chat", async (req, res) => {
       specialistMemory = "";
     }
   }
-  // `visibleMemories` has already been isolated by owner and active project.
-  // Build the catalog from this same trusted set; specialist writing books
-  // are a separate feature and must not leak into the avatar's memory.
-  let libraryContext = "";
-  if (memoryAvailable && !image) {
-    const libraryBooks = adaptAvatarMemoriesToLibrary(visibleMemories);
-    const relevantBooks = selectRelevantBooks(libraryBooks, cleanMessage, {
-      maxBooks: 3,
-    });
-    libraryContext = buildLibraryContext(relevantBooks);
-  }
   // Passages from the person's own files that match this question.
   const filePassages =
     interactionMode === "work" || image
       ? []
       : await getKnowledgeFilesService().search(ownerId, cleanMessage);
+  // `visibleMemories` has already been isolated by owner and active project.
+  // Build the catalog from this same trusted set; specialist writing books
+  // are a separate feature and must not leak into the avatar's memory.
+  let libraryContext = "";
+  if (!image) {
+    const libraryBooks = [
+      ...adaptAvatarMemoriesToLibrary(memoryAvailable ? visibleMemories : []),
+      ...adaptDriveFilesToLibrary(
+        filePassages.map((p, i) => ({ id: `file-${i}`, name: p.file, text: p.text })),
+        { sourceType: "files" },
+      ),
+    ];
+    const relevantBooks = selectRelevantBooks(libraryBooks, cleanMessage, {
+      maxBooks: 4,
+    });
+    libraryContext = buildLibraryContext(relevantBooks);
+  }
   // What the person told their avatar about themselves (every account),
   // including their modular avatar upgrades (base role + added specialist modules).
   const avatarProfileData = await getAvatarProfileService().readSafe(ownerId);

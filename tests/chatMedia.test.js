@@ -57,6 +57,7 @@ const { PROJECT_REFERENCE_HEADER, buildProjectConversationReference } = await im
   "../src/services/projectConversationContextService.js"
 );
 const { getProductPlansService } = await import("../src/services/productPlansService.js");
+const { getKnowledgeFilesService } = await import("../src/services/knowledgeFilesService.js");
 const { cleanImagePrompt, getImageGenerationService } = await import("../src/services/imageGenerationService.js");
 const { cleanVideoPrompt, getVideoGenerationService } = await import("../src/services/videoGenerationService.js");
 const { executeTaskPlan } = await import("../src/services/taskExecutionService.js");
@@ -1761,6 +1762,36 @@ const lastUserText = (body) => {
   const { content } = body.messages.at(-1);
   return typeof content === "string" ? content : content.map(({ text }) => text).join("");
 };
+
+test("chat adds only the current account's file passages to the Avatar Library", async (t) => {
+  const claude = stubClaude(t, ["Отговор.", "Отговор.", "Отговор."]);
+  const search = t.mock.method(getKnowledgeFilesService(), "search", async (ownerId) =>
+    ownerId === member.memoryOwnerId
+      ? [{ file: "Договор за наем.txt", text: "Наемът на склада е 500 лева месечно." }]
+      : [],
+  );
+  const message = "Какъв е договорът за наем?";
+  await request(chatApp(member)).post("/chat/chat")
+    .send({ sessionId: "library-files-member", message }).expect(200);
+  await request(chatApp(owner)).post("/chat/chat")
+    .send({ sessionId: "library-files-owner", message }).expect(200);
+  await request(chatApp(owner)).post("/chat/chat")
+    .send({ sessionId: "library-files-work", message, mode: "work" }).expect(200);
+  await request(chatApp(member)).post("/chat/chat")
+    .send({
+      sessionId: "library-files-image",
+      message,
+      image: { dataUrl: "data:image/png;base64,***", mimeType: "image/png" },
+    }).expect(400);
+
+  assert.deepEqual(search.mock.calls.map(({ arguments: args }) => args), [
+    [member.memoryOwnerId, message],
+    [owner.memoryOwnerId, message],
+  ]);
+  assert.match(claude.calls[0].body.system, /\[БИБЛИОТЕКА НА АВАТАРА\][\s\S]*Договор за наем\.txt \(източник: files\)/u);
+  assert.doesNotMatch(claude.calls[1].body.system, /Договор за наем\.txt/u);
+  assert.doesNotMatch(claude.calls[2].body.system, /Договор за наем\.txt/u);
+});
 
 test("the chat offers the answer's pictures and video: free for the owner, priced for a member", async (t) => {
   const claude = stubClaude(t, [mediaAnswer, mediaAnswer]);

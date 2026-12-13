@@ -5,6 +5,7 @@ import {
   adaptDriveFilesToLibrary,
 } from "../src/services/driveLibraryAdapter.js";
 import {
+  adaptAvatarMemoriesToLibrary,
   selectRelevantBooks,
   buildLibraryContext,
 } from "../src/services/libraryCatalogService.js";
@@ -52,4 +53,27 @@ test("selectRelevantBooks намира правилния Drive документ
 test("buildLibraryContext съдържа (източник: drive)", () => {
   const context = buildLibraryContext(adaptDriveFilesToLibrary(files));
   assert.ok(context.includes("(източник: drive)"));
+});
+
+test("библиотеката обединява релевантни спомени и откъси от файлове", () => {
+  const memories = [{ fact: "Договорът за наем се подновява през май." }];
+  const passages = [
+    { file: "Договор за наем.txt", text: "Наемът на склада е 500 лева месечно." },
+    { file: "Готварска книга.txt", text: "Рецепта за домашна баница със сирене." },
+  ];
+  const books = [
+    ...adaptAvatarMemoriesToLibrary(memories),
+    ...adaptDriveFilesToLibrary(
+      passages.map((p, i) => ({ id: `file-${i}`, name: p.file, text: p.text })),
+      { sourceType: "files" },
+    ),
+  ];
+  const context = buildLibraryContext(selectRelevantBooks(books, "договор за наем", { maxBooks: 4 }));
+
+  assert.match(context, /^\[БИБЛИОТЕКА НА АВАТАРА\]/u);
+  assert.match(context, /Лична памет \(източник: firestore\)/u);
+  assert.match(context, /Договор за наем\.txt \(източник: files\)/u);
+  assert.match(context, /Наемът на склада е 500 лева месечно/u);
+  assert.doesNotMatch(context, /Готварска книга/u);
+  assert.doesNotMatch(context, /file-0/u);
 });

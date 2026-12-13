@@ -16,6 +16,7 @@ test.beforeEach(() => {
 test("allows approved reads and requires confirmation for risky actions", () => {
   assert.equal(evaluatePermission("github.read").decision, "allow");
   assert.equal(evaluatePermission("github.write").decision, "confirm");
+  assert.equal(evaluatePermission("github.copilot.assignment").decision, "allow");
   assert.equal(evaluatePermission("code.execute.read").decision, "allow");
   assert.equal(evaluatePermission("agent.chat").decision, "allow");
   assert.equal(evaluatePermission("payment").decision, "confirm");
@@ -104,6 +105,28 @@ test("durable write records intent before one adapter call and a final outcome",
     ],
   );
   assert.equal(events[0].auditId, events[1].auditId);
+});
+
+test("records an explicitly requested Copilot assignment as allowed, not confirmed", async () => {
+  const events = [];
+  await executeAuditedWriteAction({
+    action: "github.copilot.assignment",
+    capability: "code.copilot-task",
+    auditDecision: "allowed",
+    ownerId: "owner-1",
+    sessionId: "session-1",
+    resource: "radostinvgeorgiev-commits/sunchron-backend",
+    writeAudit: async (event) => events.push(event),
+    execute: async () => ({ number: 123 }),
+  });
+
+  assert.deepEqual(
+    events.map(({ decision, phase }) => ({ decision, phase })),
+    [
+      { decision: "allowed", phase: "intent" },
+      { decision: "allowed", phase: "outcome" },
+    ],
+  );
 });
 
 test("durable write fails closed before the adapter when intent audit fails", async () => {

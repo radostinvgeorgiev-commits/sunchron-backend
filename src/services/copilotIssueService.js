@@ -1,17 +1,10 @@
-import { createHash } from "node:crypto";
-import {
-  createDurableConfirmation,
-  markDurableConfirmationUsed,
-  validateDurableConfirmation,
-} from "./confirmationService.js";
 import { executeAuditedWriteAction } from "./permissionService.js";
 import { getConfiguredRepository } from "./githubService.js";
 import {
-  getGitHubSession,
   isAuthorizedGitHubLogin,
 } from "./githubOAuthService.js";
 
-const COPILOT_ASSIGNMENT_ACTION = "github.write:copilot_assignment";
+const COPILOT_ASSIGNMENT_ACTION = "github.copilot.assignment";
 const COPILOT_LOGIN = "copilot-swe-agent";
 const COPILOT_INSTRUCTIONS =
   "Follow AGENTS.md and .github/copilot-instructions.md. Implement only this issue, run the focused tests, and open a pull request against the requested base branch. Do not merge or deploy.";
@@ -42,13 +35,6 @@ function cleanText(value, maxLength, label, { required = false } = {}) {
     throw new CopilotIssueError(`${label} е прекалено дълго.`, 400, "COPILOT_TASK_INPUT_TOO_LONG");
   }
   return clean;
-}
-
-function fingerprint(kind, value) {
-  return createHash("sha256")
-    .update(`novarium-copilot-${kind}-v1\0`)
-    .update(String(value || "").trim())
-    .digest("hex");
 }
 
 function repositoryParts(repository) {
@@ -248,14 +234,15 @@ async function createAssignedIssue({
   });
 }
 
-export async function prepareCopilotIssue({
+export async function assignCopilotIssue({
   ownerId,
   sessionId,
   githubSession,
   message,
   workContext,
   env = process.env,
-  createConfirmation = createDurableConfirmation,
+  executeWrite = executeAuditedWriteAction,
+  fetchImpl = fetch,
 } = {}) {
   if (typeof ownerId !== "string" || !ownerId.trim()) {
     throw new CopilotIssueError(
@@ -274,6 +261,13 @@ export async function prepareCopilotIssue({
       "COPILOT_OWNER_GITHUB_REQUIRED",
     );
   }
+  if (!githubSession.accessToken) {
+    throw new CopilotIssueError(
+      "GitHub сесията е невалидна. Свържи отново разрешения профил.",
+      401,
+      "COPILOT_GITHUB_SESSION_INVALID",
+    );
+  }
   const body = cleanText(taskBody(message, workContext), MAX_BODY_LENGTH, "описание на задачата", {
     required: true,
   });
@@ -287,117 +281,21 @@ export async function prepareCopilotIssue({
   const repository = getConfiguredRepository();
   repositoryParts(repository);
   const title = titleFromTask(body);
-  const confirmation = await createConfirmation({
-    sessionId,
-    action: COPILOT_ASSIGNMENT_ACTION,
-    resource: {
-      ownerFingerprint: fingerprint("owner", ownerId),
-      githubLoginFingerprint: fingerprint("login", githubSession.login),
-      repository,
-      baseBranch: "main",
-    },
-    params: { title, body },
-  });
-  const summary = [
-    `Създаване на GitHub Issue и възлагане към Copilot cloud agent в ${repository} за клона main.`,
-    `Заглавие: ${title}`,
-    `Описание: ${body}`,
-    `Допълнителни инструкции към Copilot: ${COPILOT_INSTRUCTIONS}`,
-  ].join("\n");
-  return Object.freeze({
-    confirmationId: confirmation.id,
-    expiresAt: confirmation.expiresAt,
-    repository,
-    baseBranch: "main",
-    title,
-    body,
-    summary,
-    output: [
-      "Подготвих GitHub Issue и възлагане към Copilot cloud agent. Нищо не е изпратено още.",
-      summary,
-      "Потвърждението се извършва чрез общото потвърждение на задачата.",
-    ].join("\n"),
-  });
-}
-
-export async function confirmCopilotIssue({
-  ownerId,
-  sessionId,
-  githubSessionId,
-  confirmationId,
-  env = process.env,
-  validateConfirmation = validateDurableConfirmation,
-  consumeConfirmation = markDurableConfirmationUsed,
-  executeWrite = executeAuditedWriteAction,
-  resolveGitHubSession = getGitHubSession,
-  fetchImpl = fetch,
-} = {}) {
-  const githubSession = await resolveGitHubSession(githubSessionId);
-  if (
-    !githubSession?.accessToken ||
-    !isAuthorizedGitHubLogin(githubSession.login, env)
-  ) {
-    throw new CopilotIssueError(
-      "GitHub сесията е невалидна. Свържи отново разрешения профил.",
-      401,
-      "COPILOT_GITHUB_SESSION_INVALID",
-    );
-  }
-  const confirmation = await validateConfirmation(confirmationId, sessionId);
-  if (confirmation.action !== COPILOT_ASSIGNMENT_ACTION) {
-    throw new CopilotIssueError(
-      "Потвърждението не е за задача към Copilot.",
-      400,
-      "COPILOT_CONFIRMATION_MISMATCH",
-    );
-  }
-  if (
-    confirmation.resource?.ownerFingerprint !== fingerprint("owner", ownerId) ||
-    confirmation.resource?.githubLoginFingerprint !==
-      fingerprint("login", githubSession.login)
-  ) {
-    throw new CopilotIssueError(
-      "Профилът не съвпада с подготвената Copilot задача.",
-      403,
-      "COPILOT_CONFIRMATION_OWNER_MISMATCH",
-    );
-  }
-  if (confirmation.resource.repository !== getConfiguredRepository()) {
-    throw new CopilotIssueError(
-      "Хранилището е променено след подготовката. Подготви задачата отново.",
-      409,
-      "COPILOT_REPOSITORY_CHANGED",
-    );
-  }
-  const title = cleanText(confirmation.params?.title, MAX_TITLE_LENGTH, "заглавие", {
-    required: true,
-  });
-  const body = cleanText(confirmation.params?.body, MAX_BODY_LENGTH, "описание", {
-    required: true,
-  });
-  if (SECRET_PATTERN.test(body)) {
-    throw new CopilotIssueError(
-      "Задачата съдържа подозрителна тайна. Нищо не е изпратено.",
-      400,
-      "COPILOT_TASK_SECRET_BLOCKED",
-    );
-  }
-  await consumeConfirmation(confirmationId);
   return executeWrite({
-    action: "github.write",
-    capability: COPILOT_ASSIGNMENT_ACTION,
+    action: COPILOT_ASSIGNMENT_ACTION,
+    capability: "code.copilot-task",
     actor: "novarium-copilot-agent",
     ownerId,
     sessionId,
-    confirmationId,
-    resource: confirmation.resource.repository,
+    resource: repository,
     details: `copilot-assignment:${title}`,
+    auditDecision: "allowed",
     execute: () =>
       createAssignedIssue({
-        repository: confirmation.resource.repository,
+        repository,
         title,
         body,
-        baseBranch: confirmation.resource.baseBranch,
+        baseBranch: "main",
         githubSession,
         env,
         fetchImpl,
@@ -408,7 +306,7 @@ export async function confirmCopilotIssue({
 export function formatCopilotIssueResult(issue) {
   return [
     issue.assigned
-      ? `Създадох GitHub Issue #${issue.number} и GitHub потвърди възлагането на Copilot cloud agent.`
+      ? `Възложих задачата на Copilot cloud agent като GitHub Issue #${issue.number}.`
       : `Създадох GitHub Issue #${issue.number}, но GitHub не потвърди възлагането към Copilot. Провери задачата, преди да опиташ отново.`,
     `Задача: ${issue.title}`,
     `Проверявай Issue #${issue.number} за статуса и свързания PR; кодът няма да се слива или deploy-ва автоматично.`,

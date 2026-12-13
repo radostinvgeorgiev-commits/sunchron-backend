@@ -88,9 +88,8 @@ import {
   prepareCodeTask,
 } from "../services/codeTaskService.js";
 import {
-  confirmCopilotIssue,
+  assignCopilotIssue,
   formatCopilotIssueResult,
-  prepareCopilotIssue,
 } from "../services/copilotIssueService.js";
 import {
   isMergedBranchCleanupPlanRequest,
@@ -776,25 +775,10 @@ const executors = Object.freeze({
       },
     };
   },
-  "github-copilot-agent": async ({ input, confirmed }) => {
-    if (confirmed) {
-      const issue = await confirmCopilotIssue({
-        ownerId: input.ownerId,
-        sessionId: input.sessionId,
-        githubSessionId: input.githubSessionId,
-        confirmationId: requiredInput(input.confirmationId, "confirmationId"),
-      });
-      return {
-        output: formatCopilotIssueResult(issue),
-        metadata: {
-          issueNumber: issue.number,
-          issueUrl: issue.url,
-        },
-      };
-    }
+  "github-copilot-agent": async ({ input }) => {
     const githubSession =
       input.githubSession || (await getGitHubSession(input.githubSessionId));
-    const prepared = await prepareCopilotIssue({
+    const issue = await assignCopilotIssue({
       ownerId: input.ownerId,
       sessionId: input.sessionId,
       githubSession,
@@ -802,11 +786,10 @@ const executors = Object.freeze({
       workContext: input.workContext,
     });
     return {
-      output: prepared.output,
+      output: formatCopilotIssueResult(issue),
       metadata: {
-        confirmationId: prepared.confirmationId,
-        confirmationType: "capability",
-        summary: prepared.summary,
+        issueNumber: issue.number,
+        issueUrl: issue.url,
       },
     };
   },

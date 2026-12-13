@@ -222,12 +222,12 @@ export function registerCoreTools() {
       version: "1.0.0",
       category: "code",
       capabilities: ["code.copilot-task"],
-      permissions: ["github.write"],
+      permissions: ["github.copilot.assignment"],
       capabilityPermissions: {
-        "code.copilot-task": "github.write",
+        "code.copilot-task": "github.copilot.assignment",
       },
       enabled: true,
-      requiresConfirmation: true,
+      requiresConfirmation: false,
       healthStatus: "unavailable",
     },
     {

@@ -22,7 +22,6 @@ const STALE_CLEANUP_MAX_BATCHES = 20;
 // Legacy direct GitHub writes and arbitrary infrastructure writes stay blocked.
 const ALLOWED_ACTIONS = new Set([
   "github.write:code_task",
-  "github.write:copilot_assignment",
   "github.write:delete_merged_branches",
   "calendar.write:create_event",
   "memory.write:save_profile",

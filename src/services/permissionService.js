@@ -49,6 +49,12 @@ const POLICY = Object.freeze({
     risk: "medium",
     reason: "Промените в GitHub изискват отделно разрешение.",
   }),
+  "github.copilot.assignment": Object.freeze({
+    decision: "allow",
+    risk: "medium",
+    reason:
+      "Изрично поисканите кодови задачи се възлагат само към Copilot в конфигурираното хранилище; merge и deploy не се изпълняват.",
+  }),
   "code.execute.read": Object.freeze({
     decision: "allow",
     risk: "medium",
@@ -368,11 +374,15 @@ export async function executeAuditedWriteAction({
   confirmationId,
   resource,
   details,
+  auditDecision = "confirmed",
   execute,
   writeAudit,
 }) {
   if (typeof execute !== "function") {
     throw new TypeError("Audit write action: липсва изпълнима функция.");
+  }
+  if (!["allowed", "confirmed"].includes(auditDecision)) {
+    throw new TypeError("Audit write action: невалидно auditDecision.");
   }
 
   const auditId = randomUUID();
@@ -384,7 +394,7 @@ export async function executeAuditedWriteAction({
     ownerId,
     action,
     capability,
-    decision: "confirmed",
+    decision: auditDecision,
     resource,
     details,
     sessionId,

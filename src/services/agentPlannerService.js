@@ -17,7 +17,7 @@ const CAPABILITY_ACTIONS = Object.freeze({
   "code.task-status": "github.read",
   "code.copilot-task-status": "github.read",
   "code.write": "github.write",
-  "code.copilot-task": "github.write",
+  "code.copilot-task": "github.copilot.assignment",
   "github.pull-request.merge": "github.write",
   "infrastructure.googlecloud.read": "infrastructure.read",
   "infrastructure.googlecloud.diagnostics.read": "infrastructure.read",
@@ -46,9 +46,9 @@ const PLANNER_INSTRUCTIONS = [
   "- system.configuration.read: защитена проверка на ядрото и Google Cloud runtime настройките без техните стойности",
   "- code.read: четене и проверка на разрешеното GitHub хранилище",
   "- code.task-status: реално проследяване на конкретна GitHub задача или Pull Request по номер, проверките и production статуса",
-  "- code.copilot-task: подготвяне на конкретна GitHub задача за Copilot cloud agent; изпращането изисква точно потвърждение",
+  "- code.copilot-task: изпращане на изрично поисканата кодова задача към Copilot cloud agent в конфигурираното хранилище; без допълнителен prompt за всяка задача, без merge и deploy",
   "- code.copilot-task-status: прочит на GitHub Issue по номер, включително състоянието му и проверките на свързан PR",
-  "- code.write: промяна в GitHub; може да е недостъпна и винаги изисква потвърждение",
+  "- code.write: legacy директен път; превърни заявените промени в кода в code.copilot-task",
   "- github.pull-request.merge: сливане на конкретен Pull Request към main след зелени проверки; винаги изисква точно потвърждение",
   "- infrastructure.googlecloud.read: реална проверка на текущия Google Cloud / Cloud Run runtime без стойности на secrets",
   "- infrastructure.googlecloud.diagnostics.read: проверка само за четене на Cloud Run, Firestore, Cloud Build, Monitoring, Logging, Cloud Resource Manager и метаданни за версии на тайни",
@@ -73,9 +73,9 @@ const PLANNER_INSTRUCTIONS = [
   "- При „само за четене“, „read-only“ или обща забрана да се правят промени никога не планирай code.write.",
   "- Записът и изтриването на памет се обработват отделно от сървъра; не планирай memory.save или memory.delete.",
   "- Когато потребителят изрично иска паметта да се тества сама или да се докаже реално, използвай memory.verify, а не memory.read.",
-  "- За проектна промяна планирай най-много една code.read проверка и една code.write стъпка.",
+  "- За промяна в кода на проекта използвай code.copilot-task по подразбиране; при заявка за сливане или deploy не изпълнявай тези действия.",
   "- За въпрос какво става с конкретна GitHub задача или Pull Request по номер използвай code.task-status, а не code.read.",
-  "- Използвай code.copilot-task само когато човек изрично поиска да възложиш или предадеш конкретна кодова задача на Copilot; никога не възлагай само защото задачата е била обсъдена или решена.",
+  "- Използвай code.copilot-task, когато човек изрично поиска кодова промяна в проекта; самото обсъждане или предложение не е разрешение за възлагане.",
   "- За възлагане изпращай точната последна заявка на човека; не добавяй тайни, профилна памет или неподкрепени изисквания.",
   "- Не дублирай една и съща способност за една и съща подзадача.",
   '- Ако не е нужен инструмент, върни {"calls":[]}.',
@@ -194,8 +194,12 @@ export function sanitizeCapabilityPlan(plan, originalMessage) {
   const statusOnlyRequest = isReadOnlyIntegrationStatusRequest(originalMessage);
 
   for (const call of calls.slice(0, MAX_PLANNED_CALLS)) {
-    const capability =
+    const requestedCapability =
       typeof call?.capability === "string" ? call.capability.trim() : "";
+    const capability =
+      requestedCapability === "code.write"
+        ? "code.copilot-task"
+        : requestedCapability;
     const action = CAPABILITY_ACTIONS[capability];
     if (!action) continue;
     if (statusOnlyRequest && capability !== "system.integrations.status") {

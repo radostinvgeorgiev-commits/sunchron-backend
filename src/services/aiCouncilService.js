@@ -66,11 +66,46 @@ const PROVIDER_LABELS = Object.freeze({
   "gemini-api": "Gemini",
   claude: "Claude",
   grok: "Grok",
+  openai: "GPT",
+  deepseek: "DeepSeek",
 });
 // Allow all configured working Council engines to answer one question at once.
 const MAX_COUNCIL_ADVISORS = 5;
 const requestVertexResponse = (options) =>
   requestAiResponse({ ...options, provider: "vertex-gemini" });
+
+// The Council engine of a model picked in the chat picker, so a Council
+// question also asks the model the person picked below.
+const COUNCIL_ENGINE_OF_CHAT_MODEL = Object.freeze({
+  "vertex-gemini-3.8-flash": "gemini",
+  "vertex-gemini-2.5-flash": "gemini",
+  claude: "claude",
+  "claude-opus": "claude",
+  "claude-haiku": "claude",
+  grok: "grok",
+  openai: "openai",
+  "vertex-gemma-4-26b": "vertex-open",
+  "vertex-deepseek-v4.1-flash": "deepseek",
+});
+
+export function councilEngineForChatModel(modelId) {
+  return typeof modelId === "string" && Object.hasOwn(COUNCIL_ENGINE_OF_CHAT_MODEL, modelId)
+    ? COUNCIL_ENGINE_OF_CHAT_MODEL[modelId]
+    : undefined;
+}
+
+// Adds the picked model's engine to the Council when there is room; the
+// person's own Council choice is never dropped.
+export function withPickedCouncilEngine(selectedProviders, pickedModelId) {
+  const engine = councilEngineForChatModel(pickedModelId);
+  const list = Array.isArray(selectedProviders) && selectedProviders.length
+    ? selectedProviders
+    : ["gemini"];
+  if (!engine) return list;
+  const normalized = list.map((id) => (id === "vertex-gemini" ? "gemini" : id));
+  if (normalized.includes(engine) || normalized.length >= MAX_COUNCIL_ADVISORS) return list;
+  return [...list, engine];
+}
 
 export class AiCouncilError extends Error {
   constructor(message, status = 502, code = "AI_COUNCIL_ERROR", failures = []) {
@@ -103,7 +138,8 @@ export function providerFailureSummary(provider, reason) {
 export function isMultiEngineCouncilRequest(message) {
   const text = typeof message === "string" ? message.trim() : "";
   if (!text) return false;
-  return /(?:питай|попитай|консултирай|обсъди|сравни|съвет).{0,80}(?:трите|3|openai|gemini|grok|двигател|модел)|(?:трите|3)\s+(?:ai\s+)?(?:модел|двигател)/iu.test(
+  // Whole words only: "без общи съвети. Кажи кой модел си" is not a Council ask.
+  return /(?<!\p{L})(?:питай|попитай|консултирай|обсъди|сравни|съвет)(?!\p{L}).{0,80}(?:трите|3|openai|gemini|grok|двигател|модел)|(?:трите|3)\s+(?:ai\s+)?(?:модел|двигател)/iu.test(
     text,
   );
 }
@@ -258,6 +294,9 @@ export async function runAiCouncil({
     "gemini-api": (options) => requestAiResponse({ ...options, provider: "gemini" }),
     claude: (options) => requestAiResponse({ ...options, provider: "claude" }),
     grok: (options) => requestAiResponse({ ...options, provider: "grok" }),
+    openai: (options) => requestAiResponse({ ...options, provider: "openai" }),
+    // DeepSeek is served by Google through Vertex AI, like Gemma.
+    deepseek: (options) => requestAiResponse({ ...options, provider: "vertex-open" }),
   },
   geminiModel = resolveVertexAiModel(env),
   advisorTimeoutMs = getAiProviderTimeoutMs(
@@ -289,6 +328,11 @@ export async function runAiCouncil({
     "gemini-api": { provider: "gemini-api", model: undefined },
     claude: { provider: "claude", model: undefined },
     grok: { provider: "grok", model: undefined },
+    openai: { provider: "openai", model: undefined },
+    deepseek: {
+      provider: "deepseek",
+      model: resolveWorkAgentModel("vertex-deepseek-v4.1-flash"),
+    },
   };
   if (
     !providerIds.length || providerIds.length > MAX_COUNCIL_ADVISORS ||

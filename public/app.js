@@ -171,8 +171,42 @@ elements.councilProviderPicker?.addEventListener("change", (event) => {
   if (chosen.length > MAX_COUNCIL_PROVIDERS) box.checked = false;
 });
 
+// The Council engine of the model picked below (aiCouncilService.js).
+const COUNCIL_ENGINE_OF_CHAT_MODEL = Object.freeze({
+  "vertex-gemini-3.8-flash": "vertex-gemini",
+  claude: "claude",
+  "claude-opus": "claude",
+  "claude-haiku": "claude",
+  grok: "grok",
+  openai: "openai",
+  "vertex-gemma-4-26b": "vertex-open",
+  "vertex-deepseek-v4.1-flash": "deepseek",
+});
+
+// Turning the Council on also ticks the model picked below, so the Council
+// never answers only with Google when the person picked another model.
+function checkPickedCouncilEngine() {
+  const picked = globalThis.SynchronUi?.chatModel?.();
+  const engine = Object.hasOwn(COUNCIL_ENGINE_OF_CHAT_MODEL, picked)
+    ? COUNCIL_ENGINE_OF_CHAT_MODEL[picked]
+    : null;
+  const box = engine
+    ? elements.councilProviderPicker?.querySelector(
+        `input[name="councilProvider"][value="${engine}"]`,
+      )
+    : null;
+  if (!box || box.checked) return;
+  const chosen = elements.councilProviderPicker.querySelectorAll(
+    'input[name="councilProvider"]:checked',
+  );
+  if (chosen.length >= MAX_COUNCIL_PROVIDERS) return;
+  box.checked = true;
+  box.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
 function setCouncilMode(enabled) {
   state.councilMode = Boolean(enabled);
+  if (state.councilMode) checkPickedCouncilEngine();
   if (elements.councilProviderPicker) {
     elements.councilProviderPicker.hidden = !state.councilMode;
   }
@@ -337,6 +371,11 @@ async function handleLogout() {
   }
 }
 
+// The customers' site: novariumai.com and www.novariumai.com.
+function isCustomerSite(hostname = globalThis.location?.hostname) {
+  return /^(?:www\.)?novariumai\.com\.?$/iu.test(String(hostname || ""));
+}
+
 function applyAuthenticatedUser(user) {
   state.authenticatedUser = user;
   const displayName = user?.displayName || chatText("Потребител");
@@ -350,6 +389,14 @@ function applyAuthenticatedUser(user) {
   document.body.dataset.userRole = isOwner ? "owner" : "member";
   for (const item of document.querySelectorAll("[data-owner-only]")) {
     item.hidden = !isOwner;
+  }
+  // novariumai.com is the clean site for customers; the owner's work tools
+  // (Проекти, Код, Работен център, Активност) live on the work center,
+  // cloudaicore.com (РАДКО, 14.12.2026).
+  if (isCustomerSite()) {
+    for (const item of document.querySelectorAll("[data-work-center-only]")) {
+      item.hidden = true;
+    }
   }
   for (const item of document.querySelectorAll("[data-member-only]")) {
     item.hidden = isOwner;

@@ -129,6 +129,44 @@ async function verifyViewport(page, origin, viewport) {
   }
 }
 
+// novariumai.com is the clean site for customers (РАДКО, 14.12.2026): even
+// the owner sees no Проекти, Код, Работен център, Активност or Контролен
+// панел there. A second browser opens the local copy under that name: its
+// own name resolver sends novariumai.com to this computer.
+async function customerSiteHidesOwnerTools(browser, origin) {
+  const local = new URL(origin);
+  const customer = `http://novariumai.com:${local.port}`;
+  // The same Chrome the robot runs (CI gives it in CHROME_PATH).
+  const customerBrowser = await browser.browserType().launch({
+    ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
+    args: ["--no-sandbox", `--host-resolver-rules=MAP novariumai.com ${local.hostname}`],
+  });
+  const page = await customerBrowser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await page.goto(`${customer}/`, { waitUntil: "domcontentloaded" });
+    await page.locator("#chatInput").waitFor({ state: "visible", timeout: 10000 });
+    assert.equal(await page.evaluate(() => location.hostname), "novariumai.com");
+    await page.waitForFunction(() => document.body.dataset.userRole === "owner", null, { timeout: 10000 });
+    for (const id of ["projectsMenuBtn", "codeMenuBtn", "workCenterBtn", "activityBtn"]) {
+      assert.equal(await page.locator(`#${id}`).evaluate((el) => el.hidden), true, id);
+    }
+    await page.locator("#composerServicesBtn").click();
+    const sheet = page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
+    await sheet.waitFor({ timeout: 5000 });
+    await sheet.locator('[data-v2-sheet="trust"]').waitFor({ timeout: 5000 });
+    for (const name of ["Контролен панел", "Проекти", "Код", "Работен център", "Активност"]) {
+      assert.equal(await sheet.getByRole("button", { name, exact: true }).count(), 0, name);
+    }
+    // The customer's own services are all there.
+    assert.equal(await sheet.locator('[data-v2-sheet="search"]').count(), 1);
+    assert.deepEqual(errors, []);
+  } finally {
+    await customerBrowser.close();
+  }
+}
+
 export async function appV2(browser, origin) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   const errors = [];
@@ -140,4 +178,5 @@ export async function appV2(browser, origin) {
   } finally {
     await page.close();
   }
+  await customerSiteHidesOwnerTools(browser, origin);
 }

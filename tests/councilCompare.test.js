@@ -45,12 +45,12 @@ test("the Google-only Council returns a Vertex answer without claiming independe
   assert.match(result.rationale, /няма независима проверка/u);
 });
 
-test("engines the Council does not offer, such as OpenAI, are rejected", async () => {
+test("engines the Council does not offer are rejected", async () => {
   await assert.rejects(
     runAiCouncil({
       message: "А или Б?",
       env: VERTEX_ENV,
-      selectedProviders: ["openai", "gemini"],
+      selectedProviders: ["chatgpt", "gemini"],
     }),
     { code: "AI_COUNCIL_INVALID_PROVIDERS" },
   );

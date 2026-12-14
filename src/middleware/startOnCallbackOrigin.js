@@ -19,6 +19,15 @@ import {
 // button on a page where nobody was signed in, so an owner session on the
 // other name says nothing about who they are.
 //
+// Except on the owner's work center, cloudaicore.com (РАДКО, 14.12.2026:
+// cloudaicore.com is the work center, novariumai.com the clean site for
+// customers). There a Google or GitHub sign-in stays where it was pressed, so
+// the owner is signed in on the work center itself: the state carries the
+// mark of that name, and the callback on novariumai.com sends the browser
+// once back to the same callback here (returnToConnectStart.js), where the
+// sign-in cookie checks it. Google and GitHub still see only their one
+// registered return address; the token swap keeps it.
+//
 // Connecting Google or GitHub (/api/google/connect, /api/github/connect) does
 // not move: it runs for the account signed in where the person pressed the
 // button, and on the other name that can be someone else's account. Its
@@ -30,6 +39,14 @@ export const SITE_HOSTS = new Set([
   "www.novariumai.com",
 ]);
 const SIGN_IN_START = /^\/api\/auth\/([a-z]+)\/start$/u;
+// The owner's work center.
+export const WORK_CENTER_HOSTS = new Set(["cloudaicore.com", "www.cloudaicore.com"]);
+// The callbacks that send a return back to the name it started on
+// (server.js and githubOAuthRouter.js put returnToConnectStart there).
+const RETURNS_TO_START = Object.freeze({
+  google: "/api/google/callback",
+  github: "/api/github/callback",
+});
 
 // Where the provider of this sign-in start comes back, or "" when the path is
 // not a sign-in start. Express matches routes without regard to case and with
@@ -42,6 +59,26 @@ export function callbackForStart(path, env = process.env) {
   return name && Object.hasOwn(SIGN_IN_PROVIDERS, name) ? providerCallbackUri(name, env) : "";
 }
 
+// True when this sign-in start, pressed on `host`, finishes on that same
+// name: the work center's Google or GitHub sign-in, whose provider returns to
+// one of the site's names over https, at a callback that sends it back here.
+export function signInFinishesWhereStarted(path, host, env = process.env) {
+  if (!WORK_CENTER_HOSTS.has(String(host || "").trim().toLowerCase())) return false;
+  const clean = String(path || "").toLowerCase().replace(/\/$/u, "");
+  const name = SIGN_IN_START.exec(clean)?.[1];
+  if (!name || !Object.hasOwn(RETURNS_TO_START, name)) return false;
+  try {
+    const callback = new URL(callbackForStart(clean, env));
+    return (
+      callback.protocol === "https:" &&
+      SITE_HOSTS.has(callback.host) &&
+      callback.pathname === RETURNS_TO_START[name]
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function startOnCallbackOrigin(env = process.env) {
   return (req, res, next) => {
     if (req.method !== "GET") return next();
@@ -49,6 +86,7 @@ export function startOnCallbackOrigin(env = process.env) {
     if (!callback) return next();
     const host = String(req.get("host") || "").trim().toLowerCase();
     if (!SITE_HOSTS.has(host)) return next();
+    if (signInFinishesWhereStarted(req.path, host, env)) return next();
     // Only a plain path ("/api/..."), never an absolute or "//" request target.
     const original = String(req.originalUrl || "");
     if (!original.startsWith("/") || original.startsWith("//")) return next();

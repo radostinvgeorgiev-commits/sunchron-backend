@@ -66,6 +66,13 @@ const ACCOUNT = [
 let sheet = null;
 let ownerSection = null;
 
+// novariumai.com is the clean site for customers: the owner's tools above
+// are shown only on the work center, cloudaicore.com, and on a local copy
+// (РАДКО, 14.12.2026).
+export function isCustomerSite(hostname = globalThis.location?.hostname) {
+  return /^(?:www\.)?novariumai\.com\.?$/iu.test(String(hostname || ""));
+}
+
 function appendItems(container, items, dialog, context) {
   for (const item of items) {
     const dataset = item.sheet
@@ -108,14 +115,16 @@ function buildGroup(title, items, dialog, context) {
 
 function build(context) {
   const dialog = createSheet("Услуги");
-  ownerSection = buildGroup("Проекти & Код", OWNER_TOOLS, dialog, context);
+  ownerSection = isCustomerSite()
+    ? null
+    : buildGroup("Проекти & Код", OWNER_TOOLS, dialog, context);
   dialog.append(
     buildGroup("Услуги, Пазар & Плъгини", SERVICES, dialog, context),
     buildGroup("Връзки", CONNECTIONS, dialog, context),
     buildGroup("Ежедневие & Задачи", EVERYDAY, dialog, context),
     buildGroup("Хора & Комуникация", PEOPLE, dialog, context),
     buildGroup("Памет, Файлове & Медия", MEMORY_MEDIA, dialog, context),
-    ownerSection,
+    ...(ownerSection ? [ownerSection] : []),
     buildGroup("Аватар & Помощ", ACCOUNT, dialog, context),
   );
   return dialog;

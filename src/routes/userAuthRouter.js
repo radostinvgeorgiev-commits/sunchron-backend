@@ -43,6 +43,7 @@ import {
 } from "../services/providerSignInService.js";
 import { logSafeError } from "../utils/safeLogging.js";
 import { afterSignInPath, clearAfterSignInCookie } from "../middleware/signInFirst.js";
+import { signInFinishesWhereStarted } from "../middleware/startOnCallbackOrigin.js";
 import { recordActivity } from "../services/activityService.js";
 
 const router = express.Router();
@@ -129,7 +130,13 @@ router.get("/google/start", (req, res) => {
   try {
     // moved=1: the start came from the site's other name, where nobody was
     // signed in (src/middleware/startOnCallbackOrigin.js).
-    const { url, cookie } = startGoogleSignIn({ moved: req.query.moved === "1" });
+    // On the work center the sign-in finishes where it was pressed: its state
+    // carries that name (src/middleware/startOnCallbackOrigin.js).
+    const host = req.get("host");
+    const { url, cookie } = startGoogleSignIn({
+      moved: req.query.moved === "1",
+      startHost: signInFinishesWhereStarted("/api/auth/google/start", host) ? host : "",
+    });
     res.setHeader("Set-Cookie", cookie);
     return res.redirect(302, url);
   } catch (error) {
@@ -141,9 +148,12 @@ router.get("/google/start", (req, res) => {
 // "Вход с GitHub" for every person. The callback is the GitHub app's
 // registered /api/github/callback (githubOAuthRouter), told apart from the
 // owner's connection by its own state cookie.
-router.get("/github/start", (_req, res) => {
+router.get("/github/start", (req, res) => {
   try {
-    const { url, cookie } = startGitHubSignIn();
+    const host = req.get("host");
+    const { url, cookie } = startGitHubSignIn({
+      startHost: signInFinishesWhereStarted("/api/auth/github/start", host) ? host : "",
+    });
     res.setHeader("Set-Cookie", cookie);
     return res.redirect(302, url);
   } catch (error) {

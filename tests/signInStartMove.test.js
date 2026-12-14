@@ -21,6 +21,7 @@ const { default: request } = await import("supertest");
 const { startOnCallbackOrigin } = await import("../src/middleware/startOnCallbackOrigin.js");
 const { default: userAuthRouter, createGoogleSignInCallbackHandler } = await import("../src/routes/userAuthRouter.js");
 const { isGoogleSignInCallback } = await import("../src/services/googleSignInService.js");
+const { returnToConnectStart } = await import("../src/middleware/returnToConnectStart.js");
 const { UserAuthError } = await import("../src/services/userAuthService.js");
 
 const SITE = new Set(["cloudaicore.com", "www.cloudaicore.com", "novariumai.com", "www.novariumai.com"]);
@@ -49,6 +50,8 @@ function site({ hop, linked }) {
     isGoogleSignInCallback({ state: req.query.state, cookieHeader: req.headers.cookie })
       ? callback(req, res)
       : next(),
+    // A sign-in pressed on the work center comes back there (server.js).
+    returnToConnectStart({ path: "/api/google/callback", cookie: "synchron_google_state" }),
   );
   // Stands in for the Drive/Gmail callback, whose own state cookie a sign-in never sets.
   app.use("/api/google", (_req, res) => res.redirect(302, "/?google=error"));
@@ -121,21 +124,40 @@ test("today a Google sign-in pressed on novariumai.com fails without the move an
 test("a moved Google sign-in never links the account picked at Google to the owner", async () => {
   // The owner's GitHub session is on the name Google returns to; someone
   // presses „Продължи с Google“ on the other name and picks their account.
-  for (const start of ["https://novariumai.com/api/auth/google/start", "https://www.cloudaicore.com/api/auth/google/start"]) {
-    const moved = await signIn({ hop: true, start, ownerSessionOn: "cloudaicore.com" });
-    assert.deepEqual(moved.linked, [], start);
-    assert.equal(moved.end, "https://cloudaicore.com/", start);
-  }
+  const moved = await signIn({ hop: true, start: "https://novariumai.com/api/auth/google/start", ownerSessionOn: "cloudaicore.com" });
+  assert.deepEqual(moved.linked, []);
+  assert.equal(moved.end, "https://cloudaicore.com/");
+  // On www.cloudaicore.com the sign-in finishes there, where the owner
+  // session (on cloudaicore.com) is not: no link either.
+  const www = await signIn({ hop: true, start: "https://www.cloudaicore.com/api/auth/google/start", ownerSessionOn: "cloudaicore.com" });
+  assert.deepEqual(www.linked, []);
+  assert.equal(www.end, "https://www.cloudaicore.com/");
   // Started on the name with the owner session, it links as before.
   const same = await signIn({ hop: true, start: "https://cloudaicore.com/api/auth/google/start", ownerSessionOn: "cloudaicore.com" });
   assert.deepEqual(same.linked, ["picked-google-account"]);
   assert.equal(same.end, "https://cloudaicore.com/?owner_google_linked=1");
 });
 
-test("after the return address moves, the old name sends the sign-in to novariumai.com, again without an owner link", async () => {
+test("after the return address moves, a sign-in on the work center finishes on the work center", async () => {
   process.env.GOOGLE_REDIRECT_URI = "https://novariumai.com/api/google/callback";
   try {
-    const moved = await signIn({ hop: true, start: "https://cloudaicore.com/api/auth/google/start", ownerSessionOn: "novariumai.com" });
+    // Google comes back to novariumai.com, which sends the browser once back
+    // to cloudaicore.com, where the sign-in cookie checks it.
+    for (const host of ["cloudaicore.com", "www.cloudaicore.com"]) {
+      const there = await signIn({ hop: true, start: `https://${host}/api/auth/google/start` });
+      assert.equal(there.end, `https://${host}/`, host);
+      assert.ok(there.cookies.includes("synchron_user_session"), there.cookies.join(","));
+    }
+    // The owner signed in on the work center links as on any one name; an
+    // owner session on the other name never links.
+    const owner = await signIn({ hop: true, start: "https://cloudaicore.com/api/auth/google/start", ownerSessionOn: "cloudaicore.com" });
+    assert.deepEqual(owner.linked, ["picked-google-account"]);
+    assert.equal(owner.end, "https://cloudaicore.com/?owner_google_linked=1");
+    const other = await signIn({ hop: true, start: "https://cloudaicore.com/api/auth/google/start", ownerSessionOn: "novariumai.com" });
+    assert.equal(other.end, "https://cloudaicore.com/");
+    assert.deepEqual(other.linked, []);
+    // www.novariumai.com still moves to novariumai.com, without an owner link.
+    const moved = await signIn({ hop: true, start: "https://www.novariumai.com/api/auth/google/start", ownerSessionOn: "novariumai.com" });
     assert.equal(moved.end, "https://novariumai.com/");
     assert.deepEqual(moved.linked, []);
     const same = await signIn({ hop: true, start: "https://novariumai.com/api/auth/google/start", ownerSessionOn: "novariumai.com" });
@@ -169,4 +191,42 @@ test("in the real app the move sits before the sign-in routes and a connect with
   assert.equal(there.status, 302);
   assert.equal(there.headers.location, "/api/auth/google/start");
   assert.ok([].concat(there.headers["set-cookie"]).some((cookie) => cookie.startsWith("novarium_after_signin=")));
+});
+
+test("in the real app a sign-in on the work center comes back to the work center", async () => {
+  const { default: app } = await import("../server.js");
+  process.env.GOOGLE_REDIRECT_URI = "https://novariumai.com/api/google/callback";
+  process.env.GITHUB_REDIRECT_URI = "https://novariumai.com/api/github/callback";
+  process.env.GITHUB_SIGN_IN = "on";
+  process.env.GITHUB_CLIENT_ID ||= "test-github-client";
+  process.env.GITHUB_CLIENT_SECRET ||= "test-github-secret";
+  try {
+    for (const [start, callback, provider] of [
+      ["/api/auth/google/start", "/api/google/callback", "accounts.google.com"],
+      ["/api/auth/github/start", "/api/github/callback", "github.com"],
+    ]) {
+      const started = await request(app).get(start).set("Host", "cloudaicore.com");
+      assert.equal(started.status, 302, start);
+      const atProvider = new URL(started.headers.location);
+      assert.equal(atProvider.host, provider, start);
+      // The provider is told its one registered return address.
+      assert.equal(atProvider.searchParams.get("redirect_uri"), `https://novariumai.com${callback}`, start);
+      const state = atProvider.searchParams.get("state");
+      assert.match(state, /\.at-c$/u, start);
+      // The return on novariumai.com, without the work center's cookie, goes
+      // back once to the same callback on cloudaicore.com.
+      const back = await request(app)
+        .get(`${callback}?code=c&state=${encodeURIComponent(state)}`)
+        .set("Host", "novariumai.com");
+      assert.equal(back.status, 302, start);
+      assert.equal(back.headers.location, `https://cloudaicore.com${callback}?code=c&state=${encodeURIComponent(state)}`, start);
+    }
+    // On novariumai.com nothing changes: no mark, no move.
+    const here = await request(app).get("/api/auth/google/start").set("Host", "novariumai.com");
+    assert.doesNotMatch(new URL(here.headers.location).searchParams.get("state"), /\.at-/u);
+  } finally {
+    process.env.GOOGLE_REDIRECT_URI = "https://cloudaicore.com/api/google/callback";
+    delete process.env.GITHUB_REDIRECT_URI;
+    delete process.env.GITHUB_SIGN_IN;
+  }
 });

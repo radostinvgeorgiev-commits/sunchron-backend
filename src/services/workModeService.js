@@ -380,6 +380,22 @@ export function resolveChatModelChoice(value) {
     : undefined;
 }
 
+export function chatModelChoiceLabel(value) {
+  const id = cleanText(value, 40);
+  return CHAT_MODEL_CHOICES.find((choice) => choice.id === id)?.label || "";
+}
+
+// Said above a reply when the model the person picked did not answer and a
+// backup model did, so nobody takes the backup's answer for the picked one.
+export function buildPickedModelBackupNote(pickedLabel, answeredModel, language = "bg") {
+  const picked = cleanText(pickedLabel, 60);
+  const answered = cleanText(answeredModel, 80);
+  if (!picked) return "";
+  return String(language || "bg").toLowerCase().startsWith("bg")
+    ? `⚠️ Избраният модел ${picked} не отговори, затова отговаря ${answered ? `резервният ${answered}` : "резервен модел"}.`
+    : `⚠️ The model you picked, ${picked}, did not answer, so ${answered ? `the backup ${answered}` : "a backup model"} answers instead.`;
+}
+
 export function resolveWorkAgentModel(value) {
   const id = normalizeWorkAgentModel(value);
   return Object.hasOwn(AGENT_MODELS, id)

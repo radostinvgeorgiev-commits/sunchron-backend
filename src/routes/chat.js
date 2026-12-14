@@ -317,6 +317,8 @@ import {
   hasExplicitNoAdditionalToolsBoundary,
   hasExplicitNoToolBoundary,
   isRuntimeAiIdentityRequest,
+  chatModelChoiceLabel,
+  buildPickedModelBackupNote,
   isWorkContextStatusRequest,
   normalizeInteractionMode,
   resolveWorkAgentProvider,
@@ -5385,9 +5387,18 @@ router.post("/chat", async (req, res) => {
     cleanup();
     if (!res.writableEnded) abortUpstream();
   });
+  // A model the person picked by hand gets its full time before any backup
+  // model is tried; the backups then share the short per-attempt window.
+  const pickedAttemptTimeoutMs =
+    explicitChatModel && attempts.length > 1
+      ? getAiProviderTimeoutMs(attempts[0].provider)
+      : 0;
   const aiTimeoutMs =
     attempts.length > 1
-      ? DEFAULT_AI_TIMEOUT_MS
+      ? Math.max(
+          DEFAULT_AI_TIMEOUT_MS,
+          pickedAttemptTimeoutMs + WORK_ATTEMPT_TIMEOUT_MS,
+        )
       : getAiProviderTimeoutMs(
           attempts[0].provider,
           process.env,
@@ -5400,14 +5411,17 @@ router.post("/chat", async (req, res) => {
 
   try {
     let aiResponse;
+    let answeredAttemptIndex = 0;
     for (const [index, attempt] of attempts.entries()) {
       const deadline =
         attempts.length > 1
           ? AbortSignal.timeout(
-              Math.min(
-                WORK_ATTEMPT_TIMEOUT_MS,
-                getAiProviderTimeoutMs(attempt.provider),
-              ),
+              index === 0 && pickedAttemptTimeoutMs
+                ? pickedAttemptTimeoutMs
+                : Math.min(
+                    WORK_ATTEMPT_TIMEOUT_MS,
+                    getAiProviderTimeoutMs(attempt.provider),
+                  ),
             )
           : null;
       const signal = deadline
@@ -5426,6 +5440,7 @@ router.post("/chat", async (req, res) => {
           reasoningEffort: "low",
           verbosity: "medium",
         });
+        answeredAttemptIndex = index;
         break;
       } catch (error) {
         attemptTimedOut = deadline?.aborted === true;
@@ -5442,13 +5457,21 @@ router.post("/chat", async (req, res) => {
     if (explicitCorrection && topicReplyParts) topicReplyParts.note = explicitCorrection.note;
     if (topicReplyParts) aiResponse = { ...aiResponse, text: topicReplyParts.text };
     if (memoryReplyParts) aiResponse = { ...aiResponse, text: memoryReplyParts.text };
+    const backupNote = explicitChatModel && answeredAttemptIndex > 0
+      ? buildPickedModelBackupNote(
+          chatModelChoiceLabel(explicitChatModel),
+          aiResponse.model,
+          language,
+        )
+      : "";
     const rawReply = identityReply
       ? `Този отговор реално е обработен от ${aiResponse.provider} · ${aiResponse.model}.`
       : withGoogleAllowLinks(withTruncationNote(aiResponse, language), capabilityResults, language);
+    const shownReply = backupNote && !identityReply ? `${backupNote}\n\n${rawReply}` : rawReply;
     const executedRealWriteOrDeploy = hasRealWriteOrDeployExecution(capabilityResults);
     let fullReply = identityReply
       ? rawReply
-      : guardUnverifiedExecutionClaims(rawReply, {
+      : guardUnverifiedExecutionClaims(shownReply, {
           executedWriteTool: executedRealWriteOrDeploy,
           executedDeployTool: executedRealWriteOrDeploy,
           language,

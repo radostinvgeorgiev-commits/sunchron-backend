@@ -238,6 +238,17 @@ test("runtime provider and model questions do not launch Codex code analysis", (
     isRuntimeAiIdentityRequest("Провери модела в src/config.js"),
     false,
   );
+  // "който" is not "кой", and a long real question is never swallowed.
+  assert.equal(
+    isRuntimeAiIdentityRequest("Искам личен AI, който реално върши работа."),
+    false,
+  );
+  assert.equal(
+    isRuntimeAiIdentityRequest(
+      `Кой AI модел работи в момента? ${"Опиши и платформите за личен асистент. ".repeat(6)}`,
+    ),
+    false,
+  );
   assert.equal(
     isRuntimeAiIdentityRequest(
       "Тест на NovariumAI: отговори само с „NovariumAI работи“ и не използвай инструменти.",

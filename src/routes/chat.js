@@ -3964,7 +3964,15 @@ router.post("/chat", async (req, res) => {
     const libraryBooks = [
       ...adaptAvatarMemoriesToLibrary(memoryAvailable ? visibleMemories : []),
       ...adaptDriveFilesToLibrary(
-        filePassages.map((p, i) => ({ id: `file-${i}`, name: p.file, text: p.text })),
+        // Every passage here was already picked by the file search (by meaning
+        // or by words), so it keeps a relevance and is not dropped by the
+        // word-only ranking below.
+        filePassages.map((p, i) => ({
+          id: `file-${i}`,
+          name: p.file,
+          text: p.text,
+          relevance: Number.isFinite(p.score) ? p.score : 0.5,
+        })),
         { sourceType: "files" },
       ),
     ];
@@ -5415,9 +5423,14 @@ router.post("/chat", async (req, res) => {
   });
   // A model the person picked by hand gets its full time before any backup
   // model is tried; the backups then share the short per-attempt window.
+  // At least the default two minutes: a short per-provider cap in Cloud Run
+  // (GROK_TIMEOUT_MS=30000) otherwise cuts Grok off again after 30 s.
   const pickedAttemptTimeoutMs =
     explicitChatModel && attempts.length > 1
-      ? getAiProviderTimeoutMs(attempts[0].provider)
+      ? Math.max(
+          DEFAULT_AI_TIMEOUT_MS,
+          getAiProviderTimeoutMs(attempts[0].provider),
+        )
       : 0;
   const aiTimeoutMs =
     attempts.length > 1

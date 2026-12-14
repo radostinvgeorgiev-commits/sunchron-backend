@@ -1,6 +1,8 @@
 // Lightweight catalog of the Avatar's Library: picks the books most relevant
 // to a question and renders a short context block. Pure functions, no I/O.
 
+import { latinToCyrillic } from "./latinCyrillic.js";
+
 export const LIBRARY_SECTIONS = Object.freeze(["identity", "project", "business", "health", "people", "general"]);
 export const LIBRARY_SOURCES = Object.freeze(["firestore", "drive", "files", "github"]);
 
@@ -13,6 +15,22 @@ function tokens(value) {
   if (typeof value !== "string") return [];
   const words = value.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u);
   return [...new Set(words.filter((word) => word.length >= 3 && !STOP_WORDS.has(word)))];
+}
+
+// A question typed in Latin letters („kakvo pishe v dogovora“) also searches
+// its Cyrillic reading („договора“), so it finds books written in Cyrillic.
+function queryTokens(value) {
+  const own = tokens(value);
+  if (typeof value !== "string" || !/[a-z]/iu.test(value)) return own;
+  return [...new Set([...own, ...tokens(latinToCyrillic(value))])];
+}
+
+// A book that a search already found by meaning (a file passage) carries its
+// relevance (0–1); it stays eligible even when it shares no word with the
+// question.
+function relevanceOf(book) {
+  const value = Number(book.relevance);
+  return Number.isFinite(value) && value > 0 ? Math.min(value, 1) : 0;
 }
 
 function strings(value) {
@@ -41,18 +59,19 @@ function scoreBook(book, queryTokens) {
     fieldScore(queryTokens, strings(book.keywords).join(" "), 3) +
     fieldScore(queryTokens, book.title, 2) +
     fieldScore(queryTokens, book.summary, 1) +
-    fieldScore(queryTokens, strings(book.facts).join(" "), 1)
+    fieldScore(queryTokens, strings(book.facts).join(" "), 1) +
+    relevanceOf(book)
   );
 }
 
 export function selectRelevantBooks(books, query, { maxBooks = 3 } = {}) {
   if (!Array.isArray(books)) return [];
   const limit = Number.isFinite(maxBooks) ? Math.max(0, Math.min(Math.trunc(maxBooks), 20)) : 3;
-  const queryTokens = tokens(query);
-  if (!limit || !queryTokens.length) return [];
+  const words = queryTokens(query);
+  if (!limit || !words.length) return [];
   return books
     .filter((book) => book && typeof book === "object")
-    .map((book, index) => ({ book, index, score: scoreBook(book, queryTokens) }))
+    .map((book, index) => ({ book, index, score: scoreBook(book, words) }))
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .slice(0, limit)

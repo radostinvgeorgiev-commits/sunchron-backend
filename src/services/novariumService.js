@@ -581,7 +581,9 @@ export function normalizeAiProvider(value) {
 export function getConfiguredAiProvider(env = process.env) {
   const configuredProvider = env.AI_CORE_PROVIDER;
   if (configuredProvider === undefined || configuredProvider === "") {
-    return DEFAULT_AI_PROVIDER;
+    // On Cloud Run the site default is Gemini through Vertex AI with the
+    // service account, not the Gemini API key (owner's decision 2026-12-14).
+    return isVertexAiConfigured(env) && env.K_SERVICE ? "vertex-gemini" : DEFAULT_AI_PROVIDER;
   }
   return normalizeAiProvider(configuredProvider);
 }

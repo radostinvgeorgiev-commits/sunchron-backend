@@ -1,3 +1,4 @@
+import { isVertexAiConfigured } from "./vertexAiGeminiService.js";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -353,7 +354,7 @@ async function sendMcpAgentMessageInScope(
     !noToolBoundary &&
     plainWordsPlan.type !== "requests" &&
     canPlanCapabilities(safeIdentity) &&
-    Boolean(process.env.OPENAI_API_KEY);
+    Boolean(process.env.OPENAI_API_KEY || process.env.GEMINI_API_KEY || isVertexAiConfigured());
 
   let googleSessionId = memberGoogleSessionId;
   let githubSession = null;

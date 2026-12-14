@@ -410,3 +410,42 @@ test("planner is used for likely tool requests but not ordinary conversation", (
   );
   assert.equal(shouldUseAgentPlanner("Как си днес?", []), false);
 });
+
+// RADKO 14.12.2026: „защо не може от там да ти го даде като задача“ — the
+// key and OpenAI failed live, so a GitHub task in plain words planned nothing.
+test("the planner asks Vertex Gemini first, with no API key at all", async () => {
+  const calls = [];
+  const requests = await planCapabilities({
+    openAiApiKey: "",
+    geminiApiKey: "",
+    vertexReady: true,
+    vertexRequest: async (options) => {
+      calls.push(options);
+      return { text: '{"calls":[{"capability":"code.copilot-task","request":"задача"}]}' };
+    },
+    message: "направи задача в GitHub за модула за модерация",
+  });
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].input[0].content, /модула за модерация/u);
+  assert.deepEqual(requests.map(({ capability }) => capability), ["code.copilot-task"]);
+});
+
+test("when Vertex fails the planner still tries OpenAI", async () => {
+  const order = [];
+  const requests = await planCapabilities({
+    openAiApiKey: "openai-key",
+    geminiApiKey: "",
+    vertexReady: true,
+    vertexRequest: async () => {
+      order.push("vertex");
+      throw new Error("VERTEX_GEMINI_RATE_LIMITED");
+    },
+    message: "Покажи календара ми за утре",
+    fetchImpl: async () => {
+      order.push("openai");
+      return Response.json({ output_text: '{"calls":[{"capability":"calendar.read","request":"утре"}]}' });
+    },
+  });
+  assert.deepEqual(order, ["vertex", "openai"]);
+  assert.deepEqual(requests.map(({ capability }) => capability), ["calendar.read"]);
+});

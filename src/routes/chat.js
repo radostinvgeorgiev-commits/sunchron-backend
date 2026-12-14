@@ -61,6 +61,7 @@ import {
   selectRelevantBooks,
 } from "../services/libraryCatalogService.js";
 import { adaptDriveFilesToLibrary } from "../services/driveLibraryAdapter.js";
+import { getLibrarian, isLibrarianCommand, renderLibrarianReport } from "../services/librarianService.js";
 import { searchWeb } from "../services/webSearchService.js";
 import {
   formatMeetingNotes,
@@ -3475,6 +3476,27 @@ router.post("/chat", async (req, res) => {
     startEventStream(res);
     writeEvent(res, "token", { token: reply });
     writeEvent(res, "done", { ok: true, mode: "avatar-drive", ...getConversationPersistenceMetadata(driveConversationPersisted) });
+    res.end();
+    return;
+  }
+  // "провери библиотеката": the librarian's report on the person's own
+  // memories. It only reads and reports; nothing is deleted or changed.
+  if (interactionMode === "chat" && !image && !councilRequested && !councilIntentId && !rewrite &&
+      isLibrarianCommand(cleanMessage)) {
+    const english = useEnglishReplyFallback(language);
+    let reply;
+    try {
+      reply = renderLibrarianReport(await getLibrarian().review(ownerId), { english });
+    } catch (error) {
+      logSafeError("[Librarian] Review failed", error);
+      reply = english ? "I couldn't look over your Library right now." : "Не успях да прегледам Библиотеката сега.";
+    }
+    const librarianPersisted = await saveConversationTurnBestEffort(
+      cleanSessionId, cleanMessage, reply, ownerId, { replySource: "avatar-librarian" },
+    );
+    startEventStream(res);
+    writeEvent(res, "token", { token: reply });
+    writeEvent(res, "done", { ok: true, mode: "avatar-librarian", ...getConversationPersistenceMetadata(librarianPersisted) });
     res.end();
     return;
   }

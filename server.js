@@ -76,6 +76,7 @@ import { createShareService } from "./src/services/shareService.js";
 import createVoiceRouter from "./src/routes/voiceRouter.js";
 import { createFeedbackRouter } from "./src/routes/feedbackRouter.js";
 import { createUserLibraryRouter } from "./src/routes/userLibraryRouter.js";
+import { getLibrarian } from "./src/services/librarianService.js";
 import { createAvatarProfileRouter } from "./src/routes/avatarProfileRouter.js";
 import { createCausesRouter } from "./src/routes/causesRouter.js";
 import { createCommunityRouter } from "./src/routes/communityRouter.js";
@@ -392,7 +393,7 @@ app.use(
   "/api/library",
   requireOwnerSession,
   privateApiRateLimiter,
-  createUserLibraryRouter({ service: getUserLibraryService() }),
+  createUserLibraryRouter({ service: getUserLibraryService(), librarian: getLibrarian() }),
 );
 app.use(
   "/api/images",

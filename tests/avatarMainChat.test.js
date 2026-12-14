@@ -154,3 +154,20 @@ test("main chat separates its owner's whole-Drive read grant and folder write gr
   assert.match(found.text, /my_doc_123/u);
   assert.equal(calls.length, 4);
 });
+
+test("the librarian answers „proveri bibliotekata“ without a model and deletes nothing", async (t) => {
+  const { saveProfileMemory, listProfileMemories } = await import("../src/services/memoryService.js");
+  await saveProfileMemory("Пия кафе без захар.", "librarian-test", "personal", storeId);
+  await saveProfileMemory("Не пия кафе без захар.", "librarian-test", "personal", storeId);
+  const before = (await listProfileMemories({ ownerId: storeId, includeAutomatic: true })).length;
+  const mock = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("the librarian must not call a model");
+  });
+  const result = await send("avatar-librarian", "proveri bibliotekata");
+  assert.match(result.text, /Библиотекарят прегледа/u);
+  assert.match(result.text, /Може да си противоречат/u);
+  assert.match(result.text, /Нищо не е изтрито/u);
+  assert.match(result.text, /"mode":"avatar-librarian"/u);
+  assert.equal(mock.mock.callCount(), 0);
+  assert.equal((await listProfileMemories({ ownerId: storeId, includeAutomatic: true })).length, before);
+});

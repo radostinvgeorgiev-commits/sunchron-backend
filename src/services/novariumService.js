@@ -564,7 +564,10 @@ async function requestVertexOpenResponse({
     location: "global",
     input,
     maxTokens: publicAiOutputLimit() || maxTokens,
-    timeoutMs: 60_000,
+    // The same two minutes as every other chat model: a long answer from
+    // DeepSeek took over a minute and fell to the backup (live 14.12). The
+    // chat's own deadline (signal) still stops it sooner when it must.
+    timeoutMs: DEFAULT_AI_TIMEOUT_MS,
     signal,
     ...(fetchImpl ? { fetchImpl } : {}),
     ...(authClient ? { authClient } : {}),

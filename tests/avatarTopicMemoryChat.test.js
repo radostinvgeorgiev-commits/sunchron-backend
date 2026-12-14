@@ -15,7 +15,7 @@ process.env.AVATAR_DRIVE_MEMORY_PILOT_ACCOUNTS = "primary-user";
 const { default: app } = await import("../server.js");
 const { createGitHubSession } = await import("../src/services/githubOAuthService.js");
 const { saveWorkspaceState } = await import("../src/services/workspaceStateService.js");
-const { deleteProfileMemory } = await import("../src/services/memoryService.js");
+const { deleteProfileMemory, listConversationMessages } = await import("../src/services/memoryService.js");
 const { setMemorySuggestionStoreForTests } =
   await import("../src/services/memorySuggestionService.js");
 
@@ -137,6 +137,11 @@ test("signed-in chat recalls the decision across conversations and providers, on
   assert.match(corrected.text, /"autoMemoryCount":1/u);
   assert.match(corrected.text, /Корекцията е записана/u);
   assert.doesNotMatch(corrected.text, /Разбрах\./u);
+  assert.match(corrected.text, /"conversationPersisted":true/u);
+  const correctionHistory = await listConversationMessages("correction-new", 20, who);
+  assert.equal(correctionHistory.length, 2);
+  assert.equal(correctionHistory.filter(({ role }) => role === "assistant").length, 1);
+  assert.match(correctionHistory.find(({ role }) => role === "assistant").content, /Корекцията е записана/u);
   const afterCorrection = (await panel()).items;
   assert.equal(afterCorrection.some(({ id }) => id === oldItem.id), false);
   assert.ok(afterCorrection.some(({ fact }) => fact.includes("ИЗГРЕВ-888")));

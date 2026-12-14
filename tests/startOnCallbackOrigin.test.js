@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { callbackForStart, startOnCallbackOrigin } from "../src/middleware/startOnCallbackOrigin.js";
+import {
+  callbackForStart,
+  signInFinishesWhereStarted,
+  startOnCallbackOrigin,
+} from "../src/middleware/startOnCallbackOrigin.js";
 
 // One request through the middleware: the redirect it answers with, "next"
 // when it lets the request through, or "nothing" when it does neither.
@@ -48,22 +52,54 @@ test("today Google and GitHub return to the old name: a sign-in on novariumai.co
   );
 });
 
-test("after the move the old name sends every sign-in to novariumai.com", () => {
+test("after the move the work center keeps its Google and GitHub sign-in, the rest goes to novariumai.com", () => {
   const after = returnsTo(NEW, NEW);
   for (const url of STARTS) {
-    assert.deepEqual(run(after, { host: "cloudaicore.com", url }), moved(`${NEW}${url}?moved=1`), url);
-    assert.deepEqual(run(after, { host: "www.cloudaicore.com", url }), moved(`${NEW}${url}?moved=1`), url);
     assert.deepEqual(run(after, { host: "www.novariumai.com", url }), moved(`${NEW}${url}?moved=1`), url);
     assert.equal(run(after, { host: "novariumai.com", url }), "next", url);
+  }
+  // Google and GitHub return to a callback that sends the browser back to the
+  // work center (returnToConnectStart.js), so their sign-in stays there.
+  for (const host of ["cloudaicore.com", "www.cloudaicore.com"]) {
+    for (const url of ["/api/auth/google/start", "/api/auth/github/start", "/API/Auth/GitHub/Start/"]) {
+      assert.equal(run(after, { host, url }), "next", `${host}${url}`);
+      assert.equal(signInFinishesWhereStarted(url.replace(/\?.*$/u, ""), host, after), true, `${host}${url}`);
+    }
+    // Facebook and Microsoft have no such return and still move.
+    for (const url of ["/api/auth/facebook/start", "/api/auth/microsoft/start"]) {
+      assert.deepEqual(run(after, { host, url }), moved(`${NEW}${url}?moved=1`), `${host}${url}`);
+    }
+  }
+});
+
+test("the work center keeps a sign-in only where the return can come back to it", () => {
+  const after = returnsTo(NEW, NEW);
+  // Only on the work center's names.
+  for (const host of ["novariumai.com", "www.novariumai.com", "example.test", ""]) {
+    assert.equal(signInFinishesWhereStarted("/api/auth/google/start", host, after), false, host);
+  }
+  // Only Google and GitHub, only their starts.
+  for (const path of ["/api/auth/facebook/start", "/api/auth/microsoft/start", "/api/google/connect", "/api/auth/google/callback"]) {
+    assert.equal(signInFinishesWhereStarted(path, "cloudaicore.com", after), false, path);
+  }
+  // A dedicated Google callback (no shared return) or a return outside the
+  // site's names, or over http, moves as before.
+  const dedicated = { PUBLIC_ORIGIN: NEW, GOOGLE_REDIRECT_URI: `${NEW}/api/auth/google/callback` };
+  assert.equal(signInFinishesWhereStarted("/api/auth/google/start", "cloudaicore.com", dedicated), false);
+  assert.deepEqual(
+    run(dedicated, { host: "cloudaicore.com", url: "/api/auth/google/start" }),
+    moved(`${NEW}/api/auth/google/start?moved=1`),
+  );
+  for (const env of [returnsTo("https://example.test", "https://example.test"), returnsTo("http://novariumai.com", "http://novariumai.com")]) {
+    assert.equal(signInFinishesWhereStarted("/api/auth/google/start", "cloudaicore.com", env), false);
+    assert.equal(signInFinishesWhereStarted("/api/auth/github/start", "cloudaicore.com", env), false);
   }
 });
 
 test("each provider follows its own return address, also while only one has moved", () => {
   const googleMoved = returnsTo(NEW, OLD);
-  assert.deepEqual(
-    run(googleMoved, { host: "cloudaicore.com", url: "/api/auth/google/start" }),
-    moved(`${NEW}/api/auth/google/start?moved=1`),
-  );
+  // On the work center Google's sign-in stays (it comes back there).
+  assert.equal(run(googleMoved, { host: "cloudaicore.com", url: "/api/auth/google/start" }), "next");
   assert.equal(run(googleMoved, { host: "cloudaicore.com", url: "/api/auth/github/start" }), "next");
   assert.deepEqual(
     run(googleMoved, { host: "novariumai.com", url: "/api/auth/github/start" }),
@@ -73,8 +109,12 @@ test("each provider follows its own return address, also while only one has move
   assert.equal(callbackForStart("/api/auth/facebook/start", googleMoved), `${NEW}/api/auth/facebook/callback`);
   // Without GITHUB_REDIRECT_URI GitHub returns to novariumai.com (its default).
   assert.equal(callbackForStart("/api/auth/github/start", {}), `${NEW}/api/github/callback`);
-  assert.deepEqual(
+  assert.equal(
     run({ GOOGLE_REDIRECT_URI: `${OLD}/api/google/callback` }, { host: "cloudaicore.com", url: "/api/auth/github/start" }),
+    "next",
+  );
+  assert.deepEqual(
+    run({ GOOGLE_REDIRECT_URI: `${OLD}/api/google/callback` }, { host: "www.novariumai.com", url: "/api/auth/github/start" }),
     moved(`${NEW}/api/auth/github/start?moved=1`),
   );
 });

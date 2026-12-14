@@ -1,6 +1,6 @@
 import { publicOrigin } from "../config/publicOrigin.js";
 import { resolveRequestIdentity } from "./ownerAuth.js";
-import { SITE_HOSTS } from "./startOnCallbackOrigin.js";
+import { SITE_HOSTS, signInFinishesWhereStarted } from "./startOnCallbackOrigin.js";
 import { isPassingSignInFault, sendSignInBusy } from "./signInBusy.js";
 
 // A connect link opened where nobody is signed in (RADKO 28.11: the link from
@@ -55,8 +55,10 @@ export function signInFirst({ env = process.env, identify = resolveRequestIdenti
     }
     if (identity) return next();
     // The sign-in finishes on the site's public address; the return cookie
-    // must live there, so the link first moves to that address.
+    // must live there, so the link first moves to that address. On the work
+    // center the sign-in finishes where it was pressed, so the link stays.
     const host = String(req.get("host") || "").trim().toLowerCase();
+    const staysHere = signInFinishesWhereStarted("/api/auth/google/start", host, env);
     const origin = publicOrigin(env);
     let publicHost = "";
     try {
@@ -64,7 +66,7 @@ export function signInFirst({ env = process.env, identify = resolveRequestIdenti
     } catch {
       publicHost = "";
     }
-    if (SITE_HOSTS.has(host) && publicHost && host !== publicHost) {
+    if (!staysHere && SITE_HOSTS.has(host) && publicHost && host !== publicHost) {
       return res.redirect(302, `${origin}${path}`);
     }
     res.append("Set-Cookie", afterSignInCookie(path));

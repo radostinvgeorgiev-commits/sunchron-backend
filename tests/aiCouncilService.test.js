@@ -64,7 +64,7 @@ test("Council uses only Vertex Gemini and makes its single-model limit clear", a
 test("rejects unknown, repeated or more than five model selections", async () => {
   for (const selectedProviders of [
     [],
-    ["openai"],
+    ["chatgpt"],
     ["vertex-gemini", "vertex-open", "gemini-api", "claude", "grok", "openai"],
     ["gemini", "vertex-gemini"],
     ["claude", "claude"],

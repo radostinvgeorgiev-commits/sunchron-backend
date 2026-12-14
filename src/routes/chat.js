@@ -297,6 +297,7 @@ import {
 import { getToolSwitchService } from "../services/toolSwitchService.js";
 import {
   AiCouncilError,
+  withPickedCouncilEngine,
   formatAiCouncilReply,
   isMultiEngineCouncilRequest,
   runAiCouncil,
@@ -3963,7 +3964,15 @@ router.post("/chat", async (req, res) => {
     const libraryBooks = [
       ...adaptAvatarMemoriesToLibrary(memoryAvailable ? visibleMemories : []),
       ...adaptDriveFilesToLibrary(
-        filePassages.map((p, i) => ({ id: `file-${i}`, name: p.file, text: p.text })),
+        // Every passage here was already picked by the file search (by meaning
+        // or by words), so it keeps a relevance and is not dropped by the
+        // word-only ranking below.
+        filePassages.map((p, i) => ({
+          id: `file-${i}`,
+          name: p.file,
+          text: p.text,
+          relevance: Number.isFinite(p.score) ? p.score : 0.5,
+        })),
         { sourceType: "files" },
       ),
     ];
@@ -4785,8 +4794,11 @@ router.post("/chat", async (req, res) => {
       const councilResult = await runAiCouncil({
         message: cleanMessage,
         language,
-        selectedProviders:
-          councilProviders === undefined ? undefined : councilProviders,
+        // The model picked below answers in the Council too.
+        selectedProviders: withPickedCouncilEngine(
+          councilProviders,
+          resolveChatModelChoice(model),
+        ),
         context: buildCouncilContext({
           owner: ownerToolsAllowed,
           avatarProfile,

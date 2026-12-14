@@ -38,6 +38,12 @@ function factsOf(text) {
     .slice(0, MAX_FACTS);
 }
 
+// A search score (0–1) that already chose this file by meaning.
+function relevanceField(value) {
+  const score = Number(value);
+  return Number.isFinite(score) && score > 0 ? { relevance: Math.min(score, 1) } : {};
+}
+
 export function adaptDriveFilesToLibrary(files, { sourceType = "drive" } = {}) {
   if (!Array.isArray(files)) return [];
   const type = sourceType === "files" ? "files" : "drive";
@@ -58,6 +64,7 @@ export function adaptDriveFilesToLibrary(files, { sourceType = "drive" } = {}) {
       facts: factsOf(factSource),
       sourceType: type,
       sourceRef: ref,
+      ...relevanceField(file.relevance),
     });
   }
   return books;

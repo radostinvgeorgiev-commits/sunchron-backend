@@ -624,9 +624,10 @@ test("a draft without a label is the one item its offer names (live probe 13)", 
     text: `Правя картинката. Отнема до половин минута. Струва ${PUBLIC_IMAGE_CREDITS} единици.`,
     media: { start: true, items: priced([{ kind: "image", prompt }]) },
   });
+  // No card on the page: the yes still makes it (the card is hidden).
   assert.deepEqual(mediaYesAnswer("да", turnsWith(draft), { available: both }), {
-    text: "Описанието е в предишния отговор. Натисни бутона отдолу, за да я направя.",
-    media: { start: false, items: free([{ kind: "image", prompt }]) },
+    text: "Правя картинката. Отнема до половин минута.",
+    media: { start: true, items: free([{ kind: "image", prompt }]) },
   });
   assert.equal(mediaYesAnswer("да", turnsWith(draft), { mediaCard: { made: [mediaKey({ kind: "image", prompt })] }, available: both }).text, "Картинката вече се прави или е готова.");
   // A yes with an addition goes to the model, which is told that it makes
@@ -961,7 +962,7 @@ test("an offer that names some of the described items starts only those", () => 
   );
   assert.deepEqual(
     mediaYesAnswer("да", turnsWith(fullAnswer("напиши „да“ и правя картинка 1 и видеото.")), { ...options, mediaCard: null }).media,
-    { start: false, items: priced(fullItems) },
+    mediaYesAnswer("да", turnsWith(fullAnswer("напиши „да“ и правя картинка 1 и видеото.")), options).media,
   );
   // A yes naming a kind starts only what the offer names of it.
   assert.deepEqual(
@@ -1215,7 +1216,7 @@ test("the previous answer is the last turn past the page's own lines; only that 
 
 // ── What the person and the model are told ────────────────────────────────
 
-test("the reply to a short yes starts what the card has not made, or shows the card", () => {
+test("the reply to a short yes starts what the card has not made, also without a card", () => {
   const offer = mediaOffer(mediaAnswer, both);
   const made = (items) => new Set(keys(items));
   assert.deepEqual(mediaYesReply(offer, { made: made([]), member: true }), {
@@ -1250,23 +1251,24 @@ test("the reply to a short yes starts what the card has not made, or shows the c
     }).text,
     "Видеото вече се прави или е готово.",
   );
-  // No card on the page (a reload, another client): the card comes under
-  // the reply and nothing starts.
+  // No card on the page (a reload, another client): the card is hidden on
+  // the page, so the yes starts everything the offer names (RADKO 14.12: „не
+  // става нищо“ after „натисни бутоните“).
   assert.deepEqual(mediaYesReply(offer, { member: true }), {
-    text: "Описанията са в предишния отговор. Натисни бутоните отдолу, за да ги направя. Картинка струва 2 единици, видео — 100 единици.",
-    media: { start: false, items: priced(mediaItems) },
+    text: "Правя 2 картинки и видеото. Картинка отнема до половин минута, видеото — от една до четири минути. Струва 104 единици.",
+    media: { start: true, items: priced(mediaItems) },
   });
   assert.deepEqual(mediaYesReply(offer), {
-    text: "Описанията са в предишния отговор. Натисни бутоните отдолу, за да ги направя.",
-    media: { start: false, items: free(mediaItems) },
+    text: "Правя 2 картинки и видеото. Картинка отнема до половин минута, видеото — от една до четири минути.",
+    media: { start: true, items: free(mediaItems) },
   });
   assert.equal(
     mediaYesReply(one("Картинка: Чаша кафе на дървена маса\n\nСледва: напиши „да“ и правя картинката."), { member: true }).text,
-    "Описанието е в предишния отговор. Натисни бутона отдолу, за да я направя. Картинка струва 2 единици.",
+    "Правя картинката. Отнема до половин минута. Струва 2 единици.",
   );
   assert.equal(
     mediaYesReply(one("Видео: Пара над чаша кафе сутрин\n\nСледва: напиши „да“ и правя видеото."), { member: true }).text,
-    "Описанието е в предишния отговор. Натисни бутона отдолу, за да го направя. Видео струва 100 единици.",
+    "Правя видеото. Отнема от една до четири минути. Струва 100 единици.",
   );
   // What was described but will not be made is named.
   const imagesOnly = mediaOffer(mediaAnswer, { images: true, video: false });
@@ -1276,7 +1278,7 @@ test("the reply to a short yes starts what the card has not made, or shows the c
   );
   assert.equal(
     mediaYesReply(imagesOnly).text,
-    "Описанията са в предишния отговор. Натисни бутоните отдолу, за да ги направя. Видеото не може да се направи тук в момента.",
+    "Правя 2 картинки. Всяка отнема до половин минута. Видеото не може да се направи тук в момента.",
   );
   // In English on every other page language.
   assert.deepEqual(mediaYesReply(offer, { made: new Set(), member: true, english: true }), {
@@ -1285,7 +1287,7 @@ test("the reply to a short yes starts what the card has not made, or shows the c
   });
   assert.equal(
     mediaYesReply(offer, { member: true, english: true }).text,
-    "The descriptions are in the previous answer. Press the buttons below to make them. A picture costs 2 units, a video 100 units.",
+    "I'm making 2 pictures and the video. A picture takes up to half a minute, the video one to four minutes. It costs 104 units.",
   );
   assert.equal(mediaYesReply(offer, { made: made(mediaItems), english: true }).text, "They are already being made or are ready.");
   assert.equal(
@@ -1871,16 +1873,17 @@ test("after a press only the rest starts; when all are made nothing does", async
   const none = await send(keys(mediaItems), "Да, направи ги");
   assert.equal(replyText(none.text), "Те вече се правят или са готови.");
   assert.equal("media" in doneEvent(none.text), false);
-  // A card the server cannot read counts as no card: nothing starts.
+  // A card the server cannot read counts as no card: the yes starts them all.
   const odd = await send(Array.from({ length: 11 }, (_, index) => `image:${index}`));
-  assert.deepEqual(doneEvent(odd.text).media, { start: false, items: priced(mediaItems) });
+  assert.deepEqual(doneEvent(odd.text).media, { start: true, items: priced(mediaItems) });
   assert.equal(claude.calls.length, 0);
   assert.equal(app.budget.reserved, 0);
   assert.equal(claude.generated(), 0);
 });
 
-test("after a reload, or from a client without the card, a short yes shows the card again and makes nothing", async (t) => {
-  // L10 #4 and L12 #4: everything was made before the reload.
+test("after a reload, or from a client without the card, a short yes makes what the offer names", async (t) => {
+  // The card is hidden on the page (ui-refresh.css), so „натисни бутоните“
+  // pointed at nothing (RADKO 14.12): the person's yes starts the items.
   const claude = stubClaude(t, [mediaAnswer, mediaAnswer]);
   const app = chatApp(member);
   await seedSaved(member, "media-yes-reload", turnsWith(mediaAnswer));
@@ -1889,15 +1892,15 @@ test("after a reload, or from a client without the card, a short yes shows the c
     .send({ sessionId: "media-yes-reload", message: "да", recentHistory: turnsWith(mediaAnswer) })
     .expect(200);
   const text =
-    "Описанията са в предишния отговор. Натисни бутоните отдолу, за да ги направя. Картинка струва 2 единици, видео — 100 единици.";
+    "Правя 2 картинки и видеото. Картинка отнема до половин минута, видеото — от една до четири минути. Струва 104 единици.";
   assert.equal(replyText(restored.text), text);
-  assert.deepEqual(doneEvent(restored.text).media, { start: false, items: priced(mediaItems) });
+  assert.deepEqual(doneEvent(restored.text).media, { start: true, items: priced(mediaItems) });
   // A client that sends no history: the saved turns are read.
   const sessionId = "media-yes-no-history";
   await request(app).post("/chat/chat").send({ sessionId, message: request0.content }).expect(200);
   const bare = await request(app).post("/chat/chat").send({ sessionId, message: "Да." }).expect(200);
   assert.equal(replyText(bare.text), text);
-  assert.deepEqual(doneEvent(bare.text).media, { start: false, items: priced(mediaItems) });
+  assert.deepEqual(doneEvent(bare.text).media, { start: true, items: priced(mediaItems) });
   // The server's own reply is passed over with the yes before it, so a
   // second yes answers the offer above it again.
   assert.deepEqual(previousExchange(await listConversationMessages(sessionId, undefined, member.memoryOwnerId)), {
@@ -1957,7 +1960,7 @@ test("the owner's yes in Work mode is answered the same way, free; other languag
       .post("/chat/chat")
       .send({ sessionId: `media-yes-${language}-reload`, message: yesWord, language, recentHistory: turnsWith(answer) })
       .expect(200);
-    assert.equal(replyText(reload.text), "The description is in the previous answer. Press the button below to make it.", language);
+    assert.equal(replyText(reload.text), "I'm making the picture. It takes up to half a minute.", language);
   }
   assert.equal(claude.calls.length, 0);
   assert.equal(claude.generated(), 0);

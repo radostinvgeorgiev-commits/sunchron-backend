@@ -1287,9 +1287,9 @@ function missingNoteText(missing) {
 
 // The reply to a short yes to an offer, made without the model (4.1 of the
 // design). `made` holds the keys the page's card has queued, running or made,
-// or is null when the page shows no card for that answer: then nothing
-// starts, and the card comes under this reply with every item of the
-// answer's card (of the kinds the yes names) and the price on its buttons.
+// or is null when the page shows no card for that answer: then everything
+// the offer names starts too (the card is hidden on the page, so the yes is
+// the only way to make them).
 // What starts is what the offer names (`offered`: „правя картинка 1 и
 // видеото“ starts those two). `kinds` are the kinds the yes names („направи
 // видеото“): only those are made; null when it names none. Returns null when
@@ -1300,20 +1300,16 @@ export function mediaYesReply(offer, { made = null, member = false, english = fa
   const ofNamed = (items) => (named ? items.filter((item) => named.has(item.kind)) : items);
   const chosen = ofNamed(offer.offered || []);
   if (!chosen.length) return null;
-  if (!made) {
-    const all = ofNamed(offer.items);
-    const missing = missingMediaText(named ? missingOf(offer.missing, named) : offer.missing, { english });
-    return {
-      text: `${words.press(count(all, "image"), count(all, "video"))}${
-        member ? words.price(count(all, "image"), count(all, "video")) : ""
-      }${missing}`,
-      media: chatMediaEvent(all, { start: false, member }),
-    };
-  }
+  // The page hides the card (ui-refresh.css), so „натисни бутоните“ pointed at
+  // nothing (RADKO 14.12: „казвам му да, а той отговаря нещо и не става
+  // нищо“). The yes is the person's command: without a card on the page
+  // (after a reload, or from another client) everything the offer names
+  // starts, as with a card that has made nothing yet.
+  const madeKeys = made || new Set();
   const missing = missingMediaText(named ? missingOf(offer.offeredMissing, named) : offer.offeredMissing, {
     english,
   });
-  const start = chosen.filter((item) => !made.has(mediaKey(item)));
+  const start = chosen.filter((item) => !madeKeys.has(mediaKey(item)));
   if (!start.length) {
     return { text: words.already(count(chosen, "image"), count(chosen, "video")), media: null };
   }

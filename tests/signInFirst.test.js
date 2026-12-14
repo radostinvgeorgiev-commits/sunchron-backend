@@ -33,9 +33,27 @@ test("a connect link opened without a sign-in goes to the Google sign-in, not ba
   assert.equal(afterSignInPath(result.headers[0][1].split(";")[0]), "/api/google/connect?add=save");
 });
 
-test("on the old name the link first moves to the public address", async () => {
+test("on the work center the link stays: its Google sign-in finishes there", async () => {
   const middleware = signInFirst({ env, identify: async () => null });
-  const result = await run(middleware, { url: "/api/google/connect?add=save", host: "cloudaicore.com" });
+  for (const host of ["cloudaicore.com", "www.cloudaicore.com"]) {
+    const result = await run(middleware, { url: "/api/google/connect?add=save", host });
+    assert.equal(result.location, "/api/auth/google/start", host);
+    assert.equal(afterSignInPath(result.headers[0][1].split(";")[0]), "/api/google/connect?add=save", host);
+  }
+  // A Google return address on a dedicated callback cannot send the browser
+  // back, so there the link still moves to the public address first.
+  const dedicated = signInFirst({
+    env: { PUBLIC_ORIGIN: "https://novariumai.com", GOOGLE_REDIRECT_URI: "https://novariumai.com/api/auth/google/callback" },
+    identify: async () => null,
+  });
+  const moved = await run(dedicated, { url: "/api/google/connect?add=save", host: "cloudaicore.com" });
+  assert.equal(moved.location, "https://novariumai.com/api/google/connect?add=save");
+  assert.deepEqual(moved.headers, []);
+});
+
+test("on www.novariumai.com the link first moves to the public address", async () => {
+  const middleware = signInFirst({ env, identify: async () => null });
+  const result = await run(middleware, { url: "/api/google/connect?add=save", host: "www.novariumai.com" });
   assert.equal(result.location, "https://novariumai.com/api/google/connect?add=save");
   assert.deepEqual(result.headers, []);
 });

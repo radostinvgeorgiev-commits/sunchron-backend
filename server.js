@@ -196,7 +196,8 @@ app.use((req, res, next) => {
   next();
 });
 // A page opened on the old name, cloudaicore.com, moves for good to
-// novariumai.com (src/middleware/redirectOldSiteName.js).
+// novariumai.com, except the owner's work center; the owner's pages opened on
+// novariumai.com move to cloudaicore.com (src/middleware/redirectOldSiteName.js).
 app.use(redirectOldSiteName());
 app.post(
   "/api/product/webhook",

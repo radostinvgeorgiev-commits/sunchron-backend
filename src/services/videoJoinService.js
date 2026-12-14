@@ -31,9 +31,13 @@ const isMp4 = (bytes) => bytes.length > 12 && bytes.subarray(4, 8).toString("lat
 // The clips of one request body: X-Video-Lengths names each clip's length in
 // bytes, in order, and the body is the clips one after another.
 export function splitClips(body, lengthsHeader) {
-  const buffer = Buffer.isBuffer(body) ? body : Buffer.alloc(0);
+  if (!Buffer.isBuffer(body)) throw new VideoJoinError("Видеата не пристигнаха цели. Опитай пак.");
+  const buffer = body;
   // Express gives a repeated header as an array: only one plain text value is read.
-  const header = typeof lengthsHeader === "string" ? lengthsHeader : "";
+  if (typeof lengthsHeader !== "string") {
+    throw new VideoJoinError(`Слепват се от ${MIN_JOIN_CLIPS} до ${MAX_JOIN_CLIPS} видеа.`);
+  }
+  const header = lengthsHeader;
   const parts = header.split(",").map((part) => part.trim()).filter(Boolean);
   if (parts.length < MIN_JOIN_CLIPS || parts.length > MAX_JOIN_CLIPS) {
     throw new VideoJoinError(`Слепват се от ${MIN_JOIN_CLIPS} до ${MAX_JOIN_CLIPS} видеа.`);

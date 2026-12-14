@@ -73,26 +73,33 @@ async function verifyViewport(page, origin, viewport) {
     assert.ok(historyRequests.length <= 1);
     await sheet.locator(".v2-sheet-close").click();
 
-    // Услуги opens on demand with Search, Trust, 4 themes and Старши режим.
+    // Услуги opens on demand with Search, Trust and the tools screen (Връзки);
+    // no copies of Плъгини, История, Аватар or the account menu.
     await page.locator("#composerServicesBtn").click();
     await sheet.waitFor({ timeout: 5000 });
     assert.ok(moreRequests.length <= 1);
     assert.equal(await sheet.locator('[data-v2-sheet="search"]').count(), 1);
     assert.equal(await sheet.locator('[data-v2-sheet="trust"]').count(), 1);
-    assert.equal(await sheet.locator(".v2-theme").count(), 4);
-    await sheet.locator('.v2-theme[data-theme="day"]').click();
+    assert.equal(await sheet.locator('[data-v2-sheet="specialists"], [data-v2-sheet="history"]').count(), 0);
+    assert.equal(await sheet.locator(".v2-theme, [data-v2-senior]").count(), 0);
+    for (const label of ["Профил", "Планове", "Поверителност", "Изход", "Моят аватар"]) {
+      assert.equal(await sheet.getByRole("button", { name: label, exact: true }).count(), 0, label);
+    }
+    await sheet.getByRole("button", { name: "Връзки: Календар, Gmail, Drive", exact: true }).click();
+    await page.waitForFunction(() => document.querySelector("[data-tool-card]"), null, { timeout: 8000 });
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => document.getElementById("closeDataDrawerBtn")?.click());
+
+    // The themes and Режим за възрастни stay in the NovariumAI menu.
+    await page.locator("#brandAccountBtn").click();
+    await page.locator('#themeSwitcher [data-theme-choice="day"]').click();
     assert.equal(
       await page.evaluate(() => document.documentElement.dataset.theme),
       "day",
     );
-    await sheet.locator("[data-v2-senior]").check();
-    assert.equal(
-      await page.evaluate(() => document.documentElement.dataset.seniorMode),
-      "true",
-    );
-    await sheet.locator("[data-v2-senior]").uncheck();
-    await sheet.locator('.v2-theme[data-theme="cosmos"]').click();
-    await sheet.locator(".v2-sheet-close").click();
+    // The menu stays open after a theme is picked.
+    await page.locator('#themeSwitcher [data-theme-choice="cosmos"]').click();
+    await page.keyboard.press("Escape");
 
     // The internal browser is launched from the same Services sheet users see,
     // not from the legacy sidebar button (which is hidden in the v2 layout).

@@ -5,6 +5,10 @@ import {
   requestOpenAIText,
 } from "./novariumService.js";
 import { latinToCyrillic } from "./latinCyrillic.js";
+import {
+  isVertexAiConfigured,
+  requestVertexAiGeminiResponse,
+} from "./vertexAiGeminiService.js";
 
 // The person's own words for their own things, in any spelling: an email,
 // their calendar, Google Drive, their contacts, „Моите задачи“, a picture or
@@ -609,8 +613,15 @@ export async function readPlainIntent({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   request = requestOpenAIText,
   geminiRequest = requestGeminiResponse,
+  // Vertex Gemini through the service's own Google account, the same that
+  // answers the chat on the live site. RADKO 14.12.2026: „казвам му какво
+  // искам и да го почва“ — the API key and OpenAI both failed live
+  // (GEMINI_UPSTREAM_ERROR, 429), so plain words ran nothing and the answer
+  // asked for exact commands. Vertex is read first; the others stay after it.
+  vertexReady = isVertexAiConfigured(),
+  vertexRequest = requestVertexAiGeminiResponse,
 } = {}) {
-  if ((!geminiApiKey && !apiKey) || typeof message !== "string" || !message.trim()) return null;
+  if ((!vertexReady && !geminiApiKey && !apiKey) || typeof message !== "string" || !message.trim()) return null;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -618,6 +629,10 @@ export async function readPlainIntent({
       { role: "user", content: buildPlainIntentInput({ message, turns, now }) },
     ];
     const providers = [
+      vertexReady && {
+        request: vertexRequest,
+        maxOutputTokens: 4096,
+      },
       geminiApiKey && {
         apiKey: geminiApiKey,
         model: geminiModel,

@@ -497,8 +497,8 @@ const OWNER_SECTION = [
   "GitHub — „Последният commit в GitHub“",
   "Google Cloud — „Провери Google Cloud“",
   "Питат ли какво можеш, изброй работещите с пример, после чакащите свързване.",
-  "Системата пуска инструмента преди отговора ти; резултатът идва в [РЕЗУЛТАТИ ОТ ИНСТРУМЕНТИ]. Без него кажи кой става и точните думи или ги дай в „Следва:“ („да“ пуска четене, а имейл, контакт или събитие с всички данни подготвя за бутона „Потвърди“). Не казвай, че нямаш инструменти.",
-  "Резултати — само от тази заявка; записи (събития, контакти, имейли, памет, GitHub, Google Cloud), изпращане и публикуване — само с точното потвърждение.",
+  "Системата пуска инструмента преди отговора ти; резултатът идва в [РЕЗУЛТАТИ ОТ ИНСТРУМЕНТИ]. Без него не карай човека да пише точни команди или формати: кажи с едно изречение какво ще направиш и го дай в „Следва:“ („да“ пуска четене, а имейл, контакт или събитие с всички данни подготвя за бутона „Потвърди“). Питай само за липсващо задължително. Не казвай, че нямаш инструменти.",
+  "Резултати — само от тази заявка; записи (събития, контакти, имейли, памет, GitHub, Google Cloud), изпращане и публикуване — само след потвърждение на човека; за друго не искай потвърждение.",
 ].join("\n");
 const MEMBER_SECTION = [
   "[ТВОИТЕ ИНСТРУМЕНТИ СЕГА] Проверени при тази заявка: настройки на сайта и връзките на този акаунт.",
@@ -514,8 +514,8 @@ const MEMBER_SECTION = [
   "Календар, Контакти, Gmail (изпращане), Google Drive (запазване) — „Свържи Google“",
   "YouTube канал — „Свържи Google“, после „Покажи моя YouTube канал“ и „Свържи YouTube“ в отговора",
   "Питат ли какво можеш, изброй работещите с пример, после чакащите свързване.",
-  "Системата пуска инструмента преди отговора ти; резултатът идва в [РЕЗУЛТАТИ ОТ ИНСТРУМЕНТИ]. Без него кажи кой става и точните думи или ги дай в „Следва:“ („да“ пуска четене, а имейл, контакт или събитие с всички данни подготвя за бутона „Потвърди“). Не казвай, че нямаш инструменти.",
-  "Резултати — само от тази заявка; записи (памет), изпращане и публикуване — само с точното потвърждение.",
+  "Системата пуска инструмента преди отговора ти; резултатът идва в [РЕЗУЛТАТИ ОТ ИНСТРУМЕНТИ]. Без него не карай човека да пише точни команди или формати: кажи с едно изречение какво ще направиш и го дай в „Следва:“ („да“ пуска четене, а имейл, контакт или събитие с всички данни подготвя за бутона „Потвърди“). Питай само за липсващо задължително. Не казвай, че нямаш инструменти.",
+  "Резултати — само от тази заявка; записи (памет), изпращане и публикуване — само след потвърждение на човека; за друго не искай потвърждение.",
 ].join("\n");
 const ENGLISH_MEMBER_SECTION = [
   "[ТВОИТЕ ИНСТРУМЕНТИ СЕГА] Checked at this request: site settings and this account's connections.",
@@ -536,8 +536,8 @@ const ENGLISH_MEMBER_SECTION = [
   "Reading Drive — “Show my Google Drive files”, then “Allow Google Drive” in the answer",
   "YouTube channel — “Show my YouTube channel”, then “Allow YouTube” in the answer",
   "Asked what you can do: the working tools with an example, then those to connect.",
-  "The system runs tools before your answer; results come in [TOOL RESULTS]. Without one, name the fitting tool and its exact words, or put them in “Next:” (“yes” runs a read, and prepares an email, contact or event with all its fields for the “Confirm” button). Never say you have no tools.",
-  "Results only from this request; writes (events, contacts, emails, memory), sending and publishing only with the exact confirmation.",
+  "The system runs tools before your answer; results come in [TOOL RESULTS]. Without one, never make the person type exact commands or formats: say in one sentence what you will do and put it in “Next:” (“yes” runs a read, and prepares an email, contact or event with all its fields for the “Confirm” button). Ask only for missing required details. Never say you have no tools.",
+  "Results only from this request; writes (events, contacts, emails, memory), sending and publishing only after the person confirms; ask for no other confirmation.",
 ].join("\n");
 
 test("the section in plain words: the owner with Google, a member without it, a member on an English page", () => {
@@ -1144,7 +1144,7 @@ test("an English page gets the list in English", async (t) => {
   assert.ok(section.startsWith(`${TOOL_INVENTORY_HEADING} Checked at this request: site settings and this account's connections.\nWorking:\n`));
   assert.ok(section.includes("\nMaps — “Find a cafe near me”\n"), section);
   assert.ok(section.includes("\nNeed connecting:\nCalendar, Contacts, Gmail (sending), Google Drive (saving) — “Connect Google”\nYouTube channel — “Connect Google”, then “Show my YouTube channel” and “Allow YouTube” in the answer\n"), section);
-  assert.ok(section.endsWith("Results only from this request; writes (memory), sending and publishing only with the exact confirmation."));
+  assert.ok(section.endsWith("Results only from this request; writes (memory), sending and publishing only after the person confirms; ask for no other confirmation."));
   assert.ok(system.endsWith(replyLanguageRule("en")));
   assert.ok(claude.lines.includes("[Chat] Detected 0 capability subtasks for inventory-english: "));
   assert.deepEqual(claude.others, []);

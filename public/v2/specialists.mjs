@@ -125,6 +125,9 @@ function renderList(container, items, query, dialog, context) {
   }
 
   const nodes = [];
+  // One „Свържи ме с истински специалист“ button for the whole list, after the
+  // first specialist that needs it (Юрист and Лекар used to show it twice).
+  let marketButtonShown = false;
   const appendCard = (item) => {
     const icon =
       typeof item?.icon === "string" && item.icon.startsWith("fa-")
@@ -142,6 +145,8 @@ function renderList(container, items, query, dialog, context) {
     const notice = specialistDisclaimer(item?.id);
     if (notice) {
       nodes.push(note(notice.text, { v2SpecialistNotice: item.id }));
+      if (marketButtonShown) return;
+      marketButtonShown = true;
       nodes.push(
         sheetButton(
           notice.marketplaceCta,

@@ -47,6 +47,36 @@ test("explicit corrections retain negation and respect privacy and quotation gat
   assert.deepEqual(matchingCorrectionMemories(records, correction).map(({ id }) => id), ["correct"]);
 });
 
+test("a correction finds the old rule by its meaningful words, not the exact phrase", () => {
+  const correction = explicitTopicMemoryCorrection(correctionText);
+  const records = [
+    { id: "live", fact: "Отговорът започва винаги с кодовата дума ЗОРА-527" },
+    { id: "plural", fact: "Отговорите започват със ЗОРА-527." },
+    { id: "other-verb", fact: "Отговорът завършва със ЗОРА-527." },
+    { id: "longer-id", fact: "Отговорът започва винаги с ЗОРА-5279." },
+    { id: "negated", fact: "Отговорът вече не започва със ЗОРА-527." },
+    { id: "negated-filler", fact: "Отговорът не винаги започва със ЗОРА-527." },
+  ];
+  assert.deepEqual(matchingCorrectionMemories(records, correction).map(({ id }) => id), ["live", "plural"]);
+  assert.deepEqual(matchingCorrectionMemories(records.slice(0, 1).concat(records.slice(2)), correction)
+    .map(({ id }) => id), ["live"]);
+  // One plain word cannot point at a single rule.
+  assert.deepEqual(matchingCorrectionMemories(records, { previousFragment: "започва винаги" }), []);
+});
+
+test("the live correction replaces the old rule worded differently", async (t) => {
+  const docs = createLocalDocumentStore();
+  setFirestoreMemoryStoreForTests(createFirestoreMemoryStore({ documentStore: docs }));
+  t.after(() => setFirestoreMemoryStoreForTests(null));
+  const old = "Отсега нататък отговорът започва винаги с кодовата дума ЗОРА-527.";
+  assert.equal(await saveAutomaticAvatarMemory({ ownerId: "live-owner", message: old, note: old }), true);
+  assert.equal(await saveAutomaticAvatarMemory({ ownerId: "live-owner", message: correctionText, note: correctionText }), true);
+  const active = await listProfileMemories({ ownerId: "live-owner", includeAutomatic: true });
+  assert.deepEqual(active.map(({ fact }) => fact), [correctionText.slice(0, -1)]);
+  const history = await listProfileMemories({ ownerId: "live-owner", includeAutomatic: true, includeHistory: true });
+  assert.equal(history.find(({ fact }) => fact === old.slice(0, -1)).status, "superseded");
+});
+
 test("explicit correction archives only a unique referenced rule and survives a new store instance", async (t) => {
   const docs = createLocalDocumentStore();
   setFirestoreMemoryStoreForTests(createFirestoreMemoryStore({ documentStore: docs }));

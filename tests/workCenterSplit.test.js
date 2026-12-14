@@ -21,6 +21,10 @@ test("the owner's work buttons are marked for the work center and hidden on the 
   for (const id of ["projectsMenuBtn", "codeMenuBtn", "workCenterBtn", "activityBtn"]) {
     assert.match(index, new RegExp(`<button id="${id}" type="button" data-owner-only data-work-center-only>`), id);
   }
+  // „Работа“ and the whole „Проекти & Код & Терминал“ group are the work
+  // center's too: on the customers' site nothing is left of it (РАДКО 14.12).
+  assert.match(index, /<details class="sidebar-group" id="module-projects-code-terminal" data-work-center-only>/u);
+  assert.match(index, /<button id="workModeToolbarBtn" type="button" data-interaction-mode="work" data-owner-only data-work-center-only /u);
   assert.match(app, /if \(isCustomerSite\(\)\) \{\s*for \(const item of document\.querySelectorAll\("\[data-work-center-only\]"\)\) \{\s*item\.hidden = true;/u);
   // The same test of the name in both places.
   const pattern = /\/\^\(\?:www\\\.\)\?novariumai\\\.com\\\.\?\$\/iu/u;

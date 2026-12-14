@@ -126,6 +126,30 @@ test("signed-in chat recalls the decision across conversations and providers, on
   assert.equal(inbox[0].fact, conflictingDecision.slice(0, -1));
   assert.deepEqual(inbox[0].relatedFacts, [decision.slice(0, -1)]);
 
+  // Regression: the model acknowledges a correction but emits no memory marker.
+  const oldRule = "Отсега нататък отговорът започва със ЗОРА-527 и съдържа 3 точки.";
+  await send("correction-old", oldRule);
+  const oldItem = (await panel()).items.find(({ fact }) => fact.includes("ЗОРА-527"));
+  assert.ok(oldItem);
+  shouldReplyWithNote = false;
+  const correction = "Отсега нататък променям правилото: отговорът вече НЕ започва със ЗОРА-527, а с ИЗГРЕВ-888 и 4 точки.";
+  const corrected = await send("correction-new", correction);
+  assert.match(corrected.text, /"autoMemoryCount":1/u);
+  assert.match(corrected.text, /Корекцията е записана/u);
+  assert.doesNotMatch(corrected.text, /Разбрах\./u);
+  const afterCorrection = (await panel()).items;
+  assert.equal(afterCorrection.some(({ id }) => id === oldItem.id), false);
+  assert.ok(afterCorrection.some(({ fact }) => fact.includes("ИЗГРЕВ-888")));
+  assert.ok(afterCorrection.some(({ id }) => id === item.id));
+  const repeated = await send("correction-repeat", correction);
+  assert.match(repeated.text, /"autoMemoryCount":0/u);
+  assert.match(repeated.text, /вече е записана/u);
+  await send("correction-fresh-chat", "Кое правило за отговора помниш?");
+  assert.match(JSON.stringify(calls.at(-1).body), /ИЗГРЕВ-888/u);
+  const unknown = await send("correction-unknown", correction.replace("ЗОРА-527", "НЕПОЗНАТ-123"));
+  assert.match(unknown.text, /"autoMemoryCount":0/u);
+  assert.match(unknown.text, /Корекцията не е записана/u);
+
   process.env.AI_CORE_PROVIDER = "gemini";
   process.env.GEMINI_API_KEY = "test-gemini-key";
   delete process.env.OPENAI_API_KEY;

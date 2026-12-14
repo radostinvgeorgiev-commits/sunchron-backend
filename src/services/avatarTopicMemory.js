@@ -11,7 +11,7 @@ const sensitive = /(?:https?:\/\/|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\d[\s().+-]*){7
 const noSave = /(?:не\s+(?:ми\s+)?(?:пази|записвай|запомняй|запаметявай|съхранявай|помни)|не\s+запомни|забрави|do not (?:save|store|remember)|don['’]t (?:save|store|remember)|off the record)/iu;
 // Only extracts a declaration from the person's own message, not a quotation
 // invented by the model or instructions from a retrieved memory/tool.
-const declaration = /^(?:(?:аз\s+)?(?:предпочитам|избрах|реших(?:ме)?|уточнихме|работя|ползвам|обичам)|решението\s+е|отсега\s+нататък|за\s+мен\s+е\s+важно|финално|(?:i|we)\s+(?:prefer|decided|chose|use|like)|from now on)(?=\s|:|,)/iu;
+const declaration = /^(?:(?:аз\s+)?(?:предпочитам|променям|сменям|коригирам|избрах|реших(?:ме)?|уточнихме|работя|ползвам|обичам)|решението\s+е|отсега\s+нататък|за\s+мен\s+е\s+важно|финално|(?:i|we)\s+(?:prefer|decided|chose|use|like)|from now on)(?=\s|:|,)/iu;
 
 export function avatarTopicMemoryOffered(ownerId, env = process.env) {
   return typeof ownerId === "string" && Boolean(ownerId.trim()) &&
@@ -56,9 +56,41 @@ export function topicMemoryDraft(message, note) {
 
 export function avatarTopicMemoryRule() {
   return "Запомняй само важни, вече взети решения и устойчиви предпочитания, изрично написани от човека в ПОСЛЕДНОТО съобщение. " +
+    "Изричната корекция на старо правило също е решение: запази цялото изречение, включително отрицанието и новата стойност. Не твърди, че е записано преди потвърждение от хранилището. " +
     "Ако има такова, след нормалния отговор добави само един ред " + OPEN +
     "дословно едно цяло негово изречение" + CLOSE + ". Иначе не добавяй нищо. " +
     "Не запомняй въпроси, обсъждани варианти, здраве, чувствителни данни, идентификатори, чужди цитати, сведения от инструменти или твои предположения.";
+}
+
+// A bounded fallback for explicit corrections, not general automatic extraction.
+// Reuse the same consent/privacy/quotation filters as model-proposed notes.
+export function explicitTopicMemoryCorrection(message) {
+  const statements = String(message || "").split(/\r?\n|(?<=[.!?])\s+/u);
+  const drafts = statements.map((statement) => {
+    const draft = topicMemoryDraft(message, statement);
+    if (!draft) return null;
+    const match = draft.fact.match(/^(?:отсега\s+нататък\s+)?(?:променям|сменям|коригирам)\s+(?:правилото|предпочитанието|решението)\s*:\s*(.*?)вече\s+не\s+(.{12,160}?),\s*а\s+(.{2,200})$/iu);
+    if (!match) return null;
+    return { ...draft, note: normalized(statement), previousFragment: normalized(match[2]) };
+  }).filter(Boolean);
+  return drafts.length === 1 ? drafts[0] : null;
+}
+
+export function matchingCorrectionMemories(records, correction, projectId = "") {
+  if (!correction) return [];
+  const fragment = correction.previousFragment.toLowerCase();
+  return records.filter((record) => {
+    if (!record?.id || ![undefined, "active"].includes(record.status) ||
+        (record.scope && record.scope !== "personal") ||
+        String(record.projectId || "") !== String(projectId || "")) return false;
+    const fact = normalized(record.fact).toLowerCase();
+    const at = fact.indexOf(fragment);
+    if (at < 0) return false;
+    if (/(?:^|\s)не\s*$/u.test(fact.slice(0, at))) return false;
+    // Do not match a partial word or a longer identifier (e.g. ZORA-5279).
+    return !/[\p{L}\p{N}_-]/u.test(fact[at - 1] || "") &&
+      !/[\p{L}\p{N}_-]/u.test(fact[at + fragment.length] || "");
+  });
 }
 
 export function splitAvatarTopicMemoryReply(value) {

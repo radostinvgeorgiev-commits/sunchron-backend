@@ -3,7 +3,9 @@ import {
   DEFAULT_GEMINI_API_URL,
   DEFAULT_GEMINI_CHAT_MODEL,
   reportAiUsage,
+  requestAiResponse,
 } from "./novariumService.js";
+import { isVertexAiConfigured, resolveVertexAiModel } from "./vertexAiGeminiService.js";
 import { publicAiOutputLimit, reservePublicAiFile } from "./publicAiBudget.js";
 
 const ALLOWED_IMAGE_TYPES = new Set([
@@ -86,9 +88,29 @@ export async function analyzeImage({
   geminiApiUrl = process.env.GEMINI_API_URL || DEFAULT_GEMINI_API_URL,
   claudeAccessKey = process.env.ANTHROPIC_API_KEY,
   claudeModel = process.env.ANTHROPIC_MODEL || DEFAULT_CLAUDE_CHAT_MODEL,
+  env = process.env,
+  authClient,
+  requestVertex = requestAiResponse,
   signal,
 }) {
   const validated = validateImageInput(image);
+  // On Cloud Run Vertex reads pictures and PDF through the service account, the
+  // same way as meeting records; the API keys below are only the fallback.
+  if (isVertexAiConfigured(env)) {
+    try {
+      return await analyzeWithVertex({ validated, prompt, context, env, fetchImpl, authClient, requestVertex, signal });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      console.error(`[Vertex vision] ${error?.code || error?.name || "error"}`.slice(0, 200));
+      if (!geminiAccessKey && !claudeAccessKey && !(modelAccessKey && validated.mimeType !== "application/pdf")) {
+        throw new ImageServiceError(
+          `Разпознаването на ${validated.mimeType === "application/pdf" ? "документа" : "снимката"} не успя. Опитай пак.`,
+          502,
+          "VISION_UPSTREAM_ERROR",
+        );
+      }
+    }
+  }
   // Gemini is first for both pictures and PDF, then Claude (if connected),
   // then OpenAI for pictures.
   if (geminiAccessKey) {
@@ -120,6 +142,36 @@ export async function analyzeImage({
       503,
       "DOCUMENT_READER_NOT_CONFIGURED",
     );
+  }
+
+  async function analyzeWithVertex({ validated, prompt, context, env, fetchImpl, authClient, requestVertex, signal }) {
+    const base64 = validated.dataUrl.slice(`data:${validated.mimeType};base64,`.length);
+    const model = env.GEMINI_VISION_MODEL || resolveVertexAiModel(env);
+    await reservePublicAiFile("vertex-gemini", model);
+    const response = await requestVertex({
+      provider: "vertex-gemini",
+      env,
+      model,
+      input: [{
+        role: "user",
+        content:
+          [context, prompt].filter(Boolean).join("\n\n") ||
+          (validated.mimeType === "application/pdf" ? "Обобщи този документ." : "Какво виждаш на тази снимка?"),
+      }],
+      fetchImpl,
+      authClient,
+      signal,
+      mediaParts: [{ inlineData: { mimeType: validated.mimeType, data: base64 } }],
+    });
+    const text = String(response?.text || "").trim();
+    if (!text) {
+      throw new ImageServiceError(
+        validated.mimeType === "application/pdf" ? "Не получих отговор за документа." : "Не получих описание на снимката.",
+        502,
+        "EMPTY_VISION_RESPONSE",
+      );
+    }
+    return text;
   }
 
   async function analyzeWithGemini({

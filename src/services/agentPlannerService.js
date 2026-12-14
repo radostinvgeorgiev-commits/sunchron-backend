@@ -4,6 +4,10 @@ import {
   requestGeminiResponse,
   requestOpenAIText,
 } from "./novariumService.js";
+import {
+  isVertexAiConfigured,
+  requestVertexAiGeminiResponse,
+} from "./vertexAiGeminiService.js";
 
 const DEFAULT_PLANNER_TIMEOUT_MS = 30000;
 const MAX_PLANNED_CALLS = 8;
@@ -278,8 +282,17 @@ export async function planCapabilities({
   fetchImpl = fetch,
   timeoutMs = process.env.GEMINI_PLANNER_TIMEOUT_MS ||
     process.env.OPENAI_PLANNER_TIMEOUT_MS,
+  // Vertex Gemini through the service's own Google account, first: on the
+  // live site the API key and OpenAI both failed (RADKO 14.12.2026, „защо не
+  // може от там да ти го даде като задача“), so a plain ask for a GitHub
+  // task, a calendar entry or a memory planned nothing.
+  vertexReady = isVertexAiConfigured(),
+  vertexRequest = requestVertexAiGeminiResponse,
 }) {
   const providers = [
+    vertexReady && {
+      request: vertexRequest,
+    },
     geminiApiKey && {
       apiKey: geminiApiKey,
       model: geminiModel,

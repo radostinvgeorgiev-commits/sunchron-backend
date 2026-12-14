@@ -11,7 +11,7 @@ const source = readFileSync(new URL("../src/routes/chat.js", import.meta.url), "
 test("a picked model gets its full provider time, not the 30 s backup window", () => {
   assert.match(
     source,
-    /const pickedAttemptTimeoutMs =\s*explicitChatModel && attempts\.length > 1\s*\? getAiProviderTimeoutMs\(attempts\[0\]\.provider\)/u,
+    /const pickedAttemptTimeoutMs =\s*explicitChatModel && attempts\.length > 1\s*\? Math\.max\(\s*DEFAULT_AI_TIMEOUT_MS,\s*getAiProviderTimeoutMs\(attempts\[0\]\.provider\),?\s*\)/u,
   );
   assert.match(
     source,

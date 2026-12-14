@@ -5389,9 +5389,14 @@ router.post("/chat", async (req, res) => {
   });
   // A model the person picked by hand gets its full time before any backup
   // model is tried; the backups then share the short per-attempt window.
+  // At least the default two minutes: a short per-provider cap in Cloud Run
+  // (GROK_TIMEOUT_MS=30000) otherwise cuts Grok off again after 30 s.
   const pickedAttemptTimeoutMs =
     explicitChatModel && attempts.length > 1
-      ? getAiProviderTimeoutMs(attempts[0].provider)
+      ? Math.max(
+          DEFAULT_AI_TIMEOUT_MS,
+          getAiProviderTimeoutMs(attempts[0].provider),
+        )
       : 0;
   const aiTimeoutMs =
     attempts.length > 1

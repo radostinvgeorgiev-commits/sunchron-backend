@@ -128,6 +128,28 @@ test("the work center stays on cloudaicore.com: its start page and the owner's p
   }
 });
 
+test("the owner's pages opened on novariumai.com move to the work center, cloudaicore.com", () => {
+  const work = (to) => [301, to, "no-store"];
+  for (const host of ["novariumai.com", "www.novariumai.com", "NovariumAI.com:443", "novariumai.com."]) {
+    for (const url of ["/panel", "/panel/", "/panel?tab=1", "/panel.html", "/owner", "/OWNER/", "/owner/settings", "/owner.html", "/work", "/work/projects"]) {
+      assert.deepEqual(run({ host, url, dest: "document" }), work(`https://cloudaicore.com${url}`), `${host}${url}`);
+      assert.deepEqual(run({ host, url, dest: "empty", mode: "navigate" }), work(`https://cloudaicore.com${url}`), `${host}${url}`);
+      assert.deepEqual(run({ host, url }), work(`https://cloudaicore.com${url}`), `${host}${url}`);
+    }
+    // The customers' pages, the owner's calls and the files stay.
+    for (const url of ["/", "/plans", "/panels", "/ownership", "/workshop", "/admin/contact", "/api/auth/session", "/panel.css", "/owner.js"]) {
+      assert.equal(run({ host, url }), "next", `${host}${url}`);
+    }
+    // A call or a frame is not a page; a form is never turned into a GET.
+    assert.equal(run({ host, url: "/panel", dest: "empty", mode: "cors" }), "next", host);
+    assert.equal(run({ host, url: "/panel", dest: "iframe", mode: "navigate" }), "next", host);
+    assert.equal(run({ method: "POST", host, url: "/panel", dest: "document" }), "next", host);
+    for (const url of ["//evil.example/panel", "https://evil.example/panel"]) {
+      assert.equal(run({ host, url, path: "/panel" }), "next", url);
+    }
+  }
+});
+
 test("novariumai.com and every other name answer as before", () => {
   for (const host of ["novariumai.com", "www.novariumai.com", "synchron-backend-google-abc-ew.a.run.app", "localhost:3000", "", undefined]) {
     assert.equal(run({ host, url: "/plans" }), "next", String(host));
@@ -307,6 +329,11 @@ test("the real site: the old name's pages move, its sign-in return, connectors a
   await request(app).get("/privacy").set("Host", "cloudaicore.com").set("Sec-Fetch-Dest", "document").expect(200);
   // The same page on the new name is served as before.
   await request(app).get("/plans").set("Host", "novariumai.com").expect(200);
+  // The owner's panel on the customers' site moves to the work center, and
+  // is served there.
+  const panel = await request(app).get("/panel").set("Host", "novariumai.com").set("Sec-Fetch-Dest", "document").expect(301);
+  assert.equal(panel.headers.location, "https://cloudaicore.com/panel");
+  await request(app).get("/panel").set("Host", "cloudaicore.com").set("Sec-Fetch-Dest", "document").expect(200);
   // A file a page loads, the health check, a connector's discovery and a
   // sign-in return are answered on the old name itself.
   await request(app).get("/landing.js").set("Host", "cloudaicore.com").set("Sec-Fetch-Dest", "script").expect(200);

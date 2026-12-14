@@ -41,6 +41,13 @@ const KEPT_ON_OLD_NAME = [
   /^\/oauth(?:\/|$)/iu,
   /^\/health(?:\/|$)/iu,
 ];
+// The owner's pages belong to the work center only: opened on the customers'
+// site they move there (РАДКО, 14.12.2026: novariumai.com stays a clean site
+// for customers). Their files and calls are left alone.
+export const CUSTOMER_SITE_HOSTS = new Set(["novariumai.com", "www.novariumai.com"]);
+export const WORK_CENTER_ORIGIN = "https://cloudaicore.com";
+const WORK_CENTER_PAGES = /^\/(?:(?:panel|owner|work)(?:\/|\.html?$|$))/iu;
+
 // The work center's start page, with or without its query ("/?lang=en").
 const WORK_CENTER_START = /^\/$/u;
 
@@ -82,27 +89,35 @@ export function redirectOldSiteName({
       .toLowerCase()
       .replace(/:\d+$/u, "")
       .replace(/\.$/u, "");
-    if (!OLD_SITE_HOSTS.has(host)) return next();
     const path = String(req.path || "");
+    if (CUSTOMER_SITE_HOSTS.has(host)) {
+      if (!WORK_CENTER_PAGES.test(path) || !isPage(req)) return next();
+      return movePage(req, res, next, WORK_CENTER_ORIGIN);
+    }
+    if (!OLD_SITE_HOSTS.has(host)) return next();
     if (KEPT_ON_OLD_NAME.some((kept) => kept.test(path)) || !isPage(req)) return next();
     if (WORK_CENTER_START.test(path)) return next();
     if (keepGoogleReviewPages && GOOGLE_REVIEW_PAGES.test(path)) return next();
     if (SIGNED_IN.test(String(req.get("cookie") || ""))) return next();
-    // Only a plain path ("/plans?x=1"), never an absolute or "//" target, and
-    // the new address must stay on novariumai.com.
-    const original = String(req.originalUrl || "");
-    if (!original.startsWith("/") || original.startsWith("//")) return next();
-    let location;
-    try {
-      location = new URL(original, origin);
-    } catch {
-      return next();
-    }
-    if (location.origin !== origin) return next();
-    // Permanent for search engines, but never kept by a browser or a cache:
-    // the answer depends on the sign-in and on what is asked for, and a
-    // change here must reach everyone at once.
-    res.set("Cache-Control", "no-store");
-    return res.redirect(301, location.href);
+    return movePage(req, res, next, origin);
   };
+}
+
+function movePage(req, res, next, origin) {
+  // Only a plain path ("/plans?x=1"), never an absolute or "//" target, and
+  // the new address must stay on the name it moves to.
+  const original = String(req.originalUrl || "");
+  if (!original.startsWith("/") || original.startsWith("//")) return next();
+  let location;
+  try {
+    location = new URL(original, origin);
+  } catch {
+    return next();
+  }
+  if (location.origin !== origin) return next();
+  // Permanent for search engines, but never kept by a browser or a cache:
+  // the answer depends on the sign-in and on what is asked for, and a
+  // change here must reach everyone at once.
+  res.set("Cache-Control", "no-store");
+  return res.redirect(301, location.href);
 }

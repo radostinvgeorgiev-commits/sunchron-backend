@@ -64,11 +64,11 @@ const TEXT = {
       // the true answer (review r6). A yes runs a read; a record or a send
       // runs only from the person's own exact words (review r6: „да“ to
       // „Запомни: …“ did nothing).
-      "Системата пуска инструмента преди отговора ти; резултатът идва в [РЕЗУЛТАТИ ОТ ИНСТРУМЕНТИ]. Без него кажи кой става и точните думи или ги дай в „Следва:“ („да“ пуска четене, а имейл, контакт или събитие с всички данни подготвя за бутона „Потвърди“). Не казвай, че нямаш инструменти.",
+      "Системата пуска инструмента преди отговора ти; резултатът идва в [РЕЗУЛТАТИ ОТ ИНСТРУМЕНТИ]. Без него не карай човека да пише точни команди или формати: кажи с едно изречение какво ще направиш и го дай в „Следва:“ („да“ пуска четене, а имейл, контакт или събитие с всички данни подготвя за бутона „Потвърди“). Питай само за липсващо задължително. Не казвай, че нямаш инструменти.",
     ],
     // The last rule, with what this account can write.
     confirm: (writes) =>
-      `Резултати — само от тази заявка; ${writes ? `записи (${writes}), ` : ""}изпращане и публикуване — само с точното потвърждение.`,
+      `Резултати — само от тази заявка; ${writes ? `записи (${writes}), ` : ""}изпращане и публикуване — само след потвърждение на човека; за друго не искай потвърждение.`,
     tools: {
       calendar: ["Календар", "„Програмата ми за утре“"],
       calendarBoth: ["Календар", "„Програмата ми за утре“; „Създай събитие: заглавие | ГГГГ-ММ-ДД ЧЧ:ММ | минути“"],
@@ -136,10 +136,10 @@ const TEXT = {
     unavailable: "Paused for this answer only (the switches in “Tools” could not be read; they work again shortly):",
     rules: [
       "Asked what you can do: the working tools with an example, then those to connect.",
-      "The system runs tools before your answer; results come in [TOOL RESULTS]. Without one, name the fitting tool and its exact words, or put them in “Next:” (“yes” runs a read, and prepares an email, contact or event with all its fields for the “Confirm” button). Never say you have no tools.",
+      "The system runs tools before your answer; results come in [TOOL RESULTS]. Without one, never make the person type exact commands or formats: say in one sentence what you will do and put it in “Next:” (“yes” runs a read, and prepares an email, contact or event with all its fields for the “Confirm” button). Ask only for missing required details. Never say you have no tools.",
     ],
     confirm: (writes) =>
-      `Results only from this request; ${writes ? `writes (${writes}), ` : ""}sending and publishing only with the exact confirmation.`,
+      `Results only from this request; ${writes ? `writes (${writes}), ` : ""}sending and publishing only after the person confirms; ask for no other confirmation.`,
     tools: {
       calendar: ["Calendar", "“My calendar tomorrow”"],
       calendarBoth: ["Calendar", "“My calendar tomorrow”; “Create a calendar event: title | YYYY-MM-DD HH:MM | minutes”"],

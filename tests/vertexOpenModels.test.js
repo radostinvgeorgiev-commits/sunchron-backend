@@ -162,3 +162,37 @@ test("the chat checks a member has enough units for the picked model first", asy
   const chat = readFileSync(new URL("../src/routes/chat.js", import.meta.url), "utf8");
   assert.match(chat, /PUBLIC_REQUEST_CREDITS \*\s*creditsForChatModel\(/u);
 });
+
+test("a picked open model has the full two minutes, not one", async (t) => {
+  // Live 14.12: DeepSeek V4.1 Flash, picked by hand, fell to the backup on a
+  // long answer: its own call stopped after 60 s.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { requestAiResponse } = await import("../src/services/novariumService.js");
+  let aborted = false;
+  const fetchImpl = (_url, options) =>
+    new Promise((resolve, reject) => {
+      options.signal.addEventListener("abort", () => {
+        aborted = true;
+        reject(new Error("aborted"));
+      });
+      setTimeout(
+        () => resolve(new Response(JSON.stringify({ choices: [{ message: { content: "дълъг отговор" } }] }))),
+        90_000,
+      );
+    });
+  const pending = requestAiResponse({
+    provider: "vertex-open",
+    model: "deepseek-ai/deepseek-v4.1-flash-maas",
+    env: ENV,
+    input: [{ role: "user", content: "Дълъг въпрос" }],
+    fetchImpl,
+    authClient,
+  });
+  for (let step = 0; step < 20 && !aborted; step += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(5_000);
+  }
+  const result = await pending;
+  assert.equal(aborted, false);
+  assert.equal(result.text, "дълъг отговор");
+});

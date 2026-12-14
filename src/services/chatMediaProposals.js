@@ -1,3 +1,4 @@
+import { latinToCyrillic } from "./latinCyrillic.js";
 import { VIDEOS_FOR_MEMBERS } from "../routes/videoGenerationRouter.js";
 import {
   codeBlocksOfLines,
@@ -1329,7 +1330,63 @@ export function mediaYesReply(offer, { made = null, member = false, english = fa
 // null when the message is no such yes, the previous answer offers none, the
 // yes names a kind the offer does not have, or it counts a different number
 // of items than the offer names („направи една картинка“ under four).
-export function mediaYesAnswer(message, turns, { mediaCard, available, member = false, english = false } = {}) {
+// „da prawi go i na turski ezik iskam edno posle“ (RADKO 14.12.2026, live):
+// a yes first, then a further wish after „и“ or a comma. Before, the whole
+// message was no yes, so the model wrote the drafts again and asked for
+// „да“ once more. Returns the yes and the rest when the words before a
+// separator are a media yes and at least two words follow; otherwise null.
+const YES_SEPARATOR = /\s*[,;]\s*|\s+(?:и|i|and)\s+/giu;
+const MAX_REST_LENGTH = 200;
+// A no, a „without“, a comparative („по-ярки“) or a change verb.
+const CHANGES_OFFER =
+  /(?:^|[^\p{L}])(?:не|недей|без|спри|откажи|смени|промени|махни|по-\p{L}+|not|no|don['’]?t|without|stop|cancel|change|instead|nicht|kein|ohne|sin|sans|pas|senza|fără|fara)(?=$|[^\p{L}])/iu;
+// Words that point back at what is offered: „ги“, „го“, „я“, „them“, "it".
+const REST_REFERS = new Set(["ги", "го", "я", "тях", "него", "нея", "них", "them", "it", "they", "sie", "es", "los", "las", "les", "li", "le"]);
+const BUT_OPENING = /^(?:но|ама|обаче|no|ama|obache|but|however|aber|pero|mais|ma|dar)(?:[\s,]|$)/iu;
+export function splitMediaYes(message) {
+  const text = typeof message === "string" ? message.trim() : "";
+  if (!text) return null;
+  for (const match of text.matchAll(YES_SEPARATOR)) {
+    const lead = text.slice(0, match.index).trim();
+    const rest = text.slice(match.index + match[0].length).trim().replace(/^(?:и|i|and)\s+/iu, "");
+    if (!lead || (rest.match(/[\p{L}\p{N}]+/gu) || []).length < 2) continue;
+    // „да, но по-ярки“ changes what is made, and „да, само първата“ picks
+    // some of it: the model answers those (review r2).
+    if (BUT_OPENING.test(rest)) return null;
+    const words = [...stepWords(rest), ...stepWords(latinToCyrillic(rest))];
+    if (words.some((word) => isNumber(word) || ONLY_WORDS.has(word) || ORDINAL_WORDS.has(word) || UNCLEAR_WORDS.has(word) || NEW_WORDS.has(word))) {
+      return null;
+    }
+    // „да, не прави видеото“, „да, направи ги по-ярки“: a no or a change to
+    // what is offered is never a next step (review of #863): the model
+    // answers it and nothing starts.
+    if (CHANGES_OFFER.test(rest) || CHANGES_OFFER.test(latinToCyrillic(rest)) || words.some((word) => REST_REFERS.has(word) || MEDIA_FORMS.has(word))) {
+      return null;
+    }
+    if (readMediaYes(lead)) return { yes: lead, rest };
+  }
+  return null;
+}
+
+const clipRest = (rest) =>
+  rest.length > MAX_REST_LENGTH ? `${rest.slice(0, MAX_REST_LENGTH - 1)}…` : rest;
+
+export function mediaYesAnswer(message, turns, options = {}) {
+  const reply = mediaYesAnswerFor(message, turns, options);
+  if (reply || readMediaYes(message)) return reply;
+  const split = splitMediaYes(message);
+  if (!split) return null;
+  const started = mediaYesAnswerFor(split.yes, turns, options);
+  if (!started) return null;
+  // The rest is the next step: a yes to it goes to the model with this line.
+  const rest = clipRest(split.rest);
+  const next = options.english
+    ? `Next: say yes and I will go on with “${rest}”.`
+    : `Следва: напиши „да“ и продължавам с „${rest}“.`;
+  return { ...started, text: `${started.text}\n\n${next}` };
+}
+
+function mediaYesAnswerFor(message, turns, { mediaCard, available, member = false, english = false } = {}) {
   const yes = readMediaYes(message);
   if (!yes) return null;
   const offer = mediaOffer(previousExchange(turns).answer, available);

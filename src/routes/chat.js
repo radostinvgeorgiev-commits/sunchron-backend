@@ -142,6 +142,7 @@ import {
   mediaOffer,
   mediaToolsRule,
   mediaYesAnswer,
+  splitMediaYes,
   mediaYesKinds,
   mediaYesReply,
   offeredPageDescriptions,
@@ -3551,7 +3552,7 @@ router.post("/chat", async (req, res) => {
   // video is answered here: no model, no tools and no units for the chat
   // itself. The page makes them through /api/images and /api/videos.
   if (
-    mediaYesKinds(cleanMessage) !== null &&
+    (mediaYesKinds(cleanMessage) !== null || splitMediaYes(cleanMessage) !== null) &&
     !avatarTurn.resolved && !avatarTurn.reply &&
     !image &&
     !councilRequested &&

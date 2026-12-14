@@ -129,8 +129,10 @@ async function verifyViewport(page, origin, viewport) {
 async function customerSiteHidesOwnerTools(browser, origin) {
   const local = new URL(origin);
   const customer = `http://novariumai.com:${local.port}`;
+  // The same Chrome the robot runs (CI gives it in CHROME_PATH).
   const customerBrowser = await browser.browserType().launch({
-    args: [`--host-resolver-rules=MAP novariumai.com ${local.hostname}`],
+    ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
+    args: ["--no-sandbox", `--host-resolver-rules=MAP novariumai.com ${local.hostname}`],
   });
   const page = await customerBrowser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];

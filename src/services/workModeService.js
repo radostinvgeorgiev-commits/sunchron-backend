@@ -243,9 +243,11 @@ export function isWorkContextStatusRequest(message) {
 
 export function isRuntimeAiIdentityRequest(message) {
   const text = cleanText(message, 500).toLocaleLowerCase("bg-BG");
-  if (!text) return false;
+  // A short, direct question only: a long message that merely contains
+  // "който ... AI ... реално" is a real question and needs the model's answer.
+  if (!text || text.length > 200) return false;
   const asksForIdentity =
-    /(?:кой|какъв|каква|кажи|покажи|посочи|доставчик|provider)/u.test(text);
+    /(?<!\p{L})(?:кой|какъв|каква|кажи|покажи|посочи|доставчик|provider)(?!\p{L})/u.test(text);
   const mentionsRuntime =
     /(?:ai|изкуствен интелект|доставчик|provider|модел)/u.test(text);
   const refersToCurrentReply =

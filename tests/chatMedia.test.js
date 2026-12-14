@@ -2273,7 +2273,21 @@ test("a yes with a further wish after „и“ starts what is offered and keeps 
   });
   assert.deepEqual(splitMediaYes("ok prawi go, i na angliiski posle"), { yes: "ok prawi go", rest: "na angliiski posle" });
   // A „but“ changes what is made, one word is no wish, and no yes is no yes.
-  for (const words of ["да, но по-ярки", "da, but brighter please", "da i blagodarya", "kakvo mislish i kak", "na turski posle"]) {
+  for (const words of [
+    "да, но по-ярки",
+    "da, but brighter please",
+    "da i blagodarya",
+    "kakvo mislish i kak",
+    "na turski posle",
+    // Review of #863: a no or a change to the offer starts nothing.
+    "да, не прави видеото",
+    "da, ne prawi wideoto",
+    "да, направи ги по-ярки",
+    "да и без музика моля",
+    "yes, but not the video",
+    "yes, make them brighter",
+    "да, и картинката на турски",
+  ]) {
     assert.equal(splitMediaYes(words), null, words);
   }
   const reply = mediaYesAnswer("da prawi go i na turski ezik iskam edno posle", turnsWith(mediaAnswer), { available: both });
@@ -2283,4 +2297,5 @@ test("a yes with a further wish after „и“ starts what is offered and keeps 
   assert.equal(reply.text, `${plain.text}\n\nСледва: напиши „да“ и продължавам с „na turski ezik iskam edno posle“.`);
   // Without an offer before it nothing starts.
   assert.equal(mediaYesAnswer("da prawi go i na turski ezik iskam edno posle", [request0], { available: both }), null);
+  assert.equal(mediaYesAnswer("да, не прави видеото", turnsWith(mediaAnswer), { available: both }), null);
 });

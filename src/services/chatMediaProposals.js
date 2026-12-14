@@ -1337,6 +1337,11 @@ export function mediaYesReply(offer, { made = null, member = false, english = fa
 // separator are a media yes and at least two words follow; otherwise null.
 const YES_SEPARATOR = /\s*[,;]\s*|\s+(?:и|i|and)\s+/giu;
 const MAX_REST_LENGTH = 200;
+// A no, a „without“, a comparative („по-ярки“) or a change verb.
+const CHANGES_OFFER =
+  /(?:^|[^\p{L}])(?:не|недей|без|спри|откажи|смени|промени|махни|по-\p{L}+|not|no|don['’]?t|without|stop|cancel|change|instead|nicht|kein|ohne|sin|sans|pas|senza|fără|fara)(?=$|[^\p{L}])/iu;
+// Words that point back at what is offered: „ги“, „го“, „я“, „them“, "it".
+const REST_REFERS = new Set(["ги", "го", "я", "тях", "него", "нея", "них", "them", "it", "they", "sie", "es", "los", "las", "les", "li", "le"]);
 const BUT_OPENING = /^(?:но|ама|обаче|no|ama|obache|but|however|aber|pero|mais|ma|dar)(?:[\s,]|$)/iu;
 export function splitMediaYes(message) {
   const text = typeof message === "string" ? message.trim() : "";
@@ -1350,6 +1355,12 @@ export function splitMediaYes(message) {
     if (BUT_OPENING.test(rest)) return null;
     const words = [...stepWords(rest), ...stepWords(latinToCyrillic(rest))];
     if (words.some((word) => isNumber(word) || ONLY_WORDS.has(word) || ORDINAL_WORDS.has(word) || UNCLEAR_WORDS.has(word) || NEW_WORDS.has(word))) {
+      return null;
+    }
+    // „да, не прави видеото“, „да, направи ги по-ярки“: a no or a change to
+    // what is offered is never a next step (review of #863): the model
+    // answers it and nothing starts.
+    if (CHANGES_OFFER.test(rest) || CHANGES_OFFER.test(latinToCyrillic(rest)) || words.some((word) => REST_REFERS.has(word) || MEDIA_FORMS.has(word))) {
       return null;
     }
     if (readMediaYes(lead)) return { yes: lead, rest };

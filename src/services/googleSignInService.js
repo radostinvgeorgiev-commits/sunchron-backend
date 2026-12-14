@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
+import { markStartHost } from "../middleware/returnToConnectStart.js";
 import { approveTesterAccess } from "./testerAccessService.js";
 import {
   GOOGLE_EXTRA_SCOPES,
@@ -89,11 +90,14 @@ export function isMovedSignInState(state) {
   return String(state || "").startsWith(MOVED_STATE_PREFIX);
 }
 
-export function startGoogleSignIn({ env = process.env, moved = false } = {}) {
+// startHost: the work center's name when the sign-in finishes there
+// (src/middleware/startOnCallbackOrigin.js); the state then carries its mark.
+export function startGoogleSignIn({ env = process.env, moved = false, startHost = "" } = {}) {
   if (!isGoogleSignInEnabled(env)) {
     throw new UserAuthError("Входът с Google още не е включен.", 503, "AUTH_GOOGLE_DISABLED");
   }
-  const state = `${moved ? MOVED_STATE_PREFIX : ""}${randomBytes(24).toString("base64url")}`;
+  const nonce = `${moved ? MOVED_STATE_PREFIX : ""}${randomBytes(24).toString("base64url")}`;
+  const state = startHost ? markStartHost(nonce, startHost) : nonce;
   const url = new URL(GOOGLE_AUTHORIZE_URL);
   // Request ONLY the exact non-restricted scopes configured in Google Cloud
   // Console Data Access (gmail.send, calendar.events, contacts, youtube.readonly;

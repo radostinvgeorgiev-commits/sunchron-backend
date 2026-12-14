@@ -1,0 +1,29 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+// РАДКО, 14.12.2026: cloudaicore.com is the owner's work center,
+// novariumai.com the clean site for customers, from one code base.
+const index = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
+
+test("only novariumai.com and www.novariumai.com count as the customers' site", async () => {
+  const { isCustomerSite } = await import("../public/v2/more.mjs");
+  for (const host of ["novariumai.com", "www.novariumai.com", "NovariumAI.com", "novariumai.com."]) {
+    assert.equal(isCustomerSite(host), true, host);
+  }
+  for (const host of ["cloudaicore.com", "www.cloudaicore.com", "localhost", "127.0.0.1", "novariumai.com.evil.test", "xnovariumai.com", "", undefined]) {
+    assert.equal(isCustomerSite(host), false, String(host));
+  }
+});
+
+test("the owner's work buttons are marked for the work center and hidden on the customers' site", () => {
+  for (const id of ["projectsMenuBtn", "codeMenuBtn", "workCenterBtn", "activityBtn"]) {
+    assert.match(index, new RegExp(`<button id="${id}" type="button" data-owner-only data-work-center-only>`), id);
+  }
+  assert.match(app, /if \(isCustomerSite\(\)\) \{\s*for \(const item of document\.querySelectorAll\("\[data-work-center-only\]"\)\) \{\s*item\.hidden = true;/u);
+  // The same test of the name in both places.
+  const pattern = /\/\^\(\?:www\\\.\)\?novariumai\\\.com\\\.\?\$\/iu/u;
+  assert.match(app, pattern);
+  assert.match(readFileSync(new URL("../public/v2/more.mjs", import.meta.url), "utf8"), pattern);
+});

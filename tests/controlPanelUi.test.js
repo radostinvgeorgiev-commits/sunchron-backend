@@ -44,11 +44,11 @@ test("control panel script defines backend endpoint buttons", () => {
   assert.match(app, /\/api\/connections\/revoke/u);
 });
 
-test("the panel lives at /panel; the home page and Поверителност stay the site's", async () => {
+test("the panel lives at /panel on the work center; the home page and Поверителност stay the site's", async () => {
   process.env.NODE_ENV = "test";
   const { default: request } = await import("supertest");
   const { default: app } = await import("../server.js");
-  const panel = await request(app).get("/panel").set("Host", "novariumai.com").expect(200);
+  const panel = await request(app).get("/panel").set("Host", "cloudaicore.com").expect(200);
   assert.match(panel.text, /NovariumAI · Control Panel/u);
   // Not kept by the browser, as the site's own pages are not.
   assert.match(panel.headers["cache-control"], /no-store/u);

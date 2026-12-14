@@ -1822,5 +1822,13 @@ Google Cloud Memory: постоянната памет на NovariumAI в Firest
 Минимал|Minimal
 Режим за възрастни|Senior mode
 За партньори|For partners
+Главно меню|Main menu
+Свий менюто|Collapse the menu
+Разгъни менюто|Expand the menu
+Търсене|Search
+Проекти|Projects
+Библиотека|Library
+Скорошни|Recents
+Всички разговори|All chats
 `.trim().split("\n").map((line) => line.split("|")),
 );

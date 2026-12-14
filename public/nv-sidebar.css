@@ -1,0 +1,193 @@
+/* The left bar (nv-sidebar.js): main buttons, recent chats. Only while the
+   app is open (signed in); the start page before sign-in has none. */
+.nv-rail,
+.nv-rail-backdrop,
+.nv-rail-menu {
+  display: none;
+}
+
+body:has(#appShell:not([hidden])) .nv-rail {
+  --nv-rail-w: 248px;
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  width: var(--nv-rail-w);
+  padding: 10px 8px 12px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  color: var(--v2-text, #eef1f5);
+  background: var(--v2-surface, #161a21);
+  border-right: 1px solid var(--v2-border, #2a303b);
+}
+
+.nv-rail-head {
+  display: flex;
+  justify-content: flex-end;
+  min-height: 36px;
+}
+
+.nv-rail-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 10px;
+}
+
+.nv-rail :is(.nv-rail-btn, .nv-rail-icon, .nv-rail-chat) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  color: inherit;
+  font: inherit;
+  font-size: 0.95rem;
+  text-align: left;
+  background: transparent;
+  cursor: pointer;
+}
+
+.nv-rail .nv-rail-icon {
+  width: 38px;
+  justify-content: center;
+  padding: 0;
+}
+
+.nv-rail :is(.nv-rail-btn, .nv-rail-icon, .nv-rail-chat):hover,
+.nv-rail :is(.nv-rail-btn, .nv-rail-icon, .nv-rail-chat):focus-visible,
+.nv-rail .nv-rail-chat.active {
+  background: var(--v2-surface-2, #1f2530);
+}
+
+.nv-rail .nv-rail-btn i {
+  width: 18px;
+  color: var(--v2-accent, #6d8cff);
+  text-align: center;
+}
+
+.nv-rail .nv-rail-icon span {
+  display: none;
+}
+
+.nv-rail [hidden] {
+  display: none !important;
+}
+
+.nv-rail-title {
+  margin: 4px 10px 2px;
+  color: var(--v2-muted, #9aa4b2);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.nv-rail-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.nv-rail .nv-rail-chat {
+  display: block;
+  min-height: 34px;
+  overflow: hidden;
+  color: var(--v2-text, #eef1f5);
+  font-size: 0.9rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.nv-rail .nv-rail-all {
+  margin-top: 4px;
+  color: var(--v2-muted, #9aa4b2);
+}
+
+/* Computer: the bar stands on the left and the app moves over. */
+@media (min-width: 901px) {
+  body.nv-rail-on:has(#appShell:not([hidden])) #appShell {
+    margin-left: var(--nv-rail-w, 248px) !important;
+    width: calc(100% - var(--nv-rail-w, 248px)) !important;
+    max-width: calc(100% - var(--nv-rail-w, 248px)) !important;
+  }
+
+  body.nv-rail-on {
+    --nv-rail-w: 248px;
+  }
+
+  body.nv-rail-on.nv-rail-folded {
+    --nv-rail-w: 60px;
+  }
+
+  body.nv-rail-folded .nv-rail {
+    --nv-rail-w: 60px;
+  }
+
+  body.nv-rail-folded .nv-rail :is(.nv-rail-btn span, .nv-rail-title, .nv-rail-recent) {
+    display: none;
+  }
+
+  body.nv-rail-folded .nv-rail .nv-rail-btn {
+    justify-content: center;
+    padding: 0;
+  }
+
+  body.nv-rail-folded .nv-rail .nv-rail-head {
+    justify-content: center;
+  }
+}
+
+/* Phone: the bar slides in from the ☰ button next to the logo. */
+@media (max-width: 900px) {
+  body:has(#appShell:not([hidden])) .nv-rail-menu {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 40px;
+    height: 40px;
+    margin-right: 4px;
+    border: 0;
+    border-radius: 10px;
+    color: var(--v2-text, #eef1f5);
+    background: transparent;
+    font-size: 1.1rem;
+  }
+
+  .nv-rail-menu span,
+  .nv-rail-head {
+    display: none !important;
+  }
+
+  body:has(#appShell:not([hidden])) .nv-rail {
+    width: min(300px, 84vw);
+    z-index: 1001;
+    transform: translateX(-102%);
+    transition: transform 0.2s ease;
+  }
+
+  body.nv-rail-open:has(#appShell:not([hidden])) .nv-rail {
+    transform: none;
+  }
+
+  body.nv-rail-open:has(#appShell:not([hidden])) .nv-rail-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: block;
+    background: rgba(0, 0, 0, 0.5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nv-rail {
+    transition: none !important;
+  }
+}

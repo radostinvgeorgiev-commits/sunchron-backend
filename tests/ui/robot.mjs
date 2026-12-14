@@ -1756,6 +1756,43 @@ async function toolSwitches(origin) {
 }
 
 // The composer stays usable at narrow widths, and message actions remain aligned.
+// The left bar as on the big AI sites (РАДКО 14.12): on a computer it stands
+// on the left with the main buttons and the recent chats; on a phone the ☰
+// next to the logo slides it in. The row under the message box stays.
+async function leftRail(origin) {
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+    const phone = viewport.width < 600;
+    await step(`${phone ? "Телефон" : "Компютър"}: лявата лента с Нов разговор, Търсене, Библиотека, Плъгини и скорошните`, async () => {
+      await fetch(`${origin}/__robot/many-chats`);
+      const { page, errors } = await openPage(origin, viewport);
+      try {
+        await page.locator("#nvRailRecent .nv-rail-chat").first().waitFor({ state: "attached", timeout: 10000 });
+        if (phone) {
+          const shut = await page.locator("#nvRail").boundingBox();
+          expect(shut.x + shut.width <= 0, "на телефон лентата стои отворена");
+          await page.click("#nvRailMenuBtn");
+          await page.waitForTimeout(400);
+          const open = await page.locator("#nvRail").boundingBox();
+          expect(open.x >= 0, "☰ не отваря лентата");
+        }
+        for (const id of ["#nvRailNew", "#nvRailSearch", "#nvRailLibrary", "#nvRailPlugins"]) {
+          expect(await page.locator(id).isVisible(), `${id} не се вижда`);
+        }
+        expect(await page.locator("#nvRailRecent .nv-rail-chat").count() === 12, "скорошните не са 12");
+        expect(await page.locator("#composerPluginsBtn").count() === 1, "редът под полето изчезна");
+        const box = await page.locator("#chatInput").boundingBox();
+        expect(phone || box.x > 248, "полето е под лентата");
+        await page.click("#nvRailSearch");
+        await page.locator("[data-v2-search-input]").waitFor({ state: "visible", timeout: 5000 });
+        expect(!errors.length, errors.join("; "));
+      } finally {
+        await page.close();
+        await fetch(`${origin}/__robot/many-chats?on=0`);
+      }
+    });
+  }
+}
+
 async function composerRow(origin) {
   for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
     const phone = viewport.width < 600;
@@ -1886,6 +1923,7 @@ if (publicOrigin) {
   await narrowPhoneRow(stub.origin);
   await toolSwitches(stub.origin);
   await composerRow(stub.origin);
+  await leftRail(stub.origin);
   await sharedPage(stub.origin);
   await statusPage(stub.origin, false);
   await plansPage(stub.origin);

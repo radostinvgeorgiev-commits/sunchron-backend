@@ -27,7 +27,7 @@ export const AI_PROVIDERS = new Set([
 
 export const DEFAULT_OPENAI_CHAT_MODEL = "gpt-5.3-codex";
 export const DEFAULT_CODEX_COUNCIL_MODEL = "gpt-5.3-codex";
-export const DEFAULT_OPENAI_PLANNER_MODEL = "gpt-4.1-mini";
+export const DEFAULT_OPENAI_PLANNER_MODEL = "gpt-5.3-codex";
 export const DEFAULT_GEMINI_CHAT_MODEL = "gemini-3.8-flash";
 export const DEFAULT_GROK_CHAT_MODEL = "grok-4.5";
 export const DEFAULT_CLAUDE_CHAT_MODEL = "claude-sonnet-5-5";
@@ -143,6 +143,15 @@ export function supportsOpenAIReasoning(model) {
   return /^(gpt-5|o\d|codex)/iu.test(String(model || "").trim());
 }
 
+// Codex models think at least a little: they take low, medium, high and
+// xhigh, not "none" or "minimal", so those become "low" for them.
+export function openAIReasoningEffort(model, effort) {
+  if (!effort) return effort;
+  return /codex/iu.test(String(model || "")) && (effort === "none" || effort === "minimal")
+    ? "low"
+    : effort;
+}
+
 // A call's own output cap (maxOutputTokens), or the member cap inside a
 // member request, whichever is smaller; null when neither applies.
 function outputTokenLimit(callLimit) {
@@ -203,7 +212,7 @@ export async function requestOpenAIResponse({
       model,
       input,
       ...(supportsOpenAIReasoning(model) && reasoningEffort
-        ? { reasoning: { effort: reasoningEffort } }
+        ? { reasoning: { effort: openAIReasoningEffort(model, reasoningEffort) } }
         : {}),
       ...(Object.keys(textOptions).length ? { text: textOptions } : {}),
       store: false,

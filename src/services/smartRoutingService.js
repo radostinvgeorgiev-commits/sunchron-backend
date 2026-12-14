@@ -217,16 +217,24 @@ export function selectSmartModel({
 } = {}) {
   if (explicitModel) return explicitModel;
   if (!VERTEX_ROUTED_PROVIDERS.has(defaultProvider)) return undefined;
-  const complexity = classifyTaskComplexity({ message, mode, assistant, hasImage });
-  if (complexity === "complex") {
-    if (isProviderConfigured("vertex-gemini")) return "vertex-gemini-2.5-flash";
-    return undefined;
-  }
-  // Simple tasks prefer the economical open model when available, saving cost.
-  if (mode === "chat" && isProviderConfigured("vertex-open")) {
-    return "vertex-gemma-4-26b";
-  }
+  // The avatar's main engine is Gemini 3.8 Flash through Vertex AI (the Cloud
+  // Run service account, no API key), for simple and complex turns alike. The
+  // small open models (Gemma) stay in the picker but no longer answer "auto"
+  // (owner's decision 2026-12-14: the avatar runs on strong models).
+  if (isProviderConfigured("vertex-gemini")) return AUTO_AVATAR_MODEL;
   return undefined;
+}
+
+// The id selectSmartModel returns for "auto" when Vertex AI is configured.
+export const AUTO_AVATAR_MODEL = "vertex-gemini-3.8-flash";
+// The second try for "auto" chat when Gemini refuses, on the same Vertex AI.
+export const AUTO_FALLBACK_MODEL = "vertex-deepseek-v4.1-flash";
+
+// Whether an "auto" chat turn counts as plain talk. Plain talk stays free for
+// a member whatever model answers it, as it was when Gemma answered it.
+export function isAutoSimpleChat({ mode = "chat", explicitModel, message = "", assistant = null, hasImage = false } = {}) {
+  if (mode !== "chat" || explicitModel) return false;
+  return classifyTaskComplexity({ message, mode, assistant, hasImage }) === "simple";
 }
 
 export function buildModeBehaviorRule({ mode = "chat", language = "bg" } = {}) {

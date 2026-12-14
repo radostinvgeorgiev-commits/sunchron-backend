@@ -7,6 +7,7 @@ import {
   inferChatSpecialist,
   parseDirectImageRequest,
   selectSmartModel,
+  isAutoSimpleChat,
 } from "../src/services/smartRoutingService.js";
 
 test("inferChatSpecialist matches clear topic domains and stays null for general chat", () => {
@@ -46,7 +47,7 @@ test("classifyTaskComplexity and selectSmartModel route simple vs complex tasks 
       message: "Колко е 2+2?",
       isProviderConfigured: allConfigured,
     }),
-    "vertex-gemma-4-26b",
+    "vertex-gemini-3.8-flash",
   );
   assert.equal(
     selectSmartModel({
@@ -54,7 +55,7 @@ test("classifyTaskComplexity and selectSmartModel route simple vs complex tasks 
       message: "Анализирай кода и подготви план по стъпки за рефакториране",
       isProviderConfigured: allConfigured,
     }),
-    "vertex-gemini-2.5-flash",
+    "vertex-gemini-3.8-flash",
   );
   // Explicit user choice always wins.
   assert.equal(
@@ -65,6 +66,18 @@ test("classifyTaskComplexity and selectSmartModel route simple vs complex tasks 
       isProviderConfigured: allConfigured,
     }),
     "vertex-gemini-2.5-flash",
+  );
+});
+
+test("auto never answers with the small open model and plain auto talk stays free", () => {
+  const onlyOpen = (provider) => provider === "vertex-open";
+  assert.equal(selectSmartModel({ mode: "chat", message: "zdrasti kak si", isProviderConfigured: onlyOpen }), undefined);
+  assert.equal(isAutoSimpleChat({ mode: "chat", message: "kakvo e vremeto dnes" }), true);
+  assert.equal(isAutoSimpleChat({ mode: "chat", explicitModel: "claude", message: "здравей" }), false);
+  assert.equal(isAutoSimpleChat({ mode: "work", message: "здравей" }), false);
+  assert.equal(
+    isAutoSimpleChat({ mode: "chat", message: "Анализирай подробно този договор и направи план по стъпки" }),
+    false,
   );
 });
 
@@ -95,4 +108,12 @@ test("parseDirectImageRequest triggers immediately for direct picture commands a
   // Multi-media ad/video requests go to the AI model, not direct image bypass.
   assert.equal(parseDirectImageRequest("Напиши реклама за кафене с картинки и видео"), null);
   assert.equal(parseDirectImageRequest("Какво е времето днес?"), null);
+});
+
+test("codex models never get the reasoning effort they refuse", async () => {
+  const { openAIReasoningEffort } = await import("../src/services/novariumService.js");
+  assert.equal(openAIReasoningEffort("gpt-5.3-codex", "none"), "low");
+  assert.equal(openAIReasoningEffort("gpt-5.3-codex", "minimal"), "low");
+  assert.equal(openAIReasoningEffort("gpt-5.3-codex", "high"), "high");
+  assert.equal(openAIReasoningEffort("gpt-5.6", "none"), "none");
 });

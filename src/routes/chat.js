@@ -333,6 +333,8 @@ import {
   hasExplicitMediaIntent,
   inferChatSpecialist,
   selectSmartModel,
+  isAutoSimpleChat,
+  AUTO_FALLBACK_MODEL,
 } from "../services/smartRoutingService.js";
 
 const router = express.Router();
@@ -720,7 +722,8 @@ export function withTruncationNote(response, language) {
 
 // Plain talk with an economical model costs a member no units; Work mode,
 // the Council, pictures and the stronger models do (owner's decision
-// 2026-11-26). "auto" is the site default, Claude Haiku, the cheapest one.
+// 2026-11-26). Plain talk on "auto" is free too: Gemini 3.8 Flash answers it
+// through Vertex AI (owner's decision 2026-12-14).
 export const FREE_CHAT_MODELS = Object.freeze([
   "claude-haiku-4-5-20251001",
   "gemini-2.5-flash-lite",
@@ -3369,6 +3372,14 @@ router.post("/chat", async (req, res) => {
   });
   const chatModelChoice =
     interactionMode === "work" ? explicitChatModel : smartModelChoice;
+  // Plain talk on "auto" stays free for a member, whichever model answers.
+  const autoSimpleChat = isAutoSimpleChat({
+    mode: interactionMode,
+    explicitModel: explicitChatModel,
+    message: cleanMessage,
+    assistant: assistant || inferredSpecialistId,
+    hasImage: Boolean(image),
+  });
   const workAgentProvider = resolveWorkAgentProvider(
     (interactionMode === "work"
       ? (cleanWorkContext?.agent?.model && cleanWorkContext.agent.model !== "auto"
@@ -3521,7 +3532,7 @@ router.post("/chat", async (req, res) => {
     isFreeChatTurnRequest({
       identity: req.owner,
       mode: interactionMode,
-      model: chatModelChoice,
+      model: autoSimpleChat ? undefined : chatModelChoice,
       council: councilRequested || Boolean(councilIntentId),
       image,
     })
@@ -5273,6 +5284,18 @@ router.post("/chat", async (req, res) => {
       isAiProviderConfigured(fallbackProvider)
     ) {
       attempts.push({ provider: fallbackProvider });
+    } else if (
+      !isWork &&
+      !explicitChatModel &&
+      aiProvider === "vertex-gemini" &&
+      isAiProviderConfigured("vertex-open")
+    ) {
+      // "auto" on Gemini: when Gemini is busy (429) or down, DeepSeek V4.1
+      // Flash through the same Vertex AI account answers, at the same price.
+      attempts.push({
+        provider: "vertex-open",
+        model: resolveWorkAgentModel(AUTO_FALLBACK_MODEL),
+      });
     }
   }
   if (isWork) {

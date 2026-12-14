@@ -171,7 +171,7 @@ test("planner falls back to OpenAI Responses when Gemini is unavailable", async 
       }
       assert.equal(url, "https://api.openai.com/v1/responses");
       const body = JSON.parse(options.body);
-      assert.equal(body.model, "gpt-4.1-mini");
+      assert.equal(body.model, "gpt-5.3-codex");
       return new Response(
         JSON.stringify({
           output: [

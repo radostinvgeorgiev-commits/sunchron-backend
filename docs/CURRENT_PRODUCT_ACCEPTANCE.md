@@ -12,9 +12,10 @@
 - Cloud Run е текущият production runtime.
 - Firestore е текущият runtime backend за памет и operational state.
 - Identity Platform е текущият auth backend.
-- Claude Haiku 5.5 е разговорният двигател по подразбиране; OpenAI, Gemini и
-  Grok са допълнителни двигатели при валидна конфигурация. Изборът на модел в
-  чата приема само икономичните модели.
+- Основният двигател на аватара („Автоматичен“) е Gemini 3.8 Flash през
+  Vertex AI с service account на Cloud Run, без API ключ (решение от
+  2026-12-14). Claude Sonnet/Opus/Haiku, Grok 4.5, GPT-5.3 Codex, Gemma и
+  DeepSeek остават в избора на модел.
 - Claude участва само при конфигуриран `ANTHROPIC_API_KEY`. Claude е и
   кодовият агент (анализ и branch/PR); Codex вече не се използва и нищо не
   прави direct push към `main`.

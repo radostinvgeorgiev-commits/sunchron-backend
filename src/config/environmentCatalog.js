@@ -21,7 +21,7 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
     secret(
       "ANTHROPIC_API_KEY",
       "AI ядро",
-      "Claude: разговорът по подразбиране (Claude Haiku 5.5), кодовият агент и четенето на снимки.",
+      "Claude: Claude Sonnet 5.5 и Opus 5.5 в избора на модел, кодовият агент и четенето на снимки.",
       { requiredNow: true },
     ),
     general(

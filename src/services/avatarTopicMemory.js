@@ -76,20 +76,42 @@ export function explicitTopicMemoryCorrection(message) {
   return drafts.length === 1 ? drafts[0] : null;
 }
 
+// Words that only qualify a rule ("always", "now") and need not be repeated
+// when the person names the old rule in a correction.
+const correctionFillers = new Set("вече винаги само още сега точно always only still just".split(" "));
+
+// The meaningful parts of a text: identifiers with a digit stay whole and
+// exact (ЗОРА-527 is not ЗОРА-5279); words of 4+ letters compare by their
+// first 5 letters, so "започва" and "започват" are the same word.
+function correctionTokens(text) {
+  return (normalized(text).toLowerCase().match(/[\p{L}\p{N}]+(?:[-_][\p{L}\p{N}]+)*/gu) || [])
+    .map((token) => /\p{N}/u.test(token)
+      ? { key: `id:${token}`, token }
+      : { key: `w:${[...token].slice(0, 5).join("")}`, token, word: true });
+}
+
+function significantCorrectionKeys(fragment) {
+  const keys = correctionTokens(fragment)
+    .filter(({ token, word }) => !word || ([...token].length >= 4 && !stopWords.has(token) && !correctionFillers.has(token)))
+    .map(({ key }) => key);
+  return [...new Set(keys)];
+}
+
 export function matchingCorrectionMemories(records, correction, projectId = "") {
   if (!correction) return [];
-  const fragment = correction.previousFragment.toLowerCase();
+  const wanted = significantCorrectionKeys(correction.previousFragment);
+  // Too little to point at one rule: two meaningful words, or one identifier.
+  if (wanted.length < 2 && !wanted.some((key) => key.startsWith("id:"))) return [];
   return records.filter((record) => {
     if (!record?.id || ![undefined, "active"].includes(record.status) ||
         (record.scope && record.scope !== "personal") ||
         String(record.projectId || "") !== String(projectId || "")) return false;
-    const fact = normalized(record.fact).toLowerCase();
-    const at = fact.indexOf(fragment);
-    if (at < 0) return false;
-    if (/(?:^|\s)не\s*$/u.test(fact.slice(0, at))) return false;
-    // Do not match a partial word or a longer identifier (e.g. ZORA-5279).
-    return !/[\p{L}\p{N}_-]/u.test(fact[at - 1] || "") &&
-      !/[\p{L}\p{N}_-]/u.test(fact[at + fragment.length] || "");
+    const tokens = correctionTokens(record.fact);
+    return wanted.every((key) => tokens.some((item, index) => item.key === key &&
+      // A rule that already says "не ..." is not the rule being replaced.
+      !["не", "not", "no"].includes(tokens[index - 1]?.token) &&
+      !(tokens[index - 1]?.token && correctionFillers.has(tokens[index - 1].token) &&
+        ["не", "not", "no"].includes(tokens[index - 2]?.token))));
   });
 }
 

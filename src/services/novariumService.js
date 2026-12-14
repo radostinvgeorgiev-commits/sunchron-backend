@@ -143,6 +143,15 @@ export function supportsOpenAIReasoning(model) {
   return /^(gpt-5|o\d|codex)/iu.test(String(model || "").trim());
 }
 
+// Codex models think at least a little: they take low, medium, high and
+// xhigh, not "none" or "minimal", so those become "low" for them.
+export function openAIReasoningEffort(model, effort) {
+  if (!effort) return effort;
+  return /codex/iu.test(String(model || "")) && (effort === "none" || effort === "minimal")
+    ? "low"
+    : effort;
+}
+
 // A call's own output cap (maxOutputTokens), or the member cap inside a
 // member request, whichever is smaller; null when neither applies.
 function outputTokenLimit(callLimit) {
@@ -203,7 +212,7 @@ export async function requestOpenAIResponse({
       model,
       input,
       ...(supportsOpenAIReasoning(model) && reasoningEffort
-        ? { reasoning: { effort: reasoningEffort } }
+        ? { reasoning: { effort: openAIReasoningEffort(model, reasoningEffort) } }
         : {}),
       ...(Object.keys(textOptions).length ? { text: textOptions } : {}),
       store: false,

@@ -227,6 +227,8 @@ export function selectSmartModel({
 
 // The id selectSmartModel returns for "auto" when Vertex AI is configured.
 export const AUTO_AVATAR_MODEL = "vertex-gemini-3.8-flash";
+// The second try for "auto" chat when Gemini refuses, on the same Vertex AI.
+export const AUTO_FALLBACK_MODEL = "vertex-deepseek-v4.1-flash";
 
 // Whether an "auto" chat turn counts as plain talk. Plain talk stays free for
 // a member whatever model answers it, as it was when Gemma answered it.

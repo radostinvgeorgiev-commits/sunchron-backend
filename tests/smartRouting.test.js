@@ -109,3 +109,11 @@ test("parseDirectImageRequest triggers immediately for direct picture commands a
   assert.equal(parseDirectImageRequest("Напиши реклама за кафене с картинки и видео"), null);
   assert.equal(parseDirectImageRequest("Какво е времето днес?"), null);
 });
+
+test("codex models never get the reasoning effort they refuse", async () => {
+  const { openAIReasoningEffort } = await import("../src/services/novariumService.js");
+  assert.equal(openAIReasoningEffort("gpt-5.3-codex", "none"), "low");
+  assert.equal(openAIReasoningEffort("gpt-5.3-codex", "minimal"), "low");
+  assert.equal(openAIReasoningEffort("gpt-5.3-codex", "high"), "high");
+  assert.equal(openAIReasoningEffort("gpt-5.6", "none"), "none");
+});

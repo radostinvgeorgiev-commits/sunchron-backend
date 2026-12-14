@@ -334,6 +334,7 @@ import {
   inferChatSpecialist,
   selectSmartModel,
   isAutoSimpleChat,
+  AUTO_FALLBACK_MODEL,
 } from "../services/smartRoutingService.js";
 
 const router = express.Router();
@@ -5283,6 +5284,18 @@ router.post("/chat", async (req, res) => {
       isAiProviderConfigured(fallbackProvider)
     ) {
       attempts.push({ provider: fallbackProvider });
+    } else if (
+      !isWork &&
+      !explicitChatModel &&
+      aiProvider === "vertex-gemini" &&
+      isAiProviderConfigured("vertex-open")
+    ) {
+      // "auto" on Gemini: when Gemini is busy (429) or down, DeepSeek V4.1
+      // Flash through the same Vertex AI account answers, at the same price.
+      attempts.push({
+        provider: "vertex-open",
+        model: resolveWorkAgentModel(AUTO_FALLBACK_MODEL),
+      });
     }
   }
   if (isWork) {

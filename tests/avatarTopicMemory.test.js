@@ -3,6 +3,8 @@ import test from "node:test";
 
 import {
   avatarTopicMemoryOffered,
+  explicitTopicMemoryCorrection,
+  matchingCorrectionMemories,
   splitAvatarTopicMemoryReply,
   topicMemoryDraft,
   topicMemoryLookupKeys,
@@ -23,6 +25,80 @@ import { createLocalDocumentStore } from "../src/services/localDocumentStore.js"
 
 const decision = "Решихме за риболов да ползваме червената примамка.";
 const marker = (note) => `[[NOVARIUM_TOPIC_MEMORY]]${note}[[/NOVARIUM_TOPIC_MEMORY]]`;
+
+const correctionText = "Отсега нататък променям правилото: отговорът вече НЕ започва със ЗОРА-527, а с ИЗГРЕВ-888 и 4 точки.";
+
+test("explicit corrections retain negation and respect privacy and quotation gates", () => {
+  const correction = explicitTopicMemoryCorrection(correctionText);
+  assert.equal(correction.previousFragment, "започва със ЗОРА-527");
+  assert.equal(correction.note, correctionText);
+  for (const text of ["> " + correctionText, "Не записвай нищо. " + correctionText,
+    "Цитирам:\n" + correctionText, correctionText.replace("4 точки", "може би 4 точки"),
+    correctionText.replace("правилото", "паролата"), correctionText + "\n" + correctionText]) {
+    assert.equal(explicitTopicMemoryCorrection(text), null, text);
+  }
+  const records = [
+    { id: "correct", fact: "Отговорът започва със ЗОРА-527 и има 3 точки." },
+    { id: "longer", fact: "Отговорът започва със ЗОРА-5279 и има 3 точки." },
+    { id: "project", projectId: "another", fact: "Отговорът започва със ЗОРА-527." },
+    { id: "old", status: "superseded", fact: "Отговорът започва със ЗОРА-527." },
+    { id: "negated", fact: "Отговорът вече не започва със ЗОРА-527." },
+  ];
+  assert.deepEqual(matchingCorrectionMemories(records, correction).map(({ id }) => id), ["correct"]);
+});
+
+test("explicit correction archives only a unique referenced rule and survives a new store instance", async (t) => {
+  const docs = createLocalDocumentStore();
+  setFirestoreMemoryStoreForTests(createFirestoreMemoryStore({ documentStore: docs }));
+  t.after(() => setFirestoreMemoryStoreForTests(null));
+  const old = "Отсега нататък отговорът започва със ЗОРА-527 и съдържа 3 точки.";
+  const other = "Предпочитам отговорите да бъдат на български език.";
+  for (const ownerId of ["correction-owner", "other-owner"]) {
+    for (const text of [old, other]) assert.equal(await saveAutomaticAvatarMemory({ownerId, message: text, note: text}), true);
+  }
+  assert.equal(await saveAutomaticAvatarMemory({ownerId: "correction-owner", message: correctionText, note: correctionText}), true);
+  setFirestoreMemoryStoreForTests(createFirestoreMemoryStore({ documentStore: docs }));
+  const active = await listProfileMemories({ ownerId: "correction-owner", includeAutomatic: true });
+  assert.equal(active.length, 2);
+  assert.ok(active.some(({fact}) => fact === other.slice(0, -1)));
+  assert.ok(active.some(({fact}) => fact === correctionText.slice(0, -1)));
+  const history = await listProfileMemories({ownerId: "correction-owner", includeAutomatic: true, includeHistory: true});
+  assert.equal(history.find(({fact}) => fact === old.slice(0, -1)).status, "superseded");
+  const foreign = await listProfileMemories({ownerId: "other-owner", includeAutomatic: true});
+  assert.ok(foreign.some(({fact}) => fact === old.slice(0, -1)));
+});
+
+test("ambiguous correction preserves both rules and requests review", async (t) => {
+  const docs = createLocalDocumentStore();
+  setFirestoreMemoryStoreForTests(createFirestoreMemoryStore({ documentStore: docs }));
+  t.after(() => setFirestoreMemoryStoreForTests(null));
+  await docs.commitOperations(["a", "b"].map((id) => ({
+    type: "set", collection: "synchron-profile-memory-v1", id,
+    data: { avatarAutoOwnerId: "ambiguous", scope: "personal", status: "active",
+      source: "avatar-automatic", fact: `Отговорът ${id} започва със ЗОРА-527 и има 3 точки.` },
+  })));
+  const proposals = [];
+  assert.equal(await saveAutomaticAvatarMemory({ownerId: "ambiguous", message: correctionText,
+    note: correctionText, onConflict: async (proposal) => proposals.push(proposal)}), false);
+  assert.equal(proposals[0].conflicts.length, 2);
+  assert.equal((await listProfileMemories({ ownerId: "ambiguous", includeAutomatic: true })).length, 2);
+});
+
+test("a failed correction write leaves the old rule active", async (t) => {
+  const docs = createLocalDocumentStore();
+  const memory = createFirestoreMemoryStore({ documentStore: docs });
+  setFirestoreMemoryStoreForTests(memory);
+  t.after(() => setFirestoreMemoryStoreForTests(null));
+  const old = "Отсега нататък отговорът започва със ЗОРА-527 и има 3 точки.";
+  await saveAutomaticAvatarMemory({ ownerId: "failure", message: old, note: old });
+  setFirestoreMemoryStoreForTests({ ...memory,
+    commitProfileDocument: async () => { throw new Error("test storage failure"); },
+  });
+  await assert.rejects(saveAutomaticAvatarMemory({ ownerId: "failure", message: correctionText,
+    note: correctionText }), /test storage failure/u);
+  const active = await listProfileMemories({ ownerId: "failure", includeAutomatic: true });
+  assert.deepEqual(active.map(({fact}) => fact), [old.slice(0, -1)]);
+});
 
 test("automatic memory is off by default and requires an exact account match", () => {
   assert.equal(avatarTopicMemoryOffered("owner", {}), false);

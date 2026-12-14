@@ -41,6 +41,7 @@ import {
 import {
   avatarTopicMemoryOffered,
   avatarTopicMemoryRule,
+  explicitTopicMemoryCorrection,
   renderAvatarTopicReference,
   splitAvatarTopicMemoryReply,
   topicMemoryDraft,
@@ -5413,25 +5414,29 @@ router.post("/chat", async (req, res) => {
     const identityReply = isRuntimeAiIdentityRequest(cleanMessage);
     const memoryReplyParts = driveMemory ? splitAvatarDriveReply(aiResponse.text) : null;
     const topicReplyParts = topicMemoryEnabled ? splitAvatarTopicMemoryReply(aiResponse.text) : null;
+    const explicitCorrection = topicMemoryEnabled ? explicitTopicMemoryCorrection(cleanMessage) : null;
+    let correctionStatus = "not_saved";
+    if (explicitCorrection && topicReplyParts) topicReplyParts.note = explicitCorrection.note;
     if (topicReplyParts) aiResponse = { ...aiResponse, text: topicReplyParts.text };
     if (memoryReplyParts) aiResponse = { ...aiResponse, text: memoryReplyParts.text };
     const rawReply = identityReply
       ? `Този отговор реално е обработен от ${aiResponse.provider} · ${aiResponse.model}.`
       : withGoogleAllowLinks(withTruncationNote(aiResponse, language), capabilityResults, language);
     const executedRealWriteOrDeploy = hasRealWriteOrDeployExecution(capabilityResults);
-    const fullReply = identityReply
+    let fullReply = identityReply
       ? rawReply
       : guardUnverifiedExecutionClaims(rawReply, {
           executedWriteTool: executedRealWriteOrDeploy,
           executedDeployTool: executedRealWriteOrDeploy,
           language,
         });
-    sendEvent("token", { token: fullReply });
+    // A correction acknowledgement is sent only after the storage outcome.
+    if (!explicitCorrection) sendEvent("token", { token: fullReply });
     if (!fullReply.trim()) {
       throw new Error("AI ядрото приключи без текстов отговор.");
     }
 
-    const conversationPersisted = await saveConversationTurnBestEffort(
+    let conversationPersisted = explicitCorrection ? false : await saveConversationTurnBestEffort(
       cleanSessionId,
       cleanMessage,
       fullReply,
@@ -5451,7 +5456,7 @@ router.post("/chat", async (req, res) => {
         logSafeError("[Avatar Drive memory] Write failed", error);
       }
     }
-    if (topicMemoryEnabled && !identityReply && !gmailTurn && conversationPersisted && !aiResponse.truncated &&
+    if (topicMemoryEnabled && !identityReply && !gmailTurn && (conversationPersisted || explicitCorrection) && !aiResponse.truncated &&
         !abortController.signal.aborted && topicMemoryDraft(cleanMessage, topicReplyParts?.note)) {
       try {
         // Respect a pause set while the model was answering; never infer opt-in
@@ -5463,6 +5468,7 @@ router.post("/chat", async (req, res) => {
             sessionId: cleanSessionId,
             message: cleanMessage,
             note: topicReplyParts.note,
+            onCorrection: (status) => { correctionStatus = status; },
             existingMemories: visibleMemories,
             projectId:
               cleanWorkContext?.project?.id ||
@@ -5498,6 +5504,17 @@ router.post("/chat", async (req, res) => {
         };
         logSafeError("[Avatar topic memory] Write failed", error);
       }
+    }
+    if (explicitCorrection) {
+      fullReply = correctionStatus === "unchanged"
+        ? "Тази корекция вече е записана. Не създадох повторен спомен."
+        : autoMemoryCount === 1
+        ? "Корекцията е записана. Старото правило е заменено; останалите спомени са запазени."
+        : "Корекцията не е записана като активно правило. Старото правило остава; провери предложенията в Памет или посочи точно кой спомен заменяш.";
+      if (autoMemoryIssue) fullReply = "Корекцията не беше записана поради грешка. Опитай отново.";
+      sendEvent("token", { token: fullReply });
+      conversationPersisted = await saveConversationTurnBestEffort(cleanSessionId, cleanMessage, fullReply, ownerId,
+        avatarIsPrimary ? { replySource: AVATAR_FINAL } : undefined);
     }
     // The card for this answer's pictures and video: when it describes some
     // this account can make and its own Next step offers to make them. Only

@@ -16,6 +16,8 @@ import { createFirestoreMemoryStore } from "./firestoreMemoryStore.js";
 
 import {
   AVATAR_AUTO_MEMORY_SOURCE,
+  explicitTopicMemoryCorrection,
+  matchingCorrectionMemories,
   rankAvatarTopicMemories,
   topicMemoryDraft,
   topicMemoryLookupKeys,
@@ -1241,7 +1243,7 @@ export async function findAutomaticAvatarMemories(ownerId, message) {
 
 async function listCognitiveRetrievalRecords(
   ownerId,
-  { includeAutomatic = true, scope = "", projectId = "" } = {},
+  { includeAutomatic = true, scope = "", projectId = "", all = false } = {},
 ) {
   const manual = filterCognitiveMemoriesForProject(
     (await fetchProfileHits(ownerId, { all: true })).map(hydrateMemory).filter(
@@ -1256,7 +1258,7 @@ async function listCognitiveRetrievalRecords(
     .sort((left, right) =>
       String(right.updatedAt || "").localeCompare(String(left.updatedAt || "")),
     )
-    .slice(0, MAX_COGNITIVE_RETRIEVAL_MANUAL);
+    .slice(0, all ? undefined : MAX_COGNITIVE_RETRIEVAL_MANUAL);
   const automatic = includeAutomatic
     ? await (async () => {
         const store = getFirestoreStoreOrThrow();
@@ -1299,7 +1301,7 @@ async function listCognitiveRetrievalRecords(
               String(left.updatedAt || ""),
             ),
           )
-          .slice(0, MAX_COGNITIVE_RETRIEVAL_AUTOMATIC);
+          .slice(0, all ? undefined : MAX_COGNITIVE_RETRIEVAL_AUTOMATIC);
       })()
     : [];
   return [...manual, ...automatic];
@@ -1346,15 +1348,18 @@ export async function saveAutomaticAvatarMemory({
   embed,
   signal,
   onConflict,
+  onCorrection,
 }) {
   if (typeof ownerId !== "string" || !ownerId.trim()) return false;
   const draft = topicMemoryDraft(message, note);
   if (!draft) return false;
   const { fact, topics } = draft;
+  const correction = explicitTopicMemoryCorrection(message);
   const normalizedFact = normalizeFact(fact);
-  if (existingMemories.some((item) => normalizeFact(item.fact || "") === normalizedFact)) return false;
+  if (!correction && existingMemories.some((item) => normalizeFact(item.fact || "") === normalizedFact)) return false;
   const retrievalRecords = await listCognitiveRetrievalRecords(ownerId, {
     includeAutomatic: true,
+    ...(correction ? { all: true, projectId: cleanProjectId(projectId) } : {}),
   });
   if (
     retrievalRecords.some(
@@ -1363,10 +1368,29 @@ export async function saveAutomaticAvatarMemory({
         normalizeFact(record.fact || "") === normalizedFact,
     )
   ) {
+    if (correction && typeof onCorrection === "function") onCorrection("unchanged");
     return false;
   }
   const avatarAutoKeys = topicMemoryLookupKeys(ownerId, fact, { forWrite: true });
   if (!avatarAutoKeys.length) return false;
+  if (correction && normalizeFact(correction.fact) === normalizedFact) {
+    const matches = matchingCorrectionMemories(retrievalRecords, correction, cleanProjectId(projectId));
+    if (matches.length === 1) {
+      await saveProfileMemory(fact, "explicit-memory-correction", "personal", ownerId, {
+        env, embed, signal, projectId,
+        supersedeIds: [matches[0].id],
+        expectedSupersededFacts: { [matches[0].id]: matches[0].fact },
+        sourceRefs: sessionId ? [{ type: "conversation", id: String(sessionId).slice(0, 200) }] : [],
+      });
+      return true;
+    }
+    // An explicit replacement with no unique target must not become a second,
+    // contradictory active rule, even when similarity falls below the threshold.
+    if (typeof onConflict === "function") await onConflict({
+      fact, scope: "personal", conflicts: matches.map(({ id, fact }) => ({ id, fact, score: 1 })),
+    });
+    return false;
+  }
   const store = getFirestoreStoreOrThrow();
   const id = profileMemoryDocumentId(ownerId, `auto:${normalizedFact}`);
   const now = new Date().toISOString();
@@ -1540,6 +1564,7 @@ async function saveProfileMemoryAttempt(
     signal,
     now: nowValue,
     supersedeIds = [],
+    expectedSupersededFacts = {},
     sourceRefs = [],
     projectId = "",
     layer = "",
@@ -1640,6 +1665,16 @@ async function saveProfileMemoryAttempt(
     const current = await store.getProfileDocument(supersededId, {
       includeMetadata: true,
     });
+    if (Object.hasOwn(expectedSupersededFacts, supersededId) &&
+        (!current || !activeCognitiveMemory(current.data) ||
+         !(current.data?.ownerId === ownerId || ownedAutomaticMemory(current, ownerId)) ||
+         cleanProjectId(current.data.projectId) !== requestedProjectId ||
+         normalizeFact(current.data.fact || "") !== normalizeFact(expectedSupersededFacts[supersededId]))) {
+      const error = new Error("Споменът се промени преди корекцията; опитай отново.");
+      error.code = "MEMORY_WRITE_CONFLICT";
+      error.status = 409;
+      throw error;
+    }
     if (
       current &&
       (current.data?.ownerId === ownerId ||

@@ -1,6 +1,4 @@
-import { CANONICAL_ORIGIN, publicOrigin } from "../config/publicOrigin.js";
-import { SIGN_IN_PROVIDERS } from "../services/providerSignInService.js";
-import { callbackForStart } from "./startOnCallbackOrigin.js";
+import { CANONICAL_ORIGIN } from "../config/publicOrigin.js";
 
 // The old name of the site moves for good to novariumai.com (for РАДКО,
 // 28.11.2026): a page opened on cloudaicore.com or www.cloudaicore.com, over
@@ -13,22 +11,23 @@ import { callbackForStart } from "./startOnCallbackOrigin.js";
 //   itself), the payment webhook and the calls of a page already open there;
 // - the app's own calls outside /api (/chat, /memory, /permissions, /cloud,
 //   /github, /calendar, /search) and the owner's lists under /admin;
-// - the owner's panel and owner pages (/panel and /owner);
+// - the owner's work center (РАДКО, 14.12.2026: cloudaicore.com is the
+//   owner's work center, novariumai.com the clean site for customers): its
+//   start page and the owner's pages (/, /panel, /owner, /work, /admin);
 // - /mcp, /.well-known/... and /oauth/...: the AI connectors (ChatGPT,
 //   Claude) added with the old address, whose sign-in still lives there;
 // - /health: the checks that watch the site;
 // - the files a page loads (scripts, styles, pictures, the offline page), so
 //   a page still open on the old name keeps working until it is reloaded;
-// - while a sign-in still ends on the old name (GOOGLE_REDIRECT_URI,
-//   GITHUB_REDIRECT_URI or the public address there), the pages of a person
-//   signed in there: their
-//   session belongs to that name only, so on novariumai.com they would be
-//   signed out and their next sign-in would bring them back, round and round;
-// - until Google approves the sign-in check, the three pages its reviewers
-//   open on the old name: the start page, „Поверителност“ and „Общи условия“.
-//   The check was sent for cloudaicore.com on 27.11.2026, and РАДКО's list
-//   moves the old name after Google's approval; a start page that sends the
-//   reviewers to another name could fail it.
+// - every page of a person signed in there: a sign-in with Google or GitHub
+//   pressed on the old name now finishes there (startOnCallbackOrigin.js), and
+//   its session belongs to that name only, so on novariumai.com they would be
+//   signed out;
+// - until Google approves the sign-in check, the two other pages its
+//   reviewers open on the old name: „Поверителност“ and „Общи условия“ (the
+//   start page stays anyway, it is the work center's). The check was sent for
+//   cloudaicore.com on 27.11.2026; a page that sends the reviewers to another
+//   name could fail it.
 export const OLD_SITE_HOSTS = new Set(["cloudaicore.com", "www.cloudaicore.com"]);
 export const GOOGLE_REVIEW_PAGES = /^\/(?:(?:privacy|terms)\/?)?$/iu;
 
@@ -36,12 +35,14 @@ export const GOOGLE_REVIEW_PAGES = /^\/(?:(?:privacy|terms)\/?)?$/iu;
 const KEPT_ON_OLD_NAME = [
   /^\/api(?:\/|$)/iu,
   /^\/(?:chat|memory|permissions|cloud|github|calendar|search|admin)(?:\/|$)/iu,
-  /^\/(?:panel|owner)(?:\/|$)/iu,
+  /^\/(?:panel|owner|work)(?:\/|$)/iu,
   /^\/mcp(?:\/|$)/iu,
   /^\/\.well-known(?:\/|$)/iu,
   /^\/oauth(?:\/|$)/iu,
   /^\/health(?:\/|$)/iu,
 ];
+// The work center's start page, with or without its query ("/?lang=en").
+const WORK_CENTER_START = /^\/$/u;
 
 // The cookies of a sign-in: a person's own (userAuthService.js) and the
 // owner's GitHub one (ownerAuth.js).
@@ -69,31 +70,9 @@ function isPage(req) {
   return !name.includes(".") || /\.html?$/iu.test(name);
 }
 
-function hostOf(value) {
-  try {
-    return new URL(String(value || "")).hostname.toLowerCase();
-  } catch {
-    return "";
-  }
-}
-
-// Where each sign-in really comes back (startOnCallbackOrigin.js moves its
-// start there): Google's and GitHub's return addresses, and the other
-// providers' callbacks on the public address.
-const SIGN_IN_STARTS = ["google", "github", ...Object.keys(SIGN_IN_PROVIDERS)].map(
-  (name) => `/api/auth/${name}/start`,
-);
-
-function signInEndsOnOldName(env) {
-  return [publicOrigin(env), ...SIGN_IN_STARTS.map((start) => callbackForStart(start, env))].some((value) =>
-    OLD_SITE_HOSTS.has(hostOf(value)),
-  );
-}
-
 export function redirectOldSiteName({
   origin = CANONICAL_ORIGIN,
   keepGoogleReviewPages = true,
-  env = process.env,
 } = {}) {
   return (req, res, next) => {
     if (req.method !== "GET" && req.method !== "HEAD") return next();
@@ -106,8 +85,9 @@ export function redirectOldSiteName({
     if (!OLD_SITE_HOSTS.has(host)) return next();
     const path = String(req.path || "");
     if (KEPT_ON_OLD_NAME.some((kept) => kept.test(path)) || !isPage(req)) return next();
+    if (WORK_CENTER_START.test(path)) return next();
     if (keepGoogleReviewPages && GOOGLE_REVIEW_PAGES.test(path)) return next();
-    if (SIGNED_IN.test(String(req.get("cookie") || "")) && signInEndsOnOldName(env)) return next();
+    if (SIGNED_IN.test(String(req.get("cookie") || ""))) return next();
     // Only a plain path ("/plans?x=1"), never an absolute or "//" target, and
     // the new address must stay on novariumai.com.
     const original = String(req.originalUrl || "");

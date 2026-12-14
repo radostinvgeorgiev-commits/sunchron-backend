@@ -99,18 +99,33 @@ test("a page opened through the site's service worker moves too: a browser that 
   );
 });
 
-test("until Google approves, the start page, „Поверителност“ and „Общи условия“ stay on the old name", () => {
-  for (const url of ["/", "/?lang=en", "/privacy", "/privacy/", "/terms", "/Terms"]) {
+test("until Google approves, „Поверителност“ and „Общи условия“ stay on the old name", () => {
+  for (const url of ["/privacy", "/privacy/", "/terms", "/Terms"]) {
     assert.equal(run({ host: "cloudaicore.com", url, dest: "document" }), "next", url);
     assert.equal(run({ host: "www.cloudaicore.com", url }), "next", url);
   }
   // After the approval they move like every other page.
   const after = { keepGoogleReviewPages: false };
-  assert.deepEqual(run({ host: "cloudaicore.com", url: "/", options: after }), moved("https://novariumai.com/"));
   assert.deepEqual(run({ host: "cloudaicore.com", url: "/privacy?lang=en", options: after }), moved("https://novariumai.com/privacy?lang=en"));
   assert.deepEqual(run({ host: "cloudaicore.com", url: "/terms", options: after }), moved("https://novariumai.com/terms"));
   // Pages that only start with those names are ordinary pages.
   assert.deepEqual(run({ host: "cloudaicore.com", url: "/privacy-choices" }), moved("https://novariumai.com/privacy-choices"));
+});
+
+test("the work center stays on cloudaicore.com: its start page and the owner's pages never move", () => {
+  // РАДКО, 14.12.2026: cloudaicore.com is the owner's work center.
+  const after = { keepGoogleReviewPages: false };
+  for (const host of ["cloudaicore.com", "www.cloudaicore.com"]) {
+    for (const url of ["/", "/?lang=en", "/panel", "/owner", "/work", "/work/", "/Work/projects", "/admin", "/admin/contact"]) {
+      for (const options of [{}, after]) {
+        assert.equal(run({ host, url, dest: "document", options }), "next", `${host}${url}`);
+        assert.equal(run({ host, url, dest: "empty", mode: "navigate", options }), "next", `${host}${url}`);
+        assert.equal(run({ host, url, options }), "next", `${host}${url}`);
+      }
+    }
+    // A page whose name only starts with "work" is an ordinary page.
+    assert.deepEqual(run({ host, url: "/workshop" }), moved("https://novariumai.com/workshop"), host);
+  }
 });
 
 test("novariumai.com and every other name answer as before", () => {
@@ -196,28 +211,18 @@ test("without Sec-Fetch-Dest a page moves by its path, whatever it asks for: Bin
   }
 });
 
-test("while a sign-in still ends on the old name, a person signed in there stays there", () => {
-  const oldGitHubOnly = { ...NEW_SIGN_IN, GITHUB_REDIRECT_URI: OLD_SIGN_IN.GITHUB_REDIRECT_URI };
-  for (const cookie of ["synchron_user_session=abc", "theme=dark; synchron_github_session=xyz"]) {
-    assert.equal(run({ host: "cloudaicore.com", url: "/plans", cookie, options: { env: OLD_SIGN_IN } }), "next", cookie);
-    // GitHub's return alone still on the old name is enough.
-    assert.equal(run({ host: "cloudaicore.com", url: "/plans", cookie, options: { env: oldGitHubOnly } }), "next", cookie);
-    // Once every sign-in ends on novariumai.com, they move like everyone else.
-    assert.deepEqual(run({ host: "cloudaicore.com", url: "/plans", cookie }), moved("https://novariumai.com/plans"), cookie);
-  }
-  // The guard follows where each sign-in really comes back, not only the
-  // public address: Google's return still on the old name keeps them there
-  // even when PUBLIC_ORIGIN already names novariumai.com.
-  const publicNewGoogleOld = { ...NEW_SIGN_IN, PUBLIC_ORIGIN: "https://novariumai.com", GOOGLE_REDIRECT_URI: OLD_SIGN_IN.GOOGLE_REDIRECT_URI };
-  assert.equal(
-    run({ host: "cloudaicore.com", url: "/plans", cookie: "synchron_user_session=abc", options: { env: publicNewGoogleOld } }),
-    "next",
-  );
-  // And the public address on the old name (Facebook and Microsoft come back there).
+test("a person signed in on the work center stays there, wherever the sign-in returns", () => {
+  // A Google or GitHub sign-in pressed on cloudaicore.com finishes there
+  // (startOnCallbackOrigin.js), so its session belongs to that name.
   const publicOld = { ...NEW_SIGN_IN, PUBLIC_ORIGIN: "https://cloudaicore.com" };
-  assert.equal(run({ host: "cloudaicore.com", url: "/plans", cookie: "synchron_user_session=abc", options: { env: publicOld } }), "next");
-  // Someone who is not signed in moves either way; an emptied cookie or one
-  // with a longer name is not a sign-in.
+  for (const cookie of ["synchron_user_session=abc", "theme=dark; synchron_github_session=xyz"]) {
+    for (const env of [NEW_SIGN_IN, OLD_SIGN_IN, publicOld]) {
+      assert.equal(run({ host: "cloudaicore.com", url: "/plans", cookie, options: { env } }), "next", cookie);
+      assert.equal(run({ host: "www.cloudaicore.com", url: "/help", dest: "document", cookie, options: { env } }), "next", cookie);
+    }
+  }
+  // Someone who is not signed in moves; an emptied cookie or one with a
+  // longer name is not a sign-in.
   for (const cookie of [undefined, "theme=dark", "synchron_user_session=", "my_synchron_user_session=abc"]) {
     assert.deepEqual(
       run({ host: "cloudaicore.com", url: "/plans", cookie, options: { env: OLD_SIGN_IN } }),

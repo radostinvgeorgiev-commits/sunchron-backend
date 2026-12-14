@@ -543,7 +543,7 @@
             <button id="focusBtn" type="button"><i class="fa-solid fa-list-check" aria-hidden="true"></i><span>Задачи и напомняния</span></button>
             <button type="button" data-nav-event="novarium:daily-plan"><i class="fa-solid fa-sun" aria-hidden="true"></i><span>Моят ден</span></button>
             <button type="button" data-nav-event="novarium:weekly-plan"><i class="fa-solid fa-calendar-week" aria-hidden="true"></i><span>Моята седмица</span></button>
-            <button id="activityBtn" type="button" data-owner-only><i class="fa-solid fa-chart-column" aria-hidden="true"></i><span>Активност</span></button>
+            <button id="activityBtn" type="button" data-owner-only data-work-center-only><i class="fa-solid fa-chart-column" aria-hidden="true"></i><span>Активност</span></button>
           </details>
           <details class="sidebar-group" id="module-memory-files">
             <summary><i class="fa-solid fa-brain" aria-hidden="true"></i><span>Памет &amp; Файлове</span></summary>
@@ -576,9 +576,9 @@
           </details>
           <details class="sidebar-group" id="module-projects-code-terminal">
             <summary><i class="fa-solid fa-code" aria-hidden="true"></i><span>Проекти &amp; Код &amp; Терминал</span></summary>
-            <button id="projectsMenuBtn" type="button" data-owner-only><i class="fa-solid fa-folder-tree" aria-hidden="true"></i><span>Проекти</span></button>
-            <button id="codeMenuBtn" type="button" data-owner-only><i class="fa-solid fa-code" aria-hidden="true"></i><span>Код</span></button>
-            <button id="workCenterBtn" type="button" data-owner-only><i class="fa-solid fa-table-cells-large" aria-hidden="true"></i><span>Работен център</span></button>
+            <button id="projectsMenuBtn" type="button" data-owner-only data-work-center-only><i class="fa-solid fa-folder-tree" aria-hidden="true"></i><span>Проекти</span></button>
+            <button id="codeMenuBtn" type="button" data-owner-only data-work-center-only><i class="fa-solid fa-code" aria-hidden="true"></i><span>Код</span></button>
+            <button id="workCenterBtn" type="button" data-owner-only data-work-center-only><i class="fa-solid fa-table-cells-large" aria-hidden="true"></i><span>Работен център</span></button>
             <button id="workModeToolbarBtn" type="button" data-interaction-mode="work" data-owner-only aria-label="Работа" title="Работа" aria-pressed="false">
               <i class="fa-solid fa-briefcase" aria-hidden="true"></i><span>Работа</span>
             </button>

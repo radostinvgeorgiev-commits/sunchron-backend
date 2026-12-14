@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
+import { markStartHost } from "../middleware/returnToConnectStart.js";
 import { approveTesterAccess } from "./testerAccessService.js";
 import { exchangeGitHubCode, resolveGitHubRedirectUri } from "./githubOAuthService.js";
 import {
@@ -74,11 +75,13 @@ export function isGitHubSignInCallback({ state, cookieHeader } = {}) {
   return sameState(readStateCookie(cookieHeader), state);
 }
 
-export function startGitHubSignIn({ env = process.env } = {}) {
+// startHost: as in startGoogleSignIn.
+export function startGitHubSignIn({ env = process.env, startHost = "" } = {}) {
   if (!isGitHubSignInEnabled(env)) {
     throw new UserAuthError("Входът с GitHub още не е включен.", 503, "AUTH_GITHUB_DISABLED");
   }
-  const state = randomBytes(24).toString("base64url");
+  const nonce = randomBytes(24).toString("base64url");
+  const state = startHost ? markStartHost(nonce, startHost) : nonce;
   const url = new URL(GITHUB_AUTHORIZE_URL);
   url.search = new URLSearchParams({
     client_id: clientId(env),

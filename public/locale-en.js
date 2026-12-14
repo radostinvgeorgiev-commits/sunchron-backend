@@ -904,6 +904,11 @@ YouTube не прие видеото. Опитай пак.|YouTube did not accep
 🎬 Правя видеото… това отнема от една до четири минути. Не затваряй страницата.|🎬 Making the video… this takes one to four minutes. Keep this page open.
 Изтегли картинката|Download the picture
 Изтегли видеото|Download the video
+🎞 Слепи {count} видеа в едно|🎞 Join {count} videos into one
+🎞 Слепвам видеата…|🎞 Joining the videos…
+Видеата не се слепиха. Опитай пак.|The videos could not be joined. Try again.
+Слепено видео|Joined video
+🎞 Слепих {count} видеа в едно.|🎞 Joined {count} videos into one.
 Картинката не стана. Опитай пак.|The picture did not work out. Try again.
 Видеото не стана. Опитай пак.|The video did not work out. Try again.
 🎨 Нарисувах картинка: {prompt}|🎨 Drew a picture: {prompt}

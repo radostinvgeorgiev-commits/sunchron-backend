@@ -1279,7 +1279,7 @@ test("the chat API, the English lines, the card's look and the new asset version
     "/locale-en.js?v=20261207-unified",
     "/work-mode.js?v=20261201-compact-header",
     "/assets/20261127-media-v4/app.js",
-    "/daily-plan.js?v=20261129-duration",
+    "/daily-plan.js?v=20261214-join",
   ]) {
     assert.ok(index.includes(`src="${asset}"`), asset);
   }

@@ -296,10 +296,85 @@
       actions.className = "video-actions";
       actions.append(durationBadge, save, youtubeButton(blob, description));
       figure.append(video, actions);
+      figure.__clip = blob;
       bubble.replaceChildren(figure);
+      offerJoin();
       const made = text("🎬 Направих видео: {prompt}", { prompt: brief(description) });
       bubble.dataset.rawText = made;
       chat.remember?.("assistant", made, { typed });
+      return true;
+    } catch (error) {
+      render(bubble, `❌ ${error.message}`);
+      return false;
+    } finally {
+      chat.setBusy(false);
+      list.scrollTop = list.scrollHeight;
+    }
+  }
+
+  // „Слепи видеата“ (RADKO 14.12.2026): the clips made in this chat, in the
+  // order they were made, become one MP4. The server joins them with ffmpeg
+  // without re-encoding when they match; it costs no units.
+  const madeClips = () =>
+    [...list.querySelectorAll("figure.generated-video")].filter((figure) => figure.__clip instanceof Blob && figure.isConnected);
+
+  function offerJoin() {
+    for (const old of list.querySelectorAll(".video-join")) old.remove();
+    const clips = madeClips();
+    if (clips.length < 2) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "video-join";
+    const count = Math.min(clips.length, 10);
+    button.textContent = text("🎞 Слепи {count} видеа в едно", { count });
+    button.addEventListener("click", () => void joinVideos(clips.slice(-count)));
+    clips[clips.length - 1].querySelector(".video-actions")?.append(button);
+  }
+
+  async function joinVideos(clips) {
+    const chat = globalThis.SynchronChat;
+    if (!chat || chat.busy?.()) return false;
+    chat.setBusy(true);
+    const bubble = chat.append("agent", text("🎞 Слепвам видеата…"), { remember: false, media: true });
+    try {
+      const blobs = clips.map((figure) => figure.__clip);
+      const response = await fetch("/api/videos/join", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Video-Lengths": blobs.map((blob) => blob.size).join(","),
+        },
+        body: new Blob(blobs),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || text("Видеата не се слепиха. Опитай пак."));
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const figure = document.createElement("figure");
+      figure.className = "generated-video joined-video";
+      const video = document.createElement("video");
+      video.src = url;
+      video.controls = true;
+      video.playsInline = true;
+      const seconds = Number(response.headers?.get?.("X-Video-Duration-Seconds"));
+      const actions = document.createElement("div");
+      actions.className = "video-actions";
+      const badge = document.createElement("span");
+      badge.className = "video-duration";
+      if (Number.isFinite(seconds) && seconds > 0) badge.textContent = `⏱ ${Math.round(seconds)} ${text("сек.")}`;
+      const save = document.createElement("a");
+      save.href = url;
+      save.download = "novarium-video-joined.mp4";
+      save.textContent = text("Изтегли видеото");
+      actions.append(badge, save, youtubeButton(blob, text("Слепено видео")));
+      figure.append(video, actions);
+      bubble.replaceChildren(figure);
+      const made = text("🎞 Слепих {count} видеа в едно.", { count: clips.length });
+      bubble.dataset.rawText = made;
+      chat.remember?.("assistant", made, { typed: false });
       return true;
     } catch (error) {
       render(bubble, `❌ ${error.message}`);

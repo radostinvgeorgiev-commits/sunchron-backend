@@ -37,10 +37,11 @@ test("the body is split into the clips its lengths name, MP4 only, 2 to 10", () 
     [Buffer.concat([a, b]), "20,abc"],
     [Buffer.concat([a, Buffer.alloc(30)]), "20,30"],
     [Buffer.alloc(0), ""],
+    [Buffer.concat([a, b]), ["20", "30"]],
     [Buffer.concat(Array.from({ length: 11 }, () => a)), Array.from({ length: 11 }, () => "20").join(",")],
   ];
   for (const [body, lengths] of refused) {
-    assert.throws(() => splitClips(body, lengths), VideoJoinError, lengths);
+    assert.throws(() => splitClips(body, lengths), VideoJoinError, String(lengths));
   }
 });
 

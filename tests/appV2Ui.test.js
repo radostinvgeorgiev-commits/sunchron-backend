@@ -268,6 +268,8 @@ test("the Council offers every working engine and all 5 simultaneously", () => {
     "gemini-api",
     "claude",
     "grok",
+    "openai",
+    "deepseek",
   ]);
   assert.match(index, /Избери до 5 двигателя едновременно/u);
 });

@@ -297,6 +297,7 @@ import {
 import { getToolSwitchService } from "../services/toolSwitchService.js";
 import {
   AiCouncilError,
+  withPickedCouncilEngine,
   formatAiCouncilReply,
   isMultiEngineCouncilRequest,
   runAiCouncil,
@@ -4785,8 +4786,11 @@ router.post("/chat", async (req, res) => {
       const councilResult = await runAiCouncil({
         message: cleanMessage,
         language,
-        selectedProviders:
-          councilProviders === undefined ? undefined : councilProviders,
+        // The model picked below answers in the Council too.
+        selectedProviders: withPickedCouncilEngine(
+          councilProviders,
+          resolveChatModelChoice(model),
+        ),
         context: buildCouncilContext({
           owner: ownerToolsAllowed,
           avatarProfile,

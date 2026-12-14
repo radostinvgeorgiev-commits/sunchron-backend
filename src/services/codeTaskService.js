@@ -522,6 +522,11 @@ export async function prepareCodeTask({
         };
         break;
       } catch (error) {
+        // Keep the real reason in the logs: without it a failed plan only says
+        // CODE_TASK_EXECUTOR_FAILED and nobody can tell a quota from a bad plan.
+        console.error(
+          `[CodeTask] executor ${provider} failed: ${error?.code || error?.name || "error"} ${error?.status || ""}`.trim().slice(0, 200),
+        );
         planError ||= error instanceof CodeTaskError ? error : null;
       }
     }

@@ -220,8 +220,21 @@ test("„Услуги“ only fires existing events and is a module of its own",
   }
 });
 
+test("„Услуги“ has no copy of a button the screen already shows", () => {
+  // Плъгини and История are on the composer, Аватар too; the account, the
+  // themes and Режим за възрастни are in the NovariumAI menu.
+  assert.doesNotMatch(more, /sheet: "(?:specialists|history)"/u);
+  assert.doesNotMatch(more, /novarium:avatar-profile|profileStatusBtn|sidebarLogoutBtn|"\/plans"|"\/privacy"/u);
+  assert.doesNotMatch(more, /v2-theme|v2Senior/u);
+  // The tools screen (Календар, Gmail, Drive: Свържи / Разкачи) has a way in.
+  assert.match(more, /clickId: "toolsBtn"/u);
+  assert.match(more, /clickId: "connectionsBtn"/u);
+  assert.match(index, /id="toolsBtn"/u);
+  assert.match(index, /id="connectionsBtn"/u);
+});
+
 test("„Още“ opens Търсене and Център за доверие as screens of their own", () => {
-  for (const sheet of ["specialists", "search", "trust"]) {
+  for (const sheet of ["search", "trust"]) {
     assert.match(more, new RegExp(`sheet: "${sheet}"`, "u"));
     assert.match(
       script,

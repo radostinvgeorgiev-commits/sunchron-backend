@@ -142,6 +142,7 @@ import {
   mediaOffer,
   mediaToolsRule,
   mediaYesAnswer,
+  splitMediaYes,
   mediaYesKinds,
   mediaYesReply,
   offeredPageDescriptions,
@@ -275,6 +276,7 @@ import {
   readPlainIntent,
   sofiaNow,
 } from "../services/plainIntentService.js";
+import { isVertexAiConfigured } from "../services/vertexAiGeminiService.js";
 import { myDayAlsoAsksCalendar, myDayIsWhole, myDaysAsked } from "../services/calendarService.js";
 import {
   createTaskRun,
@@ -2056,6 +2058,20 @@ function plainWordsRequests(plan, intent, message, step = "") {
   return plan;
 }
 
+// RADKO 14.12.2026 („точна команда за запомняне“): „zapomni che …“ and
+// „zapomni: …“ typed in Latin letters are his „Запомни, че …“ and
+// „Запомни: …“. Only the command word is read as Cyrillic: the fact stays in
+// his own words, never a guessed transliteration of a name or an address.
+const LATIN_MEMORY_OPENING = /^(\s*)zapomni(\s+za\s+proekta)?(\s*:|\s*,?\s+(?:che|4e)\s+)/iu;
+export function memoryCommandWords(message) {
+  const text = typeof message === "string" ? message : "";
+  const match = text.match(LATIN_MEMORY_OPENING);
+  if (!match) return text;
+  const project = match[2] ? " за проекта" : "";
+  const joiner = match[3].includes(":") ? ": " : ", че ";
+  return `${match[1]}Запомни${project}${joiner}${text.slice(match[0].length).trimStart()}`;
+}
+
 // `message` is what the person wrote, `task` what the tools read and `step`
 // the step a short yes answers (shortContinuation); `turns` the conversation
 // before it. The reader is asked only when the message has words of one of
@@ -2077,9 +2093,11 @@ export async function readPlainWordsPlan({
   // capabilitiesOff); see PLAIN_ACTION_CAPABILITY.
   capabilitiesOff = null,
   read = readPlainIntent,
+  // The reader's own Google account (plainIntentService.js readPlainIntent).
+  vertexReady = isVertexAiConfigured(),
 } = {}) {
   const text = typeof message === "string" ? message.trim() : "";
-  if (!text || (!apiKey && !geminiApiKey)) return NO_PLAIN_WORDS;
+  if (!text || (!apiKey && !geminiApiKey && !vertexReady)) return NO_PLAIN_WORDS;
   // An exact command keeps its own path: the tool detector reads it.
   if (parseEmailSendRequest(task) || parseContactCreateRequest(task)) return NO_PLAIN_WORDS;
   const conversation = Array.isArray(turns) ? turns : [];
@@ -3417,11 +3435,13 @@ router.post("/chat", async (req, res) => {
       code: "CHAT_MESSAGE_TOO_LONG",
     });
   }
+  // „zapomni che …“ in Latin letters is the same command (memoryCommandWords).
+  const memoryWords = memoryCommandWords(cleanMessage);
   const avatarIsPrimary = primaryAvatar === true && interactionMode === "chat";
   const driveCommand = avatarIsPrimary && !image && !councilRequested && !councilIntentId && !rewrite
     ? parseAvatarDriveCommand(cleanMessage) : null;
   const explicitAvatarBypass =
-    extractPersistentMemoryCommands(cleanMessage).length ||
+    extractPersistentMemoryCommands(memoryWords).length ||
     extractForgetMemoryCommand(cleanMessage) || isForgetAllCommand(cleanMessage) ||
     isConfirmedForgetAllCommand(cleanMessage) || hasConfirmedMemoryDeletePrefix(cleanMessage) ||
     extractMemoryWriteConfirmationId(cleanMessage) || extractMemoryDeleteConfirmationId(cleanMessage) ||
@@ -3532,7 +3552,7 @@ router.post("/chat", async (req, res) => {
   // video is answered here: no model, no tools and no units for the chat
   // itself. The page makes them through /api/images and /api/videos.
   if (
-    mediaYesKinds(cleanMessage) !== null &&
+    (mediaYesKinds(cleanMessage) !== null || splitMediaYes(cleanMessage) !== null) &&
     !avatarTurn.resolved && !avatarTurn.reply &&
     !image &&
     !councilRequested &&
@@ -3654,7 +3674,7 @@ router.post("/chat", async (req, res) => {
   const explicitMemoryIntent =
     Boolean(memoryWriteConfirmationId) ||
     Boolean(memoryDeleteConfirmationId) ||
-    extractPersistentMemoryCommands(cleanMessage).length > 0 ||
+    extractPersistentMemoryCommands(memoryWords).length > 0 ||
     isConfirmedForgetAllCommand(cleanMessage) ||
     isForgetAllCommand(cleanMessage) ||
     hasConfirmedMemoryDeletePrefix(cleanMessage) ||
@@ -3680,7 +3700,7 @@ router.post("/chat", async (req, res) => {
               deleted: result.deleted,
             };
     } else {
-      const memoryCommands = extractPersistentMemoryCommands(cleanMessage);
+      const memoryCommands = extractPersistentMemoryCommands(memoryWords);
       if (memoryCommands.length) {
         // The person's own „Запомни: …“ is the confirmation (RADKO 28.11
         // 04:30 „самата команда го казва“, 06:35 „бутон за паметта“): it is
@@ -3700,9 +3720,9 @@ router.post("/chat", async (req, res) => {
         // keeps only one of them, and „Не записвай нищо още:“ only proposes:
         // the advice for a fact over 500 characters keeps each in its own
         // form (INVALID_MEMORY below).
-        memoryCommandForm = PROPOSAL_MEMORY_FORM.test(cleanMessage)
+        memoryCommandForm = PROPOSAL_MEMORY_FORM.test(memoryWords)
           ? "proposal"
-          : countMemoryCommands(cleanMessage) > 1
+          : countMemoryCommands(memoryWords) > 1
             ? "mixed"
             : "list";
         const prepared = await prepareMemoryWrite({
@@ -3726,9 +3746,9 @@ router.post("/chat", async (req, res) => {
           writesAtOnce =
             !image &&
             !councilRequested &&
-            isOwnMemoryCommand(cleanMessage) &&
+            isOwnMemoryCommand(memoryWords) &&
             (await confirmPlainMemoryFacts({
-              message: cleanMessage,
+              message: memoryWords,
               facts: memoryCommands.map(({ fact }) => fact),
               signal: requestGone.signal,
               allowCheck: async () => {

@@ -54,6 +54,10 @@ test("clips that match are copied without re-encoding; clips that differ are mad
   });
   assert.equal(streamShape(shape("yuv420p")), streamShape(shape("yuv420p")));
   assert.notEqual(streamShape(shape("yuv420p")), streamShape(shape("yuv444p")));
+  // Same codec, size and fps but another time base: concat needs the same one.
+  const timed = (base) => ({ streams: [{ codec_type: "video", codec_name: "h264", width: 720, height: 1280, pix_fmt: "yuv420p", r_frame_rate: "24/1", time_base: base }] });
+  assert.equal(streamShape(timed("1/12288")), streamShape(timed("1/12288")));
+  assert.notEqual(streamShape(timed("1/12288")), streamShape(timed("1/90000")));
 
   for (const [pixes, copied] of [[["yuv420p", "yuv420p"], true], [["yuv420p", "yuv444p"], false]]) {
     const calls = [];

@@ -909,6 +909,7 @@ YouTube не прие видеото. Опитай пак.|YouTube did not accep
 Видеата не се слепиха. Опитай пак.|The videos could not be joined. Try again.
 Слепено видео|Joined video
 🎞 Слепих {count} видеа в едно.|🎞 Joined {count} videos into one.
+За YouTube е над 64 MB: изтегли го и го качи от YouTube Studio.|Over 64 MB for YouTube: download it and upload it from YouTube Studio.
 Картинката не стана. Опитай пак.|The picture did not work out. Try again.
 Видеото не стана. Опитай пак.|The video did not work out. Try again.
 🎨 Нарисувах картинка: {prompt}|🎨 Drew a picture: {prompt}

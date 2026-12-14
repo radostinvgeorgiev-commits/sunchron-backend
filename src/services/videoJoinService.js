@@ -60,7 +60,7 @@ export function createVideoJoinService({ exec = run, makeDir = () => mkdtemp(joi
   async function probe(file) {
     const { stdout } = await exec(
       "ffprobe",
-      ["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,width,height,pix_fmt,r_frame_rate,sample_rate,channels", "-of", "json", file],
+      ["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,width,height,pix_fmt,r_frame_rate,time_base,sample_rate,channels", "-of", "json", file],
       { timeout: 20000 },
     );
     return JSON.parse(stdout || "{}");
@@ -150,8 +150,8 @@ export function streamShape(info) {
       .filter((stream) => stream.codec_type === "video" || stream.codec_type === "audio")
       .map((stream) =>
         stream.codec_type === "video"
-          ? ["v", stream.codec_name, stream.width, stream.height, stream.pix_fmt, stream.r_frame_rate]
-          : ["a", stream.codec_name, stream.sample_rate, stream.channels],
+          ? ["v", stream.codec_name, stream.width, stream.height, stream.pix_fmt, stream.r_frame_rate, stream.time_base]
+          : ["a", stream.codec_name, stream.sample_rate, stream.channels, stream.time_base],
       ),
   );
 }

@@ -183,6 +183,7 @@
     }
   }
 
+  const YOUTUBE_MAX_BYTES = 64 * 1024 * 1024;
   // "Качи в YouTube": sends the finished clip to the person's own channel.
   // The first time Google asks for a small permission (a link is shown).
   const youtubeButton = (blob, prompt) => {
@@ -369,7 +370,15 @@
       save.href = url;
       save.download = "novarium-video-joined.mp4";
       save.textContent = text("Изтегли видеото");
-      actions.append(badge, save, youtubeButton(blob, text("Слепено видео")));
+      // /api/google/youtube takes at most 64 MB, so a bigger joined video is
+      // only offered for download.
+      if (blob.size <= YOUTUBE_MAX_BYTES) actions.append(badge, save, youtubeButton(blob, text("Слепено видео")));
+      else {
+        const note = document.createElement("span");
+        note.className = "video-note";
+        note.textContent = text("За YouTube е над 64 MB: изтегли го и го качи от YouTube Studio.");
+        actions.append(badge, save, note);
+      }
       figure.append(video, actions);
       bubble.replaceChildren(figure);
       const made = text("🎞 Слепих {count} видеа в едно.", { count: clips.length });

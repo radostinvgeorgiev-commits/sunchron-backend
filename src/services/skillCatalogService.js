@@ -28,6 +28,13 @@ export function parseSkillMarkdown(raw, fallbackMeta = {}) {
     }
   }
 
+  // `tools`: the real tools (toolRegistry.js capabilities) the skill works
+  // with; a skill without them is instructions for the model only.
+  const tools = String(meta.tools || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => /^[a-z]+(?:\.[a-z-]+)+$/u.test(item));
+
   const keywords = String(meta.keywords || "")
     .split(",")
     .map((item) => item.trim().toLowerCase())
@@ -40,6 +47,9 @@ export function parseSkillMarkdown(raw, fallbackMeta = {}) {
     title: meta.title || meta.name || "",
     summary: meta.summary || "",
     keywords: Object.freeze(keywords),
+    tools: Object.freeze(tools),
+    source: meta.source || "",
+    license: meta.license || "",
     body: body.slice(0, MAX_SKILL_BODY_CHARS).trim(),
   });
 }
@@ -72,6 +82,13 @@ export function loadSkillCatalog(rootDir = DEFAULT_SKILLS_ROOT) {
 }
 
 let cachedCatalog;
+// The real tools of a specialist's skills (specialistCapabilities).
+export function skillToolsFor(specialistId, catalog = getSkillCatalog()) {
+  const id = typeof specialistId === "string" ? specialistId.trim().toLowerCase() : "";
+  if (!id) return [];
+  return [...new Set(catalog.filter((skill) => skill.specialist === id).flatMap((skill) => skill.tools || []))];
+}
+
 export function getSkillCatalog() {
   return (cachedCatalog ||= loadSkillCatalog());
 }

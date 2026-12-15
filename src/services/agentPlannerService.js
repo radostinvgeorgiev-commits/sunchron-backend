@@ -1,3 +1,4 @@
+import { isVagueCodeTask } from "./vagueCodeTask.js";
 import {
   DEFAULT_GEMINI_CHAT_MODEL,
   DEFAULT_OPENAI_PLANNER_MODEL,
@@ -215,6 +216,8 @@ export function sanitizeCapabilityPlan(plan, originalMessage) {
     ) {
       continue;
     }
+    // A code task with no „what“ is asked about in the answer, not assigned.
+    if (capability === "code.copilot-task" && isVagueCodeTask(originalMessage)) continue;
 
     const plannedRequest =
       typeof call?.request === "string" ? call.request.trim() : "";

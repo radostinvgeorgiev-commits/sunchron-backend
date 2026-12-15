@@ -547,12 +547,16 @@ function requiredInput(value, label) {
   return value.trim();
 }
 
-function extractPullRequestNumber(message) {
+export function extractPullRequestNumber(message) {
   const text = typeof message === "string" ? message.trim() : "";
-  if (!/(?:merge|сли(?:й|ване)|сл(?:ей|ив)|обедин)/iu.test(text)) return null;
-  const match = text.match(
-    /#\s*(\d{1,10})|(?:pull\s*request|\bpr\b|пул\s*рек)\s*(?:№|номер)?\s*(\d{1,10})|(?:merge|сли(?:й|ване)|сл(?:ей|ив)|обедин)\s+#?\s*(\d{1,10})/iu,
-  );
+  // Live 15.12.2026: „slei PR 885“ in Latin letters found no number
+  // (MISSING_PULL_REQUEST_NUMBER), so the avatar could not merge.
+  const verb = "(?:merge|сли(?:й|ване)|сл(?:ей|еи|ив)|обедин|sl(?:ei|ej|ey|iv|ivai|eite))";
+  if (!new RegExp(verb, "iu").test(text)) return null;
+  const match = text.match(new RegExp(
+    `#\\s*(\\d{1,10})|(?:pull\\s*request|\\bpr\\b|пул\\s*рек|пр)\\s*(?:№|номер|nomer)?\\s*(\\d{1,10})|${verb}\\s+#?\\s*(\\d{1,10})`,
+    "iu",
+  ));
   const value = Number(match?.[1] || match?.[2] || match?.[3]);
   return Number.isSafeInteger(value) && value > 0 ? value : null;
 }

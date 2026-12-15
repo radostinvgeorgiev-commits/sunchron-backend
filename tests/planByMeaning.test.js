@@ -52,3 +52,21 @@ test("Latin words reach the planner with Cyrillic beside them, and a hanging eng
   // The engine hung for the whole time: the answer is a timeout, not a hang.
   assert.equal(plan.code, "AGENT_PLANNER_TIMEOUT");
 });
+
+test("Vertex plans with little thinking, and is asked again without it if the model refuses the setting", async () => {
+  const { planCapabilities } = await import("../src/services/agentPlannerService.js");
+  const calls = [];
+  const plan = await planCapabilities({
+    message: "kolko e dolara kum evroto dnes",
+    vertexReady: true,
+    vertexRequest: async (options) => {
+      calls.push(options.thinkingLevel || "none");
+      if (options.thinkingLevel) throw Object.assign(new Error("bad"), { status: 400 });
+      return JSON.stringify({ calls: [{ capability: "fx.read", request: "USD EUR" }] });
+    },
+    geminiApiKey: "",
+    openAiApiKey: "",
+  });
+  assert.deepEqual(calls, ["LOW", "none"]);
+  assert.ok(JSON.stringify(plan).includes("fx.read"));
+});

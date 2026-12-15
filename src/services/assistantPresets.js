@@ -1,3 +1,4 @@
+import { skillToolsFor } from "./skillCatalogService.js";
 import { specialistProfile } from "./specialistProfiles.js";
 
 // Tools a specialist works with. "always" ones need nothing; the rest need
@@ -344,9 +345,14 @@ export const ASSISTANT_PRESETS = Object.freeze([
 // planner reads the meaning of the question; RADKO 15.12.2026: „Синоптикът
 // говори, но не търси“).
 export function specialistCapabilities(id) {
-  return assistantTools(id)
-    .map((tool) => tool.capability)
-    .filter((capability) => typeof capability === "string" && capability);
+  return [
+    ...new Set([
+      ...assistantTools(id)
+        .map((tool) => tool.capability)
+        .filter((capability) => typeof capability === "string" && capability),
+      ...skillToolsFor(id),
+    ]),
+  ];
 }
 
 export function assistantTools(id) {

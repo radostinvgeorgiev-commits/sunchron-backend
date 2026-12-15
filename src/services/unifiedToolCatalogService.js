@@ -210,14 +210,18 @@ function mapUserSkill(skill) {
     description: skill.summary || `Специализирано умение за ${skill.specialist}.`,
     specialist: skill.specialist,
     version: "1.0.0",
-    license: "Internal",
+    license: skill.license || "Internal",
+    ...(skill.source ? { source: skill.source } : {}),
     permissions: Object.freeze(["chat.context"]),
+    // The real tools the skill runs; without them it is only instructions
+    // (RADKO 15.12.2026: every skill said „active“).
+    tools: Object.freeze([...(skill.tools || [])]),
     dependencies: Object.freeze([]),
     costTier: "free",
-    status: "active",
+    status: skill.tools?.length ? "active" : "instructions",
     installed: true,
     requiresOwnerApproval: false,
-    actionAuthority: "none",
+    actionAuthority: skill.tools?.length ? "tools" : "none",
     lastCheckedAt: null,
     keywords: Object.freeze([skill.name.toLowerCase(), skill.specialist.toLowerCase(), ...skill.keywords]),
   });

@@ -28,3 +28,9 @@ retained at `webapp-testing/LICENSE.txt`.
 
 `pusni-promyana`, `nov-specialist`, and `prevodi` were authored for this
 repository and are not copied from either upstream collection.
+
+## github/awesome-copilot (specialist skills)
+
+`src/skills/secretary/email-draft/SKILL.md` and `src/skills/secretary/meeting-minutes/SKILL.md` are
+adapted (translated to Bulgarian and shortened) from `skills/email-drafter` and `skills/meeting-minutes`
+in https://github.com/github/awesome-copilot — MIT License, Copyright GitHub, Inc.

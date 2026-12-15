@@ -460,8 +460,14 @@ export async function mergePullRequest({
       accessToken,
     ),
   ]);
+  // GitHub answers „pending“ for a commit with no statuses at all; only the
+  // check runs below count then. Live 15.12.2026 this refused every merge
+  // from the avatar with PULL_REQUEST_CHECKS_NOT_GREEN while 5 of 5 passed.
+  const statuses = Array.isArray(combinedStatus?.statuses) ? combinedStatus.statuses : null;
   const combinedStatusGreen =
-    !combinedStatus?.state || combinedStatus.state === "success";
+    !combinedStatus?.state ||
+    combinedStatus.state === "success" ||
+    (combinedStatus.state === "pending" && statuses !== null && statuses.length === 0);
   const runs = Array.isArray(checkRuns?.check_runs) ? checkRuns.check_runs : [];
   const checksGreen =
     runs.length > 0 &&

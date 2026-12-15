@@ -197,3 +197,50 @@ test("confirmed merge stops when CI is not green", async () => {
     else process.env.GITHUB_REPOSITORY = originalRepository;
   }
 });
+
+test("confirmed merge goes ahead when GitHub has no statuses, only green check runs", async () => {
+  const originalFetch = global.fetch;
+  const originalApiUrl = process.env.GITHUB_API_URL;
+  const originalRepository = process.env.GITHUB_REPOSITORY;
+  const headSha = "c".repeat(40);
+  process.env.GITHUB_API_URL = "https://github.test";
+  process.env.GITHUB_REPOSITORY = repository;
+  let mergeCalled = false;
+  const baseSha = "d".repeat(40);
+  global.fetch = async (url) => {
+    if (/\/pulls\/356\/merge$/u.test(url)) mergeCalled = true;
+    const payload = /\/status$/u.test(url)
+      ? { state: "pending", total_count: 0, statuses: [] }
+      : /\/check-runs$/u.test(url)
+        ? {
+            total_count: 1,
+            check_runs: [{ status: "completed", conclusion: "success" }],
+          }
+        : {
+            state: "open",
+            merged: false,
+            base: { ref: "main", sha: baseSha },
+            head: { sha: headSha },
+            mergeable: true,
+            mergeable_state: "clean",
+          };
+    return new Response(JSON.stringify(payload), { status: 200 });
+  };
+
+  try {
+    await mergePullRequest({
+      repository,
+      pullNumber: 356,
+      expectedHeadSha: headSha,
+      expectedBaseSha: baseSha,
+      accessToken: "oauth-token",
+    }).catch(() => {});
+    assert.equal(mergeCalled, true);
+  } finally {
+    global.fetch = originalFetch;
+    if (originalApiUrl === undefined) delete process.env.GITHUB_API_URL;
+    else process.env.GITHUB_API_URL = originalApiUrl;
+    if (originalRepository === undefined) delete process.env.GITHUB_REPOSITORY;
+    else process.env.GITHUB_REPOSITORY = originalRepository;
+  }
+});

@@ -64,6 +64,7 @@ import {
 import { adaptDriveFilesToLibrary } from "../services/driveLibraryAdapter.js";
 import { getLibrarian, isLibrarianCommand, renderLibrarianReport } from "../services/librarianService.js";
 import { searchWeb } from "../services/webSearchService.js";
+import { latinToCyrillic } from "../services/latinCyrillic.js";
 import {
   formatMeetingNotes,
   MAX_MEETING_BYTES,
@@ -471,6 +472,7 @@ const ASSISTANT_CONTEXT = [
   "Не твърди, че помниш факт, ако не е в постоянната памет или в показаната история.",
   "Предишните отговори на AI в историята и в справките са непроверени. Не приемай кодове, номера, имена на задачи, статуси или резултати от тях за истина, освен ако са в постоянната памет, в проектните факти или Радко сам ги е написал. Ако нещо идва само от предишен AI отговор, кажи, че не е потвърдено.",
   "Не обещавай реални действия, които не можеш да извършиш.",
+  "Не пиши „ще потърся“, „търся“ или „проверявам“, ако в контекста няма резултат от реално пуснат инструмент. Не твърди, че нямаш търсене в интернет или прогноза за времето: имаш ги. Ако такъв резултат липсва в този ход, кажи го честно с едно изречение и помоли човека да напише къде и кога.",
   "Когато Радко даде ясна задача, довърши всички безопасни и обратими стъпки сам: планиране, избор на инструмент, изпълнение, проверка и кратък отчет.",
   "Не искай потвърждение между безопасните стъпки. Спирай само при липсваща съществена информация или пред конкретно рисково действие.",
   "Основно правило на Радко: ти водиш. Знаеш целта, сам казваш коя е следващата стъпка и сам проверяваш с инструментите си; не карай Радко да проверява или да прави нещо. Той дава насоките и одобрява. Когато нещо те спира, кажи точно какво те спира и какъв вариант ще ти позволи да го направиш сам след неговото одобрение.",
@@ -491,6 +493,7 @@ function memberAssistantContext(personName) {
     "Можеш да използваш актуално интернет търсене и постоянната памет само на този профил.",
     "GitHub, Google и инфраструктурните инструменти не са достъпни, докато потребителят не свърже собствена услуга и не даде отделно разрешение.",
     "Не твърди, че недостъпен инструмент е използван. Показвай само реално изпълнен и проверен резултат.",
+    "Не пиши „ще потърся“, „търся“ или „проверявам“, ако в контекста няма резултат от реално пуснат инструмент. Не твърди, че нямаш търсене в интернет или прогноза за времето: имаш ги. Ако такъв резултат липсва в този ход, кажи го честно с едно изречение и помоли човека да напише къде и кога.",
     `Човекът, с когото разговаряш, е ${personName}. Никога не казвай, че ти си този човек.`,
     `Обръщай се към ${personName} на „ти“. Говори естествено, спокойно, директно и човешки.`,
     "Отговаряй първо на същината. Не започвай всеки отговор с поздрав или представяне.",
@@ -1359,6 +1362,33 @@ function isExplicitGitHubReadSubtask(subtask, hasGitHubContext) {
 // инструментите за календара и покажи срещите ми утре“).
 // `offer`: the text is the agent's own closing offer (closingOffer), whose
 // „ти“ is the person („Да ти покажа ли деня ти днес?“).
+// The weather in the person's own words (RADKO 15.12.2026: „потърси времето
+// в София утре“, „kakvo shte e vremeto utre v plovdiv“, „vreme sofia utre“):
+// the forecast, the place or the day, not one exact phrase. Bulgarian typed
+// in Latin letters is read as Cyrillic first (latinCyrillic.js). „Имам ли
+// време утре“ is the person's free time, not the weather: a bare „време“
+// counts only at the start of the message.
+const WEATHER_DAY = "(?:утре|днес|вдругиден|довечера|уикенда?|събота|неделя|понеделник|вторник|сряда|четвъртък|петък|тази\\s+седмица)";
+const WEATHER_WORDS = new RegExp(
+  [
+    "(?:какво|кво|каво|какъв|каква)\\s+(?:ще\\s+(?:бъде|е)\\s+|е\\s+|ни\\s+е\\s+)?времето",
+    "прогноза(?:та)?\\s+за\\s+времето",
+    `прогноза(?:та)?\\s+(?:за\\s+)?${WEATHER_DAY}`,
+    `времето\\s+(?:(?:в(?:ъв)?|за)\\s+\\p{L}|(?:\\p{L}+\\s+){0,2}${WEATHER_DAY})`,
+    `^\\s*време(?:то)?\\s+(?:\\p{L}+\\s+){0,2}${WEATHER_DAY}`,
+    `(?:ще\\s+(?:вали|има\\s+(?:дъжд|сняг))|вали\\s+ли|температурата)\\s+(?:ли\\s+)?(?:${WEATHER_DAY}|в(?:ъв)?\\s+\\p{L})`,
+    "\\bweather\\b|\\bforecast\\b",
+  ].join("|"),
+  "iu",
+);
+const WEATHER_STEMS = /врем|прогноз|вал|температ|weather|forecast|vrem|prognoz|val|temperat/iu;
+export function asksForWeather(text) {
+  const value = typeof text === "string" ? text : "";
+  // A cheap first look: every form above has one of these stems.
+  if (!WEATHER_STEMS.test(value)) return false;
+  return WEATHER_WORDS.test(value) || (/[a-z]{3}/iu.test(value) && WEATHER_WORDS.test(latinToCyrillic(value)));
+}
+
 // A built-in specialist with real tools reads each real question by its
 // meaning (the planner), not only by the detector's words (RADKO 15.12.2026:
 // „Синоптикът говори, но не търси“). A greeting or a thank-you plans nothing.
@@ -1630,14 +1660,17 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
         action: "web.read",
         message: subtask,
       });
-    } else if (!noPaidTools && isWebSearchRequest(subtask)) {
+    } else if (!noPaidTools && isWebSearchRequest(subtask) && !asksForWeather(subtask)) {
+      // The weather is read from Open-Meteo alone: a web search next to it
+      // gave other numbers for the same day (live 15.12, „потърси времето в
+      // София утре“: Open-Meteo -5…1.4 °C, the search -9…4 °C).
       requests.push({
         capability: "web.search",
         action: "web.read",
         message: subtask,
       });
     }
-    if (!noPaidTools && /(?:какво\s+е\s+времето|прогноза\s+за\s+времето|времето\s+(?:в(?:ъв)?|за)\s+[А-ЯЁA-Z])/iu.test(subtask)) {
+    if (!noPaidTools && asksForWeather(subtask)) {
       requests.push({
         capability: "weather.read",
         action: "weather.read",

@@ -63,6 +63,7 @@ import {
 import { adaptDriveFilesToLibrary } from "../services/driveLibraryAdapter.js";
 import { getLibrarian, isLibrarianCommand, renderLibrarianReport } from "../services/librarianService.js";
 import { searchWeb } from "../services/webSearchService.js";
+import { latinToCyrillic } from "../services/latinCyrillic.js";
 import {
   formatMeetingNotes,
   MAX_MEETING_BYTES,
@@ -1357,6 +1358,16 @@ function isExplicitGitHubReadSubtask(subtask, hasGitHubContext) {
 // инструментите за календара и покажи срещите ми утре“).
 // `offer`: the text is the agent's own closing offer (closingOffer), whose
 // „ти“ is the person („Да ти покажа ли деня ти днес?“).
+// „какво е времето в София“, also typed in Latin letters („kakvo e vremeto v
+// sofia utre“, RADKO 14.12): the Latin form is read as Cyrillic, where the
+// town's capital letter is gone, so there „времето в/за“ is enough.
+const WEATHER_WORDS = /(?:какво\s+е\s+времето|прогноза\s+за\s+времето|времето\s+(?:в(?:ъв)?|за)\s+[А-ЯЁA-Z])/iu;
+const WEATHER_WORDS_LATIN = /(?:какво\s+е\s+времето|прогноза(?:та)?\s+за\s+времето|времето\s+(?:в(?:ъв)?|за)\s+\p{L})/iu;
+export function asksForWeather(text) {
+  const value = typeof text === "string" ? text : "";
+  return WEATHER_WORDS.test(value) || (/[a-z]/iu.test(value) && WEATHER_WORDS_LATIN.test(latinToCyrillic(value)));
+}
+
 export function detectCapabilityRequests(message, { toolInventory = false, offer = false } = {}) {
   // The whole message is the email (its text may hold several sentences).
   const emailSend = parseEmailSendRequest(message);
@@ -1622,7 +1633,7 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
         message: subtask,
       });
     }
-    if (!noPaidTools && /(?:какво\s+е\s+времето|прогноза\s+за\s+времето|времето\s+(?:в(?:ъв)?|за)\s+[А-ЯЁA-Z])/iu.test(subtask)) {
+    if (!noPaidTools && asksForWeather(subtask)) {
       requests.push({
         capability: "weather.read",
         action: "weather.read",

@@ -1,5 +1,6 @@
 import { requestAiResponse } from "./novariumService.js";
 import { isVertexAiConfigured, resolveVertexAiModel } from "./vertexAiGeminiService.js";
+import { latinToCyrillic } from "./latinCyrillic.js";
 
 const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 const MAX_QUERY_LENGTH = 1500;
@@ -13,13 +14,18 @@ export class WebSearchError extends Error {
   }
 }
 
+// Bulgarian typed in Latin letters („potyrsi v internet …“, RADKO 14.12) is
+// read as Cyrillic too; English stays as it is.
 export function isWebSearchRequest(message) {
   if (typeof message !== "string") return false;
   const text = message.trim().toLowerCase();
   if (!text) return false;
+  return askedForWebSearch(text) || (/[a-z]/u.test(text) && askedForWebSearch(latinToCyrillic(text)));
+}
 
+function askedForWebSearch(text) {
   return (
-    /(?:потърси|провери|намери|покажи).*(?:в интернет|в мрежата|онлайн)/iu.test(
+    /(?:пот[ъа]рси|провери|намери|покажи).*(?:в интернет|в мрежата|онлайн)/iu.test(
       text,
     ) ||
     /(?:актуалн(?:о|ото|а|ата|и|ите)|днешн(?:о|ото|а|ата|и|ите))\s+(?:време|прогноза|новини|цена|курс|резултат)/iu.test(

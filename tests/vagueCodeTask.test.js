@@ -48,3 +48,17 @@ test("a vague ask is not answered with a GitHub read either", async () => {
   const requests = plan.requests || plan;
   assert.ok(!requests.some((request) => request.capability.startsWith("code.")));
 });
+
+test("a check in GitHub with „нещо“ still reads GitHub", async () => {
+  for (const message of ["Провери в GitHub дали нещо е поправено", "proveri v github dali neshto e opraveno"]) {
+    const plan = await planCapabilities({
+      message,
+      geminiApiKey: "",
+      openAiApiKey: "",
+      vertexReady: true,
+      vertexRequest: async () => JSON.stringify({ calls: [{ capability: "code.read", request: message }] }),
+    });
+    const requests = plan.requests || plan;
+    assert.ok(requests.some((request) => request.capability === "code.read"), message);
+  }
+});

@@ -258,7 +258,7 @@ import {
   formatTaskConfirmation,
 } from "../services/taskConfirmationService.js";
 import { createTaskConfirmation } from "../services/confirmationService.js";
-import { isVagueCodeTask } from "../services/vagueCodeTask.js";
+import { isVagueCodeChangeAsk, isVagueCodeTask } from "../services/vagueCodeTask.js";
 import { orchestrateTask } from "../services/taskOrchestratorService.js";
 import {
   asksForOwnMail,
@@ -1768,10 +1768,7 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
     if (
       wantsGitHubRead &&
       allowReadForWriteTask &&
-      !(
-        /(?:задач|оправ|поправ|направ|zadach|oprav|poprav|naprav|fix)/iu.test(message) &&
-        isVagueCodeTask(message)
-      )
+      !(/(?:задач|оправ|поправ|направ|zadach|oprav|poprav|naprav|fix)/iu.test(message) && isVagueCodeChangeAsk(message))
     ) {
       requests.push({
         capability: "code.read",

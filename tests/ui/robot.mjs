@@ -267,6 +267,22 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect(requests.at(-1).message === "Здравей, редактирано", "редакцията не е изпратена");
     expect((requests.at(-1).recentHistory || []).length === 0, "старата история не е изчистена");
   });
+  await step(`${label}: две видеа в чата се слепват в едно с бутона`, async () => {
+    const before = await page.locator("figure.generated-video").count();
+    for (const [index, prompt] of ["Робот видео 1", "Робот видео 2"].entries()) {
+      await page.evaluate((value) => document.dispatchEvent(new CustomEvent("novarium:make-video", { detail: { prompt: value } })), prompt);
+      await page.waitForFunction((count) => document.querySelectorAll("figure.generated-video").length >= count, before + index + 1, { timeout: 10000 });
+    }
+    const join = page.locator(".video-join");
+    await join.waitFor({ state: "visible", timeout: 5000 });
+    expect((await join.count()) === 1, "бутонът за слепване е повече от един");
+    expect((await join.innerText()).includes("Слепи"), `бутонът е: ${await join.innerText()}`);
+    await join.click();
+    await page.locator("figure.joined-video video").waitFor({ state: "attached", timeout: 10000 });
+    const sent = await page.evaluate(() => fetch("/__robot/media").then((r) => r.json()));
+    const joined = sent.media.filter((item) => item.path === "/api/videos/join").at(-1);
+    expect(joined && joined.lengths.length === 2 && joined.lengths.every((n) => n > 0), "клиповете не стигнаха до сървъра");
+  });
   await step(`${label}: бутон „Спри“`, async () => {
     await send("бавно моля");
     await page.waitForTimeout(900);

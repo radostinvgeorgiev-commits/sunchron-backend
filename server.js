@@ -90,6 +90,8 @@ import { createDailyPlanRouter } from "./src/routes/dailyPlanRouter.js";
 import { createImageGenerationRouter } from "./src/routes/imageGenerationRouter.js";
 import { getImageGenerationService } from "./src/services/imageGenerationService.js";
 import { createVideoGenerationRouter } from "./src/routes/videoGenerationRouter.js";
+import { createVideoJoinRouter } from "./src/routes/videoJoinRouter.js";
+import { getVideoJoinService } from "./src/services/videoJoinService.js";
 import { getVideoGenerationService } from "./src/services/videoGenerationService.js";
 import { createClaudeWorkRouter } from "./src/routes/claudeWorkRouter.js";
 import { getClaudeWorkService } from "./src/services/claudeWorkService.js";
@@ -401,6 +403,13 @@ app.use(
   requireOwnerSession,
   paidAiRateLimiter,
   createImageGenerationRouter({ service: getImageGenerationService() }),
+);
+// Joins the person's clips into one video (no AI, no units).
+app.use(
+  "/api/videos/join",
+  requireOwnerSession,
+  paidAiRateLimiter,
+  createVideoJoinRouter({ service: getVideoJoinService() }),
 );
 app.use(
   "/api/videos",

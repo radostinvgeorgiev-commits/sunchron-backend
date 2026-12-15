@@ -3,6 +3,11 @@ const MEMBER_SAFE_CAPABILITIES = new Set([
   "web.search",
   "video.read",
   "places.search",
+  // Free public data, no personal data (RADKO 15.12.2026: the weather for
+  // everyone, not only the owner).
+  "weather.read",
+  "fx.read",
+  "market.read",
   // „Моите задачи“: every person's own list, kept under their own account.
   "todos.read",
   "todos.add",

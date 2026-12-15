@@ -263,6 +263,7 @@ export function startStubServer(port = 0) {
       failNextChat = true;
       return json(res, { ok: true });
     }
+    if (p === "/__robot/media") return json(res, { media });
     if (p === "/__robot/slow-media" || p === "/__robot/fast-media") {
       mediaDelay = p.endsWith("/slow-media") ? 1500 : 0;
       return json(res, { ok: true });
@@ -270,6 +271,18 @@ export function startStubServer(port = 0) {
     if (p.startsWith("/memory/conversation/") && req.method === "GET") {
       const sessionId = decodeURIComponent(p.slice("/memory/conversation/".length));
       return json(res, { items: conversations.get(sessionId) || [] });
+    }
+    // „Слепи видеата“: the clips' lengths, and a few bytes for the one video.
+    if (p === "/api/videos/join" && req.method === "POST") {
+      let size = 0;
+      req.on("data", (chunk) => (size += chunk.length));
+      req.on("end", () => {
+        const lengths = String(req.headers["x-video-lengths"] || "").split(",").map(Number);
+        media.push({ path: p, lengths, size, at: Date.now() });
+        res.writeHead(200, { "Content-Type": "video/mp4", "X-Video-Duration-Seconds": "16" });
+        res.end(Buffer.from("MP4 joined"));
+      });
+      return undefined;
     }
     if ((p === "/api/images" || p === "/api/videos") && req.method === "POST") {
       let body = "";

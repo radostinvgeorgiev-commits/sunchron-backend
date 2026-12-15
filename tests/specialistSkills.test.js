@@ -47,3 +47,12 @@ test("skills adapted from GitHub name their source and MIT license", () => {
   assert.ok(adapted.length >= 2);
   for (const skill of adapted) assert.match(skill.license, /^MIT\b/u, skill.name);
 });
+
+test("every specialist's skills name its real tools; only one without tools stays instructions", () => {
+  const catalog = getSkillCatalog();
+  for (const skill of catalog) {
+    if (specialistCapabilities(skill.specialist).length) {
+      assert.ok(skill.tools.length, `${skill.specialist}/${skill.name} names no tools`);
+    }
+  }
+});

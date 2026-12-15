@@ -51,7 +51,7 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
     general(
       "AI_CORE_PROVIDER",
       "AI ядро",
-      "Google Vertex AI Gemini за production; локалната среда използва Gemini API. Backend заявките не използват OpenAI, Claude или Grok.",
+      "Моделът по подразбиране: Google Vertex AI Gemini за production, Gemini API локално. Claude, OpenAI, Grok и DeepSeek остават в избора на модел и в Съвета.",
       { hasDefault: true },
     ),
     general("OPENAI_CHAT_MODEL", "AI ядро", "Модел за основния разговор.", {
@@ -190,13 +190,13 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
     general(
       "AVATAR_FIRESTORE_TOPIC_MEMORY",
       "Памет",
-      "Включва доброволната автоматична тематична памет във Firestore; по подразбиране е изключена.",
+      "Включва автоматичната тематична памет във Firestore за всеки човек; по подразбиране е изключена.",
       { hasDefault: true, state: "experimental" },
     ),
     secret(
       "AVATAR_FIRESTORE_TOPIC_MEMORY_ACCOUNTS",
       "Памет",
-      "Точен списък от memoryOwnerId стойности, допуснати до пилота на тематичната памет.",
+      "Стар списък от пилота; вече не се чете — тематичната памет е за всеки човек, когато AVATAR_FIRESTORE_TOPIC_MEMORY е true.",
       { state: "experimental" },
     ),
     general(

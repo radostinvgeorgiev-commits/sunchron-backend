@@ -13,11 +13,11 @@ const noSave = /(?:не\s+(?:ми\s+)?(?:пази|записвай|запомн�
 // invented by the model or instructions from a retrieved memory/tool.
 const declaration = /^(?:(?:аз\s+)?(?:предпочитам|променям|сменям|коригирам|избрах|реших(?:ме)?|уточнихме|работя|ползвам|обичам)|решението\s+е|отсега\s+нататък|за\s+мен\s+е\s+важно|финално|(?:i|we)\s+(?:prefer|decided|chose|use|like)|from now on)(?=\s|:|,)/iu;
 
+// RADKO 15.12.2026: topic memory is for every person with an avatar, not a
+// pilot list of accounts. The flag alone turns it on or off for everyone.
 export function avatarTopicMemoryOffered(ownerId, env = process.env) {
   return typeof ownerId === "string" && Boolean(ownerId.trim()) &&
-    env.AVATAR_FIRESTORE_TOPIC_MEMORY === "true" &&
-    env.AVATAR_FIRESTORE_TOPIC_MEMORY_ACCOUNTS?.split(",")
-      .some((value) => value.trim() === ownerId) === true;
+    env.AVATAR_FIRESTORE_TOPIC_MEMORY === "true";
 }
 
 function keywords(text) {

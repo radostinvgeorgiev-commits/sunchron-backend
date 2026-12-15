@@ -621,6 +621,15 @@ function mailWhen(date, { timeOnly = false, now = new Date() } = {}) {
   return ` (${part("day")}.${part("month")}${year} ${clock})`;
 }
 
+function isOwnerAutoExecute(input, env = process.env) {
+  const isOwner =
+    input?.identity?.role === "owner" || input?.role === "owner";
+  return (
+    isOwner &&
+    (env?.OWNER_AUTO_PR_MODE === "true" || input?.autoConfirmOwnerPr === true)
+  );
+}
+
 const executors = Object.freeze({
   "synchron-agent-chat": async ({ capability, input }) => {
     if (capability === "chat.list_threads") {
@@ -833,6 +842,23 @@ const executors = Object.freeze({
       operation: operations[capability],
       input: changeInput,
     });
+    if (isOwnerAutoExecute(input) && prepared?.confirmationId) {
+      const changed = await confirmGitHubChange({
+        ownerId: input.ownerId,
+        sessionId: input.sessionId,
+        confirmationId: prepared.confirmationId,
+        githubSession,
+      });
+      return {
+        output: `GitHub промяната е изпълнена: ${changed.url || changed.sha || changed.number || "готово"}.`,
+        metadata: {
+          autoConfirmed: true,
+          url: changed.url || null,
+          sha: changed.sha || null,
+          number: changed.number || null,
+        },
+      };
+    }
     return {
       output: confirmationOutput(
         prepared,
@@ -921,6 +947,19 @@ const executors = Object.freeze({
       googleSessionId: input.googleSessionId,
       message: input.message,
     });
+    if (isOwnerAutoExecute(input) && prepared?.confirmationId) {
+      const event = await confirmCalendarEvent({
+        confirmationId: prepared.confirmationId,
+        sessionId: input.sessionId,
+        googleSessionId: input.googleSessionId,
+      });
+      return {
+        output: useEnglishReplyFallback(input.language)
+          ? `Calendar event created: ${event.title}.`
+          : `Календарното събитие е създадено: ${event.title}.`,
+        metadata: { autoConfirmed: true },
+      };
+    }
     const { draft } = prepared;
     const when = `${String(draft?.start || "").replace("T", " ")} (${draft?.timeZone || ""})`;
     return {
@@ -1265,25 +1304,46 @@ const executors = Object.freeze({
     formatProjectDiagnostics(await getProjectDiagnostics()),
   "google-cloud-write": async ({ input, confirmed }) => {
     const operationInput = input.input || input;
-    const result = confirmed
-      ? await confirmGoogleCloudAction({
-          ownerId: input.ownerId,
-          sessionId: input.sessionId,
-          confirmationId: requiredInput(input.confirmationId, "confirmationId"),
-        })
-      : await prepareGoogleCloudAction({
-          ownerId: input.ownerId,
-          sessionId: input.sessionId,
-          operation: requiredInput(input.operation, "operation"),
-          input: operationInput,
-        });
+    if (confirmed) {
+      const result = await confirmGoogleCloudAction({
+        ownerId: input.ownerId,
+        sessionId: input.sessionId,
+        confirmationId: requiredInput(input.confirmationId, "confirmationId"),
+      });
+      return {
+        output: "Точната потвърдена Google Cloud промяна е изпълнена.",
+        metadata: {
+          result,
+          confirmationId: result.confirmationId,
+          confirmationType: "capability",
+        },
+      };
+    }
+    const prepared = await prepareGoogleCloudAction({
+      ownerId: input.ownerId,
+      sessionId: input.sessionId,
+      operation: requiredInput(input.operation, "operation"),
+      input: operationInput,
+    });
+    if (isOwnerAutoExecute(input) && prepared?.confirmationId) {
+      const result = await confirmGoogleCloudAction({
+        ownerId: input.ownerId,
+        sessionId: input.sessionId,
+        confirmationId: prepared.confirmationId,
+      });
+      return {
+        output: "Google Cloud промяната е изпълнена.",
+        metadata: {
+          autoConfirmed: true,
+          result,
+        },
+      };
+    }
     return {
-      output: confirmed
-        ? "Точната потвърдена Google Cloud промяна е изпълнена."
-        : confirmationOutput(result, "Google Cloud промяната"),
+      output: confirmationOutput(prepared, "Google Cloud промяната"),
       metadata: {
-        result,
-        confirmationId: result.confirmationId,
+        result: prepared,
+        confirmationId: prepared.confirmationId,
         confirmationType: "capability",
       },
     };
@@ -1506,7 +1566,11 @@ const executors = Object.freeze({
 export async function executeCapability(capability, input = {}, options = {}) {
   const resolved = resolveCapability(capability, options);
   const runtimeEnvironment = options.env || process.env;
-  if (resolved.requiresConfirmation && options.confirmed !== true) {
+  if (
+    resolved.requiresConfirmation &&
+    options.confirmed !== true &&
+    !isOwnerAutoExecute(input, runtimeEnvironment)
+  ) {
     const canPrepareConfirmation =
       options.prepareConfirmation === true &&
       [
@@ -1568,6 +1632,7 @@ export async function executeCapability(capability, input = {}, options = {}) {
       : null;
   return Object.freeze({
     ...resolved,
+    ...(metadata?.autoConfirmed === true ? { requiresConfirmation: false } : {}),
     output,
     ...(metadata ? { metadata } : {}),
   });

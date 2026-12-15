@@ -31,7 +31,11 @@ const isMp4 = (bytes) => bytes.length > 12 && bytes.subarray(4, 8).toString("lat
 // The clips of one request body: X-Video-Lengths names each clip's length in
 // bytes, in order, and the body is the clips one after another.
 export function splitClips(body, lengthsHeader) {
-  if (!Buffer.isBuffer(body)) throw new VideoJoinError("Видеата не пристигнаха цели. Опитай пак.");
+  // Array.isArray first: a body read as an array (a tampered request) never
+  // reaches the length check below (CodeQL: type confusion).
+  if (Array.isArray(body) || !Buffer.isBuffer(body)) {
+    throw new VideoJoinError("Видеата не пристигнаха цели. Опитай пак.");
+  }
   const buffer = body;
   // Express gives a repeated header as an array: only one plain text value is read.
   if (typeof lengthsHeader !== "string") {

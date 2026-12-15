@@ -666,6 +666,8 @@ export async function requestVertexAiGeminiResponse({
   mediaParts,
   tools,
   responseModalities,
+  // Gemini 3 thinks before it answers; a short JSON plan needs little of it.
+  thinkingLevel,
   authClient,
   googleAuthFactory,
   clientFactory,
@@ -751,6 +753,12 @@ export async function requestVertexAiGeminiResponse({
     body.generationConfig = {
       ...body.generationConfig,
       responseModalities,
+    };
+  }
+  if (["MINIMAL", "LOW", "MEDIUM", "HIGH"].includes(thinkingLevel)) {
+    body.generationConfig = {
+      ...body.generationConfig,
+      thinkingConfig: { thinkingLevel },
     };
   }
 

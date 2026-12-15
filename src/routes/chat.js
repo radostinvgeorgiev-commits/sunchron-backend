@@ -1763,7 +1763,16 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
       !hasGitHubWriteIntent ||
       (!writeTaskReadAdded &&
         isExplicitGitHubReadSubtask(subtask, hasGitHubContext));
-    if (wantsGitHubRead && allowReadForWriteTask) {
+    // A vague code task („da opravim neshto“) gets a question, not the last
+    // commit (live 15.12.2026).
+    if (
+      wantsGitHubRead &&
+      allowReadForWriteTask &&
+      !(
+        /(?:задач|оправ|поправ|направ|zadach|oprav|poprav|naprav|fix)/iu.test(message) &&
+        isVagueCodeTask(message)
+      )
+    ) {
       requests.push({
         capability: "code.read",
         action: "github.read",

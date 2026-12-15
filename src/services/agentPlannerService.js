@@ -11,7 +11,11 @@ import {
   requestVertexAiGeminiResponse,
 } from "./vertexAiGeminiService.js";
 
-const DEFAULT_PLANNER_TIMEOUT_MS = 30000;
+const DEFAULT_PLANNER_TIMEOUT_MS = 40000;
+// One engine that hangs must not use up the whole time: on the live site
+// (15.12.2026) „kolko e dolara kum evroto dnes“ ended in AGENT_PLANNER_TIMEOUT
+// every time, while the same words in Cyrillic planned fx.read at once.
+const PROVIDER_TIMEOUT_MS = 18000;
 const MAX_PLANNED_CALLS = 8;
 
 const CAPABILITY_ACTIONS = Object.freeze({
@@ -328,14 +332,17 @@ export async function planCapabilities({
 }) {
   const providers = [
     vertexReady && {
+      name: "vertex",
       request: vertexRequest,
     },
     geminiApiKey && {
+      name: "gemini",
       apiKey: geminiApiKey,
       model: geminiModel,
       request: requestGeminiResponse,
     },
     openAiApiKey && {
+      name: "openai",
       apiKey: openAiApiKey,
       model: openAiModel,
       request: requestOpenAIText,
@@ -350,22 +357,41 @@ export async function planCapabilities({
   }
 
   const controller = new AbortController();
-  const timeout = setTimeout(
-    () => controller.abort(),
-    parsePositiveInteger(timeoutMs, DEFAULT_PLANNER_TIMEOUT_MS),
-  );
+  const totalMs = parsePositiveInteger(timeoutMs, DEFAULT_PLANNER_TIMEOUT_MS);
+  const startedAt = Date.now();
+  const timeout = setTimeout(() => controller.abort(), totalMs);
 
   try {
-    const plannerInput = `${PLANNER_INSTRUCTIONS}\n\n[ЗАЯВКА]\n${message}`;
+    // Latin letters („kolko e dolara“) go to the planner with the same words
+    // in Cyrillic beside them, so the engine reads Bulgarian it knows.
+    const raw = typeof message === "string" ? message : String(message ?? "");
+    const cyrillic = /[a-z]{3}/iu.test(raw) ? latinToCyrillic(raw) : raw;
+    const request = cyrillic !== raw
+      ? `${raw}\n(същото на кирилица: ${cyrillic})`
+      : raw;
+    const plannerInput = `${PLANNER_INSTRUCTIONS}\n\n[ЗАЯВКА]\n${request}`;
     let timedOut = false;
     for (const provider of providers) {
+      const remaining = totalMs - (Date.now() - startedAt);
+      if (remaining <= 0 || controller.signal.aborted) {
+        timedOut = true;
+        break;
+      }
+      const own = new AbortController();
+      const stopOwn = () => own.abort();
+      controller.signal.addEventListener("abort", stopOwn, { once: true });
+      const ownTimeout = setTimeout(
+        stopOwn,
+        Math.min(remaining, Math.max(PROVIDER_TIMEOUT_MS, Math.floor(totalMs / providers.length))),
+      );
+      const providerStart = Date.now();
       try {
         const response = await provider.request({
           apiKey: provider.apiKey,
           input: [{ role: "user", content: plannerInput }],
           model: provider.model,
           fetchImpl,
-          signal: controller.signal,
+          signal: own.signal,
           verbosity: "low",
           jsonMode: true,
           maxOutputTokens: 4096,
@@ -374,11 +400,19 @@ export async function planCapabilities({
           typeof response === "string" ? response : response?.text || "";
         const plan = extractJsonObject(content);
         if (plan) return sanitizeCapabilityPlan(plan, message);
+        console.warn(`[Planner] ${provider.name} no-plan ${Date.now() - providerStart}ms`);
       } catch (error) {
-        if (error?.name === "AbortError") {
+        const code = error?.name === "AbortError" || own.signal.aborted
+          ? "timeout"
+          : error?.code || error?.name || "error";
+        console.warn(`[Planner] ${provider.name} ${code} ${Date.now() - providerStart}ms`);
+        if (controller.signal.aborted) {
           timedOut = true;
           break;
         }
+      } finally {
+        clearTimeout(ownTimeout);
+        controller.signal.removeEventListener("abort", stopOwn);
       }
     }
     if (timedOut) {

@@ -26,3 +26,29 @@ test("small talk and a very long text are not planned by meaning", () => {
   }
   assert.equal(asksForSomething(`какво мислиш ${"дума ".repeat(400)}`), false);
 });
+
+test("Latin words reach the planner with Cyrillic beside them, and a hanging engine ends in a timeout", async () => {
+  const { planCapabilities } = await import("../src/services/agentPlannerService.js");
+  const seen = [];
+  const plan = await planCapabilities({
+    message: "kolko e dolara kum evroto dnes",
+    vertexReady: true,
+    vertexRequest: ({ input, signal }) => {
+      seen.push(input[0].content);
+      return new Promise((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+      });
+    },
+    geminiApiKey: "",
+    openAiApiKey: "test-key",
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({ output_text: JSON.stringify({ requests: [{ capability: "fx.read", query: "USD EUR" }] }) }),
+      text: async () => "",
+    }),
+    timeoutMs: 400,
+  }).catch((error) => error);
+  assert.match(seen[0], /същото на кирилица: колко е долара кум еврото днес/u);
+  // The engine hung for the whole time: the answer is a timeout, not a hang.
+  assert.equal(plan.code, "AGENT_PLANNER_TIMEOUT");
+});

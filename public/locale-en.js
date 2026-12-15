@@ -1100,7 +1100,7 @@ NovariumAI никога не запомня сам. Записва само ко
 Преместването в кошчето иска още едно разрешение за Gmail.|Moving a letter to the bin needs one more Gmail permission.
 Как работи|How it works
 Плъгини|Plugins
-Специалисти|Plugins
+Специалисти|Specialists
 Цени|Pricing
 Започни безплатно|Start free
 Личен AI аватар за разговори, задачи и памет — под твой контрол.|A personal AI avatar for conversations, tasks and memory — under your control.
@@ -1830,5 +1830,8 @@ Google Cloud Memory: постоянната памет на NovariumAI в Firest
 Библиотека|Library
 Скорошни|Recents
 Всички разговори|All chats
+Пазар и услуги|Market and services
+Пазар, Добавки & Каузи|Market, Add-ons & Causes
+Памет & Медия|Memory & Media
 `.trim().split("\n").map((line) => line.split("|")),
 );

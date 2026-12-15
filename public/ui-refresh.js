@@ -417,14 +417,14 @@
       document.getElementById("mobileMenuBtn")?.click();
     }
   });
-  const pluginsBtn = makeComposerBtn("composerPluginsBtn", "Плъгини", "fa-wand-magic-sparkles", () => {
+  const pluginsBtn = makeComposerBtn("composerPluginsBtn", "Специалисти", "fa-user-tie", () => {
     if (globalThis.NovariumV2?.openSheet) {
       globalThis.NovariumV2.openSheet("specialists");
     } else {
       document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
     }
   });
-  const servicesBtn = makeComposerBtn("composerServicesBtn", "Услуги", "fa-screwdriver-wrench", () => {
+  const servicesBtn = makeComposerBtn("composerServicesBtn", "Още", "fa-ellipsis", () => {
     if (globalThis.NovariumV2?.openSheet) {
       globalThis.NovariumV2.openSheet("more");
     } else {

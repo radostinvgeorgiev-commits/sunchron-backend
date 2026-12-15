@@ -258,6 +258,7 @@ import {
   formatTaskConfirmation,
 } from "../services/taskConfirmationService.js";
 import { createTaskConfirmation } from "../services/confirmationService.js";
+import { isVagueCodeTask } from "../services/vagueCodeTask.js";
 import { orchestrateTask } from "../services/taskOrchestratorService.js";
 import {
   asksForOwnMail,
@@ -1771,8 +1772,9 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
       if (hasGitHubWriteIntent) writeTaskReadAdded = true;
     }
   }
-  if (hasGitHubWriteIntent && !onlyToolQuestions) {
-    const capability = isGitHubPullRequestMergeRequest(message)
+  const mergeAsk = isGitHubPullRequestMergeRequest(message);
+  if (hasGitHubWriteIntent && !onlyToolQuestions && (mergeAsk || !isVagueCodeTask(message))) {
+    const capability = mergeAsk
       ? "github.pull-request.merge"
       : "code.copilot-task";
     requests.push({

@@ -252,11 +252,11 @@ export function createClaudeWorkService({ store, env = process.env, fetchImpl = 
     const key = ownerKey(ownerId);
     const task = clean(input.task, CLAUDE_WORK_LIMITS.task);
     if (!task) throw new ClaudeWorkError("Напиши задачата за Claude.");
-    throw new ClaudeWorkError(
-      "Claude Work не е наличен в backend-only Google режима. Използвай Gemini или режим „Код“.",
-      503,
-      "CLAUDE_WORK_GOOGLE_ONLY",
-    );
+    // RADKO 15.12: „Работа с Claude“ is on again (it was off since 28.11,
+    // „само Google“). Without the key it says so plainly.
+    if (!apiKey()) {
+      throw new ClaudeWorkError("„Работа с Claude“ не е настроена: липсва ключът за Claude.", 503, "CLAUDE_WORK_NOT_CONFIGURED");
+    }
     const skills = Array.isArray(input.skills) ? input.skills.map(String) : [];
     const instructions = clean(input.instructions, CLAUDE_WORK_LIMITS.instructions);
     const connectors = (Array.isArray(input.connectors) ? input.connectors : [])

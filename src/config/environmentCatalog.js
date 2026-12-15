@@ -51,7 +51,7 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
     general(
       "AI_CORE_PROVIDER",
       "AI ядро",
-      "Google Vertex AI Gemini за production; локалната среда използва Gemini API. Backend заявките не използват OpenAI, Claude или Grok.",
+      "Моделът по подразбиране: Google Vertex AI Gemini за production, Gemini API локално. Claude, OpenAI, Grok и DeepSeek остават в избора на модел и в Съвета.",
       { hasDefault: true },
     ),
     general("OPENAI_CHAT_MODEL", "AI ядро", "Модел за основния разговор.", {

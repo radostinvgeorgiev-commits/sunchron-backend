@@ -21,6 +21,10 @@ const index = readFileSync(
   new URL("../public/index.html", import.meta.url),
   "utf8",
 );
+const rail = readFileSync(
+  new URL("../public/nv-sidebar.js", import.meta.url),
+  "utf8",
+);
 
 test("app-v2.css stays one small stylesheet", () => {
   assert.ok(
@@ -220,27 +224,32 @@ test("„Услуги“ only fires existing events and is a module of its own",
   }
 });
 
-test("„Услуги“ has no copy of a button the screen already shows", () => {
-  // Плъгини and История are on the composer, Аватар too; the account, the
-  // themes and Режим за възрастни are in the NovariumAI menu.
-  assert.doesNotMatch(more, /sheet: "(?:specialists|history)"/u);
+test("„Още“ has no copy of a button the screen already shows", () => {
+  // Специалисти and История are on the composer, Аватар too; the account, the
+  // themes and Режим за възрастни are in the NovariumAI menu; Търсене,
+  // Библиотека (Моите файлове) and Връзки are in the left bar (RADKO 15.12).
+  assert.doesNotMatch(more, /sheet: "(?:specialists|history|search)"/u);
   assert.doesNotMatch(more, /novarium:avatar-profile|profileStatusBtn|sidebarLogoutBtn|"\/plans"|"\/privacy"/u);
   assert.doesNotMatch(more, /v2-theme|v2Senior/u);
-  // The tools screen (Календар, Gmail, Drive: Свържи / Разкачи) has a way in.
-  assert.match(more, /clickId: "toolsBtn"/u);
+  assert.doesNotMatch(more, /clickId: "toolsBtn"|novarium:knowledge-files|label: "Услуги"|novarium:services/u);
+  assert.match(more, /createSheet\("Още"\)/u);
+  // The tools screen (Календар, Gmail, Drive: Свържи / Разкачи) is the left
+  // bar's „Връзки“; the AI assistants keep their way in here.
+  assert.match(rail, /id: "nvRailConnections", label: "Връзки"[^\n]*getElementById\("toolsBtn"\)/u);
   assert.match(more, /clickId: "connectionsBtn"/u);
   assert.match(index, /id="toolsBtn"/u);
   assert.match(index, /id="connectionsBtn"/u);
 });
 
-test("„Още“ opens Търсене and Център за доверие as screens of their own", () => {
+test("„Още“ opens Център за доверие as a screen of its own; Търсене is in the left bar", () => {
+  assert.match(more, /sheet: "trust"/u);
   for (const sheet of ["search", "trust"]) {
-    assert.match(more, new RegExp(`sheet: "${sheet}"`, "u"));
     assert.match(
       script,
       new RegExp(`${sheet}: \\(\\) => import\\(\`/v2/${sheet}\\.mjs`, "u"),
     );
   }
+  assert.match(rail, /openSheet\("search"/u);
 });
 
 test("on a computer the left bar scrolls once and its menu is never boxed in", () => {

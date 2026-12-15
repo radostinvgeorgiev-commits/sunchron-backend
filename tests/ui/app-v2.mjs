@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 // Unified single-bar interface checks (mobile + desktop):
 // - No bottom .v2-tabbar and no slide-out #sidebar drawer.
 // - Top-left NovariumAI logo (#brandAccountBtn) opens the account/settings menu.
-// - Single composer row: Аватар · Нов чат · История · Модели · Съвет · Плъгини · Услуги.
-// - Плъгини, История and Услуги sheets load on demand.
+// - Single composer row: Аватар · Нов чат · История · Модели · Съвет · Специалисти · Още.
+// - Специалисти, История and Още sheets load on demand.
 async function verifyViewport(page, origin, viewport) {
   await page.setViewportSize(viewport);
   const moreRequests = [];
@@ -73,19 +73,21 @@ async function verifyViewport(page, origin, viewport) {
     assert.ok(historyRequests.length <= 1);
     await sheet.locator(".v2-sheet-close").click();
 
-    // Услуги opens on demand with Search, Trust and the tools screen (Връзки);
-    // no copies of Плъгини, История, Аватар or the account menu.
+    // „Още“ opens on demand with Trust; no copies of Специалисти, История,
+    // Аватар, the account menu, or the left bar's Търсене and Връзки.
     await page.locator("#composerServicesBtn").click();
     await sheet.waitFor({ timeout: 5000 });
     assert.ok(moreRequests.length <= 1);
-    assert.equal(await sheet.locator('[data-v2-sheet="search"]').count(), 1);
+    assert.equal(await sheet.locator('[data-v2-sheet="search"]').count(), 0);
     assert.equal(await sheet.locator('[data-v2-sheet="trust"]').count(), 1);
     assert.equal(await sheet.locator('[data-v2-sheet="specialists"], [data-v2-sheet="history"]').count(), 0);
     assert.equal(await sheet.locator(".v2-theme, [data-v2-senior]").count(), 0);
-    for (const label of ["Профил", "Планове", "Поверителност", "Изход", "Моят аватар"]) {
+    for (const label of ["Профил", "Планове", "Поверителност", "Изход", "Моят аватар", "Услуги", "Моите файлове"]) {
       assert.equal(await sheet.getByRole("button", { name: label, exact: true }).count(), 0, label);
     }
-    await sheet.getByRole("button", { name: "Връзки: Календар, Gmail, Drive", exact: true }).click();
+    await sheet.locator(".v2-sheet-close").click();
+    // On a phone the left bar is behind ☰: press „Връзки“ there.
+    await page.evaluate(() => document.getElementById("nvRailConnections").click());
     await page.waitForFunction(() => document.querySelector("[data-tool-card]"), null, { timeout: 8000 });
     await page.keyboard.press("Escape");
     await page.evaluate(() => document.getElementById("closeDataDrawerBtn")?.click());
@@ -160,7 +162,7 @@ async function customerSiteHidesOwnerTools(browser, origin) {
       assert.equal(await sheet.getByRole("button", { name, exact: true }).count(), 0, name);
     }
     // The customer's own services are all there.
-    assert.equal(await sheet.locator('[data-v2-sheet="search"]').count(), 1);
+    assert.equal(await sheet.locator('[data-v2-sheet="search"]').count(), 0);
     assert.deepEqual(errors, []);
   } finally {
     await customerBrowser.close();

@@ -577,8 +577,8 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect(await page.locator(".chat-input-area .composer-pickers #composerHistoryBtn").isVisible(), "няма „История“ в композитора");
     expect(await page.locator(".chat-input-area .composer-pickers #modelPickerBtn").isVisible(), "няма избор на модел в композитора");
     expect(await page.locator(".chat-input-area .composer-pickers #councilModeBtn").isVisible(), "няма режим „Съвет“ в композитора");
-    expect(await page.locator(".chat-input-area .composer-pickers #composerPluginsBtn").isVisible(), "няма „Плъгини“ в композитора");
-    expect(await page.locator(".chat-input-area .composer-pickers #composerServicesBtn").isVisible(), "няма „Услуги“ в композитора");
+    expect(await page.locator(".chat-input-area .composer-pickers #composerPluginsBtn").isVisible(), "няма „Специалисти“ в композитора");
+    expect(await page.locator(".chat-input-area .composer-pickers #composerServicesBtn").isVisible(), "няма „Още“ в композитора");
     expect(await page.locator(".chat-input-area #sendBtn").isVisible(), "няма изпращане в композитора");
     expect(await page.locator(".chat-input-area #assistantPickerBtn, .chat-input-area #workModeToolbarBtn").count() === 0, "има дублирани навигационни действия в композитора");
     await page.waitForTimeout(200);
@@ -1778,7 +1778,7 @@ async function toolSwitches(origin) {
 async function leftRail(origin) {
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
     const phone = viewport.width < 600;
-    await step(`${phone ? "Телефон" : "Компютър"}: лявата лента с Нов разговор, Търсене, Библиотека, Плъгини и скорошните`, async () => {
+    await step(`${phone ? "Телефон" : "Компютър"}: лявата лента с Нов разговор, Търсене, Библиотека, Връзки, Специалисти и скорошните`, async () => {
       await fetch(`${origin}/__robot/many-chats`);
       const { page, errors } = await openPage(origin, viewport);
       try {
@@ -1791,13 +1791,28 @@ async function leftRail(origin) {
           const open = await page.locator("#nvRail").boundingBox();
           expect(open.x >= 0, "☰ не отваря лентата");
         }
-        for (const id of ["#nvRailNew", "#nvRailSearch", "#nvRailLibrary", "#nvRailPlugins"]) {
+        for (const id of ["#nvRailNew", "#nvRailSearch", "#nvRailLibrary", "#nvRailConnections", "#nvRailPlugins"]) {
           expect(await page.locator(id).isVisible(), `${id} не се вижда`);
         }
         expect(await page.locator("#nvRailRecent .nv-rail-chat").count() === 12, "скорошните не са 12");
         expect(await page.locator("#composerPluginsBtn").count() === 1, "редът под полето изчезна");
         const box = await page.locator("#chatInput").boundingBox();
         expect(phone || box.x > 248, "полето е под лентата");
+        if (!phone) {
+          // Folded (РАДКО 15.12): the bar narrows, but each button keeps its name.
+          await page.click("#nvRailFold");
+          await page.waitForTimeout(300);
+          const folded = await page.locator("#nvRail").boundingBox();
+          expect(folded.width < 100, `свитата лента е широка ${Math.round(folded.width)} px`);
+          for (const id of ["#nvRailNew", "#nvRailSearch", "#nvRailLibrary", "#nvRailConnections", "#nvRailPlugins"]) {
+            expect(await page.locator(`${id} span`).isVisible(), `свита лента: името на ${id} не се вижда`);
+          }
+          const input = await page.locator("#chatInput").boundingBox();
+          expect(input.x >= folded.width, "свитата лента покрива полето");
+          if (process.env.ROBOT_SHOT_DIR) await page.screenshot({ path: `${process.env.ROBOT_SHOT_DIR}/rail-folded.png` });
+          await page.click("#nvRailFold");
+          await page.waitForTimeout(300);
+        }
         await page.click("#nvRailSearch");
         await page.locator("[data-v2-search-input]").waitFor({ state: "visible", timeout: 5000 });
         expect(!errors.length, errors.join("; "));

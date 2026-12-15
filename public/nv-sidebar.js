@@ -30,7 +30,11 @@
       shown: () => document.body.dataset.userRole === "owner" && !customerSite(),
     },
     { id: "nvRailLibrary", label: "Библиотека", icon: "fa-book", run: () => event("novarium:knowledge-files") },
-    { id: "nvRailPlugins", label: "Плъгини", icon: "fa-wand-magic-sparkles", run: () => openSheet("specialists", () => event("novarium:pick-assistant")) },
+    // RADKO 15.12: „Връзки“ is one of the main buttons (Google, Gmail, Drive,
+    // Calendar, GitHub with Свържи/Разкачи), and „Плъгини“ are named for what
+    // they are: the specialists who answer.
+    { id: "nvRailConnections", label: "Връзки", icon: "fa-plug", run: () => document.getElementById("toolsBtn")?.click() },
+    { id: "nvRailPlugins", label: "Специалисти", icon: "fa-user-tie", run: () => openSheet("specialists", () => event("novarium:pick-assistant")) },
   ];
 
   const button = (id, label, icon, onClick, className = "nv-rail-btn") => {

@@ -1379,9 +1379,12 @@ const WEATHER_WORDS = new RegExp(
   ].join("|"),
   "iu",
 );
+const WEATHER_STEMS = /врем|прогноз|вал|температ|weather|forecast|vrem|prognoz|val|temperat/iu;
 export function asksForWeather(text) {
   const value = typeof text === "string" ? text : "";
-  return WEATHER_WORDS.test(value) || (/[a-z]/iu.test(value) && WEATHER_WORDS.test(latinToCyrillic(value)));
+  // A cheap first look: every form above has one of these stems.
+  if (!WEATHER_STEMS.test(value)) return false;
+  return WEATHER_WORDS.test(value) || (/[a-z]{3}/iu.test(value) && WEATHER_WORDS.test(latinToCyrillic(value)));
 }
 
 export function detectCapabilityRequests(message, { toolInventory = false, offer = false } = {}) {
@@ -1642,7 +1645,7 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
         action: "web.read",
         message: subtask,
       });
-    } else if (!noPaidTools && !asksForWeather(subtask) && isWebSearchRequest(subtask)) {
+    } else if (!noPaidTools && isWebSearchRequest(subtask) && !asksForWeather(subtask)) {
       // The weather is read from Open-Meteo alone: a web search next to it
       // gave other numbers for the same day (live 15.12, „потърси времето в
       // София утре“: Open-Meteo -5…1.4 °C, the search -9…4 °C).

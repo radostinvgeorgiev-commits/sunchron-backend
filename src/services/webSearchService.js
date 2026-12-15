@@ -20,7 +20,7 @@ export function isWebSearchRequest(message) {
   if (typeof message !== "string") return false;
   const text = message.trim().toLowerCase();
   if (!text) return false;
-  return askedForWebSearch(text) || (/[a-z]/u.test(text) && askedForWebSearch(latinToCyrillic(text)));
+  return askedForWebSearch(text) || (/[a-z]{3}/iu.test(text) && askedForWebSearch(latinToCyrillic(text)));
 }
 
 function askedForWebSearch(text) {

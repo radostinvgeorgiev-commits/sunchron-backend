@@ -98,3 +98,26 @@ test("„zapomni che …“ in Latin letters is his own memory command, the fact
     assert.equal(memoryCommandWords(typed), typed, typed);
   }
 });
+
+test("the reader leaves the reason in the logs when a provider fails, without the person's words", async () => {
+  const lines = [];
+  const original = console.error;
+  console.error = (line) => lines.push(String(line));
+  try {
+    const intent = await readPlainIntent({
+      message: "kakvo imam v kalendara utre",
+      apiKey: "",
+      geminiApiKey: "",
+      vertexReady: true,
+      vertexRequest: async () => {
+        throw Object.assign(new Error("quota"), { code: "VERTEX_GEMINI_RATE_LIMITED" });
+      },
+    });
+    assert.equal(intent, null);
+  } finally {
+    console.error = original;
+  }
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^\[PlainWords\] vertex failed: VERTEX_GEMINI_RATE_LIMITED \(\d+ ms\)$/u);
+  assert.ok(!lines[0].includes("kalendara"));
+});

@@ -122,21 +122,32 @@ body:has(#appShell:not([hidden])) .nv-rail {
     --nv-rail-w: 248px;
   }
 
-  body.nv-rail-on.nv-rail-folded {
-    --nv-rail-w: 60px;
+  /* Folded: a narrow bar, but every button keeps its name under the icon. */
+  body.nv-rail-on.nv-rail-folded,
+  body.nv-rail-folded:has(#appShell:not([hidden])) .nv-rail {
+    --nv-rail-w: 84px;
   }
 
-  body.nv-rail-folded .nv-rail {
-    --nv-rail-w: 60px;
-  }
-
-  body.nv-rail-folded .nv-rail :is(.nv-rail-btn span, .nv-rail-title, .nv-rail-recent) {
+  body.nv-rail-folded .nv-rail :is(.nv-rail-title, .nv-rail-recent) {
     display: none;
   }
 
   body.nv-rail-folded .nv-rail .nv-rail-btn {
+    flex-direction: column;
     justify-content: center;
-    padding: 0;
+    gap: 3px;
+    min-height: 52px;
+    padding: 6px 2px;
+    text-align: center;
+  }
+
+  body.nv-rail-folded .nv-rail .nv-rail-btn span {
+    display: block;
+    max-width: 100%;
+    font-size: 0.68rem;
+    line-height: 1.15;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   body.nv-rail-folded .nv-rail .nv-rail-head {

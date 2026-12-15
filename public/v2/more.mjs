@@ -1,6 +1,9 @@
-// "Услуги" — one hub for the sections and tools that have no button of
-// their own. The account, the themes and Режим за възрастни are in the
-// NovariumAI menu (top left); Аватар, История and Плъгини are on the composer.
+// "Още" — one hub for the sections and tools that have no button of their
+// own. The account, the themes and Режим за възрастни are in the NovariumAI
+// menu (top left); Аватар, История and Специалисти are on the composer;
+// Търсене, Библиотека (Моите файлове) and Връзки are main buttons of the left
+// bar. RADKO 15.12: „Услуги“ stood in three places for different things, so
+// this hub is „Още“ and „Услуги“ is only the tab of the Пазар.
 import { createSheet, heading, sheetButton, show } from "./sheet.mjs";
 
 const EVERYDAY = [
@@ -18,18 +21,8 @@ const PEOPLE = [
   { label: "Сравни модели", icon: "fa-scale-balanced", event: "novarium:blind-compare" },
 ];
 
-// Google (Календар, Gmail, Drive, Контакти) and the other tools: „Свържи“ /
-// „Разкачи“ for each, per person (toolSwitchService). The tools screen had no
-// way in from the v2 layout (its sidebar button is hidden).
-const CONNECTIONS = [
-  { label: "Връзки: Календар, Gmail, Drive", icon: "fa-plug", clickId: "toolsBtn" },
-  { label: "Свързани AI асистенти", icon: "fa-link", clickId: "connectionsBtn" },
-];
-
 const MEMORY_MEDIA = [
   { label: "Памет", icon: "fa-brain", clickId: "memoryBtn" },
-  { label: "Моите файлове", icon: "fa-folder-open", event: "novarium:knowledge-files" },
-  { label: "Търсене в моите неща", icon: "fa-magnifying-glass", sheet: "search" },
   { label: "Моите данни", icon: "fa-shield-halved", clickId: "myDataBtn" },
   { label: "Телевизия и Радио", icon: "fa-tv", clickId: "televisionBtn" },
   { label: "Снимки", icon: "fa-image", event: "novarium:draw-image" },
@@ -37,8 +30,7 @@ const MEMORY_MEDIA = [
 ];
 
 const SERVICES = [
-  { label: "Услуги", icon: "fa-screwdriver-wrench", event: "novarium:services" },
-  { label: "Пазар", icon: "fa-store", event: "novarium:market" },
+  { label: "Пазар и услуги", icon: "fa-store", event: "novarium:market" },
   { label: "Добавки", icon: "fa-puzzle-piece", clickId: "sidebarPluginsBtn" },
   { label: "Каузи (80%)", icon: "fa-hand-holding-heart", event: "novarium:causes" },
   { label: "Дневна викторина", icon: "fa-star", event: "novarium:daily-quiz" },
@@ -59,6 +51,7 @@ const OWNER_TOOLS = [
 // live in the NovariumAI menu (top left) only; the composer row already has
 // Аватар, История and Плъгини (RADKO 14.12: „дублиращите ги махни“).
 const ACCOUNT = [
+  { label: "Свързани AI асистенти", icon: "fa-link", clickId: "connectionsBtn" },
   { label: "Публичен линк", icon: "fa-link", event: "novarium:avatar-link" },
   { label: "Помощ и връзки", icon: "fa-circle-question", href: "/help" },
 ];
@@ -114,16 +107,15 @@ function buildGroup(title, items, dialog, context) {
 }
 
 function build(context) {
-  const dialog = createSheet("Услуги");
+  const dialog = createSheet("Още");
   ownerSection = isCustomerSite()
     ? null
     : buildGroup("Проекти & Код", OWNER_TOOLS, dialog, context);
   dialog.append(
-    buildGroup("Услуги, Пазар & Плъгини", SERVICES, dialog, context),
-    buildGroup("Връзки", CONNECTIONS, dialog, context),
+    buildGroup("Пазар, Добавки & Каузи", SERVICES, dialog, context),
     buildGroup("Ежедневие & Задачи", EVERYDAY, dialog, context),
     buildGroup("Хора & Комуникация", PEOPLE, dialog, context),
-    buildGroup("Памет, Файлове & Медия", MEMORY_MEDIA, dialog, context),
+    buildGroup("Памет & Медия", MEMORY_MEDIA, dialog, context),
     ...(ownerSection ? [ownerSection] : []),
     buildGroup("Аватар & Помощ", ACCOUNT, dialog, context),
   );

@@ -87,7 +87,10 @@ const LIMITS = Object.freeze({
   picture: 2000,
 });
 
-const DEFAULT_TIMEOUT_MS = 15_000;
+// Vertex Gemini 3.8 Flash reads the long reader prompt in more than 15 s on
+// the live site (14.12 23:56: „kakvo imam v kalendara utre“ stopped at 15.1 s
+// and the calendar was not read). 30 s, the same as one chat attempt.
+const DEFAULT_TIMEOUT_MS = 30_000;
 const TIME_ZONE = "Europe/Sofia";
 
 // ── The word check ──────────────────────────────────────────────────────
@@ -630,10 +633,12 @@ export async function readPlainIntent({
     ];
     const providers = [
       vertexReady && {
+        name: "vertex",
         request: vertexRequest,
         maxOutputTokens: 4096,
       },
       geminiApiKey && {
+        name: "gemini",
         apiKey: geminiApiKey,
         model: geminiModel,
         request: geminiRequest,
@@ -641,6 +646,7 @@ export async function readPlainIntent({
         maxOutputTokens: 4096,
       },
       apiKey && {
+        name: "openai",
         apiKey,
         model,
         request,
@@ -649,7 +655,8 @@ export async function readPlainIntent({
         verbosity: "low",
       },
     ].filter(Boolean);
-    for (const provider of providers) {
+    const started = Date.now();
+    for (const { name, ...provider } of providers) {
       try {
         const response = await provider.request({
           ...provider,
@@ -661,7 +668,11 @@ export async function readPlainIntent({
           typeof response === "string" ? response : response?.text || "";
         const intent = parseIntent(content);
         if (intent) return intent;
-      } catch {
+        // Only the reason, never the person's words.
+        console.error(`[PlainWords] ${name}: no action in the answer (${Date.now() - started} ms)`);
+      } catch (error) {
+        const reason = controller.signal.aborted ? "timeout" : error?.code || error?.name || "error";
+        console.error(`[PlainWords] ${name} failed: ${String(reason).slice(0, 60)} (${Date.now() - started} ms)`);
         if (controller.signal.aborted) break;
       }
     }

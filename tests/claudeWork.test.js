@@ -85,23 +85,25 @@ test("file ids are found anywhere in the answer", () => {
   assert.deepEqual(collectFileIds([{ a: [{ file_id: "f1" }, { b: { file_id: "f2" } }] }, { file_id: "f1" }]), ["f1", "f2"]);
 });
 
-test("Claude Work is clearly unavailable in Google-only backend mode", async () => {
+test("Claude Work runs a task with Anthropic's skills and keeps the made file", async () => {
+  const calls = [];
   const service = createClaudeWorkService({
     store: memoryStore(),
     env: { ANTHROPIC_API_KEY: "test-key" },
-    fetchImpl: async () => json({}),
+    fetchImpl: fakeApi(calls),
     now: () => 1000,
   });
-  await assert.rejects(
-    service.run("owner-1", { task: "Направи презентация за NovariumAI", skills: ["pptx"] }),
-    { code: "CLAUDE_WORK_GOOGLE_ONLY", status: 503 },
-  );
+  const result = await service.run("owner-1", { task: "Направи презентация за NovariumAI", skills: ["pptx"] });
+  assert.match(result.text, /reklama\.pptx/u);
+  assert.equal(result.files[0].id, "file_abc");
+  assert.equal(result.files[0].name, "reklama.pptx");
+  assert.equal(calls.filter((call) => call.url.endsWith("/messages")).length, 2);
 });
 
-test("an empty task and disabled Claude Work are clear errors", async () => {
+test("an empty task and Claude Work without its key are clear errors", async () => {
   const service = createClaudeWorkService({ store: memoryStore(), env: {}, fetchImpl: async () => json({}) });
   await assert.rejects(service.run("o", { task: "  " }), { code: "CLAUDE_WORK_INVALID" });
-  await assert.rejects(service.run("o", { task: "x" }), { code: "CLAUDE_WORK_GOOGLE_ONLY" });
+  await assert.rejects(service.run("o", { task: "x" }), { code: "CLAUDE_WORK_NOT_CONFIGURED", status: 503 });
 });
 
 test("units come back when the task fails, and the file is sent as a download", async () => {

@@ -1277,8 +1277,10 @@ test("a yes to a step with tool words that the detector cannot read goes to the 
     ["кажи „да“ и проверявам пощата ти за писма от застрахователя.", true],
     ["say yes and I will check your calendar for tomorrow.", true],
     ["кажи „да“ и търся в интернет цените на билетите.", true],
-    ["кажи дали видеото да е вертикално за телефон.", false],
-    ["кажи „да“ и пиша по-кратък вариант на текста.", false],
+    // Every real step is read by its meaning now (RADKO 15.12.2026); the
+    // planner itself finds no tool in these.
+    ["кажи дали видеото да е вертикално за телефон.", true],
+    ["кажи „да“ и пиша по-кратък вариант на текста.", true],
   ]) {
     const sessionId = `planner-${step.length}`;
     await request(chatApp(owner))

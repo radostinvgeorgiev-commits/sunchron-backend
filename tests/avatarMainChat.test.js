@@ -33,9 +33,12 @@ test("ordinary chat routes a clear request directly and saves an avatar-labelled
     return openAi("Крайният отговор.");
   });
   const result = await send("avatar-direct", "Обясни какво е река.");
-  assert.equal(calls.length, 1);
-  assert.match(calls[0].input[0].content, /Ти си личният аватар/u);
-  assert.equal(calls[0].input.at(-1).content, "Обясни какво е река.");
+  // The question is read by its meaning first (the planner, RADKO
+  // 15.12.2026); it plans no tool, so one answer follows.
+  const answers = calls.filter((body) => !JSON.stringify(body).includes("[ЗАЯВКА]"));
+  assert.equal(answers.length, 1);
+  assert.match(answers[0].input[0].content, /Ти си личният аватар/u);
+  assert.equal(answers[0].input.at(-1).content, "Обясни какво е река.");
   assert.match(result.text, /Крайният отговор\./u);
   const items = await listConversationMessages("avatar-direct", undefined, storeId);
   assert.equal(items.at(-1).source, "avatar-final");

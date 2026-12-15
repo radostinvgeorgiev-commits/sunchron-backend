@@ -352,7 +352,11 @@ const SPECIALIST_DIRECTORY = ASSISTANT_PRESETS.map(
 
 // The role's instruction plus strict domain boundaries, handoff directory,
 // and one line on its tools, so it offers them when they help.
-export function resolveAssistantPreset(value) {
+// `boundary: false` for the person's own avatar (avatarProfileService.js
+// buildAvatarRolesContext): its role shapes how it helps, but it never turns
+// a question away. Live 15.12.2026: the avatar with the role „Хоби и игри“
+// answered „прогнозата за времето не е моя област … избери Синоптик“.
+export function resolveAssistantPreset(value, { boundary = true } = {}) {
   const id = typeof value === "string" ? value.trim().slice(0, 40) : "";
   const preset = ASSISTANT_PRESETS.find((item) => item.id === id);
   if (!preset) return null;
@@ -368,7 +372,7 @@ export function resolveAssistantPreset(value) {
   return {
     ...preset,
     tools: toolList,
-    instruction: `${preset.instruction} ${boundaryRule}${toolsRule}`,
+    instruction: boundary ? `${preset.instruction} ${boundaryRule}${toolsRule}` : `${preset.instruction}${toolsRule}`,
   };
 }
 

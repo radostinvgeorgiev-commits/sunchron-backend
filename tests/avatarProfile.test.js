@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import {
   AVATAR_PROFILE_COLLECTION,
   AVATAR_PROFILE_FIELDS,
+  buildAvatarRolesContext,
   avatarRolesHaveMediaTool,
   buildAvatarProfileContext,
   createAvatarProfileService,
@@ -13,6 +14,7 @@ import {
   normalizeAvatarProfile,
 } from "../src/services/avatarProfileService.js";
 import { buildAvatarMessages } from "../src/routes/chat.js";
+import { resolveAssistantPreset } from "../src/services/assistantPresets.js";
 
 function memoryStore() {
   const docs = new Map();
@@ -170,4 +172,17 @@ test("the route, the page and the chat command are wired for every signed-in acc
   assert.match(read("../public/avatar-profile.js"), /fetch\("\/api\/avatar-profile"/u);
   assert.match(read("../public/ui-refresh.js"), /"Отвори профила на аватара", "avatar"/u);
   assert.match(read("../public/index.html"), /avatar-profile\.js/u);
+});
+
+test("the avatar's own role never turns a question away (live 15.12: the weather to a „gamer“ avatar)", () => {
+  const context = buildAvatarRolesContext({ baseRole: "gamer", addedRoles: ["trader"] });
+  assert.ok(context.length > 0);
+  assert.doesNotMatch(context, /СТРОГИ ГРАНИЦИ/u);
+  assert.doesNotMatch(context, /откажи/u);
+  assert.match(context, /Ролите не ограничават темите/u);
+});
+
+test("a specialist picked for one chat keeps its boundary", () => {
+  assert.match(resolveAssistantPreset("gamer").instruction, /СТРОГИ ГРАНИЦИ/u);
+  assert.doesNotMatch(resolveAssistantPreset("gamer", { boundary: false }).instruction, /СТРОГИ ГРАНИЦИ/u);
 });

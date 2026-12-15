@@ -1,4 +1,4 @@
-import { isVagueCodeTask } from "./vagueCodeTask.js";
+import { isVagueCodeChangeAsk, isVagueCodeTask } from "./vagueCodeTask.js";
 import {
   DEFAULT_GEMINI_CHAT_MODEL,
   DEFAULT_OPENAI_PLANNER_MODEL,
@@ -224,8 +224,11 @@ export function sanitizeCapabilityPlan(plan, originalMessage) {
     ) {
       continue;
     }
-    // A code task with no „what“ is asked about in the answer, not assigned.
+    // A code task with no „what“ is asked about in the answer, not assigned,
+    // and not answered with the last commit either (live 15.12.2026: the
+    // planner read GitHub and showed #877 instead of asking).
     if (capability === "code.copilot-task" && isVagueCodeTask(originalMessage)) continue;
+    if (capability.startsWith("code.") && isVagueCodeChangeAsk(originalMessage)) continue;
 
     const plannedRequest =
       typeof call?.request === "string" ? call.request.trim() : "";

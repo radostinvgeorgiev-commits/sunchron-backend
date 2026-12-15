@@ -334,6 +334,9 @@ export async function planCapabilities({
     vertexReady && {
       name: "vertex",
       request: vertexRequest,
+      // Live 15.12.2026: Vertex took past 18 s on „kolko e dolara kum
+      // evroto dnes“ while thinking; the plan is a few lines of JSON.
+      thinkingLevel: "LOW",
     },
     geminiApiKey && {
       name: "gemini",
@@ -395,6 +398,20 @@ export async function planCapabilities({
           verbosity: "low",
           jsonMode: true,
           maxOutputTokens: 4096,
+          ...(provider.thinkingLevel ? { thinkingLevel: provider.thinkingLevel } : {}),
+        }).catch((error) => {
+          // A model that does not take the thinking setting is asked once
+          // more without it, rather than losing the plan.
+          if (provider.thinkingLevel && error?.status === 400 && !own.signal.aborted) {
+            return provider.request({
+              input: [{ role: "user", content: plannerInput }],
+              fetchImpl,
+              signal: own.signal,
+              jsonMode: true,
+              maxOutputTokens: 4096,
+            });
+          }
+          throw error;
         });
         const content =
           typeof response === "string" ? response : response?.text || "";

@@ -488,3 +488,18 @@ test("the default Vertex model is not one Google has retired", () => {
   const config = resolveVertexAiConfig({ K_SERVICE: "novarium", GOOGLE_CLOUD_PROJECT: "project-123" });
   assert.equal(retired.includes(config.model), false, config.model);
 });
+
+test("Vertex request carries the thinking level in generationConfig", async () => {
+  let sent;
+  await requestVertexAiGeminiResponse({
+    env: VERTEX_ENV,
+    input: [{ role: "user", content: "Здравей" }],
+    thinkingLevel: "LOW",
+    authClient: fakeAuthClient(async () => ({ Authorization: "Bearer fake-adc-token" })),
+    fetchImpl: async (_endpoint, options) => {
+      sent = JSON.parse(options.body);
+      return vertexResponse({ candidates: [{ content: { parts: [{ text: "Работи." }] } }] });
+    },
+  });
+  assert.deepEqual(sent.generationConfig.thinkingConfig, { thinkingLevel: "LOW" });
+});

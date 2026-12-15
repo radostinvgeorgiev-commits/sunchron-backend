@@ -22,6 +22,7 @@ import {
 import {
   listAssistantPresets,
   resolveAssistantPreset,
+  specialistCapabilities,
 } from "../services/assistantPresets.js";
 import {
   buildSpecialistMemoryContext,
@@ -1357,6 +1358,19 @@ function isExplicitGitHubReadSubtask(subtask, hasGitHubContext) {
 // инструментите за календара и покажи срещите ми утре“).
 // `offer`: the text is the agent's own closing offer (closingOffer), whose
 // „ти“ is the person („Да ти покажа ли деня ти днес?“).
+// A built-in specialist with real tools reads each real question by its
+// meaning (the planner), not only by the detector's words (RADKO 15.12.2026:
+// „Синоптикът говори, но не търси“). A greeting or a thank-you plans nothing.
+const SPECIALIST_SMALL_TALK = /^(?:здрав(?:ей|ейте|ко)|здрасти|хей|ей|благодаря|мерси|ок(?:ей)?|добре|да|не|чао|hi|hello|hey|thanks?|ok)[\s!.,?]*$/iu;
+export function specialistAsks(assistant, message) {
+  const id = typeof assistant?.id === "string" ? assistant.id : "";
+  if (!id || id.startsWith("custom:")) return false;
+  if (!specialistCapabilities(id).length) return false;
+  const text = typeof message === "string" ? message.trim() : "";
+  if (!text || SPECIALIST_SMALL_TALK.test(text)) return false;
+  return text.split(/\s+/u).length >= 2;
+}
+
 export function detectCapabilityRequests(message, { toolInventory = false, offer = false } = {}) {
   // The whole message is the email (its text may hold several sentences).
   const emailSend = parseEmailSendRequest(message);
@@ -5109,7 +5123,8 @@ router.post("/chat", async (req, res) => {
     // detector finds no request in it (stepNeedsPlanner).
     shouldPlanFn: (message, fallback) =>
       shouldUseAgentPlanner(message, fallback) ||
-      (message === continuation.task && stepNeedsPlanner(continuation.step)),
+      (message === continuation.task && stepNeedsPlanner(continuation.step)) ||
+      specialistAsks(chatAssistant, message),
     normalizeRequests: normalizeCapabilityRequests,
     // A question about the tools is answered from the tool list: no GitHub
     // change the planner adds for it, and no code analysis by the code agent

@@ -2,15 +2,20 @@ import { specialistProfile } from "./specialistProfiles.js";
 
 // Tools a specialist works with. "always" ones need nothing; the rest need
 // the person's own connection, which they add from the specialist itself.
+// `capability`: the real tool behind each entry (toolRegistry.js), which the
+// chat's planner may run for the specialist (specialistCapabilities).
 export const ASSISTANT_TOOLS = Object.freeze({
-  web: { label: "Търсене в интернет", icon: "fa-globe", needs: "" },
+  web: { label: "Търсене в интернет", icon: "fa-globe", needs: "", capability: "web.search" },
+  weather: { label: "Прогноза за времето", icon: "fa-cloud-sun", needs: "", capability: "weather.read" },
+  fx: { label: "Валутни курсове", icon: "fa-euro-sign", needs: "", capability: "fx.read" },
+  market: { label: "Крипто и пазари", icon: "fa-chart-line", needs: "", capability: "market.read" },
   files: { label: "Моите файлове", icon: "fa-folder-open", needs: "" },
-  todos: { label: "Моите задачи", icon: "fa-list-check", needs: "" },
-  calendar: { label: "Google Календар", icon: "fa-calendar-days", needs: "google" },
-  drive: { label: "Google Drive", icon: "fa-brands fa-google-drive", needs: "google" },
-  gmail: { label: "Gmail", icon: "fa-envelope", needs: "google" },
-  youtube: { label: "YouTube видео", icon: "fa-brands fa-youtube", needs: "" },
-  maps: { label: "Карти и места", icon: "fa-map-location-dot", needs: "" },
+  todos: { label: "Моите задачи", icon: "fa-list-check", needs: "", capability: "todos.read" },
+  calendar: { label: "Google Календар", icon: "fa-calendar-days", needs: "google", capability: "calendar.read" },
+  drive: { label: "Google Drive", icon: "fa-brands fa-google-drive", needs: "google", capability: "files.read" },
+  gmail: { label: "Gmail", icon: "fa-envelope", needs: "google", capability: "mail.read" },
+  youtube: { label: "YouTube видео", icon: "fa-brands fa-youtube", needs: "", capability: "video.read" },
+  maps: { label: "Карти и места", icon: "fa-map-location-dot", needs: "", capability: "places.search" },
   image: { label: "Нарисувай картинка", icon: "fa-image", needs: "" },
   video: { label: "Направи видео", icon: "fa-film", needs: "" },
   book: { label: "Паметта на проекта", icon: "fa-book-open", needs: "" },
@@ -26,11 +31,11 @@ const TOOLS_BY_ASSISTANT = Object.freeze({
   translator: ["files", "drive"],
   programmer: ["book", "files", "drive", "todos", "web", "youtube", "notion", "telegram", "discord"],
   editor: ["files", "drive", "gmail", "notion"],
-  business: ["web", "calendar", "maps", "drive", "gmail", "todos", "notion", "telegram", "discord"],
+  business: ["web", "fx", "calendar", "maps", "drive", "gmail", "todos", "notion", "telegram", "discord"],
   architect: ["web", "image", "maps", "files", "todos"],
   doctor: ["web", "maps", "files"],
-  accountant: ["web", "drive", "gmail", "files", "notion"],
-  coach: ["calendar", "todos", "youtube", "maps", "web", "telegram"],
+  accountant: ["web", "fx", "drive", "gmail", "files", "notion"],
+  coach: ["weather", "calendar", "todos", "youtube", "maps", "web", "telegram"],
   chef: ["image", "todos", "youtube", "maps", "web"],
   listener: ["files"],
   writer: ["book", "image", "files", "drive", "notion"],
@@ -42,16 +47,16 @@ const TOOLS_BY_ASSISTANT = Object.freeze({
   designer: ["book", "image", "files", "drive", "web"],
   carpenter: ["book", "image", "files", "drive", "todos"],
   mechanic: ["book", "web", "youtube", "files", "maps"],
-  guide: ["book", "maps", "web", "calendar", "todos"],
-  meteorologist: ["book", "web", "maps"],
+  guide: ["book", "maps", "weather", "web", "calendar", "todos"],
+  meteorologist: ["book", "weather", "web", "maps"],
   astrologer: ["book", "calendar", "files"],
-  gardener: ["book", "image", "web", "calendar", "todos"],
+  gardener: ["book", "weather", "image", "web", "calendar", "todos"],
   photographer: ["book", "image", "files", "drive", "web"],
   petcare: ["book", "web", "maps", "calendar", "todos"],
-  hiker: ["book", "maps", "web", "calendar", "todos"],
+  hiker: ["book", "maps", "weather", "web", "calendar", "todos"],
   gamer: ["book", "web", "youtube", "todos", "discord"],
   secretary: ["book", "calendar", "gmail", "todos", "drive", "notion", "telegram"],
-  trader: ["book", "web", "files", "todos", "notion", "telegram", "discord"],
+  trader: ["book", "fx", "market", "web", "files", "todos", "notion", "telegram", "discord"],
   sports: ["book", "web", "files", "todos"],
 });
 
@@ -334,6 +339,15 @@ export const ASSISTANT_PRESETS = Object.freeze([
       "Роля: спортен анализатор и статистик. Помагай с анализ на отбори, текуща форма, тактика, контузии, класирания и история на срещите. Изцяло информативно: никога не давай съвети за залагания, хазарт, коефициенти или казино. Завършвай анализа с ясното уточнение, че това е само информативна спортна статистика.",
   },
 ]);
+
+// The real tools a built-in specialist may run on its own (the chat's
+// planner reads the meaning of the question; RADKO 15.12.2026: „Синоптикът
+// говори, но не търси“).
+export function specialistCapabilities(id) {
+  return assistantTools(id)
+    .map((tool) => tool.capability)
+    .filter((capability) => typeof capability === "string" && capability);
+}
 
 export function assistantTools(id) {
   // Every specialist keeps its own project memory, named in its own words.

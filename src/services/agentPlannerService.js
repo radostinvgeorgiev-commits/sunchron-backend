@@ -37,6 +37,11 @@ const CAPABILITY_ACTIONS = Object.freeze({
   "web.search": "web.read",
   "video.read": "web.read",
   "places.search": "web.read",
+  // The free public data tools (RADKO 15.12.2026: the specialists only
+  // talked; the planner did not know these tools).
+  "weather.read": "weather.read",
+  "fx.read": "fx.read",
+  "market.read": "market.read",
 });
 
 const PLANNER_INSTRUCTIONS = [
@@ -70,6 +75,9 @@ const PLANNER_INSTRUCTIONS = [
   "- web.search: актуална проверка в интернет",
   "- video.read: обобщение или въпрос за видео в YouTube по линк в съобщението",
   "- places.search: места, адреси, работно време и маршрути през Google Карти",
+  "- weather.read: прогноза за времето за град и дни (Open-Meteo); за въпрос за времето ползвай това, не web.search",
+  "- fx.read: валутни курсове на ЕЦБ и превръщане на сума от една валута в друга",
+  "- market.read: текущи цени на криптовалути и пазарни котировки",
   "Правила:",
   "- Извиквай способност само за действие, което потребителят иска да се изпълни сега.",
   "- Само споменаване на календар, GitHub, Drive, Gmail, памет или интернет не е заявка за инструмент.",

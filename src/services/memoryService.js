@@ -365,6 +365,13 @@ export function extractPersistentMemoryCommand(message) {
     // names it there („Remember: …“, „Merken: …“ …).
     /^(?:remember|merken|merk\s+dir|recordar|recuerda|retenir|retiens|ricorda|ricordare|[țţt]ine\s+minte)\s*:\s*([\s\S]+)$/iu,
   ];
+  // RADKO 15.12.2026 („махни моите ограничения“): „запомни …“ in his own
+  // words saves too, without a colon or „че“. A question („запомни ли …?“)
+  // or a bare „запомни това“ is not a fact to save.
+  const plainPersonalPatterns = [
+    /^(?:запомни|запази\s+в\s+паметта|запиши\s+в\s+паметта|помни)\s+(?!ли(?:\s|$))([\s\S]{3,})$/iu,
+    /^remember\s+(?:that\s+)?([\s\S]{3,})$/iu,
+  ];
 
   for (const pattern of projectPatterns) {
     const match = text.match(pattern);
@@ -375,6 +382,15 @@ export function extractPersistentMemoryCommand(message) {
     const match = text.match(pattern);
     const fact = match?.[1] ? cleanMemoryFact(match[1]) : "";
     if (fact) return { fact, scope: "personal" };
+  }
+  if (!/\?\s*$/u.test(text)) {
+    for (const pattern of plainPersonalPatterns) {
+      const match = text.match(pattern);
+      const fact = match?.[1] ? cleanMemoryFact(match[1]) : "";
+      if (fact && !/^(?:това|го|ги|я|него|нея|this|it)[.!\s]*$/iu.test(fact)) {
+        return { fact, scope: "personal" };
+      }
+    }
   }
   return null;
 }

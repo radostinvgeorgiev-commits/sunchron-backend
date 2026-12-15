@@ -87,6 +87,8 @@ test("„zapomni che …“ in Latin letters is his own memory command, the fact
     ["zapomni che obicham kafe", "Запомни, че obicham kafe", [{ fact: "obicham kafe", scope: "personal" }]],
     ["Zapomni: kucheto mi se kazwa Reks", "Запомни: kucheto mi se kazwa Reks", [{ fact: "kucheto mi se kazwa Reks", scope: "personal" }]],
     ["zapomni za proekta che firmata e SINHRON", "Запомни за проекта, че firmata e SINHRON", [{ fact: "firmata e SINHRON", scope: "project" }]],
+    // RADKO 15.12.2026: a bare „zapomni …“ saves too, in his own words.
+    ["zapomni lubimiq mi grad e Plovdiv", "Запомни lubimiq mi grad e Plovdiv", [{ fact: "lubimiq mi grad e Plovdiv", scope: "personal" }]],
   ];
   for (const [typed, read, facts] of cases) {
     assert.equal(memoryCommandWords(typed), read, typed);
@@ -94,7 +96,7 @@ test("„zapomni che …“ in Latin letters is his own memory command, the fact
     assert.equal(isOwnMemoryCommand(memoryCommandWords(typed)), true, typed);
   }
   // Other words stay as they are.
-  for (const typed of ["zapomnih che", "zapomni kakwo kazah", "запомни че обичам чай", "kak si"]) {
+  for (const typed of ["zapomnih che", "zapomni li kakwo kazah", "запомни че обичам чай", "kak si"]) {
     assert.equal(memoryCommandWords(typed), typed, typed);
   }
 });

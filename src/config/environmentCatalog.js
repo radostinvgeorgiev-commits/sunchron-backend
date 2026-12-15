@@ -190,13 +190,13 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
     general(
       "AVATAR_FIRESTORE_TOPIC_MEMORY",
       "Памет",
-      "Включва доброволната автоматична тематична памет във Firestore; по подразбиране е изключена.",
+      "Включва автоматичната тематична памет във Firestore за всеки човек; по подразбиране е изключена.",
       { hasDefault: true, state: "experimental" },
     ),
     secret(
       "AVATAR_FIRESTORE_TOPIC_MEMORY_ACCOUNTS",
       "Памет",
-      "Точен списък от memoryOwnerId стойности, допуснати до пилота на тематичната памет.",
+      "Стар списък от пилота; вече не се чете — тематичната памет е за всеки човек, когато AVATAR_FIRESTORE_TOPIC_MEMORY е true.",
       { state: "experimental" },
     ),
     general(

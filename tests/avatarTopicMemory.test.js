@@ -130,14 +130,16 @@ test("a failed correction write leaves the old rule active", async (t) => {
   assert.deepEqual(active.map(({fact}) => fact), [old.slice(0, -1)]);
 });
 
-test("automatic memory is off by default and requires an exact account match", () => {
+test("automatic memory follows the flag for every person, not a pilot list", () => {
   assert.equal(avatarTopicMemoryOffered("owner", {}), false);
   const env = {
     AVATAR_FIRESTORE_TOPIC_MEMORY: "true",
     AVATAR_FIRESTORE_TOPIC_MEMORY_ACCOUNTS: "other, owner",
   };
   assert.equal(avatarTopicMemoryOffered("owner", env), true);
-  assert.equal(avatarTopicMemoryOffered("own", env), false);
+  assert.equal(avatarTopicMemoryOffered("own", env), true);
+  assert.equal(avatarTopicMemoryOffered("", env), false);
+  assert.equal(avatarTopicMemoryOffered("anyone", { AVATAR_FIRESTORE_TOPIC_MEMORY: "true" }), true);
 });
 
 test("legacy profile documents gain cognitive metadata without being rewritten", async (t) => {

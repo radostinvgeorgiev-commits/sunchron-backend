@@ -66,8 +66,11 @@ test("every real chat request sends Core Profile and owner memory to OpenAI", as
     globalThis.fetch = originalFetch;
   }
 
-  assert.equal(openAiInputs.length, 2);
-  for (const [index, input] of openAiInputs.entries()) {
+  // Each question is also read by its meaning first (the planner, RADKO
+  // 15.12.2026); the answers are the calls without its [ЗАЯВКА].
+  const answers = openAiInputs.filter((input) => !JSON.stringify(input).includes("[ЗАЯВКА]"));
+  assert.equal(answers.length, 2);
+  for (const [index, input] of answers.entries()) {
     assert.equal(input.length, 2);
     assert.equal(input[0].role, "system");
     assert.equal(input[1].role, "user");

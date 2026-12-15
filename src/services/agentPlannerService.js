@@ -1,3 +1,4 @@
+import { latinToCyrillic } from "./latinCyrillic.js";
 import { isVagueCodeChangeAsk, isVagueCodeTask } from "./vagueCodeTask.js";
 import {
   DEFAULT_GEMINI_CHAT_MODEL,
@@ -268,12 +269,34 @@ export function sanitizeCapabilityPlan(plan, originalMessage) {
   return requests;
 }
 
+// Every real message is read by its meaning (RADKO 15.12.2026, live on
+// 342ecad: „колко е доларът към еврото днес“ and „kakvo imam v kalendara
+// utre“ ran no tool, because only known words opened the planner; a month of
+// adding words did not fix it). The planner itself decides whether a tool is
+// needed and which; it plans nothing for plain conversation. Only a greeting,
+// a thank-you or a question about the tool list (answered from that list)
+// skips it, and a very long pasted text is left to the detector.
+const SMALL_TALK_PHRASE = "(?:как\\s+(?:си|сте|е|върви)|какво\\s+(?:правиш|става|ново|мислиш|можеш)|кой\\s+си|здрав(?:ей|ейте|ко)|здрасти|хей|ей|благодаря|мерси|добро\\s+(?:утро|вечер)|добър\\s+ден|лека\\s+нощ|чао|ок(?:ей)?|добре|супер|давай|точно|разбрах|ясно|да|не|hi|hello|hey|thanks?|ok|okay|yes|no|go)";
+// One or more such words alone: „супер, давай“, „ок добре“, „Как си днес?“.
+const SMALL_TALK = new RegExp(`^${SMALL_TALK_PHRASE}(?:[\\s,!.?]+(?:${SMALL_TALK_PHRASE}|днес|много|бе|де))*[\\s!.,?)(]*$`, "iu");
+const TOOL_LIST_QUESTION = /инструмент|възможност|\btools?\b/iu;
+const MAX_PLANNED_CHARS = 1500;
+export function asksForSomething(message) {
+  const raw = typeof message === "string" ? message.trim() : "";
+  if (!raw || raw.length > MAX_PLANNED_CHARS) return false;
+  const text = /[a-z]{3}/iu.test(raw) ? latinToCyrillic(raw) : raw;
+  if (!/\p{L}/u.test(text) || SMALL_TALK.test(text) || SMALL_TALK.test(raw)) return false;
+  if (TOOL_LIST_QUESTION.test(text) || TOOL_LIST_QUESTION.test(raw)) return false;
+  return text.split(/\s+/u).length >= 2;
+}
+
 export function shouldUseAgentPlanner(message, fallbackRequests = []) {
   if (Array.isArray(fallbackRequests) && fallbackRequests.length > 0) {
     return true;
   }
   const text = typeof message === "string" ? message.trim() : "";
   if (!text) return false;
+  if (asksForSomething(text)) return true;
   return (
     /(?:^|\s)(?:изпълни|направи|провери|покажи|намери|прочети|потърси|обнови|подобри|промени|редактирай|създай|свържи|изпрати|резервирай|напомни|improve)(?=\s|:|$)/iu.test(
       text,

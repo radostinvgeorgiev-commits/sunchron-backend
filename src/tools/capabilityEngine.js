@@ -1032,6 +1032,20 @@ const executors = Object.freeze({
           subject: mail.subject,
           body: mail.body,
         });
+        if (isOwnerAutoExecute(input) && prepared?.confirmationId) {
+          const changed = await confirmGoogleAction({
+            ownerId: input.ownerId,
+            googleSessionId: input.googleSessionId,
+            sessionId: input.sessionId,
+            confirmationId: prepared.confirmationId,
+          });
+          return {
+            output: useEnglishReplyFallback(input.language)
+              ? `Email sent to ${changed.to || prepared.message.to}.`
+              : `Имейлът е изпратен до ${changed.to || prepared.message.to}.`,
+            metadata: { autoConfirmed: true },
+          };
+        }
         return {
           output: confirmationOutput(
             prepared,
@@ -1060,6 +1074,24 @@ const executors = Object.freeze({
               sessionId: input.sessionId,
               messageId: input.messageId,
             });
+      if (isOwnerAutoExecute(input) && prepared?.confirmationId) {
+        const changed = await confirmGoogleAction({
+          ownerId: input.ownerId,
+          googleSessionId: input.googleSessionId,
+          sessionId: input.sessionId,
+          confirmationId: prepared.confirmationId,
+        });
+        const english = useEnglishReplyFallback(input.language);
+        const output =
+          capability === "mail.send"
+            ? english
+              ? `Gmail draft sent: ${changed.id}.`
+              : `Gmail черновата е изпратена: ${changed.id}.`
+            : english
+              ? `Gmail message moved to Trash: ${changed.id}.`
+              : `Gmail съобщението е преместено в кошчето: ${changed.id}.`;
+        return { output, metadata: { autoConfirmed: true } };
+      }
       return {
         output: confirmationOutput(
           prepared,
@@ -1178,6 +1210,18 @@ const executors = Object.freeze({
       // From the chat command the contact comes as the request's input.
       contact: input.contact || input.input?.contact,
     });
+    if (isOwnerAutoExecute(input) && prepared?.confirmationId) {
+      const contact = await confirmGoogleAction({
+        ownerId: input.ownerId,
+        googleSessionId: input.googleSessionId,
+        sessionId: input.sessionId,
+        confirmationId: prepared.confirmationId,
+      });
+      return {
+        output: contactSavedReply(contact, english),
+        metadata: { autoConfirmed: true },
+      };
+    }
     const { name, email, phone } = prepared.contact;
     const details = [email, phone].filter(Boolean).join(", ");
     const creating = prepared.operation === "create";
@@ -1276,6 +1320,17 @@ const executors = Object.freeze({
         taskId: input.taskId,
         status: input.status,
       });
+      if (isOwnerAutoExecute(input) && prepared?.confirmationId) {
+        const task = await confirmTaskStatusChange({
+          ownerId: input.ownerId,
+          sessionId: input.sessionId,
+          confirmationId: prepared.confirmationId,
+        });
+        return {
+          output: `Статусът на „${task.title}“ е променен на ${task.status}.`,
+          metadata: { autoConfirmed: true },
+        };
+      }
       return {
         output: confirmationOutput(prepared, "Промяната на статуса"),
         metadata: {

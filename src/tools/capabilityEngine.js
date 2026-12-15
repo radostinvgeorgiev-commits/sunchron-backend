@@ -621,6 +621,27 @@ function mailWhen(date, { timeOnly = false, now = new Date() } = {}) {
   return ` (${part("day")}.${part("month")}${year} ${clock})`;
 }
 
+
+// The town in the person's own words: „времето в Пловдив“, „vremeto utre v
+// plovdiv“, „weather in Varna“ (RADKO 15.12.2026). Before, only a capital
+// Cyrillic town after „в/за“ was read, so „v plovdiv“ showed Sofia. The
+// words after „в/за“ that are not a town (the day, „времето“) are skipped.
+const WEATHER_NOT_A_TOWN = new Set([
+  "времето", "vremeto", "утре", "utre", "днес", "dnes", "вдругиден", "vdrugiden", "довечера", "dovechera",
+  "уикенда", "uikenda", "събота", "sabota", "неделя", "nedelia", "nedelya", "понеделник", "ponedelnik",
+  "вторник", "vtornik", "сряда", "sriada", "sryada", "четвъртък", "chetvartak", "петък", "petak",
+  "момента", "momenta", "града", "grada", "tomorrow", "today", "the",
+]);
+export function weatherCity(message) {
+  const text = typeof message === "string" ? message : "";
+  for (const match of text.matchAll(/(?<!\p{L})(?:[вВ](?:ъв)?|[зЗ]а|[vV](?:av)?|[zZ]a|[iI]n|[fF]or)\s+(\p{L}[\p{L}-]{2,30}(?:\s+\p{Lu}[\p{L}-]{2,30})?)/gu)) {
+    const word = match[1];
+    if (WEATHER_NOT_A_TOWN.has(word.toLowerCase())) continue;
+    return word.charAt(0).toLocaleUpperCase("bg") + word.slice(1);
+  }
+  return "";
+}
+
 const executors = Object.freeze({
   "synchron-agent-chat": async ({ capability, input }) => {
     if (capability === "chat.list_threads") {
@@ -1444,9 +1465,7 @@ const executors = Object.freeze({
   },
   "open-meteo-weather": async ({ capability, input }) => {
     if (capability !== "weather.read") return null;
-    const raw = String(input.city || input.message || "").trim();
-    const cityMatch = raw.match(/(?:в(?:ъв)?|за)\s+([А-ЯЁA-Z][а-яёa-zA-Z-]{2,30})/u);
-    const city = input.city || cityMatch?.[1] || "София";
+    const city = input.city || weatherCity(input.message) || "София";
     const fetchOpts = input.fetchImpl ? { fetchImpl: input.fetchImpl } : {};
     const forecast = await getWeatherForecast(
       {

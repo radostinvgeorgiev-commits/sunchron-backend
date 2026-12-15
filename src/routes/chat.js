@@ -259,7 +259,7 @@ import {
   formatTaskConfirmation,
 } from "../services/taskConfirmationService.js";
 import { createTaskConfirmation } from "../services/confirmationService.js";
-import { isVagueCodeTask } from "../services/vagueCodeTask.js";
+import { isVagueCodeChangeAsk, isVagueCodeTask } from "../services/vagueCodeTask.js";
 import { orchestrateTask } from "../services/taskOrchestratorService.js";
 import {
   asksForOwnMail,
@@ -1796,7 +1796,13 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
       !hasGitHubWriteIntent ||
       (!writeTaskReadAdded &&
         isExplicitGitHubReadSubtask(subtask, hasGitHubContext));
-    if (wantsGitHubRead && allowReadForWriteTask) {
+    // A vague code task („da opravim neshto“) gets a question, not the last
+    // commit (live 15.12.2026).
+    if (
+      wantsGitHubRead &&
+      allowReadForWriteTask &&
+      !(/(?:задач|оправ|поправ|направ|zadach|oprav|poprav|naprav|fix)/iu.test(message) && isVagueCodeChangeAsk(message))
+    ) {
       requests.push({
         capability: "code.read",
         action: "github.read",

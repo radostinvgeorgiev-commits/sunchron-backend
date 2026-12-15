@@ -34,3 +34,31 @@ test("the planner drops a Copilot task for a vague ask", async () => {
   const requests = plan.requests || plan;
   assert.ok(!requests.some((request) => request.capability === "code.copilot-task"));
 });
+
+test("a vague ask is not answered with a GitHub read either", async () => {
+  const message = "napravi zadacha v github da opravim neshto na saita";
+  assert.ok(!detectCapabilityRequests(message).some((request) => request.capability.startsWith("code.")));
+  const plan = await planCapabilities({
+    message,
+    geminiApiKey: "",
+    openAiApiKey: "",
+    vertexReady: true,
+    vertexRequest: async () => JSON.stringify({ calls: [{ capability: "code.read", request: "last commit" }] }),
+  });
+  const requests = plan.requests || plan;
+  assert.ok(!requests.some((request) => request.capability.startsWith("code.")));
+});
+
+test("a check in GitHub with „нещо“ still reads GitHub", async () => {
+  for (const message of ["Провери в GitHub дали нещо е поправено", "proveri v github dali neshto e opraveno"]) {
+    const plan = await planCapabilities({
+      message,
+      geminiApiKey: "",
+      openAiApiKey: "",
+      vertexReady: true,
+      vertexRequest: async () => JSON.stringify({ calls: [{ capability: "code.read", request: message }] }),
+    });
+    const requests = plan.requests || plan;
+    assert.ok(requests.some((request) => request.capability === "code.read"), message);
+  }
+});

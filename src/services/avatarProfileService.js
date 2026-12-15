@@ -124,9 +124,11 @@ export function listAvatarUpgradeRoles() {
 }
 
 export function buildAvatarRolesContext(profile) {
-  const base = profile?.baseRole ? resolveAssistantPreset(profile.baseRole) : null;
+  // The avatar is the person's whole assistant: its roles never refuse a
+  // question outside them (no specialist boundary here).
+  const base = profile?.baseRole ? resolveAssistantPreset(profile.baseRole, { boundary: false }) : null;
   const added = (Array.isArray(profile?.addedRoles) ? profile.addedRoles : [])
-    .map((id) => resolveAssistantPreset(id))
+    .map((id) => resolveAssistantPreset(id, { boundary: false }))
     .filter(Boolean);
   if (!base && !added.length) return "";
 
@@ -142,7 +144,7 @@ export function buildAvatarRolesContext(profile) {
   }
   lines.push("[КРАЙ НА МОДУЛИТЕ]");
   lines.push(
-    "Съчетавай естествено основната роля и добавените модули на този човек, когато помагаш. Това не дава нови външни права и не отменя потвърждението преди важни действия.",
+    "Съчетавай естествено основната роля и добавените модули на този човек, когато помагаш. Ролите не ограничават темите: помагаш с всичко, което човекът поиска (времето, търсене, пощата и др.), и не го пращаш при друг специалист. Това не дава нови външни права и не отменя потвърждението преди важни действия.",
   );
   return lines.join("\n\n");
 }

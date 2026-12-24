@@ -15,6 +15,10 @@ import { publicSpecialistProfile, specialistProfile } from "../../src/services/s
 // only pass on what the server does.
 import {
   chatMediaEvent,
+  clipSceneItems,
+  councilMediaLine,
+  longClipReply,
+  mediaAsked,
   mediaOffer,
   mediaYesAnswer,
   shortYesTurns,
@@ -288,8 +292,8 @@ export function startStubServer(port = 0) {
       let body = "";
       req.on("data", (chunk) => (body += chunk));
       req.on("end", () => {
-        const { prompt } = JSON.parse(body || "{}");
-        media.push({ path: p, prompt, at: Date.now() });
+        const { prompt, durationSeconds, aspectRatio } = JSON.parse(body || "{}");
+        media.push({ path: p, prompt, at: Date.now(), ...(durationSeconds ? { durationSeconds, aspectRatio } : {}) });
         setTimeout(() => {
           if (p === "/api/images") return json(res, { image: TINY_PNG, prompt });
           // A few bytes in place of the MP4 file.
@@ -659,6 +663,24 @@ export function startStubServer(port = 0) {
               : { ok: true, provider: "gemini", model: "fixture" });
             return res.end();
           }
+        }
+        // „Съвет“ asked for a video it only discusses: the line and the kind,
+        // for the page's button.
+        const councilMedia = b.council ? mediaAsked(b.message) : "";
+        if (councilMedia) {
+          send("token", { token: `Обсъдихме го.\n\n${councilMediaLine(councilMedia)}` });
+          send("done", { ok: true, mode: "council", councilMedia, council: { responses: [] } });
+          return res.end();
+        }
+        // A clip longer than one video starts as its scenes.
+        if (b.message.startsWith("Направи 24-секунден клип")) {
+          const reply = longClipReply({ scenes: 3, seconds: 24, member });
+          const prompts = [1, 2, 3].map((at) => `Сцена ${at} за кафене „Изгрев“, топла светлина`);
+          const items = clipSceneItems(prompts, { clip: "robot-clip", aspectRatio: "9:16" });
+          send("token", { token: reply });
+          send("done", { ok: true, mode: "plain-words-media", media: chatMediaEvent(items, { start: true, member }) });
+          remember(b, reply);
+          return res.end();
         }
         if (b.council) {
           send("token", { token: "## NovariumAI Council\n\n### Claude · m1\nОтговор А.\n\n### Gemini · m2\nОтговор Б.\n\n### ✅ Съгласни\n- Да\n\n## Обща препоръка (high)\nДобре." });

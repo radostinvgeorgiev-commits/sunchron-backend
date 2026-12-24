@@ -10,6 +10,7 @@ import {
 import { PUBLIC_IMAGE_CREDITS, PUBLIC_VIDEO_CREDITS } from "./publicAiBudget.js";
 import { ASKS_BACK, isBareAgreement, isYesWord, shortMessageWords } from "./shortYes.js";
 import { isVertexAiConfigured, resolveVertexAiProjectId } from "./vertexAiGeminiService.js";
+import { MAX_CLIP_SECONDS, MAX_SCENES, SCENE_SECONDS, requestedClipSeconds, sceneCount } from "./videoScenesService.js";
 
 // Pictures and video from the chat. The answering model cannot draw in its
 // text; it writes one ready description per item on its own line, starting
@@ -889,17 +890,61 @@ export function mediaOffer(answer, available = {}) {
 // What the page needs in the done event: the items, with what each costs this
 // account (the owner is not charged; the routes reserve the same amounts) and
 // the answer's own number for the button.
+// A video described longer than one clip costs what its scenes cost; a scene
+// of such a clip (`scene`, see clipSceneItems) goes with its place, its length
+// and the shape of the whole, so the page can join them in order.
 export function chatMediaEvent(items, { start = false, member = false } = {}) {
   if (!Array.isArray(items) || !items.length) return null;
   return {
     start: Boolean(start),
-    items: items.map(({ kind, prompt, number }) => ({
+    items: items.map(({ kind, prompt, number, scene }) => ({
       kind,
       prompt,
-      units: member ? CREDITS[kind] : 0,
+      units: member ? CREDITS[kind] * (kind === "video" && !scene ? sceneCount(requestedClipSeconds(prompt)) : 1) : 0,
       ...(number ? { number } : {}),
+      ...(scene ? { scene } : {}),
     })),
   };
+}
+
+// The scenes of one longer clip as items of a done event.
+export function clipSceneItems(prompts, { clip, aspectRatio }) {
+  return prompts.map((prompt, at) => ({
+    kind: "video",
+    prompt,
+    scene: { clip, index: at + 1, count: prompts.length, seconds: SCENE_SECONDS, aspectRatio },
+  }));
+}
+
+// What the person is told when a longer clip starts: how many scenes, how
+// long it comes out, how long it takes and what it costs them.
+export function longClipReply({ scenes, seconds, images = 0, member = false, english = false }) {
+  const total = scenes * SCENE_SECONDS;
+  const units = scenes * PUBLIC_VIDEO_CREDITS + images * PUBLIC_IMAGE_CREDITS;
+  const capped = seconds > MAX_CLIP_SECONDS;
+  if (english) {
+    return [
+      capped ? `The longest clip I can make is ${MAX_CLIP_SECONDS} seconds.` : "",
+      `I'm making ${images ? `${images === 1 ? "the picture" : `${images} pictures`} and ` : ""}a clip of ${scenes} scenes, ${SCENE_SECONDS} seconds each, about ${total} seconds in all.`,
+      `The scenes are made one after another, one to four minutes each; then I join them into one video. Keep this page open.`,
+      member ? `It costs ${units} units (${PUBLIC_VIDEO_CREDITS} a scene; the units of a scene that fails come back).` : "",
+    ].filter(Boolean).join(" ");
+  }
+  return [
+    capped ? `Най-дългият клип, който мога да направя, е ${MAX_CLIP_SECONDS} секунди.` : "",
+    `Правя ${images ? `${images === 1 ? "картинката" : `${images} картинки`} и ` : ""}клип от ${scenes} сцени по ${SCENE_SECONDS} секунди, общо около ${total} секунди.`,
+    "Сцените се правят една след друга, всяка за една до четири минути, и накрая ги слепвам в едно видео. Не затваряй страницата.",
+    member ? `Струва ${units} единици (по ${PUBLIC_VIDEO_CREDITS} на сцена; ако сцена не стане, единиците ѝ се връщат).` : "",
+  ].filter(Boolean).join(" ");
+}
+
+// Not enough units for every scene: nothing starts, so nobody pays for half
+// a clip.
+export function longClipTooExpensive({ scenes, images = 0, remaining, english = false }) {
+  const units = scenes * PUBLIC_VIDEO_CREDITS + images * PUBLIC_IMAGE_CREDITS;
+  return english
+    ? `This clip is ${scenes} scenes and costs ${units} units; you have ${remaining}. I have not started anything. Ask for a shorter clip (up to ${SCENE_SECONDS} seconds costs ${PUBLIC_VIDEO_CREDITS} units) or see the plans.`
+    : `Този клип е ${scenes} сцени и струва ${units} единици, а имаш ${remaining}. Не съм започнал нищо. Поискай по-къс клип (до ${SCENE_SECONDS} секунди струва ${PUBLIC_VIDEO_CREDITS} единици) или виж плановете.`;
 }
 
 // One item, as the page tells its items apart ("kind:description").
@@ -1139,7 +1184,7 @@ export function previousExchange(turns = []) {
   let index = skipLines(list.length - 1);
   while (list[index]?.role === "assistant" && isMediaYesReply(list[index].content)) {
     const yes = skipLines(index - 1);
-    if (list[yes]?.role !== "user" || mediaYesKinds(list[yes].content) === null) break;
+    if (list[yes]?.role !== "user" || (mediaYesKinds(list[yes].content) === null && !isCopiedYesLine(list[yes].content))) break;
     index = skipLines(yes - 1);
   }
   if (list[index]?.role !== "assistant") return { request: "", answer: "" };
@@ -1148,6 +1193,84 @@ export function previousExchange(turns = []) {
     .findLast((turn) => turn.role === "user" && !isPageMediaLine(turn));
   return { request: request?.content.trim() || "", answer: list[index].content };
 }
+
+// ── The copied Next line ───────────────────────────────────────────────────
+
+// Whether a step asks the person for a yes: „напиши „да“ и правя
+// картинките“, "say yes and I will make the video", „Sag „ja“ und …“.
+const YES_IN_QUOTES =
+  /[„“”"'«‘‚`]\s*(?:да|yes|ja|sí|si|oui|sì|da|tak|так|evet|हाँ|ہاں|نعم|是|好)\s*[“”"'»’`]/iu;
+const SAYS_YES =
+  /(?<!\p{L})(?:(?:say|reply|answer|type|write)\s+yes|(?:напиши|кажи|отговори|изпрати)(?:\s+(?:ми|с|само))?\s+да\s+и)(?!\p{L})/iu;
+export function stepAsksForYes(step) {
+  return typeof step === "string" && (YES_IN_QUOTES.test(step) || SAYS_YES.test(step));
+}
+
+// The words of a Next line past its label („Следва:“, "Next:", or the page
+// language's own), as nextLineStep reads the step.
+const NEXT_LABEL = /^\s*(?:[-*•]\s*)?(?:\*\*)?(?:следва(?:ща\s+стъпка)?|next(?:\s+step)?|[^:\n„“"«]{1,30}(?=(?:\*\*)?\s*:))(?:\*\*)?\s*:?/iu;
+function copiedStep(message) {
+  const text = typeof message === "string" && message.length <= 600 ? message : "";
+  return text.replace(NEXT_LABEL, "").replace(/\*\*/gu, "").replace(/\s+/gu, " ").trim().slice(0, 240);
+}
+
+// „Следва: напиши „да“ и правя картинките“ sent word for word (RADKO
+// 24.12.2026, live: nothing started). isCopiedYesLine reads the message
+// alone; it counts as a yes only when it is the last line of the answer just
+// before it (copiedYes), so an older line never starts something else.
+export function isCopiedYesLine(message) {
+  return stepAsksForYes(copiedStep(message));
+}
+export function copiedYes(message, turns) {
+  if (!isCopiedYesLine(message)) return false;
+  const { answer } = previousExchange(turns);
+  const step = mediaNextStep(answer);
+  const words = stepWords(copiedStep(message)).join(" ");
+  return stepAsksForYes(step) && words === stepWords(step).join(" ");
+}
+
+// What a message asks to be made, by its words alone: "video", "image", or
+// "" („направи ми видео …“, „искам картинка …“, „нарисувай котка“). For
+// „Съвет“, which only discusses (RADKO 24.12.2026).
+const WANTS_MEDIA = new Set([
+  "искам", "искаме", "трябва", "направи", "направете", "създай", "създайте", "генерирай", "генерирайте", "make", "create",
+  "generate", "want", "need", "draw",
+]);
+// A wish for advice about a video („дай съвет за видео“, „Как да направя
+// видео?“) is what „Съвет“ is for.
+const ASKS_ADVICE = new Set(["съвет", "съвети", "мнение", "мнението", "мислиш", "дали", "посъветвай", "advice", "opinion", "should"]);
+const ASKS_HOW = new Set(["как", "какво", "какъв", "каква", "какви", "защо", "кога", "кой", "коя", "кое", "how", "what", "why", "which"]);
+const DRAWS = new Set(["нарисувай", "нарисувайте", "рисувай", "draw"]);
+export function mediaAsked(message) {
+  if (typeof message !== "string") return "";
+  for (const text of [message, latinToCyrillic(message)]) {
+    const words = stepWords(text);
+    if (ASKS_HOW.has(words[0]) || words.some((word) => ASKS_ADVICE.has(word))) return "";
+    const kinds = new Set(words.map((word) => MEDIA_FORMS.get(word) || (word.startsWith("видеоклип") ? "video" : "")));
+    if (words.some((word) => DRAWS.has(word))) return "image";
+    if (words.some((word) => WANTS_MEDIA.has(word) || MAKE_FORMS.has(word))) {
+      if (kinds.has("video")) return "video";
+      if (kinds.has("image")) return "image";
+    }
+  }
+  return "";
+}
+
+// What „Съвет“ adds when the person asked it for a picture or a video it
+// does not make: one plain line; the page shows the button under it.
+export function councilMediaLine(kind, { english = false } = {}) {
+  if (english) {
+    return kind === "video"
+      ? "The Council only discusses; it does not make videos. Press the button below to turn it off and make the video."
+      : "The Council only discusses; it does not make pictures. Press the button below to turn it off and make the picture.";
+  }
+  return kind === "video"
+    ? "„Съвет“ само обсъжда и не прави видео. Натисни бутона отдолу, за да го изключиш и да направя видеото."
+    : "„Съвет“ само обсъжда и не прави картинки. Натисни бутона отдолу, за да го изключиш и да направя картинката.";
+}
+// The line before a picture or a video an order started while „Съвет“ was on.
+export const councilOffLine = ({ english = false } = {}) =>
+  english ? "I turned the Council off for this message, because it only discusses." : "Изключих „Съвет“ за това съобщение, защото той само обсъжда.";
 
 // ── What the person and the model are told ─────────────────────────────────
 
@@ -1371,7 +1494,9 @@ export function splitMediaYes(message) {
 const clipRest = (rest) =>
   rest.length > MAX_REST_LENGTH ? `${rest.slice(0, MAX_REST_LENGTH - 1)}…` : rest;
 
-export function mediaYesAnswer(message, turns, options = {}) {
+export function mediaYesAnswer(written, turns, options = {}) {
+  // The answer's own Next line, sent back word for word, is the yes it asks for.
+  const message = copiedYes(written, turns) ? "да" : written;
   const reply = mediaYesAnswerFor(message, turns, options);
   if (reply || readMediaYes(message)) return reply;
   const split = splitMediaYes(message);
@@ -1465,10 +1590,13 @@ export function mediaToolsRule({ images = false, video = false, member = false, 
   const one = !images;
   return [
     both
-      ? "[КАРТИНКИ И ВИДЕО] NovariumAI рисува картинки и прави кратко видео до 8 секунди със звук."
+      ? "[КАРТИНКИ И ВИДЕО] NovariumAI рисува картинки и прави видео със звук."
       : images
         ? "[КАРТИНКИ] NovariumAI рисува картинки."
-        : "[ВИДЕО] NovariumAI прави кратко видео до 8 секунди със звук.",
+        : "[ВИДЕО] NovariumAI прави видео със звук.",
+    video
+      ? `Едно видео е до ${SCENE_SECONDS} секунди. По-дълъг клип, до ${MAX_CLIP_SECONDS} секунди, страницата прави сама от най-много ${MAX_SCENES} сцени по ${SCENE_SECONDS} секунди и слепва сцените в едно видео: за него пак напиши само едно описание за целия клип, с историята му и общата продължителност („клип от 40 секунди“). Не го отказвай и не давай само сценарий.`
+      : "",
     `${one ? "Ти не го правиш в текста, а го поръчваш" : "Ти не ги правиш в текста, а ги поръчваш"}: когато човекът поиска ${what} или ${
       one ? "то е нужно" : "те са нужни"
     } за задачата му, напиши подробно описание на отделен ред, който започва с ${labels
@@ -1476,7 +1604,7 @@ export function mediaToolsRule({ images = false, video = false, member = false, 
       .join(" или ")} (най-много ${both ? "4 картинки и 1 видео" : images ? "4 картинки" : "1 видео"})${
       images ? ", с празен ред между описанията" : ""
     }.`,
-    `Описанието казва какво се вижда, стил, цветове и формат${video ? " и реалната продължителност в секунди (напр. 8 или 10 сек.)" : ""}; текст, който трябва да се вижда, сложи в кавички${
+    `Описанието казва какво се вижда, стил, цветове и формат${video ? " и реалната продължителност в секунди (напр. „видео от 8 секунди“)" : ""}; текст, който трябва да се вижда, сложи в кавички${
       video ? `; звукът и музиката са в същия ред, никога на отделен ред ${columns} (такъв ред прави отговора сценарий и нищо не се прави)` : ""
     }.`,
     "Преди скъпо генериране винаги покажи кратка чернова (идея, стил, цветове" +
@@ -1491,7 +1619,7 @@ export function mediaToolsRule({ images = false, video = false, member = false, 
     member
       ? [
           images ? `Картинка струва ${PUBLIC_IMAGE_CREDITS} единици.` : "",
-          video ? `Видео струва ${PUBLIC_VIDEO_CREDITS} единици (връщат се, ако видеото не стане).` : "",
+          video ? `Видео струва ${PUBLIC_VIDEO_CREDITS} единици (връщат се, ако видеото не стане); клип над ${SCENE_SECONDS} секунди — по ${PUBLIC_VIDEO_CREDITS} за всяка сцена.` : "",
         ]
           .filter(Boolean)
           .join(" ")

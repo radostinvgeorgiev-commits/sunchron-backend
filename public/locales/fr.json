@@ -1197,5 +1197,12 @@
   "Tactics": "Tactique",
   "This is general informational and educational content, not financial or investment advice.": "Ceci est une information générale et éducative, pas un conseil financier ou d'investissement.",
   "Informational sports analysis and statistics only — no betting, gambling, or wagering advice.": "Analyse sportive et statistiques uniquement à titre informatif — sans paris ni jeux d'argent.",
-  "Fixture": "Rencontre"
+  "Fixture": "Rencontre",
+  "Yes, make it": "Oui, fais-le",
+  "Turn the Council off and make the video": "Désactiver le Conseil et faire la vidéo",
+  "Turn the Council off and make the picture": "Désactiver le Conseil et faire l’image",
+  "Scene {index} of {count}": "Scène {index} sur {count}",
+  "{made} of {count} scenes are ready.": "{made} scènes sur {count} sont prêtes.",
+  "Join the scenes": "Assembler les scènes",
+  "Make the rest and join them": "Faire celles qui manquent et les assembler"
 }

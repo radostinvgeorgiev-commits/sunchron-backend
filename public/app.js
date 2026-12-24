@@ -568,6 +568,7 @@ async function restoreConversation() {
       await showWelcomeMessage();
       return;
     }
+    let lastBubble = null;
     for (const item of items) {
       if (
         (item.role === "user" || item.role === "assistant") &&
@@ -576,7 +577,7 @@ async function restoreConversation() {
         // The page shows its own Next label, but the history sent back keeps
         // the stored text: the server matches it against the saved turns and
         // strips their "Следва:" lines.
-        appendMessage(
+        lastBubble = appendMessage(
           item.role === "assistant" ? "agent" : "user",
           item.role === "assistant" ? localizedNextLines(item.content) : item.content,
           null,
@@ -589,6 +590,11 @@ async function restoreConversation() {
         );
         rememberConversationMessage(item.role, item.content);
       }
+    }
+    // The last answer still waits for its yes.
+    const lastItem = items.at(-1);
+    if (lastItem?.role === "assistant" && stepYesWord(nextStepFromReply(lastItem.content).step)) {
+      showNextStep(lastBubble, lastItem.content, {});
     }
     logAction("Възстановена е историята на разговора");
   } catch (error) {
@@ -3920,6 +3926,19 @@ function structuredNextStep(replyText, result = {}) {
   return { step: "", displayText: parsedReply.displayText };
 }
 
+// The yes a step asks for: „да“ in „напиши „да“ и правя картинките“, "yes" in
+// "say yes and I will make the video", or "" when it asks for none (the
+// server reads the same in stepAsksForYes, chatMediaProposals.js).
+function stepYesWord(step) {
+  const text = String(step || "");
+  const quoted = text.match(
+    /[„“”"'«‘‚`]\s*(да|yes|ja|sí|si|oui|sì|da|tak|так|evet|हाँ|ہاں|نعم|是|好)\s*[“”"'»’`]/iu,
+  );
+  if (quoted) return quoted[1].toLowerCase();
+  if (/(?<!\p{L})(?:say|reply|answer|type|write)\s+yes(?!\p{L})/iu.test(text)) return "yes";
+  return /(?<!\p{L})(?:напиши|кажи|отговори|изпрати)(?:\s+(?:ми|с|само))?\s+да\s+и(?!\p{L})/iu.test(text) ? "да" : "";
+}
+
 function showNextStep(message, replyText, result) {
   const turn = message?.closest(".assistant-turn");
   if (!turn || turn.querySelector(".next-step-card")) return;
@@ -3996,10 +4015,46 @@ function showNextStep(message, replyText, result) {
     });
     card.append(confirmButton);
   }
-  if (!next.chatOnly) card.append(openButton);
+  // „Следва: напиши „да“ и правя картинките“ (RADKO 24.12.2026: people copied
+  // the line itself): one press sends that yes.
+  const yes = command ? "" : stepYesWord(next.step);
+  if (yes) {
+    card.classList.add("next-step-yes");
+    const items = result?.media?.start ? [] : result?.media?.items;
+    const units = (Array.isArray(items) ? items : []).reduce((sum, item) => sum + (Number(item?.units) || 0), 0);
+    const yesButton = document.createElement("button");
+    yesButton.type = "button";
+    yesButton.className = "next-step-confirm";
+    yesButton.textContent = `${chatText("Да, направи го")}${units > 0 ? ` · ${units} ${chatText("единици")}` : ""}`;
+    yesButton.addEventListener("click", () => {
+      if (!state.chatBusy) void sendMessage({ say: yes });
+    });
+    card.append(yesButton);
+  }
+  if (!next.chatOnly && !yes) card.append(openButton);
 
   const actions = turn.querySelector(".message-actions");
   turn.insertBefore(card, actions || null);
+}
+
+// „Съвет“ only discusses. When a picture or a video was asked for with it on
+// (done.councilMedia), one press sends the same words without it.
+function showCouncilMediaAction(message, kind, question) {
+  const turn = message?.closest(".assistant-turn");
+  if (!turn || (kind !== "video" && kind !== "image")) return;
+  const card = document.createElement("section");
+  card.className = "next-step-card next-step-yes";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "next-step-confirm";
+  button.textContent = chatText(
+    kind === "video" ? "Изключи Съвет и направи видеото" : "Изключи Съвет и направи картинката",
+  );
+  button.addEventListener("click", () => {
+    if (!state.chatBusy) void sendMessage({ say: question, withoutCouncil: true });
+  });
+  card.append(button);
+  turn.insertBefore(card, turn.querySelector(":scope > .message-actions"));
 }
 
 // The exact confirmation command a task reply asks for, in Bulgarian or
@@ -4040,6 +4095,8 @@ function mediaItems(media) {
       prompt: item.prompt.trim(),
       units: Number.isFinite(item.units) && item.units > 0 ? Math.round(item.units) : 0,
       number: Number.isInteger(item.number) && item.number > 0 ? item.number : 0,
+      // A scene of one longer clip: { clip, index, count, seconds, aspectRatio }.
+      ...(item.kind === "video" && typeof item.scene?.clip === "string" ? { scene: item.scene } : {}),
     }))
     .filter((item) => {
       const key = mediaKey(item);
@@ -4050,7 +4107,9 @@ function mediaItems(media) {
 }
 
 function mediaKey(item) {
-  return `${item.kind}:${item.prompt}`;
+  return item.scene
+    ? `${item.kind}:${item.scene.clip}:${item.scene.index}`
+    : `${item.kind}:${item.prompt}`;
 }
 
 // A button stays pressed while all its items are queued, being made or made;
@@ -4130,7 +4189,48 @@ function queueMedia(card, items) {
     setMediaState(card, key, "queued");
     mediaQueue = mediaQueue.then(() => makeMediaItem(entry, item));
   }
+  const scenes = items.filter((item) => item.scene);
+  if (scenes.length) mediaQueue = mediaQueue.then(() => finishClip(card, scenes));
   return mediaQueue;
+}
+
+// After the last scene of a longer clip: the scenes become one video by
+// themselves. When a scene failed or was stopped, or the joining failed, one
+// button makes only what is missing and joins them.
+async function finishClip(card, scenes) {
+  while (state.chatBusy) await new Promise((resolve) => setTimeout(resolve, 300));
+  if (!card.isConnected) return;
+  const made = scenes.filter((item) => card.__mediaState.get(mediaKey(item)) === "made").length;
+  const { clip, count } = scenes[0].scene;
+  try {
+    if (made === count && (await globalThis.SynchronMedia?.joinScenes?.(clip, count)) === true) return;
+  } catch {
+    // The button below tries again.
+  }
+  if (!card.isConnected) return;
+  const again = document.createElement("section");
+  again.className = "next-step-card clip-again";
+  const note = document.createElement("p");
+  note.textContent = chatText("Готови са {made} от {count} сцени.")
+    .replace("{made}", String(made))
+    .replace("{count}", String(count));
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "next-step-confirm";
+  // A member pays only for the scenes still to be made.
+  const units = scenes
+    .filter((item) => card.__mediaState.get(mediaKey(item)) !== "made")
+    .reduce((sum, item) => sum + item.units, 0);
+  button.textContent = `${chatText(made === count ? "Слепи сцените" : "Направи останалите и ги слепи")}${
+    units > 0 ? ` · ${units} ${chatText("единици")}` : ""
+  }`;
+  button.addEventListener("click", () => {
+    again.remove();
+    void queueMedia(card, scenes);
+  });
+  again.append(note, button);
+  elements.chatMessages.append(again);
+  again.scrollIntoView?.({ block: "nearest" });
 }
 
 async function makeMediaItem(entry, item) {
@@ -4143,7 +4243,7 @@ async function makeMediaItem(entry, item) {
   let made = false;
   try {
     const make = globalThis.SynchronMedia?.[item.kind === "video" ? "makeVideo" : "drawImage"];
-    made = typeof make === "function" && (await make(item.prompt, { fromChat: true })) === true;
+    made = typeof make === "function" && (await make(item.prompt, { fromChat: true, ...(item.scene ? { scene: item.scene } : {}) })) === true;
   } catch {
     made = false;
   }
@@ -5182,12 +5282,15 @@ async function sendMessage({
   resend = null,
   modelOverride = "",
   madeBefore = [],
+  // Words a button sends for the person; what they are writing stays in the box.
+  say = "",
+  withoutCouncil = false,
 } = {}) {
-  const text = resend ? String(resend.text || "").trim() : elements.chatInput.value.trim();
-  const image = resend ? resend.image || null : state.pendingImage;
+  const text = resend ? String(resend.text || "").trim() : say || elements.chatInput.value.trim();
+  const image = resend ? resend.image || null : say ? null : state.pendingImage;
   if ((!text && !image) || state.chatBusy) return;
 
-  if (!resend && !image && !state.councilMode && !modelOverride &&
+  if (!resend && !say && !image && !state.councilMode && !modelOverride &&
       globalThis.SynchronWorkMode?.getRequestPayload()?.mode !== "work" &&
       !document.dispatchEvent(new CustomEvent("novarium:chat-shortcut", {
         detail: text,
@@ -5203,7 +5306,7 @@ async function sendMessage({
     (image?.mimeType === "application/pdf"
       ? "Обобщи този документ."
       : "Какво виждаш на тази снимка?");
-  const councilMode = resend ? false : state.councilMode;
+  const councilMode = resend || say ? false : state.councilMode;
   const councilProviders = Array.from(
     document.querySelectorAll('input[name="councilProvider"]:checked'),
     (input) => input.value,
@@ -5223,7 +5326,7 @@ async function sendMessage({
   const answeredCard = latestMediaCard();
   const sentTurn = appendMessage("user", messageText, image, { remember: false }).closest(".user-turn");
   const sentEntry = rememberConversationMessage("user", messageText);
-  if (!resend) {
+  if (!resend && !say) {
     elements.chatInput.value = "";
     resizeChatInput();
     clearPendingImage();
@@ -5252,6 +5355,7 @@ async function sendMessage({
         language: chatLocale?.language,
         image,
         council: councilMode,
+        ...(withoutCouncil ? { withoutCouncil: true } : {}),
         ...(councilMode ? { councilProviders } : {}),
         ...(councilIntentId ? { councilIntentId } : {}),
         recentHistory,
@@ -5330,6 +5434,8 @@ async function sendMessage({
         } else if (parsed.event === "done") {
           completed = true;
           avatarClarification = parsed.data?.mode === "avatar-clarification";
+          // A yes answers the latest answer only, so older buttons go.
+          for (const old of elements.chatMessages.querySelectorAll(".next-step-yes")) old.remove();
           if (avatarClarification) {
             markAvatarChatTurn(assistantTurn.turn, "clarification");
             assistantTurn.turn.classList.remove("chat-answer");
@@ -5406,6 +5512,9 @@ async function sendMessage({
               responseBubble,
               parsed.data?.councilIntentId,
             );
+            if (parsed.data?.councilMedia) {
+              showCouncilMediaAction(responseBubble, parsed.data.councilMedia, messageText);
+            }
             logAction("Получен отговор от AI Council");
           }
           if (parsed.data?.taskRunId || parsed.data?.task?.taskRunId) {

@@ -1217,6 +1217,83 @@ test("the „+“ menu still uses the box: reads and clears it, hints when it is
   assert.deepEqual(page.posts[2], { url: "/api/videos", body: { prompt: "реклама за кафене" } });
 });
 
+// ── A clip of several scenes ─────────────────────────────────────────────
+
+const scenes = (units = 0) =>
+  [1, 2, 3].map((index) => ({
+    kind: "video",
+    prompt: `Сцена ${index}`,
+    units,
+    scene: { clip: "c1", index, count: 3, seconds: 8, aspectRatio: "9:16" },
+  }));
+
+test("the scenes of a long clip are made in order and joined by themselves", async (t) => {
+  const calls = [];
+  const page = cardPage(t, {
+    media: {
+      makeVideo: async (prompt, options) => calls.push([prompt, options.scene.index]) > 0,
+      joinScenes: async (clip, count) => calls.push(["join", clip, count]) > 0,
+    },
+  });
+  const event = { start: true, items: scenes() };
+  await page.queueMedia(page.show(event), page.mediaItems(event));
+  assert.deepEqual(calls, [["Сцена 1", 1], ["Сцена 2", 2], ["Сцена 3", 3], ["join", "c1", 3]]);
+  assert.equal(page.window.document.querySelector(".clip-again"), null);
+});
+
+test("when a scene fails one button makes only that scene and joins them all", async (t) => {
+  const calls = [];
+  let broken = true;
+  const page = cardPage(t, {
+    media: {
+      makeVideo: async (prompt) => {
+        calls.push(prompt);
+        return !(broken && prompt === "Сцена 2");
+      },
+      joinScenes: async () => calls.push("join") > 0,
+    },
+  });
+  const event = { start: true, items: scenes(100) };
+  await page.queueMedia(page.show(event), page.mediaItems(event));
+  assert.deepEqual(calls, ["Сцена 1", "Сцена 2", "Сцена 3"]);
+  const again = page.window.document.querySelector(".clip-again");
+  assert.equal(again.querySelector("p").textContent, "Готови са 2 от 3 сцени.");
+  const button = again.querySelector(".next-step-confirm");
+  assert.equal(button.textContent, "Направи останалите и ги слепи · 100 единици");
+  broken = false;
+  button.click();
+  await until(() => calls.length === 5, "the missing scene was not made and joined");
+  assert.deepEqual(calls.slice(3), ["Сцена 2", "join"]);
+  assert.equal(page.window.document.querySelector(".clip-again"), null);
+});
+
+test("a scene goes with its length and shape, and the scenes are joined in their order", async (t) => {
+  const page = generatorPage(t, { respond: clip });
+  const [first, second, third] = scenes();
+  // The second scene was made last, after a retry.
+  for (const item of [first, third, second]) {
+    assert.equal(await page.media.makeVideo(item.prompt, { fromChat: true, scene: item.scene }), true);
+  }
+  assert.deepEqual(page.posts[0], {
+    url: "/api/videos",
+    body: { prompt: "Сцена 1", durationSeconds: 8, aspectRatio: "9:16" },
+  });
+  assert.equal(page.appended[0].text, "🎬 Сцена 1 от 3: Сцена 1");
+  // The remembered line stays the description alone (the server matches it).
+  assert.equal(page.remembered[0].content, "🎬 Сцена 1");
+  assert.equal(page.window.document.querySelector(".video-join"), null, "no button for half a clip");
+  const figures = [...page.window.document.querySelectorAll("figure.generated-video")];
+  figures.forEach((figure, at) => (figure.__clip = new page.window.Blob(["x".repeat([1, 3, 2][at])])));
+  let lengths = "";
+  page.window.fetch = async (url, options) => {
+    lengths = `${url} ${options.headers["X-Video-Lengths"]}`;
+    return clip(url, page.window);
+  };
+  assert.equal(await page.media.joinScenes("c1", 4), false, "a scene is missing");
+  assert.equal(await page.media.joinScenes("c1", 3), true);
+  assert.equal(lengths, "/api/videos/join 1,2,3");
+});
+
 test("the chat API, the English lines, the card's look and the new asset versions", async () => {
   assert.match(app, /append: \(role, text, options\) => appendMessage\(role, text, null, options\),/u);
   // Its remembered lines are marked as the page's own (review r2), and as
@@ -1225,7 +1302,7 @@ test("the chat API, the English lines, the card's look and the new asset version
     app,
     /remember: \(role, text, options\) =>\n    rememberConversationMessage\(role, text, \{ page: true, typed: options\?\.typed === true \}\),/u,
   );
-  assert.match(dailyPlan, /globalThis\.SynchronMedia = \{ drawImage, makeVideo \};/u);
+  assert.match(dailyPlan, /globalThis\.SynchronMedia = \{ drawImage, makeVideo, joinScenes \};/u);
   for (const line of [
     "Картинки и видео|Pictures and video",
     "Картинка|Picture",
@@ -1259,6 +1336,13 @@ test("the chat API, the English lines, the card's look and the new asset version
     "🎨 Нарисувах картинка: {prompt}",
     "🎬 Направих видео: {prompt}",
     "Пиша отговора…",
+    "Да, направи го",
+    "Изключи Съвет и направи видеото",
+    "Изключи Съвет и направи картинката",
+    "Сцена {index} от {count}",
+    "Готови са {made} от {count} сцени.",
+    "Слепи сцените",
+    "Направи останалите и ги слепи",
     "❌ Поддържат се JPEG, PNG и WebP снимки и PDF документи.",
     "❌ Файлът трябва да е до 5 MB.",
     "❌ Файлът не можа да бъде прочетен.",
@@ -1276,10 +1360,10 @@ test("the chat API, the English lines, the card's look and the new asset version
   assert.match(styles, /\.media-proposals-buttons \{\n  display: flex;\n  flex-wrap: wrap;/u);
   // The changed scripts are loaded under a new version.
   for (const asset of [
-    "/locale-en.js?v=20261207-unified",
+    "/locale-en.js?v=20261224-scenes",
     "/work-mode.js?v=20261201-compact-header",
     "/assets/20261127-media-v4/app.js",
-    "/daily-plan.js?v=20261214-join",
+    "/daily-plan.js?v=20261224-scenes",
   ]) {
     assert.ok(index.includes(`src="${asset}"`), asset);
   }

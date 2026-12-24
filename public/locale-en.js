@@ -905,6 +905,13 @@ YouTube не прие видеото. Опитай пак.|YouTube did not accep
 Изтегли картинката|Download the picture
 Изтегли видеото|Download the video
 🎞 Слепи {count} видеа в едно|🎞 Join {count} videos into one
+Да, направи го|Yes, make it
+Изключи Съвет и направи видеото|Turn the Council off and make the video
+Изключи Съвет и направи картинката|Turn the Council off and make the picture
+Сцена {index} от {count}|Scene {index} of {count}
+Готови са {made} от {count} сцени.|{made} of {count} scenes are ready.
+Слепи сцените|Join the scenes
+Направи останалите и ги слепи|Make the rest and join them
 🎞 Слепвам видеата…|🎞 Joining the videos…
 Видеата не се слепиха. Опитай пак.|The videos could not be joined. Try again.
 Слепено видео|Joined video

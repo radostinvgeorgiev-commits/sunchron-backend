@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   AVATAR_FINAL,
   avatarClarifyingInput,
@@ -126,7 +126,11 @@ import {
   listMemorySuggestions,
   suggestMemory,
 } from "../services/memorySuggestionService.js";
-import { PUBLIC_FILE_CREDITS } from "../services/publicAiBudget.js";
+import {
+  PUBLIC_FILE_CREDITS,
+  PUBLIC_IMAGE_CREDITS,
+  PUBLIC_VIDEO_CREDITS,
+} from "../services/publicAiBudget.js";
 import {
   buildProjectConversationReference,
   codeBlocksOfLines,
@@ -136,9 +140,25 @@ import {
   loadProjectConversationContext,
 } from "../services/projectConversationContextService.js";
 import {
+  SCENE_SECONDS,
+  clipShape,
+  isLongClipOrder,
+  planVideoScenes,
+  requestedClipSeconds,
+  sceneCount,
+} from "../services/videoScenesService.js";
+import {
   chatMediaEvent,
+  clipSceneItems,
+  copiedYes,
+  councilMediaLine,
+  councilOffLine,
+  isCopiedYesLine,
   isPageMediaLine,
+  longClipReply,
+  longClipTooExpensive,
   makeIntent,
+  mediaAsked,
   mediaAvailability,
   mediaNoteLines,
   mediaOffer,
@@ -3323,10 +3343,45 @@ function writeEvent(res, event, data) {
 // before a press. A yes that names what to make („направи видеото“) starts
 // only that. The yes and the reply are saved like any other turn. Returns
 // false, having sent nothing, when the previous answer has no offer for it.
+// A clip longer than one video: its scenes, started one after another on the
+// page, which joins them (videoScenesService.js). `others` are the pictures
+// started with it. Returns { text, media }; media is null when nothing starts:
+// the member has too few units for the whole clip, or the clip has no subject
+// yet. `fallback` false returns null when the scenes could not be written.
+async function startLongClip({ identity, description, seconds, turns = [], others = [], member, english, fallback = true }) {
+  const scenes = sceneCount(seconds);
+  const images = others.filter((item) => item.kind === "image").length;
+  if (member) {
+    let remaining = Infinity;
+    try {
+      remaining = Number((await getProductPlansService().usage(identity)).remaining);
+    } catch (error) {
+      // Not known here: /api/videos reserves the units of each scene itself.
+      logSafeError("[Long clip] usage", error);
+    }
+    if (remaining < scenes * PUBLIC_VIDEO_CREDITS + images * PUBLIC_IMAGE_CREDITS) {
+      return { text: longClipTooExpensive({ scenes, images, remaining, english }), media: null };
+    }
+  }
+  const prompts = await planVideoScenes({ description, seconds, turns, fallback });
+  if (!prompts) return null;
+  if (!prompts.length) {
+    return { text: english ? "What should the video show?" : "Какво да има във видеото?", media: null };
+  }
+  const clip = randomUUID();
+  return {
+    text: longClipReply({ scenes, seconds, images, member, english }),
+    media: chatMediaEvent(
+      [...others, ...clipSceneItems(prompts, { clip, aspectRatio: clipShape(description) })],
+      { start: true, member },
+    ),
+  };
+}
+
 async function answerShortYesToMedia(
   req,
   res,
-  { sessionId, message, ownerId, recentHistory, rewrite, mediaCard, available, member, language },
+  { sessionId, message, ownerId, identity, recentHistory, rewrite, mediaCard, available, member, language },
 ) {
   let saved = [];
   let savedRead = false;
@@ -3342,19 +3397,36 @@ async function answerShortYesToMedia(
     logSafeError("[Chat] Short yes history", error);
   }
   const pageTurns = pageTurnsKnownToServer(recentHistory, saved);
-  const reply = mediaYesAnswer(message, shortYesTurns(saved, pageTurns, { rewrite }), {
-    mediaCard,
-    available,
-    member,
-    english: useEnglishReplyFallback(language),
-  });
+  const turns = shortYesTurns(saved, pageTurns, { rewrite });
+  const english = useEnglishReplyFallback(language);
+  let reply = mediaYesAnswer(message, turns, { mediaCard, available, member, english });
   if (!reply) return false;
+  // An offered video longer than one clip is made from its scenes.
+  const longVideo = reply.media?.start
+    ? reply.media.items.find((item) => item.kind === "video" && requestedClipSeconds(item.prompt) > SCENE_SECONDS)
+    : null;
+  if (longVideo) {
+    const clip = await startLongClip({
+      identity,
+      description: longVideo.prompt,
+      seconds: requestedClipSeconds(longVideo.prompt),
+      others: reply.media.items.filter((item) => item !== longVideo),
+      member,
+      english,
+    });
+    // The further wish after the yes („да, и на турски“) keeps its line.
+    const next = reply.text.includes("\n\n") ? reply.text.slice(reply.text.indexOf("\n\n")) : "";
+    reply = { text: `${clip.text}${clip.media ? next : ""}`, media: clip.media };
+  }
   if (!savedRead) markGmailCarryUnknown();
   const conversationPersisted = await saveConversationTurnBestEffort(
     sessionId,
     message,
     reply.text,
     ownerId,
+    ...(longVideo && reply.media
+      ? [{ mediaStarted: reply.media.items.map((item) => pageLineBrief(item.prompt)) }]
+      : []),
   );
   const memoryCandidates = extractMemoryCandidates({ userText: message, assistantText: "completed" });
   startEventStream(res);
@@ -3392,6 +3464,7 @@ router.post("/chat", async (req, res) => {
     workContext,
     recentHistory,
     council,
+    withoutCouncil,
     councilProviders,
     councilIntentId,
     language,
@@ -3424,6 +3497,8 @@ router.post("/chat", async (req, res) => {
   const cleanMessage = typeof message === "string" ? message.trim() : "";
   const councilRequested =
     !councilIntentId &&
+    // „Изключи Съвет и направи видеото“ sends the same words again.
+    withoutCouncil !== true &&
     (council === true || isMultiEngineCouncilRequest(cleanMessage));
   const cleanRecentHistory = normalizeRecentConversationHistory(recentHistory);
   const interactionMode = normalizeInteractionMode(mode);
@@ -3614,16 +3689,16 @@ router.post("/chat", async (req, res) => {
   // video is answered here: no model, no tools and no units for the chat
   // itself. The page makes them through /api/images and /api/videos.
   if (
-    (mediaYesKinds(cleanMessage) !== null || splitMediaYes(cleanMessage) !== null) &&
+    (mediaYesKinds(cleanMessage) !== null || splitMediaYes(cleanMessage) !== null || isCopiedYesLine(cleanMessage)) &&
     !avatarTurn.resolved && !avatarTurn.reply &&
     !image &&
-    !councilRequested &&
     !councilIntentId &&
     (mediaAvailable.images || mediaAvailable.video) &&
     (await answerShortYesToMedia(req, res, {
       sessionId: cleanSessionId,
       message: cleanMessage,
       ownerId,
+      identity: req.owner,
       recentHistory,
       rewrite: rewrite === true,
       mediaCard,
@@ -4105,18 +4180,25 @@ router.post("/chat", async (req, res) => {
   // own Next step: that step, once, right before the message; never saved
   // with the turn. The whole turns are read: the history above has its Next
   // lines stripped.
+  // The previous answer's Next line sent back word for word is a plain yes.
+  const yesMessage =
+    !avatarTurn.resolved &&
+    isCopiedYesLine(cleanMessage) &&
+    copiedYes(cleanMessage, shortYesTurns(history, knownRecentHistory, { rewrite: rewrite === true }))
+      ? "да"
+      : cleanMessage;
   const yesTurns =
-    !avatarTurn.resolved && (isShortYes(cleanMessage) || yesWithAddition(cleanMessage) || mediaYesKinds(cleanMessage) !== null)
+    !avatarTurn.resolved && (isShortYes(yesMessage) || yesWithAddition(yesMessage) || mediaYesKinds(yesMessage) !== null)
       ? shortYesTurns(history, knownRecentHistory, { rewrite: rewrite === true })
       : [];
   const projectReference = buildProjectConversationReference(projectConversationContext);
-  const proposedStep = buildProposedStepNote(cleanMessage, yesTurns, {
+  const proposedStep = buildProposedStepNote(yesMessage, yesTurns, {
     media: image ? null : mediaAvailable,
     reference: Boolean(projectReference),
     english: useEnglishReplyFallback(language),
   });
   // What the planner and the tool detector read.
-  const continuation = shortContinuation(cleanMessage, yesTurns);
+  const continuation = shortContinuation(yesMessage, yesTurns);
   let taskMessage = continuation.task;
   // The tools this account can use now, by the checks above: its role, the
   // site's settings, its own Google and GitHub connections and this request's
@@ -4871,7 +4953,126 @@ router.post("/chat", async (req, res) => {
     }
   }
 
+  // A member reads their own Google here only with their own connection; the
+  // tools the person turned off are left out for everyone.
+  const memberToolOptions = { ownGoogle: Boolean(googleSessionId), capabilitiesOff };
+  // Every tool in the person's own words (item 3). A short yes reads the
+  // whole turns, with the step it answers. Google is read only for someone
+  // whose Google can be reached here: the owner, or a member with their own
+  // Google connection.
+  // „Съвет“ only discusses, so an order for a picture or a video sent with it
+  // on is read here too, before the Council (RADKO 24.12.2026: the Council
+  // answered „Като съветник не мога да генерирам видео“). The Council never
+  // gets this chat's turns, and neither does the reader then.
+  const councilMedia = councilRequested && !image ? mediaAsked(cleanMessage) : "";
+  const readingPlainWords = !councilRequested || Boolean(councilMedia);
+  const plainWordsPlan = readingPlainWords && !avatarTurn.resolved && !memoryAction && capabilityPlanningAllowed
+    ? await readPlainWordsPlan({
+        message: yesMessage,
+        task: taskMessage,
+        step: continuation.step,
+        turns: councilRequested ? [] : yesTurns.length ? yesTurns : effectiveHistory,
+        english: useEnglishReplyFallback(language),
+        apiKey: openAiApiKey,
+        geminiApiKey,
+        allowGoogle:
+          filterCapabilityRequestsForIdentity([{ capability: "mail.read" }], req.owner, {
+            ownGoogle: memberToolOptions.ownGoogle,
+          }).length > 0,
+        capabilitiesOff,
+      })
+    : NO_PLAIN_WORDS;
+  // One detail is missing (the text, or whom to send it to): one short
+  // question, and the next message answers it. Nothing runs.
+  if (plainWordsPlan.type === "ask" && !councilRequested) {
+    const fullReply = plainWordsPlan.text;
+    const conversationPersisted = await saveConversationTurnBestEffort(
+      cleanSessionId,
+      cleanMessage,
+      fullReply,
+      ownerId,
+    );
+    sendEvent("token", { token: fullReply });
+    sendDone({
+      ok: true,
+      mode: "plain-words-ask",
+      memoryAvailable,
+      ...getConversationPersistenceMetadata(conversationPersisted),
+    });
+    res.end();
+    return;
+  }
+  // „Нарисувай ми картинка …“, „направи ми видео …“ (item 3, Team 2's probes
+  // 12 to 14 got ASCII art, SVG code or only a prompt): the command starts
+  // the picture or the video at once, on a card under this answer, as a
+  // short yes to an offer does. The page makes it through /api/images and
+  // /api/videos, which reserve the units. A kind this account cannot make
+  // here goes on to the model, which says so.
+  const plainMedia =
+    plainWordsPlan.type === "media"
+      ? plainWordsPlan.items.filter((item) => (item.kind === "image" ? chatMedia?.images : chatMedia?.video))
+      : [];
+  // „39-секунден рекламен клип“ (RADKO 24.12.2026: it got only a written
+  // script): a video longer than one clip starts as its scenes. The words
+  // alone are enough when the reader found no command in them, but only when
+  // the scenes can be written: otherwise the model answers as before.
+  const plainVideo = plainMedia[0]?.kind === "video" ? plainMedia[0] : null;
+  const longOrder =
+    plainVideo ||
+    (plainWordsPlan.type === "none" && readingPlainWords && capabilityPlanningAllowed && !image && !memoryAction &&
+      !avatarTurn.resolved && chatMedia?.video && isLongClipOrder(cleanMessage));
+  const clipSeconds = longOrder
+    ? Math.max(requestedClipSeconds(cleanMessage), plainVideo ? requestedClipSeconds(plainVideo.prompt) : 0)
+    : 0;
+  const longClip =
+    clipSeconds > SCENE_SECONDS
+      ? await startLongClip({
+          identity: req.owner,
+          description: plainVideo?.prompt || cleanMessage,
+          seconds: clipSeconds,
+          turns: councilRequested ? [] : effectiveHistory,
+          member: !ownerToolsAllowed,
+          english: useEnglishReplyFallback(language),
+          fallback: Boolean(plainVideo),
+        })
+      : null;
+  if (longClip || plainMedia.length) {
+    // The same words and price as a yes to an offer („Правя картинката.
+    // Отнема до половин минута.“, with what it costs a member).
+    const started = longClip || mediaYesReply(
+      { items: plainMedia, offered: plainMedia, missing: null, offeredMissing: null },
+      { made: new Set(), member: !ownerToolsAllowed, english: useEnglishReplyFallback(language) },
+    );
+    const video = Boolean(longClip || plainVideo);
+    const fullReply = councilRequested && started.media
+      ? `${councilOffLine({ english: useEnglishReplyFallback(language) })} ${started.text}`
+      : started.text;
+    // The descriptions go with this reply, so the page's lines for what it
+    // started count while the reply is kept (pageTurnsKnownToServer).
+    const conversationPersisted = await saveConversationTurnBestEffort(
+      cleanSessionId,
+      cleanMessage,
+      fullReply,
+      ownerId,
+      { mediaStarted: (started.media?.items || []).map((item) => pageLineBrief(item.prompt)) },
+    );
+    sendEvent("token", { token: fullReply });
+    sendDone({
+      ok: true,
+      mode: "plain-words-media",
+      ...(started.media ? { media: started.media } : {}),
+      memoryAvailable,
+      ...getConversationPersistenceMetadata(conversationPersisted),
+    });
+    console.info(`[Chat] Plain words ${video ? "video" : "picture"} ${started.media ? "started" : "not started"} for ${cleanSessionId}`);
+    res.end();
+    return;
+  }
   if (councilRequested) {
+    // A picture or a video was asked for, but not as an order the reader
+    // recognised: the answer says so, and the page shows the button that
+    // sends the same words without „Съвет“.
+    const offeredMedia = councilMedia && (councilMedia === "video" ? chatMedia?.video : chatMedia?.images) ? councilMedia : "";
     try {
       const councilResult = await runAiCouncil({
         message: cleanMessage,
@@ -4905,7 +5106,7 @@ router.post("/chat", async (req, res) => {
       }
       const fullReply = withMemoryReply(
         formatAiCouncilReply(councilResult, language),
-      );
+      ) + (offeredMedia ? `\n\n${councilMediaLine(offeredMedia, { english: useEnglishReplyFallback(language) })}` : "");
       const conversationPersisted = await saveConversationTurnBestEffort(
         cleanSessionId,
         cleanMessage,
@@ -4917,6 +5118,7 @@ router.post("/chat", async (req, res) => {
         ok: true,
         mode: "council",
         council: councilResult,
+        ...(offeredMedia ? { councilMedia: offeredMedia } : {}),
         ...(councilIntent ? { councilIntentId: councilIntent.id } : {}),
         ...getConversationPersistenceMetadata(conversationPersisted),
       });
@@ -4937,89 +5139,6 @@ router.post("/chat", async (req, res) => {
     return;
   }
 
-  // A member reads their own Google here only with their own connection; the
-  // tools the person turned off are left out for everyone.
-  const memberToolOptions = { ownGoogle: Boolean(googleSessionId), capabilitiesOff };
-  // Every tool in the person's own words (item 3). A short yes reads the
-  // whole turns, with the step it answers. Google is read only for someone
-  // whose Google can be reached here: the owner, or a member with their own
-  // Google connection.
-  const plainWordsPlan = !avatarTurn.resolved && !memoryAction && capabilityPlanningAllowed
-    ? await readPlainWordsPlan({
-        message: cleanMessage,
-        task: taskMessage,
-        step: continuation.step,
-        turns: yesTurns.length ? yesTurns : effectiveHistory,
-        english: useEnglishReplyFallback(language),
-        apiKey: openAiApiKey,
-        geminiApiKey,
-        allowGoogle:
-          filterCapabilityRequestsForIdentity([{ capability: "mail.read" }], req.owner, {
-            ownGoogle: memberToolOptions.ownGoogle,
-          }).length > 0,
-        capabilitiesOff,
-      })
-    : NO_PLAIN_WORDS;
-  // One detail is missing (the text, or whom to send it to): one short
-  // question, and the next message answers it. Nothing runs.
-  if (plainWordsPlan.type === "ask") {
-    const fullReply = plainWordsPlan.text;
-    const conversationPersisted = await saveConversationTurnBestEffort(
-      cleanSessionId,
-      cleanMessage,
-      fullReply,
-      ownerId,
-    );
-    sendEvent("token", { token: fullReply });
-    sendDone({
-      ok: true,
-      mode: "plain-words-ask",
-      memoryAvailable,
-      ...getConversationPersistenceMetadata(conversationPersisted),
-    });
-    res.end();
-    return;
-  }
-  // „Нарисувай ми картинка …“, „направи ми видео …“ (item 3, Team 2's probes
-  // 12 to 14 got ASCII art, SVG code or only a prompt): the command starts
-  // the picture or the video at once, on a card under this answer, as a
-  // short yes to an offer does. The page makes it through /api/images and
-  // /api/videos, which reserve the units. A kind this account cannot make
-  // here goes on to the model, which says so.
-  const plainMedia =
-    plainWordsPlan.type === "media"
-      ? plainWordsPlan.items.filter((item) => (item.kind === "image" ? chatMedia?.images : chatMedia?.video))
-      : [];
-  if (plainMedia.length) {
-    // The same words and price as a yes to an offer („Правя картинката.
-    // Отнема до половин минута.“, with what it costs a member).
-    const started = mediaYesReply(
-      { items: plainMedia, offered: plainMedia, missing: null, offeredMissing: null },
-      { made: new Set(), member: !ownerToolsAllowed, english: useEnglishReplyFallback(language) },
-    );
-    const video = plainMedia[0].kind === "video";
-    const fullReply = started.text;
-    // The descriptions go with this reply, so the page's lines for what it
-    // started count while the reply is kept (pageTurnsKnownToServer).
-    const conversationPersisted = await saveConversationTurnBestEffort(
-      cleanSessionId,
-      cleanMessage,
-      fullReply,
-      ownerId,
-      { mediaStarted: (started.media?.items || []).map((item) => pageLineBrief(item.prompt)) },
-    );
-    sendEvent("token", { token: fullReply });
-    sendDone({
-      ok: true,
-      mode: "plain-words-media",
-      media: started.media,
-      memoryAvailable,
-      ...getConversationPersistenceMetadata(conversationPersisted),
-    });
-    console.info(`[Chat] Plain words ${video ? "video" : "picture"} started for ${cleanSessionId}`);
-    res.end();
-    return;
-  }
   const fallbackCapabilityRequests = !avatarTurn.resolved && !memoryAction
     ? filterCapabilityRequestsForIdentity(
         withPlainWordsRequests(

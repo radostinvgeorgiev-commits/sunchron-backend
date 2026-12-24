@@ -163,7 +163,7 @@ function stubModels(t, { plain = { action: "none" }, scenes = null, reply = "ÐžÑ
   const count = { plain: 0, scenes: 0, chat: 0 };
   t.mock.method(globalThis, "fetch", async (url, options = {}) => {
     const body = JSON.parse(options.body || "{}");
-    if (String(url).includes("generativelanguage.googleapis.com")) {
+    if (new URL(String(url)).hostname === "generativelanguage.googleapis.com") {
       const prompt = JSON.stringify(body.contents || "");
       // Anything but a request for JSON is a Council adviser (gemini-api).
       let text = body.generationConfig?.responseMimeType ? '{"calls":[]}' : reply;

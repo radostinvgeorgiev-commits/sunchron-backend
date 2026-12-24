@@ -113,7 +113,7 @@ test("a missing Google permission points at the allow link and stays out of the 
   assert.equal(other.chatOnly, undefined);
   // The allow step is neither saved to the journal nor offered as a journal button.
   assert.match(app, /if \(fromStructuredResult && !next\.chatOnly\) \{/u);
-  assert.match(app, /if \(!next\.chatOnly\) card\.append\(openButton\);/u);
+  assert.match(app, /if \(!next\.chatOnly && !yes\) card\.append\(openButton\);/u);
 });
 
 test("with a pictures and video card, the Next card shows the answer's own offer that a yes makes", async () => {
@@ -167,14 +167,47 @@ test("with a pictures and video card, the Next card shows the answer's own offer
   const projectCard = run(offer, { ...project, media });
   assert.match(projectCard.querySelector("p").textContent, /правя видеото/u);
   assert.deepEqual(saved, [project.projectRun.nextStep]);
-  assert.equal(projectCard.querySelector("button").textContent, "Добави в Дневника");
-  projectCard.querySelector("button").click();
-  assert.deepEqual(saved, [project.projectRun.nextStep, "напиши „да“ и правя видеото."]);
+  // Its one button is the yes itself (RADKO 24.12.2026), no journal button.
+  assert.deepEqual([...projectCard.querySelectorAll("button")].map((button) => button.textContent), ["Да, направи го"]);
   saved.length = 0;
   const scopeCard = run(offer, { ...scope, media });
   assert.match(scopeCard.querySelector("p").textContent, /правя видеото/u);
   assert.deepEqual(saved, [], "nothing goes to the journal by itself");
-  assert.equal(scopeCard.querySelector("button").textContent, "Добави в Дневника");
+  assert.equal(scopeCard.querySelector("button").textContent, "Да, направи го");
+  window.close();
+});
+
+test("„Да, направи го“ sends the yes the step asks for, and „Съвет“ gets its own button", async () => {
+  const { JSDOM } = await import("jsdom");
+  const { window } = new JSDOM("<div class='assistant-turn'><div class='message'></div><div class='message-actions'></div></div>");
+  const sent = [];
+  const state = { chatBusy: false };
+  const start = app.indexOf("function cleanNextStep(");
+  const end = app.indexOf("function memoryCandidateCategoryLabel(");
+  const page = new Function(
+    "document", "globalThis", "chatText", "renderAgentText", "state", "elements", "resizeChatInput", "sendMessage",
+    `${app.slice(start, end)}\nreturn { showNextStep, showCouncilMediaAction, stepYesWord };`,
+  )(window.document, {}, (value) => value, () => {}, state, {}, () => {}, (options) => sent.push(options));
+  const message = window.document.querySelector(".message");
+  const media = { start: false, items: [{ kind: "image", units: 2 }, { kind: "video", units: 500 }] };
+  page.showNextStep(message, "Описание\n\nСледва: напиши „да“ и правя картинката и видеото.", { media });
+  const button = window.document.querySelector(".next-step-confirm");
+  assert.equal(button.textContent, "Да, направи го · 502 единици");
+  state.chatBusy = true;
+  button.click();
+  assert.deepEqual(sent, [], "nothing while an answer is being written");
+  state.chatBusy = false;
+  button.click();
+  assert.deepEqual(sent, [{ say: "да" }]);
+  assert.equal(page.stepYesWord("say yes and I will make the video"), "yes");
+  assert.equal(page.stepYesWord("Sag „ja“ und ich mache das Bild"), "ja");
+  assert.equal(page.stepYesWord("Обади се на Ана"), "");
+  window.document.querySelector(".next-step-card").remove();
+  page.showCouncilMediaAction(message, "video", "Направи ми видео");
+  const council = window.document.querySelector(".next-step-confirm");
+  assert.equal(council.textContent, "Изключи Съвет и направи видеото");
+  council.click();
+  assert.deepEqual(sent[1], { say: "Направи ми видео", withoutCouncil: true });
   window.close();
 });
 

@@ -986,18 +986,68 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect(asked.length === 1 && asked[0].path === "/api/images" && asked[0].prompt === "котка на луната", `менюто „+“ не изпрати текста от полето: ${JSON.stringify(asked)}`);
     expect((await page.inputValue("#chatInput")) === "", "полето не се изчисти");
   });
-  await step(`${label}: белите карти „Следва“ и предложения за медия са скрити`, async () => {
+  const chatFree = () => page.waitForFunction(() => !document.getElementById("chatInput").disabled, null, { timeout: 10000 });
+  // Waits until the page has asked for this many pictures, clips and joins.
+  const made = async (total, message) => {
+    for (let tries = 0; media.length < total && tries < 100; tries += 1) await page.waitForTimeout(100);
+    expect(media.length === total, `${message}: ${media.length} вместо ${total}`);
+    await page.waitForTimeout(400);
+    await chatFree();
+  };
+  await step(`${label}: белите карти са скрити, а „Да, направи го“ прави картинките и видеото`, async () => {
     const before = media.length;
     await send("Напиши реклама за кафене с картинки и видео");
     await page.waitForFunction(() => !document.getElementById("chatInput").disabled, null, { timeout: 8000 });
     await page.waitForTimeout(300);
-    for (const selector of [".next-step-card", ".media-proposals"]) {
+    for (const selector of [".next-step-card:not(.next-step-yes)", ".media-proposals"]) {
       const locator = page.locator(selector);
       if (await locator.count()) {
         expect(await locator.last().isHidden(), `картата ${selector} не е скрита`);
       }
     }
     expect(media.length === before, "направи медия без „ДА ДАВАЙ“");
+    const yes = last().locator(".next-step-confirm");
+    expect((await yes.innerText()).trim() === "Да, направи го", `бутонът е: ${await yes.innerText()}`);
+    // What the person is writing stays in the box.
+    await page.fill("#chatInput", "недописано");
+    await yes.click();
+    await made(before + 3, "бутонът не направи двете картинки и видеото");
+    expect(requests.at(-1).message === "да", `бутонът изпрати: ${requests.at(-1).message}`);
+    expect((await page.inputValue("#chatInput")) === "недописано", "бутонът изтри написаното в полето");
+    await page.fill("#chatInput", "");
+    expect((await page.locator(".next-step-yes").count()) === 0, "старият бутон остана");
+  });
+  await step(`${label}: копираният ред „Следва: напиши „да“…“ също е „да“`, async () => {
+    const before = media.length;
+    await send("Идея за пост с картинка и бележка");
+    await last().locator(".next-step-confirm, .message").first().waitFor();
+    await chatFree();
+    await send("Следва: напиши „да“ и правя картинката.");
+    await made(before + 1, "копираният ред не направи картинката");
+  });
+  await step(`${label}: клип от 24 секунди — три сцени, после едно видео`, async () => {
+    const before = media.length;
+    await send("Направи 24-секунден клип за кафене");
+    await made(before + 4, "сцените не се направиха и слепиха");
+    const asked = media.slice(before);
+    expect(asked.slice(0, 3).every((item, at) => item.path === "/api/videos" && item.prompt.startsWith(`Сцена ${at + 1} `) && item.durationSeconds === 8 && item.aspectRatio === "9:16"), `сцените са: ${JSON.stringify(asked)}`);
+    expect(asked[3].path === "/api/videos/join" && asked[3].lengths.length === 3, "трите сцени не се слепиха");
+    expect((await page.locator(".joined-video").count()) === 1, "няма едно общо видео");
+    expect((await page.locator(".messages, #chatMessages").first().innerText()).includes("3 сцени по 8 секунди"), "не пише колко сцени се правят");
+  });
+  await step(`${label}: „Съвет“ + видео — бутон „Изключи Съвет и направи видеото“`, async () => {
+    await page.locator(".composer-pickers #councilModeBtn").click();
+    await page.locator('input[name="councilProvider"]').first().check();
+    await send("Направи ми видео с куче");
+    await chatFree();
+    expect(requests.at(-1).council === true, "Съветът не е включен в заявката");
+    const button = last().locator(".next-step-confirm");
+    expect((await button.innerText()).trim() === "Изключи Съвет и направи видеото", "няма бутон");
+    await button.click();
+    await page.waitForTimeout(300);
+    await chatFree();
+    const sent = requests.at(-1);
+    expect(sent.message === "Направи ми видео с куче" && sent.council === false && sent.withoutCouncil === true, "бутонът не изпрати същото без Съвет");
   });
   await step(`${label}: „Отвори отстрани“ показва документа и графика от таблица`, async () => {
     await page.evaluate(() =>

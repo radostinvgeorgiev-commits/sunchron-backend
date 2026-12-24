@@ -97,8 +97,8 @@
   // The person's line for a picture or a clip: shown whole, remembered brief.
   // Like the progress line and the result, it is the page's own turn, with
   // no retry or edit.
-  const askedFor = (chat, sign, description, typed) => {
-    chat.append("user", `${sign} ${description}`, { media: true, remember: false });
+  const askedFor = (chat, sign, description, typed, place = "") => {
+    chat.append("user", `${sign} ${place ? `${place}: ` : ""}${description}`, { media: true, remember: false });
     chat.remember?.("user", `${sign} ${brief(description)}`, { typed });
   };
   // From the chat a description waits while an answer or another picture is
@@ -251,11 +251,15 @@
     if (!description) return false;
     const chat = globalThis.SynchronChat;
     const typed = typeof prompt !== "string";
-    askedFor(chat, "🎬", description, typed);
+    // One scene of a longer clip: its place, length and shape come from the
+    // server, and the page joins the scenes after the last one (joinScenes).
+    const { scene } = options;
+    const place = scene ? text("Сцена {index} от {count}", { index: scene.index, count: scene.count }) : "";
+    askedFor(chat, "🎬", description, typed, place);
     chat.setBusy(true);
     const bubble = chat.append(
       "agent",
-      text("🎬 Правя видеото… това отнема от една до четири минути. Не затваряй страницата."),
+      `${place ? `${place}. ` : ""}${text("🎬 Правя видеото… това отнема от една до четири минути. Не затваряй страницата.")}`,
       { remember: false, media: true },
     );
     try {
@@ -263,7 +267,10 @@
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: description }),
+        body: JSON.stringify({
+          prompt: description,
+          ...(scene ? { durationSeconds: scene.seconds, aspectRatio: scene.aspectRatio } : {}),
+        }),
       });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
@@ -299,7 +306,8 @@
       figure.append(video, actions);
       figure.__clip = blob;
       bubble.replaceChildren(figure);
-      offerJoin();
+      if (scene) figure.__scene = scene;
+      else offerJoin();
       const made = text("🎬 Направих видео: {prompt}", { prompt: brief(description) });
       bubble.dataset.rawText = made;
       chat.remember?.("assistant", made, { typed });
@@ -330,6 +338,18 @@
     button.textContent = text("🎞 Слепи {count} видеа в едно", { count });
     button.addEventListener("click", () => void joinVideos(clips.slice(-count)));
     clips[clips.length - 1].querySelector(".video-actions")?.append(button);
+  }
+
+  // The scenes of one longer clip, in their order, into one video; false when
+  // one of them is no longer on the page.
+  async function joinScenes(clip, count) {
+    const scenes = new Map(
+      madeClips()
+        .filter((figure) => figure.__scene?.clip === clip)
+        .map((figure) => [figure.__scene.index, figure]),
+    );
+    if (scenes.size !== count) return false;
+    return joinVideos([...scenes].sort(([a], [b]) => a - b).map(([, figure]) => figure));
   }
 
   async function joinVideos(clips) {
@@ -408,7 +428,7 @@
     const prompt = eventPrompt(event);
     void makeVideo(prompt, { fromChat: prompt !== undefined });
   });
-  globalThis.SynchronMedia = { drawImage, makeVideo };
+  globalThis.SynchronMedia = { drawImage, makeVideo, joinScenes };
 
   // A made clip's file is freed when its turn leaves the chat (a new chat,
   // another conversation, a retry of an earlier answer).

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { DEFAULT_CLAUDE_CHAT_MODEL } from "./novariumService.js";
 import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
 import { logSafeError } from "../utils/safeLogging.js";
+import { claudeAuthHeaders, hasClaudeAccess } from "./claudeAuth.js";
 
 // "Работа с Claude": a person hands a bigger task to Claude, which works in
 // Anthropic's closed container with its ready skills (presentation, Word,
@@ -147,7 +148,12 @@ export function createClaudeWorkService({ store, env = process.env, fetchImpl = 
   const db = () => (runtimeStore ||= createFirestoreDocumentStore({ env }));
   const apiKey = () => env.ANTHROPIC_API_KEY;
   const model = () => env.CLAUDE_WORK_MODEL || env.ANTHROPIC_MODEL || DEFAULT_CLAUDE_CHAT_MODEL;
-  const headers = (extra = {}) => ({ "x-api-key": apiKey(), "anthropic-version": "2023-06-01", ...extra });
+  const connected = () => hasClaudeAccess(env);
+  const headers = async (extra = {}) => ({
+    ...(await claudeAuthHeaders({ apiKey: apiKey(), env, fetchImpl })),
+    "anthropic-version": "2023-06-01",
+    ...extra,
+  });
 
   async function readFiles(ownerId) {
     const row = await db().get(CLAUDE_WORK_COLLECTION, ownerKey(ownerId));
@@ -158,11 +164,11 @@ export function createClaudeWorkService({ store, env = process.env, fetchImpl = 
   // or already: 404); otherwise what went wrong, for the log: a status or an
   // error's kind, never a file id or a key.
   async function deleteAtAnthropic(id) {
-    if (!apiKey()) return { code: "CLAUDE_WORK_NO_KEY" };
+    if (!connected()) return { code: "CLAUDE_WORK_NO_KEY" };
     try {
       const response = await fetchImpl(`${API}/files/${encodeURIComponent(id)}`, {
         method: "DELETE",
-        headers: headers(),
+        headers: await headers(),
         signal: AbortSignal.timeout(DELETE_TIMEOUT_MS),
       });
       return response.ok || response.status === 404 ? null : { status: response.status };
@@ -237,7 +243,7 @@ export function createClaudeWorkService({ store, env = process.env, fetchImpl = 
   }
 
   async function fileInfo(id, signal) {
-    const response = await fetchImpl(`${API}/files/${encodeURIComponent(id)}`, { headers: headers(), signal });
+    const response = await fetchImpl(`${API}/files/${encodeURIComponent(id)}`, { headers: await headers(), signal });
     if (!response.ok) return { id, name: "file", mimeType: "application/octet-stream", size: 0 };
     const data = await response.json();
     return {
@@ -254,7 +260,7 @@ export function createClaudeWorkService({ store, env = process.env, fetchImpl = 
     if (!task) throw new ClaudeWorkError("Напиши задачата за Claude.");
     // RADKO 15.12: „Работа с Claude“ is on again (it was off since 28.11,
     // „само Google“). Without the key it says so plainly.
-    if (!apiKey()) {
+    if (!connected()) {
       throw new ClaudeWorkError("„Работа с Claude“ не е настроена: липсва ключът за Claude.", 503, "CLAUDE_WORK_NOT_CONFIGURED");
     }
     const skills = Array.isArray(input.skills) ? input.skills.map(String) : [];
@@ -277,7 +283,7 @@ export function createClaudeWorkService({ store, env = process.env, fetchImpl = 
       try {
         response = await fetchImpl(`${API}/messages`, {
           method: "POST",
-          headers: headers({ "Content-Type": "application/json", "anthropic-beta": claudeWorkBetas(body) }),
+          headers: await headers({ "Content-Type": "application/json", "anthropic-beta": claudeWorkBetas(body) }),
           body: JSON.stringify(body),
           signal,
         });
@@ -326,7 +332,7 @@ export function createClaudeWorkService({ store, env = process.env, fetchImpl = 
     const file = (await readFiles(ownerId)).find((row) => row.id === fileId);
     if (!file) throw new ClaudeWorkError("Файлът не е намерен.", 404, "CLAUDE_WORK_FILE_NOT_FOUND");
     const response = await fetchImpl(`${API}/files/${encodeURIComponent(fileId)}/content`, {
-      headers: headers(),
+      headers: await headers(),
       signal: AbortSignal.timeout(60_000),
     });
     if (!response.ok) throw new ClaudeWorkError("Файлът вече не е достъпен.", 410, "CLAUDE_WORK_FILE_GONE");
@@ -380,7 +386,7 @@ export function createClaudeWorkService({ store, env = process.env, fetchImpl = 
     // failing never holds up the others. Without the key nothing can be
     // deleted, and the list waits as it is.
     async retryPendingDeletes({ limit = PENDING_RETRY_LIMIT } = {}) {
-      if (!apiKey()) return 0;
+      if (!connected()) return 0;
       const pending = await readPending();
       if (!pending?.ids.length) return 0;
       const { done, failed, failure } = await deleteAllAtAnthropic(pending.ids.slice(0, limit));

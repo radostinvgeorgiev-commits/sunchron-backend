@@ -398,6 +398,30 @@ export function buildPickedModelBackupNote(pickedLabel, answeredModel, language 
     : `⚠️ The model you picked, ${picked}, did not answer, so ${answered ? `the backup ${answered}` : "a backup model"} answers instead.`;
 }
 
+// The chat's last resort: when Claude, OpenAI, Gemini or Grok refuses (no
+// balance, a key that ran out, an outage), Google's Vertex AI answers, which
+// works with the site's own Google identity and needs no key.
+export function withVertexBackup(attempts, { configured } = {}) {
+  if (!attempts.length || attempts.some(({ provider }) => provider === "vertex-gemini")) return attempts;
+  return configured ? [...attempts, { provider: "vertex-gemini" }] : attempts;
+}
+
+const ENGINE_NAMES = Object.freeze({
+  openai: "OpenAI",
+  gemini: "Gemini",
+  grok: "Grok",
+  claude: "Claude",
+  "vertex-open": "DeepSeek",
+});
+
+// Said above a reply of the last resort when the person picked no model.
+export function buildVertexBackupNote(failedProvider, language = "bg") {
+  const failed = ENGINE_NAMES[failedProvider] || "";
+  return String(language || "bg").toLowerCase().startsWith("bg")
+    ? `⚠️ ${failed || "Моделът"} не отговори, затова отговаря резервният модел на Google (Vertex).`
+    : `⚠️ ${failed || "The model"} did not answer, so Google's backup model (Vertex) answers instead.`;
+}
+
 export function resolveWorkAgentModel(value) {
   const id = normalizeWorkAgentModel(value);
   return Object.hasOwn(AGENT_MODELS, id)

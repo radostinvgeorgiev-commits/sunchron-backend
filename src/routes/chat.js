@@ -346,6 +346,8 @@ import {
   isRuntimeAiIdentityRequest,
   chatModelChoiceLabel,
   buildPickedModelBackupNote,
+  buildVertexBackupNote,
+  withVertexBackup,
   isWorkContextStatusRequest,
   normalizeInteractionMode,
   resolveWorkAgentProvider,
@@ -5510,7 +5512,7 @@ router.post("/chat", async (req, res) => {
   const preferredModel = resolveWorkAgentModel(
     cleanWorkContext?.agent?.model || chatModelChoice,
   );
-  const attempts = aiProviderConfigured
+  let attempts = aiProviderConfigured
     ? [{ provider: aiProvider, model: preferredModel }]
     : [];
   // If the picked model fails (overloaded, retired), the site default answers.
@@ -5552,6 +5554,13 @@ router.post("/chat", async (req, res) => {
       }
     }
   }
+  // In the chat Vertex AI stands behind every other engine (Work has its own
+  // chain above and keeps its tool results with the picked engine).
+  const ownBackups = attempts.length;
+  if (!isWork) {
+    attempts = withVertexBackup(attempts, { configured: isAiProviderConfigured("vertex-gemini") });
+  }
+  const vertexAdded = attempts.length > ownBackups;
   const sendCapabilityFallback = async () => {
     const fullReply = [...capabilityReplies, memoryReply]
       .filter(Boolean)
@@ -5627,8 +5636,9 @@ router.post("/chat", async (req, res) => {
   // model is tried; the backups then share the short per-attempt window.
   // At least the default two minutes: a short per-provider cap in Cloud Run
   // (GROK_TIMEOUT_MS=30000) otherwise cuts Grok off again after 30 s.
+  // A first engine whose only backup is Vertex keeps its full time too.
   const pickedAttemptTimeoutMs =
-    explicitChatModel && attempts.length > 1
+    (explicitChatModel && attempts.length > 1) || (vertexAdded && ownBackups === 1)
       ? Math.max(
           DEFAULT_AI_TIMEOUT_MS,
           getAiProviderTimeoutMs(attempts[0].provider),
@@ -5638,7 +5648,7 @@ router.post("/chat", async (req, res) => {
     attempts.length > 1
       ? Math.max(
           DEFAULT_AI_TIMEOUT_MS,
-          pickedAttemptTimeoutMs + WORK_ATTEMPT_TIMEOUT_MS,
+          pickedAttemptTimeoutMs + WORK_ATTEMPT_TIMEOUT_MS * (attempts.length - 1),
         )
       : getAiProviderTimeoutMs(
           attempts[0].provider,
@@ -5704,7 +5714,9 @@ router.post("/chat", async (req, res) => {
           aiResponse.model,
           language,
         )
-      : "";
+      : vertexAdded && answeredAttemptIndex === attempts.length - 1
+        ? buildVertexBackupNote(attempts[0].provider, language)
+        : "";
     const rawReply = identityReply
       ? `Този отговор реално е обработен от ${aiResponse.provider} · ${aiResponse.model}.`
       : withGoogleAllowLinks(withTruncationNote(aiResponse, language), capabilityResults, language);

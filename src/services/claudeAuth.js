@@ -17,10 +17,10 @@ const RETRY_AFTER_MS = 60_000;
 
 // The identifiers from the Claude Console. They are not secrets.
 export const CLAUDE_FEDERATION_DEFAULTS = Object.freeze({
-  ANTHROPIC_FEDERATION_RULE_ID: "",
-  ANTHROPIC_ORGANIZATION_ID: "",
-  ANTHROPIC_SERVICE_ACCOUNT_ID: "",
-  ANTHROPIC_WORKSPACE_ID: "",
+  ANTHROPIC_FEDERATION_RULE_ID: "fdrl_01CooVVwaJ3CprkuqoCB23mL",
+  ANTHROPIC_ORGANIZATION_ID: "6a7c7ea5-aa8e-4552-892e-4d839fbec04a",
+  ANTHROPIC_SERVICE_ACCOUNT_ID: "svac_013vV8zRsSPwFmBpyXqk9StT",
+  ANTHROPIC_WORKSPACE_ID: "wrkspc_01DykWeo6jiCjgyTC7hMXPWw",
 });
 
 let cached = null;
@@ -99,8 +99,8 @@ export async function claudeAuthHeaders({
 // The service account the Console rule has to trust: its address and numeric
 // id, read from the identity token. Shown only to the owner, until the
 // identifiers are filled in. Never returns the token itself.
-export async function describeClaudeIdentity({ env = process.env, fetchImpl = fetch } = {}) {
-  if (!env.K_SERVICE || claudeFederationConfig(env)) return null;
+export async function describeClaudeIdentity({ env = process.env, fetchImpl = fetch, defaults = CLAUDE_FEDERATION_DEFAULTS } = {}) {
+  if (!env.K_SERVICE || claudeFederationConfig(env, defaults)) return null;
   try {
     const token = await fetchIdentityToken(fetchImpl);
     const claims = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));

@@ -666,7 +666,6 @@
   Claude“ спряха с 401.
 - Решение на собственика: сайтът влиза в Claude със самоличността на Cloud Run,
   без ключ, който изтича. `ANTHROPIC_API_KEY` остава резерва.
-- Остава: в Claude Console → Settings → Workload identity → Connect workload →
-  Google Cloud (вход на собственика), после четирите идентификатора влизат в
-  `src/services/claudeAuth.js`. Email и sub на услугата се виждат в
-  самопроверката.
+- Направено: собственикът създаде правилото `novariumai-cloud-run` в Claude
+  Console (workspace cloudaicore); идентификаторите са в
+  `src/services/claudeAuth.js`.

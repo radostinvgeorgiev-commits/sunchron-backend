@@ -35,7 +35,8 @@ function fakeGoogle({ exchangeStatus = 200 } = {}) {
 beforeEach(() => resetClaudeAuthCache());
 
 test("without the identifiers or outside Cloud Run the key is used", async () => {
-  assert.equal(claudeFederationConfig({ K_SERVICE: "site" }), null);
+  assert.equal(claudeFederationConfig({ K_SERVICE: "site" }, {}), null);
+  assert.match(claudeFederationConfig({ K_SERVICE: "site" }).federation_rule_id, /^fdrl_/u);
   assert.equal(claudeFederationConfig({ ...env, K_SERVICE: "" }), null);
   assert.equal(hasClaudeAccess({}), false);
   assert.equal(hasClaudeAccess(env), true);
@@ -56,6 +57,7 @@ test("the Google identity token is exchanged once and reused until it nears expi
     federation_rule_id: "fdrl_1",
     organization_id: "org-1",
     service_account_id: "svac_1",
+    workspace_id: "wrkspc_01DykWeo6jiCjgyTC7hMXPWw",
   });
   time = 550_000;
   await get();
@@ -88,6 +90,6 @@ test("a chat answer works with no key at all", async () => {
 test("the service account is described only while the identifiers are missing", async () => {
   const jwt = `h.${Buffer.from(JSON.stringify({ email: "a@b.iam", sub: "42" })).toString("base64url")}.s`;
   const fetchImpl = async () => new Response(jwt);
-  assert.deepEqual(await describeClaudeIdentity({ env: { K_SERVICE: "site" }, fetchImpl }), { email: "a@b.iam", sub: "42" });
+  assert.deepEqual(await describeClaudeIdentity({ env: { K_SERVICE: "site" }, fetchImpl, defaults: {} }), { email: "a@b.iam", sub: "42" });
   assert.equal(await describeClaudeIdentity({ env, fetchImpl }), null);
 });

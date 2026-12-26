@@ -1197,5 +1197,12 @@
   "Tactics": "Tactică",
   "This is general informational and educational content, not financial or investment advice.": "Acestea sunt informații generale și educaționale, nu consultanță financiară sau de investiții.",
   "Informational sports analysis and statistics only — no betting, gambling, or wagering advice.": "Doar analiză sportivă și statistici informative — fără pariuri sau jocuri de noroc.",
-  "Fixture": "Partidă"
+  "Fixture": "Partidă",
+  "Yes, make it": "Da, fă-o",
+  "Turn the Council off and make the video": "Oprește Consiliul și fă videoclipul",
+  "Turn the Council off and make the picture": "Oprește Consiliul și fă imaginea",
+  "Scene {index} of {count}": "Scena {index} din {count}",
+  "{made} of {count} scenes are ready.": "{made} din {count} scene sunt gata.",
+  "Join the scenes": "Unește scenele",
+  "Make the rest and join them": "Fă scenele rămase și unește-le"
 }

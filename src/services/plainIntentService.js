@@ -536,8 +536,8 @@ function readerInstructions(now) {
     "- todos.read: show the person's own to-do list („Моите задачи“, „какви задачи имам“).",
     "- todos.add: add a task to the person's own to-do list.",
     "- image.make: draw or generate a picture, photo or logo now.",
-    "- video.make: make a new short video now.",
-    "  An ad, a post, a campaign or a script with pictures or video in it is none: the assistant writes it first and offers its pictures.",
+    "- video.make: make a new video clip now, also an advertising clip, of any length („направи ми 39-секунден рекламен клип за кафето ми“).",
+    "  An ad, a post or a campaign with no word for a video clip, a campaign with several pictures or videos, and a script, an idea or a text for a video are none: the assistant writes them first and offers its pictures.",
     "- none: anything else. A question about how to do something or whether you can, talk about these things, a request for later or for someone else's account, a request not to do it, work tasks of a project or GitHub, a YouTube video to summarise, the person's added files („Моите файлове“), or anything you are not sure about.",
     "",
     "The person may write Bulgarian in Latin letters, in capitals, with typos or as speech to text: „ISKAM DA PATI MEIL DO MEN“ is „искам да пратя мейл до мен“, „пошата“ is „пощата“, „кви“ is „какви“, „каво“ is „какво“.",
@@ -552,7 +552,7 @@ function readerInstructions(now) {
     "- query: for mail.read, Gmail search words when the person asks for some mail (a sender, a topic, newer_than:1d for today), else \"\"; for contacts.read, the name or word to look for in its basic form („счетоводителя“ is „счетоводител“, „иван“ is „Иван“); for files.read, words of a file name, else \"\".",
     "- contactName, contactEmail, contactPhone (contacts.create).",
     "- taskText (todos.add): the task as a short instruction in correct spelling, without its date words („Обади се на банката“); taskDate: its date as YYYY-MM-DD when the person gives one („утре“), else \"\".",
-    "- picture (image.make, video.make): a detailed description of what to show, in the person's language: everything they asked for, with a fitting style, colours and light; for a logo, a clean logo on a plain background.",
+    "- picture (image.make, video.make): a detailed description of what to show, in the person's language: everything they asked for, with a fitting style, colours and light, and the clip's length in seconds when they gave one; for a logo, a clean logo on a plain background.",
     "",
     `Today is ${now.weekday} (${now.weekdayBg}), ${now.date}, ${now.time} in Europe/Sofia.`,
   ].join("\n");
@@ -602,10 +602,27 @@ function parseIntent(content) {
 
 // The reader's answer, or null when it is not configured, fails or answers
 // something else: then the chat goes on as before.
-export async function readPlainIntent({
-  message,
-  turns = [],
-  now = sofiaNow(),
+export async function readPlainIntent({ message, turns = [], now = sofiaNow(), ...access } = {}) {
+  if (typeof message !== "string" || !message.trim()) return null;
+  return requestPlainJson({
+    ...access,
+    label: "PlainWords",
+    content: buildPlainIntentInput({ message, turns, now }),
+    schema: PLAIN_INTENT_SCHEMA,
+    schemaName: "novarium_plain_intent",
+    parse: parseIntent,
+  });
+}
+
+// One small model call that answers with JSON: the first provider whose
+// answer `parse` accepts (anything but null) wins; null when none does. Also
+// used for the scenes of a longer clip (videoScenesService.js).
+export async function requestPlainJson({
+  label,
+  content: prompt,
+  schema,
+  schemaName,
+  parse,
   apiKey = process.env.OPENAI_API_KEY,
   geminiApiKey = process.env.GEMINI_API_KEY,
   geminiModel = process.env.GEMINI_PLANNER_MODEL ||
@@ -624,12 +641,12 @@ export async function readPlainIntent({
   vertexReady = isVertexAiConfigured(),
   vertexRequest = requestVertexAiGeminiResponse,
 } = {}) {
-  if ((!vertexReady && !geminiApiKey && !apiKey) || typeof message !== "string" || !message.trim()) return null;
+  if ((!vertexReady && !geminiApiKey && !apiKey) || !prompt) return null;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const input = [
-      { role: "user", content: buildPlainIntentInput({ message, turns, now }) },
+      { role: "user", content: prompt },
     ];
     const providers = [
       vertexReady && {
@@ -650,8 +667,8 @@ export async function readPlainIntent({
         apiKey,
         model,
         request,
-        outputSchema: PLAIN_INTENT_SCHEMA,
-        outputSchemaName: "novarium_plain_intent",
+        outputSchema: schema,
+        outputSchemaName: schemaName,
         verbosity: "low",
       },
     ].filter(Boolean);
@@ -666,13 +683,13 @@ export async function readPlainIntent({
         });
         const content =
           typeof response === "string" ? response : response?.text || "";
-        const intent = parseIntent(content);
-        if (intent) return intent;
+        const parsed = parse(content);
+        if (parsed) return parsed;
         // Only the reason, never the person's words.
-        console.error(`[PlainWords] ${name}: no action in the answer (${Date.now() - started} ms)`);
+        console.error(`[${label}] ${name}: no usable answer (${Date.now() - started} ms)`);
       } catch (error) {
         const reason = controller.signal.aborted ? "timeout" : error?.code || error?.name || "error";
-        console.error(`[PlainWords] ${name} failed: ${String(reason).slice(0, 60)} (${Date.now() - started} ms)`);
+        console.error(`[${label}] ${name} failed: ${String(reason).slice(0, 60)} (${Date.now() - started} ms)`);
         if (controller.signal.aborted) break;
       }
     }

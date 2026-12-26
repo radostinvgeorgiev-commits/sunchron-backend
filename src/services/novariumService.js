@@ -10,6 +10,7 @@ import {
   resolveVertexAiTimeoutMs,
 } from "./vertexAiGeminiService.js";
 import { requestVertexOpenModel } from "./vertexOpenModelsService.js";
+import { claudeAuthHeaders, claudeFederationConfig, hasClaudeAccess } from "./claudeAuth.js";
 
 const DEFAULT_OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
 export const DEFAULT_GEMINI_API_URL =
@@ -456,6 +457,7 @@ async function describeClaudeError(response) {
 
 export async function requestClaudeResponse({
   apiKey = process.env.ANTHROPIC_API_KEY,
+  env = process.env,
   apiUrl = "https://api.anthropic.com/v1/messages",
   input,
   model = process.env.ANTHROPIC_MODEL || DEFAULT_CLAUDE_CHAT_MODEL,
@@ -463,7 +465,7 @@ export async function requestClaudeResponse({
   signal,
   maxTokens = 2048,
 }) {
-  if (!apiKey) {
+  if (!apiKey && !claudeFederationConfig(env)) {
     throw new NovariumError(
       "Claude не е конфигуриран.",
       "CLAUDE_NOT_CONFIGURED",
@@ -485,7 +487,7 @@ export async function requestClaudeResponse({
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "x-api-key": apiKey,
+      ...(await claudeAuthHeaders({ apiKey, env, fetchImpl })),
       "anthropic-version": "2023-06-01",
     },
     body: JSON.stringify({
@@ -600,7 +602,7 @@ export function isAiProviderConfigured(provider, env = process.env) {
     case "grok":
       return Boolean(env.GROK_API_KEY);
     case "claude":
-      return Boolean(env.ANTHROPIC_API_KEY);
+      return hasClaudeAccess(env);
     case "vertex-gemini":
     case "vertex-open":
       return isVertexAiConfigured(env);

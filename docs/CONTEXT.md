@@ -659,3 +659,14 @@
   ChatGPT Codex на всеки PR трябва да се изключи (настройва се в ChatGPT
   Codex или чрез приложението `chatgpt-codex-connector` в GitHub, не в
   кода).
+
+## 2026-12-26 — Claude без ключ (Workload Identity Federation)
+
+- Двата ключа за Claude изтекоха (на 22.12 и 25.12) и чатът и „Работа с
+  Claude“ спряха с 401.
+- Решение на собственика: сайтът влиза в Claude със самоличността на Cloud Run,
+  без ключ, който изтича. `ANTHROPIC_API_KEY` остава резерва.
+- Остава: в Claude Console → Settings → Workload identity → Connect workload →
+  Google Cloud (вход на собственика), после четирите идентификатора влизат в
+  `src/services/claudeAuth.js`. Email и sub на услугата се виждат в
+  самопроверката.

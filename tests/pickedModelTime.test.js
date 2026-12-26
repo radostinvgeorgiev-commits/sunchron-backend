@@ -11,16 +11,16 @@ const source = readFileSync(new URL("../src/routes/chat.js", import.meta.url), "
 test("a picked model gets its full provider time, not the 30 s backup window", () => {
   assert.match(
     source,
-    /const pickedAttemptTimeoutMs =\s*explicitChatModel && attempts\.length > 1\s*\? Math\.max\(\s*DEFAULT_AI_TIMEOUT_MS,\s*getAiProviderTimeoutMs\(attempts\[0\]\.provider\),?\s*\)/u,
+    /const pickedAttemptTimeoutMs =\s*\(explicitChatModel && attempts\.length > 1\) \|\| \(vertexAdded && ownBackups === 1\)\s*\? Math\.max\(\s*DEFAULT_AI_TIMEOUT_MS,\s*getAiProviderTimeoutMs\(attempts\[0\]\.provider\),?\s*\)/u,
   );
   assert.match(
     source,
     /index === 0 && pickedAttemptTimeoutMs\s*\? pickedAttemptTimeoutMs\s*: Math\.min\(\s*WORK_ATTEMPT_TIMEOUT_MS/u,
   );
-  // The whole request leaves room for one backup after the picked model.
+  // The whole request leaves room for every backup after the picked model.
   assert.match(
     source,
-    /Math\.max\(\s*DEFAULT_AI_TIMEOUT_MS,\s*pickedAttemptTimeoutMs \+ WORK_ATTEMPT_TIMEOUT_MS,?\s*\)/u,
+    /Math\.max\(\s*DEFAULT_AI_TIMEOUT_MS,\s*pickedAttemptTimeoutMs \+ WORK_ATTEMPT_TIMEOUT_MS \* \(attempts\.length - 1\),?\s*\)/u,
   );
 });
 

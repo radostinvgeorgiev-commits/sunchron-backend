@@ -18,6 +18,7 @@ import { filterCapabilityRequestsForIdentity } from "./memberCapabilityPolicy.js
 import { isIdentityPlatformConfigured } from "../config/authBackend.js";
 import { createIdentityPlatformAuthClient } from "./identityPlatformAuthClient.js";
 import { renewalOutcome } from "./userAuthService.js";
+import { describeClaudeIdentity, hasClaudeAccess } from "./claudeAuth.js";
 
 // A self-test the owner's connector can run instead of clicking through the
 // site by hand. Every check is a real call (a few cents of AI use in total),
@@ -216,7 +217,7 @@ export async function runSelfTest({
   });
 
   const pdf = check("PDF · четене на документ", async () => {
-    if (!env.ANTHROPIC_API_KEY) throw skip("няма Claude ключ");
+    if (!hasClaudeAccess(env)) throw skip("няма достъп до Claude");
     const result = await readDocument({
       image: {
         dataUrl: `data:application/pdf;base64,${tinyPdf(`NovariumAI TEST ${marker}`).toString("base64")}`,
@@ -351,7 +352,7 @@ export async function runSelfTest({
   const claudeWork = check(
     "Работа с Claude · задача и файл",
     async () => {
-      if (!env.ANTHROPIC_API_KEY) throw skip("няма Claude ключ");
+      if (!hasClaudeAccess(env)) throw skip("няма достъп до Claude");
       const ownerId = `self-test-${randomUUID()}`;
       const service = claudeWorkService || createClaudeWorkService({ env });
       try {
@@ -379,7 +380,9 @@ export async function runSelfTest({
 
   const checks = await Promise.all([...chatChecks, voice, meeting, pdf, share, knowledge, library, avatar, branches, lists, openModels, claudeWork, signInRenewal]);
   const failed = checks.filter(({ status }) => status === "fail").length;
+  const claudeIdentity = await describeClaudeIdentity({ env });
   return {
+    ...(claudeIdentity ? { claudeIdentity } : {}),
     status: failed ? "fail" : "pass",
     passed: checks.filter(({ status }) => status === "pass").length,
     failed,
@@ -403,5 +406,8 @@ export function formatSelfTest(result) {
         `${icon[status]} ${name}${detail ? ` — ${detail}` : ""}${status === "skipped" ? "" : ` (${ms} ms)`}`,
     ),
     `Не се покрива: ${result.notCovered.join("; ")}.`,
+    ...(result.claudeIdentity
+      ? [`Вход в Claude без ключ (за правилото в Claude Console): email ${result.claudeIdentity.email}, sub ${result.claudeIdentity.sub}.`]
+      : []),
   ].join("\n");
 }

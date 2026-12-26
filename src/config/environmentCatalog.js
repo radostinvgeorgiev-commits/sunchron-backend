@@ -24,6 +24,16 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
       "Claude: Claude Sonnet 5.5 и Opus 5.5 в избора на модел, кодовият агент и четенето на снимки.",
       { requiredNow: true },
     ),
+    ...[
+      "ANTHROPIC_FEDERATION_RULE_ID",
+      "ANTHROPIC_ORGANIZATION_ID",
+      "ANTHROPIC_SERVICE_ACCOUNT_ID",
+      "ANTHROPIC_WORKSPACE_ID",
+    ].map((name) =>
+      general(name, "AI ядро", "Вход в Claude без ключ (Workload Identity Federation); идентификатор от Claude Console, не е таен.", {
+        hasDefault: true,
+      }),
+    ),
     general(
       "ANTHROPIC_MODEL",
       "AI ядро",

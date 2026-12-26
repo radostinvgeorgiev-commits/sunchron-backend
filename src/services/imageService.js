@@ -7,6 +7,7 @@ import {
 } from "./novariumService.js";
 import { isVertexAiConfigured, resolveVertexAiModel } from "./vertexAiGeminiService.js";
 import { publicAiOutputLimit, reservePublicAiFile } from "./publicAiBudget.js";
+import { claudeAuthHeaders, claudeFederationConfig } from "./claudeAuth.js";
 
 const ALLOWED_IMAGE_TYPES = new Set([
   "image/jpeg",
@@ -102,7 +103,7 @@ export async function analyzeImage({
     } catch (error) {
       if (signal?.aborted) throw error;
       console.error(`[Vertex vision] ${error?.code || error?.name || "error"}`.slice(0, 200));
-      if (!geminiAccessKey && !claudeAccessKey && !(modelAccessKey && validated.mimeType !== "application/pdf")) {
+      if (!geminiAccessKey && !(claudeAccessKey || claudeFederationConfig(env)) && !(modelAccessKey && validated.mimeType !== "application/pdf")) {
         throw new ImageServiceError(
           `Разпознаването на ${validated.mimeType === "application/pdf" ? "документа" : "снимката"} не успя. Опитай пак.`,
           502,
@@ -125,8 +126,9 @@ export async function analyzeImage({
       signal,
     });
   }
-  if (claudeAccessKey) {
+  if (claudeAccessKey || claudeFederationConfig(env)) {
     return analyzeWithClaude({
+      env,
       validated,
       prompt,
       context,
@@ -324,7 +326,7 @@ export async function analyzeImage({
   return text;
 }
 
-async function analyzeWithClaude({ validated, prompt, context, fetchImpl, apiKey, model, signal }) {
+async function analyzeWithClaude({ validated, prompt, context, env, fetchImpl, apiKey, model, signal }) {
   const base64 = validated.dataUrl.slice(`data:${validated.mimeType};base64,`.length);
   const isPdf = validated.mimeType === "application/pdf";
   await reservePublicAiFile("claude", model);
@@ -332,7 +334,7 @@ async function analyzeWithClaude({ validated, prompt, context, fetchImpl, apiKey
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "x-api-key": apiKey,
+      ...(await claudeAuthHeaders({ apiKey, env, fetchImpl })),
       "anthropic-version": "2023-06-01",
     },
     body: JSON.stringify({

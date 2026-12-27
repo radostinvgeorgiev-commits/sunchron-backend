@@ -1086,6 +1086,9 @@ AI търси в тях при всеки въпрос|AI searches them for ever
 AI задачи на аватара|Avatar AI tasks
 Моите данни и управление на профила|My data and account controls
 Памет и данни|Memory and data
+Качи запис от среща|Upload a meeting recording
+Запомнени факти|Remembered facts
+Моите данни и доверие|My data and trust
 Предложения за памет|Memory suggestions
 Провери ядро и AI модели|Check core and AI models
 Проверката може да направи тестови AI заявки и разход. Точната цена не е известна предварително. Да продължа ли?|The check may make test AI requests and incur costs. The exact cost is not known in advance. Continue?
@@ -1101,7 +1104,7 @@ AI задачи на аватара|Avatar AI tasks
 Аватар → Асистенти|Avatar → Assistants
 Gmail · четене|Gmail · read
 Тази проверка е само за четене на имейли. Изпращането е отделно разрешение, не е проверено тук и изисква потвърждение.|This check is for reading mail only. Sending uses a separate permission, is not checked here, and requires confirmation.
-Каузи и забавление|Causes and entertainment
+Каузи и викторина|Causes and quiz
 Два AI модела; единиците зависят от избраните модели.|Two AI models; credits depend on the selected models.
 За потребител: 2 единици за една снимка.|For a user: 2 credits per image.
 Медия, пазар и каузи|Media, marketplace and causes

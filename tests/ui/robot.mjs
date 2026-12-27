@@ -79,11 +79,20 @@ async function openNavigationGroup(page, id) {
 async function clickNavigationAction(page, key) {
   const name = { addons: "Добавки", causes: "Каузи (80%)", knowledge: "Библиотека", meeting: "Запис от среща", search: "Търси в интернет", compare: "Сравни модели" }[key];
   if (!name) throw new Error(`Unknown navigation action: ${key}`);
+  if (key === "meeting") {
+    await page.locator("#attachBtn").click();
+    await page.locator('.plus-menu [data-plus="meeting"]').click();
+    return;
+  }
   await page.locator("#nvRailMore").click();
   const sheet = page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
-  if (key === "addons") {
+  if (key === "addons" || key === "causes") {
     await sheet.getByRole("button",{name:"Аватар",exact:true}).click();
-    await sheet.getByRole("button",{name:"Добавки и плъгини",exact:true}).click();
+    await sheet.getByRole("button",{name:key==="addons"?"Добавки и плъгини":"Каузи (80%)",exact:true}).click();
+  } else if (key === "knowledge") {
+    if(await page.locator("#nvRailMemory").isVisible()) { await sheet.locator(".v2-sheet-close").click(); await page.locator("#nvRailMemory").click(); }
+    else await sheet.getByRole("button",{name:"Памет",exact:true}).click();
+    await sheet.getByRole("button",{name:"Библиотека",exact:true}).click();
   } else await sheet.getByRole("button", { name, exact: true }).click();
 }
 
@@ -332,7 +341,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
   await step(`${label}: менюто „+“ има само новите действия, личното е в навигацията`, async () => {
     await page.click("#attachBtn");
     const keys = await page.locator(".plus-menu > button:visible").evaluateAll((buttons) => buttons.map((button) => button.dataset.plus));
-    const expected = ["file", "task", "reminder", "compare-documents", "draft", "draw", "video", "open-panel"];
+    const expected = ["file", "task", "reminder", "compare-documents", "draft", "draw", "video", "meeting", "open-panel"];
     expect(JSON.stringify(keys) === JSON.stringify(expected), `неочаквани действия в „+“: ${keys.join(", ")}`);
     expect(!(await page.locator('.plus-menu [data-plus="assistant"]').count()), "специалистът е и в „+“ (двоен бутон)");
     await page.keyboard.press("Escape");

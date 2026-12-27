@@ -2,16 +2,13 @@
 import { createSheet, heading, sheetButton, show } from "./sheet.mjs";
 
 const MEMORY_DATA = [
+  { label: "Запомнени факти", icon: "fa-brain", clickId: "memoryBtn" },
   { label: "Библиотека", icon: "fa-book", event: "novarium:knowledge-files" },
-  { label: "Памет", icon: "fa-brain", clickId: "memoryBtn", ownerRailShortcut: true },
-  { label: "Център за доверие", icon: "fa-shield-halved", sheet: "trust" },
   { label: "Предложения за памет", icon: "fa-inbox", clickId: "inboxBtn" },
+  { label: "Моите данни и доверие", icon: "fa-shield-halved", sheet: "trust" },
 ];
-
 const WORK_TOOLS = [
   { label: "Браузър", icon: "fa-globe", openBrowser: true },
-  { label: "Генерирай снимка", icon: "fa-image", event: "novarium:draw-image", creditNote: "За потребител: 2 единици за една снимка." },
-  { label: "Запис от среща", icon: "fa-microphone-lines", event: "novarium:meeting" },
 ];
 
 const COMMUNITY = [
@@ -22,7 +19,6 @@ const COMMUNITY = [
 const OWNER_TOOLS = [
   { label: "Табло и асистенти", icon: "fa-briefcase", href: "/owner", ownerRailShortcut: true },
   { label: "Проекти", icon: "fa-folder-tree", clickId: "projectsMenuBtn", ownerRailShortcut: true },
-  { label: "Памет", icon: "fa-brain", clickId: "memoryBtn", ownerRailShortcut: true },
   { label: "Код", icon: "fa-code", clickId: "codeMenuBtn" },
   { label: "Работен център и връзки", icon: "fa-table-cells-large", clickId: "workCenterBtn" },
   { label: "Работа / Чат", icon: "fa-briefcase", clickId: "workModeToolbarBtn" },
@@ -41,6 +37,7 @@ let sheet = null;
 let ownerSection = null;
 let ownerToolsSheet = null;
 let avatarSheet = null;
+let memorySheet = null;
 const AVATAR = [
   { label: "Асистенти", icon: "fa-list-check", sheet: "specialists", options: { skillsOnly: true } },
   { label: "Специалисти", icon: "fa-user-tie", sheet: "specialists", options: { advisorOnly: true } },
@@ -77,18 +74,6 @@ function appendItems(container, items, dialog, context) {
           if (item.sheet) {
             context.openSheet(item.sheet, ...(item.options ? [item.options] : item.section ? [item.section] : []));
           } else if (item.event) {
-            // Merely opening a tool must never spend a draft. The existing
-            // handler prompts for a blank draft; for a nonempty one confirm
-            // the exact operation, text and credit note before invoking it.
-            const input = document.getElementById("chatInput");
-            const draft = input?.value.trim();
-            const tr = (value) => globalThis.NovariumLocale?.text?.(value) ?? value;
-            if (item.creditNote && draft && !globalThis.confirm(
-              `${tr(item.label)}?
-${tr(item.creditNote)}
-
-${draft}`,
-            )) { input.focus(); return; }
             context.dispatch(item.event);
           } else if (item.openBrowser) {
             globalThis.NovariumWebPanel?.openBrowser?.();
@@ -120,26 +105,14 @@ function build(context) {
     ? null
     : buildGroup("Собственик", [{ label: "Работа", icon: "fa-briefcase", sheet: "ownerTools" }], dialog, context);
   if (ownerSection) ownerSection.classList.add("nv-owner-mobile-only");
+  const memoryGroup = buildGroup("Данни", [{label: "Памет", icon: "fa-brain", sheet: "memory"}], dialog, context);
+  memoryGroup.classList.add("nv-memory-hub-group");
   dialog.append(
     ...(ownerSection ? [ownerSection] : []),
-    buildGroup("Памет и данни", MEMORY_DATA, dialog, context),
+    memoryGroup,
     buildGroup("Инструменти", WORK_TOOLS, dialog, context),
-    buildGroup("Каузи и забавление", COMMUNITY, dialog, context),
     buildGroup("Аватар и помощ", ACCOUNT, dialog, context),
   );
-  const inboxBadge = document.getElementById("inboxCount");
-  const inboxButton = dialog.querySelector("[data-memory-inbox-shortcut] .v2-sheet-label");
-  if (inboxBadge && inboxButton) {
-    const count = document.createElement("small");
-    count.className = "v2-memory-inbox-count";
-    inboxButton.append(count);
-    const refresh = () => {
-      count.hidden = inboxBadge.hidden;
-      count.textContent = inboxBadge.hidden ? "" : ` (${inboxBadge.textContent})`;
-    };
-    new MutationObserver(refresh).observe(inboxBadge, { attributes: true, attributeFilter: ["hidden"], childList: true, characterData: true, subtree: true });
-    refresh();
-  }
   new MutationObserver(refreshOwnerSection).observe(document.body, { attributes: true, attributeFilter: ["data-user-role"] });
   const shell = document.getElementById("appShell");
   if (shell) new MutationObserver(() => { if (shell.hidden) { if (ownerSection) ownerSection.hidden = true; dialog.close(); } }).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
@@ -181,9 +154,33 @@ export function openOwnerTools(context) {
 export function openAvatar(context) {
   if (!avatarSheet) {
     avatarSheet = createSheet("Аватар");
-    avatarSheet.append(buildGroup("Аватар", AVATAR, avatarSheet, context));
+    avatarSheet.append(buildGroup("Аватар", AVATAR, avatarSheet, context), buildGroup("Каузи и викторина", COMMUNITY, avatarSheet, context));
     const shell = document.getElementById("appShell");
     if (shell) new MutationObserver(() => { if (shell.hidden) avatarSheet.close(); }).observe(shell,{attributes:true,attributeFilter:["hidden"]});
   }
   return show(avatarSheet);
+}
+
+export function openMemory(context) {
+  if (!memorySheet) {
+    memorySheet = createSheet("Памет");
+    memorySheet.append(buildGroup("Памет и данни", MEMORY_DATA, memorySheet, context));
+  const inboxBadge = document.getElementById("inboxCount");
+  const inboxButton = memorySheet.querySelector("[data-memory-inbox-shortcut] .v2-sheet-label");
+  if (inboxBadge && inboxButton) {
+    const count = document.createElement("small");
+    count.className = "v2-memory-inbox-count";
+    inboxButton.append(count);
+    const refresh = () => {
+      count.hidden = inboxBadge.hidden;
+      count.textContent = inboxBadge.hidden ? "" : ` (${inboxBadge.textContent})`;
+    };
+    new MutationObserver(refresh).observe(inboxBadge, { attributes: true, attributeFilter: ["hidden"], childList: true, characterData: true, subtree: true });
+    refresh();
+  }
+
+    const shell = document.getElementById("appShell");
+    if (shell) new MutationObserver(() => { if (shell.hidden) memorySheet.close(); }).observe(shell,{attributes:true,attributeFilter:["hidden"]});
+  }
+  return show(memorySheet);
 }

@@ -117,7 +117,7 @@ test("Моят ден, Хора, Услуги, История и Плъгини 
   const window = run("https://novariumai.com/?ui=v2");
   assert.deepEqual(
     [...window.NovariumV2.modules],
-    ["day", "people", "more", "ownerTools", "avatar", "specialists", "history", "search", "trust", "workspace"],
+    ["day", "people", "more", "ownerTools", "avatar", "memory", "specialists", "history", "search", "trust", "workspace"],
   );
   for (const name of [
     "day",

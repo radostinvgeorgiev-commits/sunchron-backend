@@ -51,6 +51,10 @@
         <i class="fa-solid fa-film" aria-hidden="true"></i>
         <span>${text("Генерирай видео")}</span>
       </button>
+      <button type="button" role="menuitem" data-plus="meeting">
+        <i class="fa-solid fa-microphone-lines" aria-hidden="true"></i>
+        <span>${text("Качи запис от среща")}</span>
+      </button>
       <button type="button" role="menuitem" data-plus="open-panel">
         <i class="fa-solid fa-table-columns" aria-hidden="true"></i>
         <span>${text("Отвори в десния панел")}</span>

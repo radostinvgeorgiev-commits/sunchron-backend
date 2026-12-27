@@ -28,7 +28,7 @@ test("the public page has one message, two entry actions, three cards and the re
 test("the composer plus menu exposes only the requested creation actions", () => {
   const menu = refresh.slice(refresh.indexOf("menu.innerHTML"), refresh.indexOf("composer.prepend(menu)"));
   const actions = [...menu.matchAll(/data-plus="([^"]+)"/gu)].map((match) => match[1]);
-  assert.deepEqual(actions, ["file", "task", "reminder", "compare-documents", "draft", "draw", "video", "open-panel"]);
+  assert.deepEqual(actions, ["file", "task", "reminder", "compare-documents", "draft", "draw", "video", "meeting", "open-panel"]);
   assert.match(refresh, /SynchronTaskJournal\?\.openTask\(\)/u);
   assert.match(refresh, /SynchronTaskJournal\?\.openReminder\(\)/u);
   assert.match(refresh, /data-plus="draw"[\s\S]*?novarium:draw-image/u);

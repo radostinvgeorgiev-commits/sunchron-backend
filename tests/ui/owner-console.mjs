@@ -178,7 +178,7 @@ export async function ownerConsole(browser, origin) {
         assert.equal(await page.locator(".nv-rail-owner").isVisible(), false);
         await page.locator("#nvRailMore").click();
         const sheet = page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
-        await sheet.locator('[data-v2-sheet="trust"]').waitFor();
+        await sheet.locator('[data-v2-sheet="memory"]').waitFor();
         for (const name of ["Асистенти / Работа", "Контролен панел", "Проекти", "Код", "Работен център", "Активност"]) {
           assert.equal(await sheet.getByRole("button", {name,exact:true}).count(), 0, name);
         }
@@ -190,6 +190,7 @@ export async function ownerConsole(browser, origin) {
         assert.equal(await page.locator("#chatInput").inputValue(), "Лична проверка");
         await page.locator("#nvRailMore").click();
         await sheet.getByRole("button", {name:"Памет",exact:true}).click();
+        await sheet.getByRole("button",{name:"Запомнени факти",exact:true}).click();
         await page.locator('[data-memory-policy="disabled"]').waitFor();
         const saved = page.waitForResponse((response) =>
           response.url().endsWith("/api/workspaces/preferences") && response.request().method() === "PUT");

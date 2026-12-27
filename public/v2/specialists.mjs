@@ -335,6 +335,19 @@ function renderList(container, items, query, category, dialog, context) {
   container.replaceChildren(...nodes);
 }
 
+function parkDotBridge() {
+  const panel = document.getElementById("dotBridgePanel");
+  const parking = document.getElementById("dotBridgeParking");
+  if (panel && parking && panel.parentElement !== parking) parking.append(panel);
+}
+function showDotBridge(slot, skillsOnly) {
+  const panel = document.getElementById("dotBridgePanel");
+  const owner = document.body.dataset.userRole === "owner" && !document.getElementById("appShell")?.hidden;
+  slot.hidden = !skillsOnly || !owner || !panel;
+  if (!slot.hidden) slot.append(panel);
+  else parkDotBridge();
+}
+
 function build(context) {
   const dialog = createSheet("Асистенти и умения");
   const search = document.createElement("input");
@@ -367,7 +380,10 @@ function build(context) {
   };
   search.addEventListener("input", render);
   category.addEventListener("change", render);
-  dialog.append(heading("Асистенти и умения"), search, category, list);
+  const dotSlot = el("section");
+  dotSlot.dataset.v2DotSlot = "";
+  dotSlot.hidden = true;
+  dialog.append(heading("Асистенти и умения"), search, category, list, dotSlot);
   const shell = document.getElementById("appShell");
   if (shell)
     new MutationObserver(() => {
@@ -378,6 +394,8 @@ function build(context) {
       custom = null;
       search.value = "";
       list.replaceChildren();
+      parkDotBridge();
+      dotSlot.hidden = true;
       dialog.close();
     }).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
   return dialog;
@@ -389,6 +407,7 @@ export function open(context, { fetchImpl, avatarTaskMode = false, skillsOnly = 
   sheet.dataset.avatarTaskMode = String(avatarTaskMode);
   sheet.dataset.skillsOnly = String(skillsOnly);
   sheet.dataset.advisorOnly = String(advisorOnly);
+  showDotBridge(sheet.querySelector("[data-v2-dot-slot]"), skillsOnly);
   const title = avatarTaskMode || skillsOnly ? "Асистенти · изпълними умения" : advisorOnly ? "Специалисти · консултации" : "Асистенти и умения";
   sheet.setAttribute("aria-label", title);
   sheet.querySelector(".v2-sheet-heading").textContent = title;

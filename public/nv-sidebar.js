@@ -49,7 +49,7 @@
   const OWNER = [
     { id: "nvRailProjects", label: "Проекти", icon: "fa-folder-tree", run: ownerAction(() => document.getElementById("projectsMenuBtn")?.click()) },
     { id: "nvRailAssistants", label: "Асистенти", icon: "fa-briefcase", run: ownerAction(() => location.assign("/owner")) },
-    { id: "nvRailMemory", label: "Памет", icon: "fa-brain", run: ownerAction(() => document.getElementById("memoryBtn")?.click()) },
+    { id: "nvRailMemory", label: "Памет", icon: "fa-brain", run: ownerAction(() => openSheet("memory", () => document.getElementById("memoryBtn")?.click())) },
     { id: "nvRailControl", label: "Контролен център", icon: "fa-sliders", run: ownerAction(() => openSheet("ownerTools")) },
   ];
   const CHAT_ACTIONS = [

@@ -59,6 +59,10 @@ async function verifyViewport(page, origin, viewport) {
     const model = await page.locator("#modelPickerLabel").innerText();
     assert.match(model,/Claude Haiku/u);
     assert.equal(await orchestra.isVisible(), true);
+    assert.equal(await orchestra.locator("span").isVisible(), false);
+    assert.equal(await orchestra.getAttribute("aria-label"), "Оркестър: избери AI двигатели");
+    assert.equal(await page.locator("#dotBridgePanel").isVisible(),false);
+    assert.equal(await page.locator(".composer-wrap #dotBridgePanel").count(),0);
     assert.equal(await orchestra.getAttribute("aria-pressed"), "false");
     let paidRequests = 0;
     const watchRequest = (req) => { if (req.method() === "POST" && new URL(req.url()).pathname === "/chat/chat") paidRequests++; };
@@ -115,18 +119,24 @@ async function verifyViewport(page, origin, viewport) {
     await sheet.waitFor({ timeout: 5000 });
     assert.ok(moreRequests.length <= 1);
     assert.equal(await sheet.locator('[data-v2-sheet="search"]').count(), 0);
-    assert.equal(await sheet.locator('[data-v2-sheet="trust"]').count(), 1);
+    assert.equal(await sheet.locator('[data-v2-sheet="trust"]').count(), 0);
+    assert.equal(await sheet.locator('[data-v2-sheet="memory"]').count(), 1);
+    assert.equal(await sheet.locator('[data-v2-sheet="memory"]').isVisible(), viewport.width < 901);
     assert.equal(await sheet.locator('[data-v2-sheet="specialists"]').count(), 0);
     assert.equal(await sheet.locator('[data-v2-sheet="history"]').count(), 0);
-    assert.equal(await sheet.getByRole("button", { name: "Библиотека", exact: true }).count(), 1);
+    assert.equal(await sheet.getByRole("button", { name: "Библиотека", exact: true }).count(), 0);
     assert.equal(await sheet.getByRole("button", { name: "Търси в интернет", exact: true }).count(), 0);
     assert.equal(await sheet.getByRole("button", { name: "Пазар и услуги", exact: true }).count(), 0);
     assert.equal(await sheet.getByRole("button", { name: "Телевизия и Радио", exact: true }).count(), 0);
     assert.equal(await sheet.getByRole("button", { name: "Канали", exact: true }).count(), 0);
     assert.equal(await sheet.getByRole("button", { name: "Аватар", exact: true }).count(), 1);
     assert.equal(await sheet.getByRole("button", { name: "Сравни модели", exact: true }).count(), 0);
+    assert.equal(await sheet.getByRole("button", { name: "Генерирай снимка", exact: true }).count(), 0);
+    assert.equal(await sheet.getByRole("button", { name: "Запис от среща", exact: true }).count(), 0);
+    assert.equal(await sheet.getByRole("button", { name: "Каузи (80%)", exact: true }).count(), 0);
+    assert.equal(await sheet.getByRole("button", { name: "Дневна викторина", exact: true }).count(), 0);
     assert.equal(await sheet.getByRole("button", { name: "Добавки", exact: true }).count(), 0);
-    const grid = sheet.locator(".v2-more-grid").filter({has: page.getByRole("button",{name:"Библиотека",exact:true})});
+    const grid = sheet.locator(".v2-more-grid").filter({has: page.getByRole("button",{name:"Аватар",exact:true})});
     assert.equal(await grid.count(), 1);
     const gridLayout = () => grid.evaluate(node => ({columns:getComputedStyle(node).gridTemplateColumns.split(" ").length, buttons:[...node.querySelectorAll("button")].filter(b=>b.getClientRects().length).map(b=>({width:b.getBoundingClientRect().width,height:b.getBoundingClientRect().height,scroll:b.scrollWidth-b.clientWidth}))}));
     const gridLayoutNormal = await gridLayout();
@@ -141,29 +151,17 @@ async function verifyViewport(page, origin, viewport) {
       assert.equal(await sheet.getByRole("button", { name: label, exact: true }).count(), 0, label);
     }
     await sheet.getByRole("button",{name:"Аватар",exact:true}).click();
-    for(const label of ["Асистенти","Специалисти","Добавки и плъгини","Настройки на аватара"]) await sheet.getByRole("button",{name:label,exact:true}).waitFor({state:"visible"});
+    for(const label of ["Асистенти","Специалисти","Добавки и плъгини","Настройки на аватара","Каузи (80%)","Дневна викторина"]) await sheet.getByRole("button",{name:label,exact:true}).waitFor({state:"visible"});
     await sheet.getByRole("button",{name:"Специалисти",exact:true}).click();
     await sheet.locator("[data-v2-specialist]").first().waitFor();
     assert.equal(await sheet.locator("[data-v2-personal-skill]").count(),0);
     await sheet.locator(".v2-sheet-close").click();
-    for(const action of ["Генерирай снимка"]) {
-      await page.locator("#chatInput").fill("Незавършена чернова");
-      let requests = 0;
-      const watch = req => { if(req.method()==="POST" && ["/chat/compare","/chat/search","/api/images"].includes(new URL(req.url()).pathname)) requests++; };
-      page.on("request",watch);
-      await page.locator("#nvRailMore").click();
-      page.once("dialog", async dialog => {
-        assert.match(dialog.message(), /Незавършена чернова/u);
-        await dialog.dismiss();
-      });
-      await sheet.getByRole("button",{name:action,exact:true}).click();
-      assert.equal(await page.locator("#chatInput").inputValue(),"Незавършена чернова");
-      assert.equal(requests,0);
-      page.off("request",watch);
-    }
     await page.locator("#chatInput").clear();
     await page.locator("#nvRailMore").click();
-    await sheet.getByRole("button",{name:"Център за доверие",exact:true}).click();
+    if (viewport.width >=901) await page.locator("#nvRailMemory").click();
+    else await sheet.getByRole("button",{name:"Памет",exact:true}).click();
+    for(const label of ["Запомнени факти","Библиотека","Предложения за памет","Моите данни и доверие"]) await sheet.getByRole("button",{name:label,exact:true}).waitFor({state:"visible"});
+    await sheet.getByRole("button",{name:"Моите данни и доверие",exact:true}).click();
     await sheet.getByRole("button",{name:"Моите данни и управление на профила",exact:true}).click();
     await page.locator("#dataDrawer").waitFor({state:"visible"});
     assert.equal(await page.locator('#dataDrawer a[href="/api/account/export"]').isVisible(),true);
@@ -311,7 +309,7 @@ async function customerSiteHidesOwnerTools(browser, origin) {
     await page.locator("#nvRailMore").click();
     const sheet = page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
     await sheet.waitFor({ timeout: 5000 });
-    await sheet.locator('[data-v2-sheet="trust"]').waitFor({ timeout: 5000 });
+    await sheet.locator('[data-v2-sheet="memory"]').waitFor({ timeout: 5000 });
     for (const name of ["Контролен панел", "Проекти", "Код", "Работен център", "Активност"]) {
       assert.equal(await sheet.getByRole("button", { name, exact: true }).count(), 0, name);
     }
@@ -341,6 +339,8 @@ async function personalSkillFlow(browser, origin) {
     const sheet = ownerPage.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
     await sheet.getByRole("button",{name:"Аватар",exact:true}).click();
     await sheet.getByRole("button",{name:"Асистенти",exact:true}).click();
+    await sheet.locator("[data-v2-dot-slot] #dotBridgePanel").waitFor({state:"visible"});
+    assert.equal(await ownerPage.locator(".composer-wrap #dotBridgePanel").count(),0);
     // Catalog starts as catalog. Special Claude work is available from the
     // real skills chooser after explicit consent, never as the default tab.
     await sheet.locator(".v2-sheet-close").click();
@@ -398,6 +398,13 @@ async function personalSkillFlow(browser, origin) {
     const secondIdentity = (await (await other.request.get(`${origin}/api/auth/session`)).json()).user;
     assert.notEqual(firstIdentity.id, secondIdentity.id);
     assert.equal(secondIdentity.role, "member");
+    await other.locator("#nvRailMore").click();
+    const memberSheet=other.locator(".v2-sheet[open],.v2-panel:not([hidden])").first();
+    await memberSheet.getByRole("button",{name:"Аватар",exact:true}).click();
+    await memberSheet.getByRole("button",{name:"Асистенти",exact:true}).click();
+    await memberSheet.locator("[data-v2-personal-skill]").first().waitFor();
+    assert.equal(await other.locator("#dotBridgePanel").isVisible(),false);
+    await memberSheet.locator(".v2-sheet-close").click();
     await other.locator("#nvRailDay").click();
     await other.getByText("Няма задачи в този списък.").last().waitFor();
     assert.equal(await other.locator('[data-v2-day-run]').filter({ hasText: "Чернова на имейл" }).count(), 0);

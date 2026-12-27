@@ -614,3 +614,35 @@ html[data-ui="v2"] #appShell #dataDrawer #dataDrawerBody :is(.work-center-capabi
 html[data-ui="v2"] #appShell #dataDrawer #dataDrawerBody :is(.work-center-capability-group.unavailable,.action-center-card.warning) { border-inline-start: 3px solid var(--v2-danger) !important; }
 html[data-ui="v2"] #appShell #dataDrawer #dataDrawerBody .activity-table :is(th,td) { color: var(--v2-text) !important; border-color: var(--v2-border) !important; }
 html[data-ui="v2"] #appShell #dataDrawer #dataDrawerBody .activity-bar { background: var(--v2-accent); }
+
+/* User chose the compact Orchestra icon at every width; the button's
+   accessible name/title and active credit information remain available. */
+html[data-ui="v2"] body #appShell #chat-container .composer-pickers #councilModeBtn span {
+  display: none !important;
+}
+/* The owner-only Dot disclosure no longer occupies the chat composer. */
+html[data-ui="v2"] [data-v2-dot-slot] #dotBridgePanel {
+  color: var(--v2-text);
+  background: var(--v2-surface-2);
+  border: 1px solid var(--v2-border);
+  border-radius: var(--v2-radius-md);
+  padding: 10px;
+}
+html[data-ui="v2"] [data-v2-dot-slot] #dotBridgePanel summary {
+  min-height: 44px;
+  cursor: pointer;
+}
+html[data-ui="v2"] [data-v2-dot-slot] #dotBridgePanel :is(button,input,select,textarea) {
+  max-width: 100%;
+  color: var(--v2-text) !important;
+  background: var(--v2-surface) !important;
+  border-color: var(--v2-border) !important;
+}
+html[data-ui="v2"] [data-v2-dot-slot] #dotBridgePanel textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+@media (min-width: 901px) {
+  body:has(.nv-rail-owner:not([hidden])) .nv-memory-hub-group { display: none !important; }
+}

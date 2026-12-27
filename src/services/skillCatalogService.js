@@ -48,6 +48,11 @@ export function parseSkillMarkdown(raw, fallbackMeta = {}) {
     summary: meta.summary || "",
     keywords: Object.freeze(keywords),
     tools: Object.freeze(tools),
+    // Descriptive link to a closed, server-registered workflow; metadata
+    // alone does not grant tool access or cause an execution.
+    executor: /^[a-z-]+\/[a-z-]+$/u.test(meta.executor || "") ? meta.executor : null,
+    version: meta.version || null,
+    executionMode: "procedure",
     source: meta.source || "",
     license: meta.license || "",
     body: body.slice(0, MAX_SKILL_BODY_CHARS).trim(),
@@ -136,7 +141,7 @@ export function buildSkillsContext(skills = []) {
 
   for (const skill of skills) {
     if (!skill?.body) continue;
-    const block = `### ${skill.title || skill.name}\n${skill.body}`;
+    const block = `### ${skill.title || skill.name}\n${skill.body}${skill.executor ? "\nТова е процедура, не доказателство за изпълнение. Изпълнимият процес е отделно в „Моите задачи“." : ""}`;
     if (total + block.length > MAX_SKILLS_CONTEXT_CHARS && sections.length > 0) break;
     sections.push(block);
     total += block.length;

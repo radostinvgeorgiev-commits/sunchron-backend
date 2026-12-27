@@ -374,15 +374,15 @@ export const MCP_CAPABILITY_TOOLS = Object.freeze([
   tool(
     "read_runtime_logs",
     "Прочети логовете на сървъра",
-    "Само за собственика. Показва последните записи от Cloud Run логовете на NovariumAI (по подразбиране предупреждения и грешки за последния час). Ключове, токени и имейли са скрити. Само четене.",
+    "Само за собственика. Показва последните записи от Cloud Run логовете на NovariumAI (по подразбиране предупреждения и грешки за последния час) или, със source=build, от Cloud Build логовете (всички записи за последните 24 часа, най-новите първи). Ключове, токени и имейли са скрити. Само четене.",
     {
       type: "object",
       properties: {
-        minutes: { type: "integer", minimum: 1, maximum: 1440, default: 60 },
+        source: { type: "string", enum: ["runtime", "build"], default: "runtime" },
+        minutes: { type: "integer", minimum: 1, maximum: 10080 },
         severity: {
           type: "string",
           enum: ["DEFAULT", "INFO", "WARNING", "ERROR"],
-          default: "WARNING",
         },
         limit: { type: "integer", minimum: 1, maximum: 100, default: 50 },
         contains: { type: "string", minLength: 1, maxLength: 80 },
@@ -1184,6 +1184,7 @@ export function createMcpCapabilityHandler({
         throw Object.assign(new Error("Само за собственика."), { code: -32602 });
       }
       const logs = await (dependencies.readRuntimeLogs || readRuntimeLogs)({
+        source: args.source,
         minutes: args.minutes,
         severity: args.severity,
         limit: args.limit,

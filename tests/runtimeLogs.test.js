@@ -50,6 +50,30 @@ test("logs are read for the configured service with a bounded filter", async () 
   assert.doesNotMatch(result.entries[0].text, /sk-ant/u);
 });
 
+test("build logs use the build resource, all severities and a longer window", async () => {
+  let body;
+  const result = await readRuntimeLogs(
+    { source: "build", minutes: 99_999 },
+    {
+      env,
+      now: () => Date.UTC(2026, 11, 27, 0, 0, 0),
+      accessTokenProvider: async () => "token",
+      fetchImpl: async (_url, options) => {
+        body = JSON.parse(options.body);
+        return Response.json({
+          entries: [{ textPayload: "ERROR: step 3 failed", resource: { labels: { build_id: "b-1" } } }],
+        });
+      },
+    },
+  );
+  assert.match(body.filter, /resource\.type="build"/u);
+  assert.doesNotMatch(body.filter, /cloud_run_revision|service_name/u);
+  assert.match(body.filter, /severity>=DEFAULT/u);
+  assert.match(body.filter, /timestamp>="2026-12-20T00:00:00\.000Z"/u);
+  assert.equal(result.source, "build");
+  assert.equal(result.entries[0].buildId, "b-1");
+});
+
 test("filter injection and missing configuration are refused", async () => {
   await assert.rejects(
     readRuntimeLogs({ contains: 'x" OR severity>=DEFAULT' }, { env, accessTokenProvider: async () => "t" }),

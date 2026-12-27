@@ -1,6 +1,6 @@
 import { resolveFirestoreProjectId } from "../config/memoryBackend.js";
 
-// Owner-only, read-only view of recent Cloud Run warnings and errors. Uses
+// Owner-only, read-only view of recent Cloud Run and Cloud Build logs. Uses
 // the Cloud Run service identity; filters are built server-side from a small
 // allowlist and every log line is redacted before it leaves the server.
 
@@ -9,6 +9,7 @@ const METADATA_TOKEN_URL =
   "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
 const SEVERITIES = Object.freeze(["DEFAULT", "INFO", "WARNING", "ERROR"]);
 const MAX_TEXT = 600;
+const SOURCES = Object.freeze(["runtime", "build"]);
 
 export class RuntimeLogError extends Error {
   constructor(message, status = 503, code = "RUNTIME_LOGS_UNAVAILABLE") {
@@ -68,7 +69,7 @@ async function metadataToken(fetchImpl) {
 }
 
 export async function readRuntimeLogs(
-  { minutes = 60, severity = "WARNING", limit = 50, contains } = {},
+  { source = "runtime", minutes, severity, limit = 50, contains } = {},
   {
     env = process.env,
     fetchImpl = fetch,
@@ -86,13 +87,28 @@ export async function readRuntimeLogs(
   if (!/^[a-z][a-z0-9-]{0,62}$/u.test(service)) {
     throw new RuntimeLogError("Невалидна Cloud Run услуга.", 400);
   }
-  const safeMinutes = Math.min(Math.max(Number.parseInt(minutes, 10) || 60, 1), 1440);
+  const safeSource = SOURCES.includes(source) ? source : "runtime";
+  const isBuild = safeSource === "build";
+  // Build step output is logged as INFO/DEFAULT and a failed build may be days old.
+  const maxMinutes = isBuild ? 10_080 : 1440;
+  const safeMinutes = Math.min(
+    Math.max(Number.parseInt(minutes, 10) || (isBuild ? 1440 : 60), 1),
+    maxMinutes,
+  );
   const safeLimit = Math.min(Math.max(Number.parseInt(limit, 10) || 50, 1), 100);
-  const safeSeverity = SEVERITIES.includes(severity) ? severity : "WARNING";
+  const safeSeverity = SEVERITIES.includes(severity)
+    ? severity
+    : isBuild
+      ? "DEFAULT"
+      : "WARNING";
   const since = new Date(now() - safeMinutes * 60_000).toISOString();
   const filters = [
-    'resource.type="cloud_run_revision"',
-    `resource.labels.service_name="${service}"`,
+    ...(isBuild
+      ? ['resource.type="build"']
+      : [
+          'resource.type="cloud_run_revision"',
+          `resource.labels.service_name="${service}"`,
+        ]),
     `severity>=${safeSeverity}`,
     `timestamp>="${since}"`,
   ];
@@ -134,10 +150,12 @@ export async function readRuntimeLogs(
       timestamp: entry.timestamp || null,
       severity: entry.severity || "DEFAULT",
       revision: entry.resource?.labels?.revision_name || null,
+      ...(isBuild ? { buildId: entry.resource?.labels?.build_id || null } : {}),
       text: redactLogText(entryText(entry)),
     }),
   );
   return {
+    source: safeSource,
     service,
     minutes: safeMinutes,
     severity: safeSeverity,

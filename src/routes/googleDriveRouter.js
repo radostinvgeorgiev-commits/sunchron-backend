@@ -10,7 +10,6 @@ import {
   exchangeCode,
   finishGoogleConnection,
   forgetLinkedSession,
-  getLatestGoogleSessionId,
   hasSession,
   listGmailMessages,
   listGoogleCalendarEvents,
@@ -25,9 +24,9 @@ import {
   isGoogleScopeMissing,
   latestMainSessionFor,
   GOOGLE_LINKED_EXTRAS,
+  GOOGLE_PENDING_SESSION_ID,
   saveAnswerToGoogle,
   saveSessionFor,
-  sessionBelongsTo,
   publishSessionFor,
   uploadVideoToYoutube,
 } from "../services/googleDriveService.js";
@@ -66,14 +65,18 @@ function cookieSessionId(req) {
 // The browser cookie only counts when the connection belongs to this account,
 // so two people on one browser never see each other's Google data.
 async function sessionId(req) {
-  const id = cookieSessionId(req);
-  return (await sessionBelongsTo(id, req.owner)) ? id : null;
+  const own = await accountGoogleSession(cookieSessionId(req), req.owner);
+  if (own?.restored && req.res) req.res.append("Set-Cookie", googleSessionCookie(own.id));
+  return own?.id || null;
 }
 
 // This browser's connection, or else the account's newest one (a new
 // browser, or the cookie expired), so a connect keeps what the person has.
 async function accountSessionId(req) {
-  return (await sessionId(req)) || (await latestMainSessionFor(req.owner));
+  // sessionId already performs verified, owner-scoped restoration. A null
+  // result may be a pending or mismatched Google identity, not permission
+  // to bypass that decision with another account-wide lookup.
+  return sessionId(req);
 }
 
 function ownerOnly(req, res, next) {
@@ -161,9 +164,11 @@ router.get("/callback", async (req, res) => {
   }
 });
 
-router.get("/restore", ownerOnly, async (_req, res) => {
+router.get("/restore", ownerOnly, async (req, res) => {
   try {
-    const id = await getLatestGoogleSessionId();
+    if (cookieSessionId(req) === GOOGLE_PENDING_SESSION_ID)
+      return res.status(409).json({ error: "Потвърди Google профила отново.", code: "GOOGLE_ACCOUNT_MISMATCH" });
+    const id = await latestMainSessionFor(req.owner, { allowLegacy: true });
     if (!id) {
       return res.status(404).json({
         error: "Няма възстановима Google сесия.",
@@ -188,12 +193,26 @@ router.get("/status", async (req, res) => {
   // The account's connection, also when the person connected on the other
   // name of the site or in another browser: this browser then keeps it, as
   // the chat does (accountGoogleSession).
-  const own = await accountGoogleSession(cookieSessionId(req), req.owner);
-  if (own?.restored) res.append("Set-Cookie", googleSessionCookie(own.id));
-  res.json({
-    connected: Boolean(own?.id) && (await hasSession(own.id)),
-    canRestore: req.owner?.role === "owner",
-  });
+  try {
+    const own = await accountGoogleSession(cookieSessionId(req), req.owner);
+    if (own?.restored) res.append("Set-Cookie", googleSessionCookie(own.id));
+    res.json({
+      connected: Boolean(own?.id) && (await hasSession(own.id)),
+      connectionState: own?.id ? "stored-grant"
+        : cookieSessionId(req) === GOOGLE_PENDING_SESSION_ID ? "pending" : "no-confirmed-grant",
+      canRestore: req.owner?.role === "owner" && cookieSessionId(req) !== GOOGLE_PENDING_SESSION_ID,
+    });
+  } catch (error) {
+    if (error?.pendingAccountChoice)
+      return res.json({ connected: false, connectionState: "pending", canRestore: false });
+    res.status(503).json({
+      connected: false,
+      connectionState: "unknown",
+      canRestore: false,
+      code: "GOOGLE_RESTORE_INCOMPLETE",
+      error: "Google връзката временно не може да бъде проверена. Опитай отново.",
+    });
+  }
 });
 
 // A real, read-only call to each Google service, so "Работи" in the tools

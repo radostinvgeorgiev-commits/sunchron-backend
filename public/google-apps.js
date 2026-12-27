@@ -27,17 +27,32 @@
   async function request(path) {
     const response = await fetch(path, { cache: "no-store" });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok)
-      throw new Error(data.error || text("Google услугата временно не е достъпна."));
+    if (!response.ok) {
+      const error = new Error(data.error || text("Google услугата временно не е достъпна."));
+      error.code = data.code || "";
+      throw error;
+    }
     return data;
   }
 
   async function reconnect(error, add = "") {
-    const status = await request("/api/google/status").catch(() => ({}));
+    const status = await request("/api/google/status").catch(() => null);
+    if (status?.connectionState === "pending") {
+      body.innerHTML = `
+        <div class="drawer-state drawer-error">${text("Google връзката още не е потвърдена. Влез отново с Google, за да проверим правилния профил.")}</div>
+        <a class="new-chat" id="retryGoogleSignIn" href="/api/auth/google/start"><i class="fa-brands fa-google"></i><span>${text("Влез отново с Google")}</span></a>`;
+      return;
+    }
+    const needsConsent = error.code === "GOOGLE_SCOPE_REQUIRED";
+    const needsReconnect = ["NOT_CONNECTED", "TOKEN_EXPIRED", "REFRESH_FAILED", "GOOGLE_RECONNECT_REQUIRED"].includes(error.code);
+    if (!status || (!needsConsent && !needsReconnect)) {
+      body.innerHTML = `<div class="drawer-state drawer-error">${escapeHtml(error.message)}</div>`;
+      return;
+    }
     body.innerHTML = `
       <div class="drawer-state drawer-error">${escapeHtml(error.message)}</div>
       <button type="button" class="new-chat" id="reconnectGoogle">
-        <i class="fa-brands fa-google"></i><span>${text("Свържи Google отново")}</span>
+        <i class="fa-brands fa-google"></i><span>${text(needsConsent && status.connected ? "Разреши достъп" : "Свържи Google отново")}</span>
       </button>`;
     if (status.canRestore) body.insertAdjacentHTML(
       "beforeend",

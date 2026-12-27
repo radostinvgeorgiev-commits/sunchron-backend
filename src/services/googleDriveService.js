@@ -51,6 +51,7 @@ const SUPPORTED_MIME_TYPES = new Set([
   "image/webp",
 ]);
 const sessions = new Map();
+const localConsentStates = new Map();
 let firestoreSessionStore = null;
 let firestoreSessionConfiguration = null;
 let firestoreSessionStoreOverride = null;
@@ -114,6 +115,7 @@ export function encryptGoogleSession(session) {
     tag: cipher.getAuthTag().toString("base64"),
     data: encrypted.toString("base64"),
     updatedAt: new Date().toISOString(),
+    ...(session.accountKey ? { accountKey: session.accountKey } : {}),
   };
 }
 
@@ -156,10 +158,11 @@ async function persistSession(id, session, env = process.env) {
   return false;
 }
 
-async function loadSession(id, env = process.env) {
+async function loadSession(id, env = process.env, { strict = false } = {}) {
   if (!id) return null;
   const cached = sessions.get(id);
-  if (cached) return cached;
+  if (cached && resolvePersistenceBackend(env) !== "firestore")
+    return await activeConsentGrant(id, cached) ? cached : null;
 
   try {
     const backend = resolvePersistenceBackend(env);
@@ -169,8 +172,12 @@ async function loadSession(id, env = process.env) {
     } else {
       return null;
     }
-    if (!payload) return null;
+    if (!payload) {
+      sessions.delete(id);
+      return null;
+    }
     const session = decryptGoogleSession(payload);
+    if (!(await activeConsentGrant(id, session))) return null;
     sessions.set(id, session);
     return session;
   } catch (error) {
@@ -178,6 +185,8 @@ async function loadSession(id, env = process.env) {
       error?.statusCode || error?.meta?.statusCode || error?.upstreamStatus;
     if (status !== 404) {
       logSafeError("[Google session] Restore failure", error);
+      if (strict) throw new GoogleDriveError(
+        "Google връзката временно не може да бъде проверена.", 503, "GOOGLE_RESTORE_INCOMPLETE");
     }
     return null;
   }
@@ -334,6 +343,11 @@ export function buildAuthorizationUrl(
 function grantedScopes(scope) {
   return new Set(String(scope || "").split(/\s+/u).filter(Boolean));
 }
+function hasGoogleDataScope(scope) {
+  return [...grantedScopes(scope)].some((value) =>
+    value.startsWith("https://www.googleapis.com/auth/") &&
+    !value.startsWith("https://www.googleapis.com/auth/userinfo."));
+}
 
 // The extra services (YouTube, whole Gmail, whole Drive) that a main
 // connection's token already covers, so renewing it or adding one more service
@@ -380,6 +394,174 @@ function googleSubject(session) {
   } catch {
     return "";
   }
+}
+
+function verifiedGrantIdentity(session) {
+  try {
+    const claims = JSON.parse(Buffer.from(String(session?.id_token || "").split(".")[1], "base64url").toString("utf8"));
+    const clientId = String(process.env.GOOGLE_CLIENT_ID || "").trim();
+    if (!clientId || !claims.sub || !["accounts.google.com", "https://accounts.google.com"].includes(claims.iss) ||
+        claims.aud !== clientId || (claims.azp && claims.azp !== clientId)) return null;
+    return { subject: String(claims.sub), clientId };
+  } catch {
+    return null;
+  }
+}
+
+function sameVerifiedGrant(left, right) {
+  const a = verifiedGrantIdentity(left);
+  const b = verifiedGrantIdentity(right);
+  return Boolean(a && b && a.subject === b.subject && a.clientId === b.clientId);
+}
+
+// Account-local, pseudonymous consent authority. Once an authenticated
+// sign-in declines an approved scope, only the replacement main session
+// for that verified Google subject/client is active; old device cookies
+// cannot continue using a previously broader token.
+function grantSubjectKey(session) {
+  const identity = verifiedGrantIdentity(session);
+  return identity ? crypto.createHash("sha256")
+    .update(JSON.stringify([identity.clientId, identity.subject])).digest("hex") : "";
+}
+
+const REVOKED_CONSENT = "revoked-consent-fence";
+
+async function consentState(accountKey) {
+  if (!accountKey) return null;
+  try {
+    if (resolvePersistenceBackend() !== "firestore") return localConsentStates.get(accountKey) || null;
+    const store = getFirestoreSessionStore();
+    if (typeof store.getConsentState !== "function") return null; // in-memory test doubles
+    const state = await store.getConsentState(accountKey);
+    if (state && (Object.keys(state.entries).length > 32 ||
+        Object.entries(state.entries).some(([key, id]) => !/^[0-9a-f]{64}$/u.test(key) ||
+          (id !== REVOKED_CONSENT && !/^[A-Za-z0-9_-]{20,100}$/u.test(id)))))
+      throw new Error("Invalid consent state");
+    return state;
+  } catch {
+    // All callers, including cookie status and ordinary chat, must see
+    // this as an uncertain Google connection, never as absent permission.
+    throw new GoogleDriveError("Google разрешенията не могат да бъдат проверени.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+  }
+}
+
+async function tombstoneDisconnectedConsent(accountKey, snapshot) {
+  if (!accountKey) return;
+  if (!snapshot) {
+    // No earlier fence existed. A fence appearing while we disconnected
+    // represents a competing authorization, not a successful deletion of
+    // that new grant. Let the user retry rather than report success.
+    if (await consentState(accountKey))
+      throw new GoogleDriveError("Google връзката бе променена. Опитай отново.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+    return;
+  }
+  const entries = Object.fromEntries(Object.keys(snapshot.entries).map((subject) => [subject, REVOKED_CONSENT]));
+  try {
+    if (resolvePersistenceBackend() !== "firestore") {
+      if (localConsentStates.get(accountKey) !== snapshot) throw new Error("Consent changed");
+      localConsentStates.set(accountKey, { entries });
+    } else {
+      const store = getFirestoreSessionStore();
+      if (typeof store.updateConsentState !== "function" || !snapshot.updateTime)
+        throw new Error("Atomic consent disconnect unavailable");
+      // Do not overwrite a fresh authorization concurrent with disconnect.
+      await store.updateConsentState(accountKey, entries, snapshot.updateTime);
+    }
+  } catch {
+    throw new GoogleDriveError("Google връзката бе променена. Опитай отново.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+  }
+}
+
+async function activeConsentGrant(id, session) {
+  if (!session) return false;
+  const accountKey = session.accountKey || googleAccountKey(process.env.MEMORY_OWNER_ID || "primary-user");
+  const state = await consentState(accountKey);
+  if (!state) return true;
+  const subjectKey = grantSubjectKey(session);
+  // An old token missing a proven subject/client is ambiguous after a
+  // consent change in this account. Never guess which grant it belonged to.
+  if (!session.accountKey || !subjectKey) return false;
+  const active = state.entries[subjectKey];
+  if (!active) return true;
+  if (active === REVOKED_CONSENT) return false;
+  // A separately authorized file-save or video-publish token has no base
+  // permission and must never stand in for the main grant.
+  if (linkedGrantKind(session.scope)) return true;
+  return active === id;
+}
+
+function verifiedMainScopes(scope) {
+  const granted = grantedScopes(scope);
+  const base = [...GOOGLE_MEMBER_SCOPES, GOOGLE_EXTRA_SCOPES.youtube]
+    .filter((entry) => entry.startsWith("https://"));
+  return { granted, base, partial: !base.every((entry) => granted.has(entry)) };
+}
+
+// The incoming token is from Google's code exchange and its ID token has
+// already been accepted by Identity Platform. The old token is from our
+// encrypted server-side store, not from caller-provided identity claims.
+export const GOOGLE_PENDING_SESSION_ID = "pending-google-connection";
+
+export async function restoreGoogleSignInConnection(tokens, owner, { fetchImpl = globalThis.fetch } = {}) {
+  if (!owner?.memoryOwnerId || !tokens?.access_token || !verifiedGrantIdentity(tokens))
+    throw new GoogleDriveError("Google връзката не може да бъде потвърдена.", 409, "GOOGLE_ACCOUNT_MISMATCH");
+  let previousId = await latestMainSessionFor(owner, {
+    allowLegacy: true, subjectKey: grantSubjectKey(tokens),
+  });
+  if (!previousId && !(await consentState(googleAccountKey(owner.memoryOwnerId)))?.entries[grantSubjectKey(tokens)]) {
+    // A prior explicit denial for this same verified Google subject may
+    // be replaced by a later explicit sign-in grant. Do not select or use
+    // another account merely because the subject has no operational token.
+    const other = await latestMainSessionFor(owner);
+    const candidate = other ? await loadSession(other) : null;
+    if (candidate && verifiedGrantIdentity(candidate) && !sameVerifiedGrant(candidate, tokens))
+      throw new GoogleDriveError("Избери същия Google профил, с който е свързан NovariumAI.", 409, "GOOGLE_ACCOUNT_MISMATCH");
+  }
+  const store = resolvePersistenceBackend() === "firestore" ? getFirestoreSessionStore() : null;
+  const priorVersion = previousId && typeof store?.getVersion === "function" ? await store.getVersion(previousId) : null;
+  const previous = priorVersion ? decryptGoogleSession(priorVersion.payload)
+    : previousId ? await loadSessionWithLink(previousId) : null;
+  if (previousId && (!previous || !(await activeConsentGrant(previousId, previous)) ||
+      (typeof store?.getVersion === "function" && !priorVersion)))
+    throw new GoogleDriveError("Google връзката бе променена. Опитай отново.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+  if (previous && sessionOwnedBy(previous, owner) && verifiedGrantIdentity(previous) &&
+      !sameVerifiedGrant(previous, tokens))
+    throw new GoogleDriveError("Избери същия Google профил, с който е свързан NovariumAI.", 409, "GOOGLE_ACCOUNT_MISMATCH");
+  const { granted, base, partial } = verifiedMainScopes(tokens.scope);
+  const same = previous && previous.accountKey === googleAccountKey(owner.memoryOwnerId) &&
+    sameVerifiedGrant(previous, tokens) && Boolean(previous.scope);
+  // Never reuse an earlier main grant after any approved base permission
+  // was declined. The replacement and fence are committed atomically below.
+  if (!partial && same && previous.refresh_token && coversScopes(previous.scope, tokens.scope) &&
+      (!tokens.refresh_token || !coversScopes(tokens.scope, previous.scope))) {
+    // Invalid/revoked old grant, concurrent disconnect, or uncertain refresh:
+    // don't create a grant in the same in-flight callback. Explicit retry only.
+    await refreshSessionOnce(previousId, fetchImpl, true);
+    const current = await loadSessionWithLink(previousId);
+    if (!current || !sessionOwnedBy(current, owner) || !sameVerifiedGrant(current, tokens))
+      throw new GoogleDriveError("Google връзката бе променена. Опитай отново.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+    if (coversScopes(current.scope, tokens.scope) && coversScopes(previous.scope, current.scope))
+      return previousId;
+    throw new GoogleDriveError("Google разрешенията не могат да бъдат потвърдени.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+  }
+  if (previousId && !await loadSession(previousId))
+    throw new GoogleDriveError("Google връзката бе променена. Опитай отново.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+  // Even an identity-only grant must fence older broader credentials. It
+  // does not become an operational tool connection.
+  const id = await createSession({ ...tokens, scope: String(tokens.scope || "") }, owner, {
+    establishFence: partial,
+    previousId,
+    previousVersion: priorVersion?.updateTime,
+  });
+  if (!base.some((scope) => granted.has(scope)))
+    throw new GoogleDriveError("Google не потвърди разрешенията.", 409, "GOOGLE_SCOPE_REQUIRED");
+  // The earlier main may now be fenced. Carry only its separately
+  // authorized, still-valid step grants from the already verified snapshot;
+  // each link atomically verifies both current main and step versions.
+  if (same) await carryLinkedSessions(previousId, id, previous);
+  if (!await loadSession(id))
+    throw new GoogleDriveError("Google връзката бе променена. Опитай отново.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+  return id;
 }
 
 // Unknown counts as the same, as before tokens were compared.
@@ -475,23 +657,41 @@ async function deleteStoredSession(id) {
 // permission. In production the link must be stored, or the step would ask
 // again after a restart.
 export async function linkSaveSession(mainId, linkedId, kind = "save") {
-  if (!GOOGLE_LINKED_EXTRAS.includes(kind)) return false;
+  if (!GOOGLE_LINKED_EXTRAS.includes(kind) || !linkedId || linkedId === mainId) return false;
   const field = linkField(kind);
-  const session = await loadSessionWithLink(mainId);
-  if (!session || !linkedId || linkedId === mainId) return false;
-  const previous = session[field];
-  // The shared session changes only once the link is stored, so a token
-  // refresh running meanwhile never stores a link that did not happen.
-  let persisted = false;
+  const store = resolvePersistenceBackend() === "firestore" ? getFirestoreSessionStore() : null;
+  let mainVersion, stepVersion;
   try {
-    persisted = await persistSession(mainId, { ...session, [field]: linkedId });
+    if (typeof store?.getVersion === "function") {
+      [mainVersion, stepVersion] = await Promise.all([store.getVersion(mainId), store.getVersion(linkedId)]);
+      if (!mainVersion || !stepVersion || typeof store.linkVersions !== "function") return false;
+    }
+    const session = mainVersion ? decryptGoogleSession(mainVersion.payload) : await loadSessionWithLink(mainId);
+    const step = stepVersion ? decryptGoogleSession(stepVersion.payload) : await loadSession(linkedId);
+    if (!session || !step || !session.accountKey || session.accountKey !== step.accountKey ||
+        !sameVerifiedGrant(session, step) ||
+        !(kind === "save" ? canSaveFiles(step) : grantedScopes(step.scope).has(GOOGLE_EXTRA_SCOPES.publish)) ||
+        !(await activeConsentGrant(mainId, session)) || !(await activeConsentGrant(linkedId, step))) return false;
+    const previous = session[field];
+    const next = { ...session, [field]: linkedId };
+    let persisted = false;
+    if (mainVersion) {
+      await store.linkVersions(mainId, encryptGoogleSession(next), mainVersion.updateTime, linkedId, stepVersion.updateTime);
+      persisted = true;
+    } else {
+      if (store && (!(await store.get(mainId)) || !(await store.get(linkedId)))) return false;
+      persisted = await persistSession(mainId, next);
+    }
+    if (!persisted && requiresPersistentGoogleSessions()) return false;
+    // Keep the local-mode object updated; Firestore reads the durable row.
+    session[field] = linkedId;
+    if (!(await activeConsentGrant(mainId, session))) return false;
+    if (previous && previous !== linkedId) await deleteUnlinkedSession(previous, mainId);
+    return true;
   } catch (error) {
     logSafeError("[Google session] Link persistence failure", error);
+    return false;
   }
-  if (!persisted && requiresPersistentGoogleSessions()) return false;
-  session[field] = linkedId;
-  if (previous && previous !== linkedId) await deleteUnlinkedSession(previous, mainId);
-  return true;
 }
 
 // The newest stored sessions (or, without storage, every session of this
@@ -565,36 +765,50 @@ async function deleteUnlinkedSession(linkedId, exceptId) {
 // expired): forget it, so the step asks for a new one instead of carrying the
 // dead token to every renewed connection.
 export async function forgetLinkedSession(mainId, linkedId, kind = "save") {
-  if (!mainId || !linkedId || mainId === linkedId || !GOOGLE_LINKED_EXTRAS.includes(kind)) {
-    return false;
-  }
+  if (!mainId || !linkedId || mainId === linkedId || !GOOGLE_LINKED_EXTRAS.includes(kind)) return false;
   const field = linkField(kind);
-  const session = await loadSessionWithLink(mainId);
-  if (session?.[field] === linkedId) {
+  const store = resolvePersistenceBackend() === "firestore" ? getFirestoreSessionStore() : null;
+  try {
+    const mainVersion = typeof store?.getVersion === "function" ? await store.getVersion(mainId) : null;
+    const session = typeof store?.getVersion === "function"
+      ? mainVersion && decryptGoogleSession(mainVersion.payload) : await loadSessionWithLink(mainId);
+    if (!session || session[field] !== linkedId || !await activeConsentGrant(mainId, session)) return false;
+    const stepVersion = mainVersion ? await store.getVersion(linkedId) : null;
+    const step = mainVersion
+      ? stepVersion && decryptGoogleSession(stepVersion.payload) : await loadSession(linkedId);
+    const ownedStep = step && session.accountKey && session.accountKey === step.accountKey &&
+      sameVerifiedGrant(session, step);
     const { [field]: _dropped, ...rest } = session;
-    try {
+    if (mainVersion) {
+      if (typeof store.unlinkVersions !== "function") return false;
+      await store.unlinkVersions(mainId, encryptGoogleSession(rest), mainVersion.updateTime,
+        ownedStep ? linkedId : null, ownedStep ? stepVersion?.updateTime : null);
+      sessions.delete(mainId);
+      if (ownedStep) sessions.delete(linkedId);
+    } else {
+      if (store && !(await store.get(mainId))) return false;
       await persistSession(mainId, rest);
       delete session[field];
-    } catch (error) {
-      logSafeError("[Google session] Unlink persistence failure", error);
-      return false;
+      if (ownedStep) await deleteStoredSession(linkedId);
     }
-  }
-  try {
-    await deleteStoredSession(linkedId);
+    return true;
   } catch (error) {
-    logSafeError("[Google session] Dead step token cleanup failure", error);
+    logSafeError("[Google session] Unlink persistence failure", error);
+    return false;
   }
-  return true;
 }
 
 // A renewed main connection keeps its steps ("Запази в Google", YouTube
 // upload): each step token linked to the old connection (or the old
 // connection itself, when it was only a step token) is linked to the new one.
-export async function carryLinkedSessions(previousId, newId) {
-  const previous = await loadSessionWithLink(previousId);
+export async function carryLinkedSessions(previousId, newId, verifiedPrevious = null) {
+  // The previous main is intentionally inactive once its consent fence
+  // advances; a previously version-checked snapshot is not a usable token,
+  // only the source of candidate step IDs.
+  const previous = verifiedPrevious || await loadSessionWithLink(previousId);
   const current = await loadSession(newId);
-  if (!previous || !current || previousId === newId) return;
+  if (!previous || !current || previousId === newId || !previous.accountKey ||
+      previous.accountKey !== current.accountKey || !sameVerifiedGrant(previous, current)) return;
   const previousKind = linkedKindOf(previous);
   for (const kind of GOOGLE_LINKED_EXTRAS) {
     let linkedId = previous[linkField(kind)];
@@ -613,7 +827,7 @@ export async function carryLinkedSessions(previousId, newId) {
     if (!linkedId || linkedId === newId) continue;
     const linked = await loadSession(linkedId);
     // Only into the Google account that is connected now.
-    if (linked && sameGoogleAccount(linked, current)) {
+    if (linked && linked.accountKey === current.accountKey && sameVerifiedGrant(linked, current)) {
       await linkSaveSession(newId, linkedId, kind);
     }
   }
@@ -635,7 +849,15 @@ export async function finishGoogleConnection(
     (GOOGLE_LINKED_EXTRAS.includes(linked) ? linked : "") ||
     (saving ? "save" : "") ||
     linkedGrantKind(tokens?.scope);
-  const previous = previousId ? await loadSessionWithLink(previousId) : null;
+  const store = resolvePersistenceBackend() === "firestore" ? getFirestoreSessionStore() : null;
+  const previousVersion = previousId && typeof store?.getVersion === "function" ? await store.getVersion(previousId) : null;
+  const previous = previousVersion ? decryptGoogleSession(previousVersion.payload)
+    : previousId ? await loadSessionWithLink(previousId) : null;
+  if (previousId && (!previous || !await activeConsentGrant(previousId, previous) ||
+      (typeof store?.getVersion === "function" && !previousVersion)))
+    throw new GoogleDriveError("Google връзката бе променена. Опитай отново.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+  if (previous && previous.accountKey !== googleAccountKey(owner?.memoryOwnerId))
+    throw new GoogleDriveError("Google профилът не съвпада.", 409, "GOOGLE_ACCOUNT_MISMATCH");
   if (kind) {
     if (previous && !sameGoogleAccount(previous, tokens)) {
       throw new GoogleDriveError(
@@ -662,21 +884,27 @@ export async function finishGoogleConnection(
   ) {
     return { id: previousId, partial: true };
   }
-  const newId = await createSession(tokens, owner);
+  const newId = await createSession(tokens, owner, {
+    previousId, previousVersion: previousVersion?.updateTime,
+  });
   if (previous) {
     try {
-      await carryLinkedSessions(previousId, newId);
+      await carryLinkedSessions(previousId, newId, previous);
     } catch (error) {
       logSafeError("[Google session] Step link carry failure", error);
     }
   }
+  if (!await loadSession(newId))
+    throw new GoogleDriveError("Google връзката бе променена. Опитай отново.", 503, "GOOGLE_RESTORE_INCOMPLETE");
   return { id: newId };
 }
 
 export async function saveSessionFor(mainId) {
   const session = await loadSessionWithLink(mainId);
   const saveId = session?.saveSessionId;
-  return saveId && (await hasSession(saveId)) ? saveId : mainId;
+  const linked = saveId ? await loadSession(saveId) : null;
+  return linked && session?.accountKey && session.accountKey === linked.accountKey &&
+    sameVerifiedGrant(session, linked) ? saveId : mainId;
 }
 
 // The token that may write new files to Drive (drive.file or full drive),
@@ -707,11 +935,22 @@ export async function fileSaveSessionFor(mainId, { findOrphan = findSaveTokenOfS
 // or null. Only a token whose Google account id is known and equal counts.
 async function findSaveTokenOfSameAccount(mainId, main) {
   const subject = googleSubject(main);
-  if (!subject) return null;
-  for (const [id, session] of await knownSessions()) {
+  if (!subject || !verifiedGrantIdentity(main) || !main.accountKey) return null;
+  const store = resolvePersistenceBackend() === "firestore" ? getFirestoreSessionStore() : null;
+  let candidates;
+  if (typeof store?.listForAccount === "function") {
+    const found = await store.listForAccount(main.accountKey, 1000);
+    if (!found.complete) throw new GoogleDriveError("Google връзката не може да бъде проверена изцяло.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+    candidates = found.rows.flatMap(({ id, payload }) => {
+      try { return [[id,decryptGoogleSession(payload)]]; } catch { return []; }
+    });
+  } else candidates = await knownSessions();
+  for (const [id, session] of candidates) {
     if (id === mainId || linkedKindOf(session) !== "save") continue;
     if (!session?.access_token && !session?.refresh_token) continue;
-    if (googleSubject(session) === subject && canSaveFiles(session)) return id;
+    if (!main.accountKey || session.accountKey !== main.accountKey) continue;
+    if (!sameVerifiedGrant(main, session)) continue;
+    if (canSaveFiles(session) && await activeConsentGrant(id, session)) return id;
   }
   return null;
 }
@@ -720,7 +959,9 @@ async function findSaveTokenOfSameAccount(mainId, main) {
 export async function publishSessionFor(mainId) {
   const session = await loadSessionWithLink(mainId);
   const id = session?.publishSessionId;
-  return id && (await hasSession(id)) ? id : null;
+  const linked = id ? await loadSession(id) : null;
+  return linked && session?.accountKey && session.accountKey === linked.accountKey &&
+    sameVerifiedGrant(session, linked) ? id : null;
 }
 
 export async function exchangeCode(code, fetchImpl = fetch) {
@@ -776,19 +1017,52 @@ export async function sessionBelongsTo(id, owner) {
 // stored session `sessionBelongsTo` reads (no call to Google): the scopes
 // Google granted, or, for a token stored without them, the ones the first
 // "Свържи Google" asks for. null when the connection is not this account's.
+async function indexOwnedLegacy(id, ownerKey, suppliedVersion = null) {
+  if (!ownerKey || resolvePersistenceBackend() !== "firestore") return;
+  const store = getFirestoreSessionStore();
+  if (typeof store.getVersion !== "function") return;
+  try {
+    const version = suppliedVersion || await store.getVersion(id);
+    if (!version) throw new Error("OAuth session removed");
+    if (version.payload.accountKey) return;
+    const session = decryptGoogleSession(version.payload);
+    // Never claim an accountless or ambiguously keyed record. It can only be
+    // migrated after verified-owner consent, not through an index guess.
+    if (session.accountKey !== ownerKey) return;
+    await store.set(id, { ...version.payload, accountKey: ownerKey }, { updateTime: version.updateTime });
+  } catch {
+    throw new GoogleDriveError("Google връзката бе променена. Опитай отново.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+  }
+}
+
 export async function googleConnectionFor(id, owner) {
-  if (!id || !owner?.memoryOwnerId) return null;
-  const session = await loadSession(id);
-  if (!sessionOwnedBy(session, owner)) return null;
+  if (!id || id === GOOGLE_PENDING_SESSION_ID || !owner?.memoryOwnerId) return null;
+  let session, version;
+  try {
+    const store = resolvePersistenceBackend() === "firestore" ? getFirestoreSessionStore() : null;
+    if (typeof store?.getVersion === "function") {
+      version = await store.getVersion(id);
+      session = version ? decryptGoogleSession(version.payload) : null;
+    } else session = await loadSession(id, process.env, { strict: true });
+  } catch {
+    throw new GoogleDriveError("Google връзката временно не може да бъде проверена.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+  }
+  if (!sessionOwnedBy(session, owner) || session.accountKey !== googleAccountKey(owner.memoryOwnerId) ||
+      !verifiedGrantIdentity(session) || !session.access_token || !hasGoogleDataScope(session.scope) || !(await activeConsentGrant(id, session)) ||
+      (!session.refresh_token && !(session.expiresAt > Date.now()))) return null;
+  // A legacy cookie is proof of no additional permission: only this exact
+  // already-owned encrypted row may be indexed. No global migration scan.
+  if (version && !version.payload.accountKey)
+    await indexOwnedLegacy(id, googleAccountKey(owner.memoryOwnerId), version);
   return Object.freeze({
-    scopes: Object.freeze([...grantedScopes(session.scope || GOOGLE_MEMBER_SCOPES.join(" "))]),
+    scopes: Object.freeze([...grantedScopes(session.scope)]),
   });
 }
 
 export async function createSession(
   tokens,
   owner = null,
-  { saveOnly = false, linkedKind = "" } = {},
+  { saveOnly = false, linkedKind = "", establishFence = false, previousId = null, previousVersion = null } = {},
 ) {
   const kind = GOOGLE_LINKED_EXTRAS.includes(linkedKind) ? linkedKind : saveOnly ? "save" : "";
   // A new connection is found at once by the account's other browsers.
@@ -810,9 +1084,29 @@ export async function createSession(
   };
   let persisted = false;
   try {
-    persisted = await persistSession(id, session);
+    const subjectKey = !kind && grantSubjectKey(session);
+    const state = subjectKey ? await consentState(session.accountKey) : null;
+    const needsFence = Boolean(subjectKey && session.accountKey && (establishFence || state?.entries[subjectKey]));
+    if (establishFence && !needsFence)
+      throw new Error("Missing verified OAuth consent identity");
+    const entries = needsFence ? { ...(state?.entries || {}), [subjectKey]: id } : null;
+    if (entries && Object.keys(entries).length > 32) throw new Error("OAuth consent account limit");
+    if (resolvePersistenceBackend() === "firestore" && (needsFence || previousVersion)) {
+      const store = getFirestoreSessionStore();
+      if (typeof store.createConsentSession !== "function") throw new Error("Atomic consent storage unavailable");
+      await store.createConsentSession(id, encryptGoogleSession(session), {
+        accountKey: session.accountKey, entries, stateVersion: state?.updateTime,
+        previousId, previousVersion,
+      });
+      persisted = true;
+    } else {
+      persisted = await persistSession(id, session);
+      if (entries) localConsentStates.set(session.accountKey, { entries });
+    }
   } catch (error) {
     logSafeError("[Google session] Persistence failure", error);
+    if (establishFence || previousVersion || resolvePersistenceBackend() === "firestore")
+      throw new GoogleDriveError("Google връзката не можа да бъде запазена защитено.", 503, "GOOGLE_SESSION_PERSISTENCE_FAILED");
   }
 
   if (!persisted && requiresPersistentGoogleSessions()) {
@@ -877,6 +1171,8 @@ function sessionToken(session) {
 // its button stay, and pressing it again finishes the job. Before that,
 // NovariumAI's access is revoked at Google too.
 export async function disconnectGoogleAccount(id, owner) {
+  const accountKey = owner?.memoryOwnerId ? googleAccountKey(owner.memoryOwnerId) : "";
+  const fence = accountKey ? await consentState(accountKey) : null;
   const own = new Map();
   // Google keeps one grant per Google account, and revoking any token ends
   // all of them: the Google accounts other people (or the person's other
@@ -935,6 +1231,10 @@ export async function disconnectGoogleAccount(id, owner) {
   own.delete(id);
   for (const sessionId of own.keys()) await deleteStoredSession(sessionId);
   if (id) await disconnectSession(id);
+  // A completed explicit disconnect is no longer an ambiguous candidate,
+  // but its tombstone still rejects any stale prior credentials.
+  await tombstoneDisconnectedConsent(accountKey, fence);
+  if (accountKey) withoutConnection.delete(accountKey);
 }
 
 // Several checks start at once when the tools list opens; they share one
@@ -949,15 +1249,19 @@ function refreshSession(id, fetchImpl = fetch) {
   return running;
 }
 
-async function refreshSessionOnce(id, fetchImpl = fetch) {
-  const session = await loadSession(id);
-  if (!session)
+async function refreshSessionOnce(id, fetchImpl = fetch, force = false) {
+  const store = resolvePersistenceBackend() === "firestore" ? getFirestoreSessionStore() : null;
+  const version = typeof store?.getVersion === "function" ? await store.getVersion(id) : null;
+  const session = typeof store?.getVersion === "function"
+    ? version && decryptGoogleSession(version.payload)
+    : await loadSession(id);
+  if (!session || !(await activeConsentGrant(id, session)))
     throw new GoogleDriveError(
       "Google Drive не е свързан.",
       401,
       "NOT_CONNECTED",
     );
-  if (session.expiresAt > Date.now() + 60_000) return session.access_token;
+  if (!force && session.expiresAt > Date.now() + 60_000) return session.access_token;
   if (!session.refresh_token) {
     sessions.delete(id);
     throw new GoogleDriveError(
@@ -969,6 +1273,7 @@ async function refreshSessionOnce(id, fetchImpl = fetch) {
   const { clientId, clientSecret } = configuration();
   const response = await fetchImpl(GOOGLE_TOKEN_URL, {
     method: "POST",
+    signal: AbortSignal.timeout(10_000),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       refresh_token: session.refresh_token,
@@ -990,24 +1295,46 @@ async function refreshSessionOnce(id, fetchImpl = fetch) {
     // Firestore too so future reloads stop hitting REFRESH_FAILED 401 forever
     // and can cleanly fall back to a newer connection or reconnect prompt.
     if (safeError === "invalid_grant") {
-      await deleteStoredSession(id).catch(() => {});
+      if (version) {
+        try {
+          await store.deleteVersion(id, version.updateTime);
+        } catch {
+          throw new GoogleDriveError("Google връзката бе променена. Опитай отново.", 503, "GOOGLE_SESSION_PERSISTENCE_FAILED");
+        }
+      } else await deleteStoredSession(id).catch(() => {});
     }
+    if (force && safeError !== "invalid_grant")
+      throw new GoogleDriveError(
+        "Google връзката временно не може да бъде проверена.", 503, "GOOGLE_RESTORE_INCOMPLETE");
     throw new GoogleDriveError(
       "Google връзката е изтекла. Свържи я отново.",
       401,
       "REFRESH_FAILED",
     );
   }
+  if (force && data.id_token && !sameVerifiedGrant(session, { id_token: data.id_token }))
+    throw new GoogleDriveError("Google профилът не съвпада.", 409, "GOOGLE_ACCOUNT_MISMATCH");
+  if (force && data.scope && !coversScopes(session.scope, data.scope))
+    throw new GoogleDriveError("Google разрешенията не могат да бъдат потвърдени.", 503, "GOOGLE_RESTORE_INCOMPLETE");
   Object.assign(session, data, {
     refresh_token: data.refresh_token || session.refresh_token,
     expiresAt: Date.now() + Number(data.expires_in || 3600) * 1000,
   });
-  await withStoredLinks(id, session);
   try {
-    await persistSession(id, session);
+    // The durable version read before the network call guards both
+    // concurrent revocation and linked-token updates. Never recreate a
+    // deleted grant after a delayed refresh response.
+    if (version) {
+      await store.set(id, encryptGoogleSession(session), { updateTime: version.updateTime });
+      sessions.set(id, session);
+    } else {
+      await withStoredLinks(id, session);
+      if (store && !(await store.get(id))) throw new Error("OAuth session removed");
+      await persistSession(id, session);
+    }
   } catch (error) {
     logSafeError("[Google session] Refresh persistence failure", error);
-    if (requiresPersistentGoogleSessions()) {
+    if (version || requiresPersistentGoogleSessions()) {
       throw new GoogleDriveError(
         "Google връзката не можа да бъде обновена защитено.",
         503,
@@ -1015,6 +1342,8 @@ async function refreshSessionOnce(id, fetchImpl = fetch) {
       );
     }
   }
+  if (!(await activeConsentGrant(id, session)))
+    throw new GoogleDriveError("Google разрешенията са променени.", 409, "GOOGLE_RECONNECT_REQUIRED");
   return session.access_token;
 }
 
@@ -1142,7 +1471,26 @@ export async function hasSession(id) {
 // The newest main connection (never a step token) that `belongs` accepts.
 // With storage, the stored list decides: a connection removed on another
 // server instance can still sit in this instance's memory.
-async function findLatestMainSession(belongs) {
+async function findLatestMainSession(belongs, accountKey = "", { allowLegacy = false, subjectKey = "" } = {}) {
+  async function ensureUnambiguousSubject(list) {
+    if (subjectKey || !accountKey) return;
+    // A cookie-less lookup must never choose between multiple verified
+    // Google identities. A denied/identity-only subject's consent fence
+    // remains evidence of that ambiguity even if no data grant is active.
+    const entries = (await consentState(accountKey))?.entries || {};
+    const subjects = new Set(Object.keys(entries).filter((key) => entries[key] !== REVOKED_CONSENT));
+    for (const [id, session] of list) {
+      if (!belongs(session) || isLinkedSession(session)) continue;
+      const key = grantSubjectKey(session);
+      if (key && entries[key] !== REVOKED_CONSENT) subjects.add(key);
+    }
+    if (subjects.size > 1) {
+      const error = new GoogleDriveError(
+        "Избери Google профила си отново, за да потвърдим връзката.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+      error.pendingAccountChoice = true;
+      throw error;
+    }
+  }
   const linkedSaves = (list) =>
     new Set(list.flatMap((session) => LINK_FIELDS.map((field) => session?.[field])).filter(Boolean));
   const usable = (id, session, saves) =>
@@ -1151,18 +1499,44 @@ async function findLatestMainSession(belongs) {
   if (backend !== "firestore") {
     const cached = [...sessions.entries()].reverse();
     const cachedSaves = linkedSaves(cached.map(([, session]) => session));
-    const found = cached.find(([id, session]) => usable(id, session, cachedSaves));
-    return found ? found[0] : null;
+    await ensureUnambiguousSubject(cached);
+    for (const [id, session] of cached) {
+      if (usable(id, session, cachedSaves) && verifiedGrantIdentity(session) && hasGoogleDataScope(session.scope) &&
+          await activeConsentGrant(id, session)) return id;
+    }
+    return null;
   }
 
   try {
-    const hits = (await getFirestoreSessionStore().listLatest(100)).map(
-      ({ id, payload }) => ({ _id: id, _source: payload }),
-    );
+    const store = getFirestoreSessionStore();
+    let rows = [];
+    let legacyIncomplete = false;
+    if (accountKey && typeof store.listForAccount === "function") {
+      const indexed = await store.listForAccount(accountKey, 1000);
+      if (!indexed.complete) throw new GoogleDriveError(
+        "Google връзката не може да бъде проверена изцяло.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+      rows = indexed.rows;
+      // Old encrypted records did not have an account index. A bounded
+      // compatibility lookup may restore one, but not assert absence when
+      // the legacy scan limit is reached. New writes are always indexed.
+      if (allowLegacy && !rows.some(({ payload }) => {
+        try {
+          const session = decryptGoogleSession(payload);
+          return belongs(session) && !isLinkedSession(session);
+        } catch { return false; }
+      })) {
+        const legacy = await store.listLatest(1000);
+        rows = [...rows, ...legacy.filter(({ payload }) => !payload.accountKey)];
+        legacyIncomplete = legacy.length >= 1000;
+        if (!rows.length && legacy.length >= 1000) throw new GoogleDriveError(
+          "Google връзката не може да бъде проверена изцяло.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+      }
+    } else rows = await store.listLatest(100);
+    const hits = rows.map(({ id, payload }) => ({ _id: id, _source: payload }));
     const decoded = [];
     for (const hit of hits) {
       try {
-        decoded.push({ id: hit._id, session: decryptGoogleSession(hit._source) });
+        decoded.push({ id: hit._id, session: decryptGoogleSession(hit._source), indexed: Boolean(hit._source.accountKey) });
       } catch {
         // Ignore stale or unreadable sessions and continue fail-closed.
       }
@@ -1171,16 +1545,24 @@ async function findLatestMainSession(belongs) {
       ...decoded.map(({ session }) => session),
       ...sessions.values(),
     ]);
-    for (const { id, session } of decoded) {
-      if (session?.access_token && usable(id, session, saves)) {
-        if (!sessions.has(id)) sessions.set(id, session);
+    await ensureUnambiguousSubject(decoded.map(({id,session}) => [id,session]));
+    for (const { id, session, indexed } of decoded) {
+      if (session?.access_token && verifiedGrantIdentity(session) && hasGoogleDataScope(session.scope) &&
+          usable(id, session, saves) && await activeConsentGrant(id, session)) {
+        if (!indexed) await indexOwnedLegacy(id, accountKey);
+        sessions.set(id, session);
         return id;
       }
     }
+    if (legacyIncomplete) throw new GoogleDriveError(
+      "Google връзката не може да бъде проверена изцяло.", 503, "GOOGLE_RESTORE_INCOMPLETE");
   } catch (error) {
+    if (error?.pendingAccountChoice) throw error;
     const status = error?.statusCode || error?.meta?.statusCode;
     if (status !== 404) {
       logSafeError("[Google session] Latest session lookup failed", error);
+      if (accountKey) throw new GoogleDriveError(
+        "Google връзката временно не може да бъде проверена.", 503, "GOOGLE_RESTORE_INCOMPLETE");
     }
   }
   return null;
@@ -1189,14 +1571,18 @@ async function findLatestMainSession(belongs) {
 export async function getLatestGoogleSessionId() {
   // Only the owner's main connections: a member's Google never reaches owner
   // tools, and a save-only token (drive.file) would fail every other tool.
-  return findLatestMainSession((session) => session?.primaryOwner !== false);
+  return latestMainSessionFor({
+    memoryOwnerId: process.env.MEMORY_OWNER_ID || "primary-user", role: "owner",
+  });
 }
 
 // The person's own newest main connection. A connect from a new browser, or
 // after the cookie expired, then keeps their services and their save token.
-export async function latestMainSessionFor(owner) {
+export async function latestMainSessionFor(owner, options = {}) {
   if (!owner?.memoryOwnerId) return null;
-  return findLatestMainSession((session) => sessionOwnedBy(session, owner));
+  const key = googleAccountKey(owner.memoryOwnerId);
+  return findLatestMainSession((session) => session?.accountKey === key &&
+    (!options.subjectKey || grantSubjectKey(session) === options.subjectKey), key, options);
 }
 
 // The account's own Google connection for one request: the browser's
@@ -1209,17 +1595,41 @@ export async function latestMainSessionFor(owner) {
 const NO_CONNECTION_MS = 5 * 60_000;
 const withoutConnection = new Map();
 
+async function rawSessionForRestore(id) {
+  try {
+    if (resolvePersistenceBackend() !== "firestore") return sessions.get(id) || null;
+    const payload = await getFirestoreSessionStore().get(id);
+    return payload ? decryptGoogleSession(payload) : null;
+  } catch {
+    throw new GoogleDriveError("Google връзката временно не може да бъде проверена.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+  }
+}
+
 export async function accountGoogleSession(cookieId, owner, now = Date.now()) {
+  if (cookieId === GOOGLE_PENDING_SESSION_ID) return null;
   const own = cookieId && (await googleConnectionFor(cookieId, owner));
   if (own) return Object.freeze({ id: cookieId, connection: own, restored: false });
   const key = owner?.memoryOwnerId ? googleAccountKey(owner.memoryOwnerId) : "";
-  if (!key || now - (withoutConnection.get(key) || 0) < NO_CONNECTION_MS) return null;
-  let latest = null;
-  try {
-    latest = await latestMainSessionFor(owner);
-  } catch {
-    latest = null;
+  if (cookieId && key) {
+    const prior = await rawSessionForRestore(cookieId);
+    if (!prior) return null; // deleted/unknown old credential: no subject guess
+    if (prior.accountKey === key || !prior.accountKey) {
+      // A stale device cookie may follow only its own verified subject's
+      // authoritative replacement, never the latest unrelated Google grant.
+      if (prior.accountKey !== key) return null;
+      const subject = grantSubjectKey(prior);
+      const state = subject ? await consentState(key) : null;
+      const activeId = state?.entries[subject];
+      if (!activeId || activeId === cookieId) return null;
+      const current = await rawSessionForRestore(activeId);
+      if (!current || current.accountKey !== key || !sameVerifiedGrant(current, prior)) return null;
+      const connection = await googleConnectionFor(activeId, owner);
+      return connection ? Object.freeze({id:activeId, connection, restored:true}) : null;
+    }
   }
+  if (!key || (resolvePersistenceBackend() !== "firestore" &&
+      now - (withoutConnection.get(key) || 0) < NO_CONNECTION_MS)) return null;
+  const latest = await latestMainSessionFor(owner);
   const connection = latest ? await googleConnectionFor(latest, owner) : null;
   if (!connection) {
     withoutConnection.set(key, now);
@@ -1237,6 +1647,7 @@ export function googleSessionCookie(id) {
 
 export function resetGoogleSessionsForTests() {
   sessions.clear();
+  localConsentStates.clear();
   withoutConnection.clear();
   setFirestoreGoogleSessionStoreForTests(null);
 }

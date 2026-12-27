@@ -933,8 +933,13 @@ test("contact search warms Google's cache first and retries once when nothing is
 });
 
 test("the save token is linked to the main connection, which keeps its id", async () => {
-  const main = await createSession({ access_token: "main", expires_in: 3600 });
-  const save = await createSession({ access_token: "save", expires_in: 3600 });
+  process.env.GOOGLE_CLIENT_ID ||= "test-google-client";
+  const owner = {memoryOwnerId:"primary-user",role:"owner"};
+  const id_token = "h." + Buffer.from(JSON.stringify({
+    sub:"fixture-sub", aud:process.env.GOOGLE_CLIENT_ID, iss:"accounts.google.com",
+  })).toString("base64url") + ".s";
+  const main = await createSession({ access_token: "main", expires_in: 3600, scope:"https://www.googleapis.com/auth/calendar.events", id_token },owner);
+  const save = await createSession({ access_token: "save", expires_in: 3600, scope:"https://www.googleapis.com/auth/drive.file", id_token },owner,{linkedKind:"save"});
   assert.equal(await saveSessionFor(main), main);
   assert.equal(await linkSaveSession(main, save), true);
   assert.equal(await saveSessionFor(main), save);

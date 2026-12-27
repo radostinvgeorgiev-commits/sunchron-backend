@@ -111,12 +111,16 @@ test("avatar question output validation keeps only one or two short questions", 
 
 
 test("main chat separates its owner's whole-Drive read grant and folder write grant", async (t) => {
+  process.env.GOOGLE_CLIENT_ID ||= "test-google-client";
   const own = { memoryOwnerId: storeId, role: "owner" };
+  const id_token = "h." + Buffer.from(JSON.stringify({
+    sub: "fixture-owner-subject", aud: process.env.GOOGLE_CLIENT_ID, iss: "accounts.google.com",
+  })).toString("base64url") + ".s";
   const googleId = await createSession({
-    access_token: "fixture-own-drive", expires_in: 3600, scope: GOOGLE_EXTRA_SCOPES.drive,
+    access_token: "fixture-own-drive", expires_in: 3600, scope: GOOGLE_EXTRA_SCOPES.drive, id_token,
   }, own);
   const writeId = await createSession({
-    access_token: "fixture-own-file", expires_in: 3600, scope: GOOGLE_EXTRA_SCOPES.save,
+    access_token: "fixture-own-file", expires_in: 3600, scope: GOOGLE_EXTRA_SCOPES.save, id_token,
   }, own);
   await linkSaveSession(googleId, writeId);
   const otherGoogle = await createSession({

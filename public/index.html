@@ -62,7 +62,7 @@
     <link rel="stylesheet" href="/code-workspace.css" />
     <link
       rel="stylesheet"
-      href="/work-mode.css?v=20261124-no-pets"
+      href="/work-mode.css?v=20261227-navigation-r1"
     />
     <link
       rel="stylesheet"
@@ -78,7 +78,7 @@
     <script src="/vendor/dompurify-3.4.12/purify.min.js"></script>
     <link rel="stylesheet" href="/locale.css" />
     <link rel="stylesheet" href="/readability.css?v=20261125" />
-    <link rel="stylesheet" href="/addons.css?v=20261127d" />
+    <link rel="stylesheet" href="/addons.css?v=20261227-navigation-r3" />
     <link rel="stylesheet" href="/landing.css?v=20261204-phone-nav" />
     <link rel="stylesheet" href="/app-neon.css?v=20261201-compact-header" />
     <link rel="stylesheet" href="/book.css?v=20261128b" />
@@ -87,15 +87,15 @@
     <link rel="stylesheet" href="/ui-refresh.css?v=20261201-compact-header" />
     <link rel="stylesheet" href="/themes-and-senior-mode.css?v=20261204-wire" />
     <link rel="stylesheet" href="/theme-switcher.css?v=20261204-wire" />
-    <link rel="stylesheet" href="/nv-sidebar.css?v=20261227-dm-compose" />
+    <link rel="stylesheet" href="/nv-sidebar.css?v=20261227-navigation-r3" />
     <link rel="stylesheet" href="/pr6-split-screen.css?v=20261227-dm-compose" />
     <script src="/themes-and-senior-mode.js?v=20261204-wire"></script>
-    <script src="/locale-en.js?v=20261224-scenes"></script>
-    <script src="/locale.js?v=20261227-assistants-r3"></script>
+    <script src="/locale-en.js?v=20261227-navigation-r3"></script>
+    <script src="/locale.js?v=20261227-navigation-r3"></script>
     <script src="/landing.js?v=20261128c" defer></script>
     <script src="/nv-rails.js?v=20261201-compact-header" defer></script>
     <!-- v2 shell, off unless ?ui=v2 (public/app-v2.js) -->
-    <script src="/app-v2.js?v=20261227-owner-consumer-r2" defer></script>
+    <script src="/app-v2.js?v=20261227-navigation-r3" defer></script>
   </head>
   <body>
     <section class="auth-gate landing" id="authGate" aria-labelledby="publicTitle">
@@ -595,7 +595,7 @@
         </nav>
         <div id="profileActions" class="profile-actions" hidden>
           <a class="profile-menu-link" href="/owner" data-owner-only data-work-center-only hidden><i class="fa-solid fa-lock" aria-hidden="true"></i><span>Режим Собственик</span></a>
-          <button id="profileToolsBtn" type="button"><i class="fa-solid fa-plug" aria-hidden="true"></i><span>Връзки и плъгини</span></button>
+          <button id="profileToolsBtn" type="button"><i class="fa-solid fa-plug" aria-hidden="true"></i><span>Връзки и разрешения</span></button>
           <button id="profileConnectionsBtn" type="button"><i class="fa-solid fa-link" aria-hidden="true"></i><span>Свързани AI асистенти</span></button>
           <button id="profileStatusBtn" type="button"><i class="fa-solid fa-user" aria-hidden="true"></i><span>Профил</span></button>
           <a class="profile-menu-link" href="/plans"><i class="fa-solid fa-wallet" aria-hidden="true"></i><span>Планове</span></a>
@@ -705,7 +705,7 @@
             <input type="checkbox" name="councilProvider" value="deepseek" />
             DeepSeek
           </label>
-          <small class="council-provider-limit">Избери до 5 двигателя едновременно.</small>
+          <small class="council-provider-limit">Избери до 5 двигателя. Само след „Изпрати“: до 6 единици за опитите и обобщението. Избраният основен модел остава същият.</small>
         </fieldset>
 
         <div class="conversation-find" id="conversationFind" hidden>
@@ -809,13 +809,13 @@
                 id="councilModeBtn"
                 class="council-mode-button"
                 type="button"
-                aria-label="Съвет: избери AI двигатели"
+                aria-label="Оркестър: избери AI двигатели"
                 aria-pressed="false"
                 aria-controls="councilProviderPicker"
-                title="Съвет: избери AI двигатели и сравни отговорите"
+                title="Оркестър: избери AI двигатели и сравни отговорите"
               >
                 <i class="fa-solid fa-people-group" aria-hidden="true"></i>
-                <span>Съвет</span>
+                <span>Оркестър</span>
               </button>
             <button id="sendBtn" type="button" aria-label="Изпрати">
               <i class="fa-solid fa-arrow-up"></i><span>Изпрати</span>
@@ -841,7 +841,7 @@
           </details>
           <div class="composer-note">
             <span class="member-usage-note"
-              >1 единица на AI опит; Council до 6.
+              >1 единица на AI опит; Оркестър до 6.
               <a href="/plans">Потребление</a></span
             >
           </div>
@@ -871,10 +871,10 @@
           </header>
           <p>Отвори модул от навигацията. Разговорът остава запазен вляво.</p>
         </section>
-        <aside class="data-drawer" id="dataDrawer" aria-label="Памет и разрешения" hidden>
+        <aside class="data-drawer" id="dataDrawer" aria-labelledby="dataDrawerTitle" hidden>
           <header class="data-drawer-header">
             <div>
-              <span class="data-drawer-kicker">Твоите данни</span>
+              <span class="data-drawer-kicker">NovariumAI</span>
               <h2 id="dataDrawerTitle">Памет</h2>
             </div>
             <button id="closeDataDrawerBtn" type="button" aria-label="Затвори">
@@ -1029,12 +1029,12 @@
     <script src="/assets/20261127-media-v4/app.js"></script>
     <script src="/accessibility.js?v=20260728-font-stepper"></script>
     <script src="/assets/20260730-connections-v1/work-center.js"></script>
-    <script src="/task-journal.js?v=20260728-task-journal"></script>
-    <script src="/web-panel.js?v=20261205-v2-links"></script>
+    <script src="/task-journal.js?v=20261227-navigation-r3"></script>
+    <script src="/web-panel.js?v=20261227-navigation-r1"></script>
     <script src="/ai-spend.js?v=20261129-clean4"></script>
     <script src="/pwa.js?v=20261201-compact-header"></script>
-    <script src="/ui-refresh.js?v=20261227-consumer-tasks-r1"></script>
-    <script src="/nv-sidebar.js?v=20261227-dm-compose"></script>
+    <script src="/ui-refresh.js?v=20261227-navigation-r3"></script>
+    <script src="/nv-sidebar.js?v=20261227-navigation-r3"></script>
     <script src="/prompt-tools.js?v=20261227-assistants"></script>
     <script src="/share.js?v=20261126"></script>
     <script src="/compare.js?v=20261129a"></script>
@@ -1052,7 +1052,7 @@
     <script src="/daily-plan.js?v=20261224-scenes"></script>
     <script src="/todos.js?v=20261128"></script>
     <script src="/book.js?v=20261128d" defer></script>
-    <script src="/addons.js?v=20261127d"></script>
+    <script src="/addons.js?v=20261227-navigation-r3"></script>
     <script src="/avatar-link.js?v=20261126b"></script>
     <script src="/doc-panel.js?v=20261126"></script>
     <script src="/google-drive.js?v=20261127-one-grant"></script>

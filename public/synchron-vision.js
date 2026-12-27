@@ -4,7 +4,9 @@ const root = document.documentElement;
 const mobileLayout = globalThis.matchMedia?.("(max-width: 900px)");
 
 function updateMobileOccupiedHeight() {
-  if (!mobileLayout?.matches || !composer) {
+  // v2 uses an in-flow flex composer. Adding its height a second time as
+  // a scroll spacer hides the newest message behind an empty screen.
+  if (root.dataset.ui === "v2" || !mobileLayout?.matches || !composer) {
     root.style.removeProperty("--sx-mobile-occupied-height");
     return;
   }

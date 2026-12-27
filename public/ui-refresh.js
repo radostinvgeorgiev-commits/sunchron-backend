@@ -29,7 +29,7 @@
       </button>
       <button type="button" role="menuitem" data-plus="task">
         <i class="fa-solid fa-list-check" aria-hidden="true"></i>
-        <span>${text("Нова задача")}</span>
+        <span>${text("Нова работна задача")}</span>
       </button>
       <button type="button" role="menuitem" data-plus="reminder">
         <i class="fa-regular fa-bell" aria-hidden="true"></i>
@@ -61,8 +61,28 @@
     chip.className = "council-chip";
     chip.hidden = true;
     chip.innerHTML = `<i class="fa-solid fa-people-group" aria-hidden="true"></i><span></span>
-      <button type="button" aria-label="${text("Изключи Съвета")}">✕</button>`;
+      <button type="button" aria-label="${text("Изключи Оркестъра")}">✕</button>`;
     composer.prepend(chip);
+    const providerPicker = $("councilProviderPicker");
+    if (providerPicker) {
+      composer.insertBefore(providerPicker, chip);
+      const blind = document.createElement("button");
+      blind.type = "button";
+      blind.id = "councilBlindCompareBtn";
+      blind.textContent = text("Сляпо сравнение");
+      blind.addEventListener("click", () => {
+        const input = $("chatInput");
+        const draft = input?.value.trim();
+        if (!draft) { input?.focus(); return; }
+        if (!globalThis.confirm(`${text("Сляпо сравнение")}?
+${text("Два AI модела; единиците зависят от избраните модели.")}
+
+${draft}`)) return;
+        council.click();
+        document.dispatchEvent(new CustomEvent("novarium:blind-compare"));
+      });
+      providerPicker.append(blind);
+    }
 
     const close = () => {
       menu.hidden = true;
@@ -74,7 +94,7 @@
         .map((input) => input.parentElement?.textContent.trim())
         .filter(Boolean);
       chip.hidden = !on;
-      chip.querySelector("span").textContent = `${text("Съвет")}: ${names.join(", ") || "—"}`;
+      chip.querySelector("span").textContent = `${text("Оркестър")}: ${names.length} · ${text("до 6 единици")}`;
     };
 
     // Runs before the original handler, which opened the file picker.
@@ -302,15 +322,7 @@
         return item;
       }),
     );
-    appendStrategy();
   };
-  function appendStrategy() {
-    if (!council) return;
-    const strategy = document.createElement("p");
-    strategy.className = "model-picker-group";
-    strategy.textContent = text("Стратегия");
-    menu.append(strategy, council);
-  }
   function renderWork() {
     button.dataset.pickerMode = "work";
     const currentWork = work().agentModel();
@@ -340,7 +352,6 @@
         return item;
       }),
     );
-    appendStrategy();
   }
   document.addEventListener("novarium:mode-changed", () => render());
   const close = () => {
@@ -412,8 +423,8 @@
     return btn;
   };
 
-  const pluginsBtn = makeComposerBtn("composerPluginsBtn", "Избери асистент", "fa-user-tie", () => {
-    if (globalThis.NovariumV2?.openSheet) globalThis.NovariumV2.openSheet("specialists");
+  const pluginsBtn = makeComposerBtn("composerPluginsBtn", "Избери специалист", "fa-user-tie", () => {
+    if (globalThis.NovariumV2?.openSheet) globalThis.NovariumV2.openSheet("specialists", { advisorOnly: true });
     else document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
   });
 
@@ -519,6 +530,7 @@
       document.querySelector(".model-title"),
       pluginsBtn,
       avatarTaskBtn,
+      document.getElementById("councilModeBtn"),
     ].filter(Boolean);
     for (const [index, picker] of pickers.entries()) {
       if (slot.children[index] !== picker) slot.insertBefore(picker, slot.children[index] || null);

@@ -153,6 +153,10 @@ body:has(#appShell:not([hidden])) .nv-rail {
     height: var(--nv-visual-height, 100dvh) !important;
     max-height: var(--nv-visual-height, 100dvh) !important;
   }
+  html[data-ui="v2"] body.nv-keyboard-open:has(#appShell:not([hidden])) #appShell.app-shell {
+    position: relative;
+    top: var(--nv-visual-top, 0px);
+  }
   .nv-rail-head {
     display: none;
   }
@@ -364,3 +368,249 @@ html[data-ui="v2"] #appShell #chat-container.chatPanel > #brandAccountBar {
   z-index: 45;
   flex: 0 0 auto;
 }
+
+/* Owner navigation: left on desktop; one compact Work entry inside More on phones. */
+.nv-rail-owner[hidden], .nv-owner-mobile-only[hidden] { display: none !important; }
+@media (min-width: 901px) {
+  .nv-rail { overflow-y: auto; }
+  .nv-rail-owner { display: flex; flex-direction: column; gap: 4px; padding-top: 12px; border-top: 1px solid var(--v2-border); }
+  .nv-owner-mobile-only { display: none !important; }
+  body:has(.nv-rail-owner:not([hidden])) [data-owner-rail-shortcut] { display: none !important; }
+}
+@media (max-width: 900px) {
+  .nv-rail-owner { display: none !important; }
+}
+/* The orchestra is a distinct, visible opt-in, not a model setting. */
+html[data-ui="v2"] #appShell #chat-container .composer-pickers #councilModeBtn {
+  width: auto !important;
+  min-height: var(--v2-tap) !important;
+  height: auto !important;
+  flex: 0 0 auto !important;
+  padding: 6px 8px !important;
+  font-size: var(--v2-text-sm);
+}
+html[data-ui="v2"] #appShell #chat-container .composer-pickers #councilModeBtn span {
+  display: inline !important;
+}
+html[data-ui="v2"] #appShell #chat-container .composer-wrap .council-provider-picker:not([hidden]) {
+  max-height: min(28dvh, 220px);
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid var(--v2-border);
+  border-radius: var(--v2-radius-sm);
+}
+html[data-ui="v2"] #appShell #chat-container .council-provider-limit { flex-basis: 100%; }
+
+/* Compact categories in More and the owner control center; all actions retain
+   text labels and their existing handlers. Never use a white card on dark. */
+html[data-ui="v2"] .v2-more-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(112px, 100%), 1fr));
+  gap: var(--v2-space-2);
+}
+html[data-ui="v2"] .v2-more-grid > .v2-sheet-item {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  min-height: max(72px, var(--v2-tap));
+  min-width: 0;
+  padding: 8px 5px;
+  gap: 7px;
+  color: var(--v2-text) !important;
+  background: var(--v2-surface-2) !important;
+  border: 1px solid var(--v2-border) !important;
+  text-align: center;
+  font-size: var(--v2-text-sm);
+  overflow-wrap: anywhere;
+}
+html[data-ui="v2"] .v2-more-grid > .v2-sheet-item i {
+  color: var(--v2-accent) !important;
+  font-size: 1.25em;
+}
+html[data-ui="v2"] .v2-more-grid > .v2-sheet-item:is(:hover, :focus-visible) {
+  border-color: var(--v2-accent) !important;
+  background: var(--v2-surface) !important;
+}
+@media (max-width: 900px) {
+  html[data-ui="v2"] .v2-more-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 390px) and (max-width: 900px) {
+  html[data-ui="v2"]:not([data-senior-mode="true"]) .v2-more-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+html[data-ui="v2"][data-senior-mode="true"] .v2-more-grid > .v2-sheet-item {
+  min-height: 84px;
+  font-size: var(--v2-text-md);
+}
+
+html[data-ui="v2"] #appShell #chat-container .council-chip {
+  color: var(--v2-text) !important;
+  background: var(--v2-surface-2) !important;
+  border: 1px solid var(--v2-border);
+}
+
+/* The cockpit already has its owner-only left rail (desktop) or Work tile
+   (phone). Hide the redundant profile shortcut only when that route exists. */
+body:has(.nv-rail-owner:not([hidden])) #brandAccountMenu a[href="/owner"] {
+  display: none !important;
+}
+
+/* The mobile avatar composer sits in normal flow above the navigation. Keep
+   one compact action row; icon-only controls retain their accessible labels. */
+html[data-ui="v2"] #appShell #chatMessages {
+  scroll-behavior: auto !important;
+}
+@media (max-width: 900px) {
+  html[data-ui="v2"]:not([data-senior-mode="true"]) {
+    --v2-bar-height: 52px;
+  }
+  html[data-ui="v2"] body.nv-rail-on #appShell #chat-container.chatPanel > .composer-wrap {
+    flex: 0 0 auto;
+    position: relative;
+    inset: auto;
+    padding: 4px 0 !important;
+  }
+  html[data-ui="v2"] body.nv-rail-on #appShell #chat-container #chatInput {
+    min-height: 40px;
+    max-height: clamp(44px, calc(var(--nv-visual-height, 100dvh) * 0.23), 112px);
+    font-size: max(16px, 1em);
+    overflow-y: auto !important;
+  }
+  html[data-ui="v2"] body.nv-rail-on #appShell #chat-container .chat-input-area {
+    grid-template-columns: 44px minmax(0, 1fr) 44px 44px !important;
+    grid-template-areas: "input input input input" "attach pick mic send" !important;
+    gap: 3px !important;
+    padding: 5px !important;
+    align-items: center !important;
+  }
+  html[data-ui="v2"] body.nv-rail-on #appShell #chat-container .chat-input-area .composer-pickers {
+    justify-content: center;
+    gap: 2px;
+    padding: 0;
+    border: 0;
+    background: transparent !important;
+  }
+  html[data-ui="v2"] body.nv-rail-on #appShell #chat-container .chat-input-area :is(#attachBtn, #liveVoiceMenuBtn, #sendBtn, #modelPickerBtn, .composer-bar-btn) {
+    box-sizing: border-box !important;
+    width: 44px !important;
+    height: 44px !important;
+    min-width: 44px !important;
+    max-width: 44px !important;
+    min-height: 44px !important;
+    max-height: 44px !important;
+    padding: 0 !important;
+    justify-content: center;
+  }
+  html[data-ui="v2"] #appShell .composer-pickers .composer-bar-btn span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  html[data-ui="v2"] #appShell .avatar-composer-label {
+    margin-bottom: 2px;
+  }
+  html[data-ui="v2"] #appShell #dotBridgePanel:not([open]) > summary {
+    font-size: var(--v2-text-sm);
+    min-height: 44px;
+    display: list-item;
+    align-content: center;
+  }
+  /* Senior mode keeps at least 44px on the smallest phone. At 360px+
+     enlarge the round controls without introducing another composer row. */
+}
+@media (min-width: 360px) and (max-width: 900px) {
+  html[data-ui="v2"][data-senior-mode="true"] body.nv-rail-on #appShell #chat-container .chat-input-area {
+    grid-template-columns: 48px minmax(0, 1fr) 48px 48px !important;
+  }
+  html[data-ui="v2"][data-senior-mode="true"] body.nv-rail-on #appShell #chat-container .chat-input-area :is(#attachBtn, #liveVoiceMenuBtn, #sendBtn, #modelPickerBtn, .composer-bar-btn) {
+    width: 48px !important; height: 48px !important;
+    min-width: 48px !important; max-width: 48px !important;
+    min-height: 48px !important; max-height: 48px !important;
+  }
+}
+
+/* The Orchestra is the fourth picker. Keep seven real controls reachable on
+   320px, in two rows, rather than wrapping the pickers into the answer area. */
+@media (max-width: 900px) {
+  html[data-ui="v2"] body.nv-rail-on #appShell #chat-container .chat-input-area:has(.composer-pickers > #councilModeBtn) {
+    --nv-compose-target: 44px;
+    grid-template-columns: repeat(4, var(--nv-compose-target)) minmax(var(--nv-compose-target), 1fr) var(--nv-compose-target) !important;
+    grid-template-areas: "input input input input input send" "attach model assistant task council mic" !important;
+  }
+  html[data-ui="v2"] body.nv-rail-on #appShell #chat-container .chat-input-area:has(.composer-pickers > #councilModeBtn) .composer-pickers {
+    display: contents !important;
+  }
+  html[data-ui="v2"] body.nv-rail-on #appShell #chat-container .composer-pickers .model-title { grid-area: model !important; min-width: 0; }
+  html[data-ui="v2"] body.nv-rail-on #appShell #chat-container #composerPluginsBtn { grid-area: assistant !important; }
+  html[data-ui="v2"] body.nv-rail-on #appShell #chat-container #composerAvatarTaskBtn { grid-area: task !important; }
+  html[data-ui="v2"] body.nv-rail-on #appShell #chat-container .composer-pickers #councilModeBtn {
+    grid-area: council !important;
+    width: 100% !important;
+    min-width: var(--nv-compose-target) !important;
+    min-height: var(--nv-compose-target) !important;
+    height: var(--nv-compose-target) !important;
+    padding: 3px !important;
+    justify-content: center;
+    box-sizing: border-box !important;
+    border-radius: var(--v2-radius-sm) !important;
+  }
+}
+@media (min-width: 360px) and (max-width: 900px) {
+  html[data-ui="v2"][data-senior-mode="true"] body.nv-rail-on #appShell #chat-container .chat-input-area:has(.composer-pickers > #councilModeBtn) {
+    --nv-compose-target: 48px;
+  }
+}
+@media (max-width: 389px) {
+  html[data-ui="v2"] body.nv-rail-on #appShell #chat-container .composer-pickers #councilModeBtn span {
+    display: none !important;
+  }
+}
+@media (max-width: 429px) {
+  html[data-ui="v2"][data-senior-mode="true"] body.nv-rail-on #appShell #chat-container .composer-pickers #councilModeBtn span {
+    display: none !important;
+  }
+}
+
+/* Advanced anonymous comparison is an explicit action inside Orchestra, not
+   another main menu tile. Its own confirmation names the draft and cost. */
+html[data-ui="v2"] #appShell #chat-container #councilBlindCompareBtn {
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--v2-border) !important;
+  border-radius: var(--v2-radius-sm);
+  color: var(--v2-text) !important;
+  background: var(--v2-surface-2) !important;
+  font: inherit;
+}
+
+html[data-ui="v2"] #nvChatActions #chatOptions > summary,
+html[data-ui="v2"] #nvChatActions #chatOptions > summary i {
+  color: var(--v2-accent) !important;
+  border-color: var(--v2-border) !important;
+}
+html[data-ui="v2"] #appShell #dataDrawer #dataDrawerBody :is(.activity-totals > div, .work-center-intro, .work-center-live-meta, .work-center-card, .work-center-capabilities, .work-center-capability-group, .action-center, .action-center-card) {
+  color: var(--v2-text) !important;
+  background-color: var(--v2-surface-2) !important;
+  background-image: none !important;
+  border-color: var(--v2-border) !important;
+}
+html[data-ui="v2"] #appShell #dataDrawer #dataDrawerBody :is(.activity-totals strong,.activity-totals span,.work-center-card strong,.work-center-capability-heading,.work-center-capability-group li,.action-center-card strong,.action-center-card span span) {
+  color: var(--v2-text) !important;
+}
+html[data-ui="v2"] #appShell #dataDrawer #dataDrawerBody :is(.activity-note, .work-center-description,.work-center-capabilities-note,.work-center-capability-empty,.action-center-note,.work-center-action-label) {
+  color: var(--v2-muted) !important;
+}
+html[data-ui="v2"] #appShell #dataDrawer #dataDrawerBody :is(.work-center-status,.work-center-icon,.action-center-icon,.work-center-refresh,.work-center-close) {
+  color: var(--v2-text) !important;
+  background-color: var(--v2-surface) !important;
+  background-image: none !important;
+  border-color: var(--v2-border) !important;
+}
+html[data-ui="v2"] #appShell #dataDrawer #dataDrawerBody :is(.work-center-icon,.action-center-icon,.work-center-arrow) { color: var(--v2-accent) !important; }
+html[data-ui="v2"] #appShell #dataDrawer #dataDrawerBody :is(.work-center-capability-group.working,.action-center-card.ok) { border-inline-start: 3px solid var(--v2-accent) !important; }
+html[data-ui="v2"] #appShell #dataDrawer #dataDrawerBody :is(.work-center-capability-group.unavailable,.action-center-card.warning) { border-inline-start: 3px solid var(--v2-danger) !important; }
+html[data-ui="v2"] #appShell #dataDrawer #dataDrawerBody .activity-table :is(th,td) { color: var(--v2-text) !important; border-color: var(--v2-border) !important; }
+html[data-ui="v2"] #appShell #dataDrawer #dataDrawerBody .activity-bar { background: var(--v2-accent); }

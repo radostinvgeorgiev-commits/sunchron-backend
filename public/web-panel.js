@@ -27,13 +27,13 @@
     <p class="nv-web-note" role="status"></p>
     <section class="nv-web-links" aria-label="${tr("Действия")}">
       <button type="button" data-web="file"><i class="fa-regular fa-file" aria-hidden="true"></i>${tr("Отвори файл")}</button>
-      <button type="button" data-web="browser"><i class="fa-solid fa-globe" aria-hidden="true"></i>${tr("Браузър")}</button>
+      <button type="button" data-web="browser"><i class="fa-solid fa-globe" aria-hidden="true"></i>${tr("Отвори NovariumAI")}</button>
       <a class="nv-web-terminal" data-web-terminal href="https://shell.cloud.google.com/" target="_blank" rel="noopener noreferrer"
         title="${tr("Отваря Google Cloud Shell в нов раздел")}" hidden>
         <i class="fa-solid fa-terminal" aria-hidden="true"></i>${tr("Терминал")}
         <i class="fa-solid fa-arrow-up-right-from-square nv-web-terminal-out" aria-hidden="true"></i>
       </a>
-      <button type="button" data-web="plugins"><i class="fa-solid fa-puzzle-piece" aria-hidden="true"></i>${tr("Плъгини")}</button>
+      <button type="button" data-web="plugins"><i class="fa-solid fa-puzzle-piece" aria-hidden="true"></i>${tr("Разрешения на инструментите")}</button>
       <button type="button" data-web="tasks"><i class="fa-solid fa-list-check" aria-hidden="true"></i>${tr("Фонови задачи")}</button>
       <button type="button" data-web="uploads"><i class="fa-regular fa-folder-open" aria-hidden="true"></i>${tr("Качени файлове")}</button>
       <a href="/" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>${tr("Отвори целия сайт")}</a>
@@ -69,7 +69,7 @@
   function status(value) { $(".nv-web-note").textContent = value ? tr(value) : ""; }
   function section(name) {
     selectedView = name;
-    links.hidden = !["home", "blank"].includes(name);
+    links.hidden = name !== "home";
     controls.hidden = name !== "browser";
     data.hidden = !["tasks", "uploads"].includes(name);
     view.hidden = name !== "file";
@@ -191,7 +191,8 @@
     }
     reset();
     // This is a launcher, not a shell endpoint. Access is verified by Google.
-    $("[data-web-terminal]").hidden = document.body.dataset.userRole !== "owner";
+    $("[data-web-terminal]").hidden = document.body.dataset.userRole !== "owner"
+      || !/^(?:(?:www\.)?cloudaicore\.com|localhost|127\.0\.0\.1|\[::1\])\.?$/iu.test(location.hostname);
     document.getElementById("dataDrawer").hidden = true;
     document.getElementById("drawerBackdrop").hidden = true;
     workspace.hidden = false;
@@ -324,7 +325,15 @@
     navigate(url);
     return true;
   }
+  function openBrowser() {
+    if (shell.hidden) return false;
+    if (panel.hidden) open();
+    if (!activeTab) newTab(true);
+    else showTab(activeTab, true);
+    return true;
+  }
   globalThis.NovariumWebPanel = Object.freeze({
+    openBrowser,
     canOpen: (raw) => Boolean(parseAddress(String(raw || ""))),
     openUrl,
     isOpen: () => !panel.hidden,

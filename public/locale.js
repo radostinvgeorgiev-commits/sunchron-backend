@@ -60,24 +60,24 @@
   };
   // The new four-section navigation must not mix a Bulgarian label into an
   // otherwise translated rail, even for compact locale catalogs.
-  const navigationKeys = ["Chat", "My day", "People", "More"];
+  const navigationKeys = ["Chat", "My day", "People", "More", "Community"];
   const navigationLabels = {
-    ar: ["الدردشة", "يومي", "الأشخاص", "المزيد"],
-    de: ["Chat", "Mein Tag", "Personen", "Mehr"],
-    el: ["Συνομιλία", "Η μέρα μου", "Άνθρωποι", "Περισσότερα"],
-    es: ["Chat", "Mi día", "Personas", "Más"],
-    fr: ["Chat", "Ma journée", "Personnes", "Plus"],
-    hi: ["चैट", "मेरा दिन", "लोग", "और"],
-    it: ["Chat", "La mia giornata", "Persone", "Altro"],
-    nl: ["Chat", "Mijn dag", "Mensen", "Meer"],
-    pl: ["Czat", "Mój dzień", "Ludzie", "Więcej"],
-    pt: ["Chat", "Meu dia", "Pessoas", "Mais"],
-    ro: ["Chat", "Ziua mea", "Persoane", "Mai multe"],
-    sr: ["Чет", "Мој дан", "Људи", "Више"],
-    tr: ["Sohbet", "Günüm", "Kişiler", "Daha fazla"],
-    uk: ["Чат", "Мій день", "Люди", "Більше"],
-    ur: ["چیٹ", "میرا دن", "لوگ", "مزید"],
-    zh: ["聊天", "我的一天", "联系人", "更多"],
+    ar: ["الدردشة", "يومي", "الأشخاص", "المزيد", "المجتمع"],
+    de: ["Chat", "Mein Tag", "Personen", "Mehr", "Gemeinschaft"],
+    el: ["Συνομιλία", "Η μέρα μου", "Άνθρωποι", "Περισσότερα", "Κοινότητα"],
+    es: ["Chat", "Mi día", "Personas", "Más", "Comunidad"],
+    fr: ["Chat", "Ma journée", "Personnes", "Plus", "Communauté"],
+    hi: ["चैट", "मेरा दिन", "लोग", "और", "समुदाय"],
+    it: ["Chat", "La mia giornata", "Persone", "Altro", "Comunità"],
+    nl: ["Chat", "Mijn dag", "Mensen", "Meer", "Gemeenschap"],
+    pl: ["Czat", "Mój dzień", "Ludzie", "Więcej", "Społeczność"],
+    pt: ["Chat", "Meu dia", "Pessoas", "Mais", "Comunidade"],
+    ro: ["Chat", "Ziua mea", "Persoane", "Mai multe", "Comunitate"],
+    sr: ["Чет", "Мој дан", "Људи", "Више", "Заједница"],
+    tr: ["Sohbet", "Günüm", "Kişiler", "Daha fazla", "Topluluk"],
+    uk: ["Чат", "Мій день", "Люди", "Більше", "Спільнота"],
+    ur: ["چیٹ", "میرا دن", "لوگ", "مزید", "برادری"],
+    zh: ["聊天", "我的一天", "联系人", "更多", "社区"],
   };
   const currentLabelKeys = [
     "Server online",

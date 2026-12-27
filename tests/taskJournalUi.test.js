@@ -8,7 +8,7 @@ const script = await readFile(
   "utf8",
 );
 
-function createHarness({ tasks, version } = {}) {
+function createHarness({ tasks, version, host = "cloudaicore.com" } = {}) {
   const dom = new JSDOM(
     `<!doctype html><body>
       <button id="focusBtn"></button>
@@ -18,21 +18,23 @@ function createHarness({ tasks, version } = {}) {
       <main id="dataDrawerBody"></main>
       <nav id="sidebar"></nav>
     </body>`,
-    { url: "https://cloudaicore.com", runScripts: "outside-only" },
+    { url: `https://${host}`, runScripts: "outside-only" },
   );
   if (tasks !== undefined) {
     dom.window.localStorage.setItem(
-      "synchronTaskJournalV1",
+      "synchronTaskJournalV2:owner",
       JSON.stringify(tasks),
     );
   }
   if (version !== undefined) {
     dom.window.localStorage.setItem(
-      "synchronTaskJournalRoadmapVersion",
+      "synchronTaskJournalV2:owner:roadmapVersion",
       String(version),
     );
   }
+  dom.window.document.body.dataset.userRole = "owner";
   dom.window.eval(script);
+  dom.window.SynchronTaskJournal.setIdentity({id:"owner"});
   return dom;
 }
 
@@ -70,7 +72,7 @@ test("старият roadmap се обновява без загуба на ли
     version: 2,
   });
   const migrated = JSON.parse(
-    dom.window.localStorage.getItem("synchronTaskJournalV1"),
+    dom.window.localStorage.getItem("synchronTaskJournalV2:owner"),
   );
 
   assert.deepEqual(
@@ -94,7 +96,7 @@ test("старият roadmap се обновява без загуба на ли
     "now",
   );
   assert.equal(
-    dom.window.localStorage.getItem("synchronTaskJournalRoadmapVersion"),
+    dom.window.localStorage.getItem("synchronTaskJournalV2:owner:roadmapVersion"),
     "4",
   );
 });
@@ -102,7 +104,7 @@ test("старият roadmap се обновява без загуба на ли
 test("нова инсталация записва актуалния roadmap", () => {
   const dom = createHarness();
   const tasks = JSON.parse(
-    dom.window.localStorage.getItem("synchronTaskJournalV1"),
+    dom.window.localStorage.getItem("synchronTaskJournalV2:owner"),
   );
 
   assert.equal(
@@ -132,7 +134,7 @@ test("последната стъпка от NovariumAI се пази като �
   journal.setNextStep("Провери резултата в production.");
 
   const tasks = JSON.parse(
-    dom.window.localStorage.getItem("synchronTaskJournalV1"),
+    dom.window.localStorage.getItem("synchronTaskJournalV2:owner"),
   );
   const currentTasks = tasks.filter(
     (task) => task.id === journal.currentNextTaskId,
@@ -152,49 +154,46 @@ test("последната стъпка от NovariumAI се пази като �
   );
 });
 
-test("дневникът показва устойчивите задачи и напомняния по трите състояния", async () => {
+test("дневникът пази напомняния, а задачите на аватара са в Моят ден", async () => {
   const dom = createHarness();
-  dom.window.fetch = async (url) => ({
-    ok: true,
-    json: async () =>
-      url === "/api/task-runs"
-        ? {
-            items: [
-              {
-                id: "run-waiting",
-                title: "Сравни отчетите",
-                status: "waiting_input",
-                missingInputs: ["Липсва документът."],
-              },
-              {
-                id: "run-done",
-                title: "Провери разликата",
-                status: "completed",
-                verificationEvidence: [{ source: "отчет.pdf" }],
-              },
-            ],
-          }
-        : {
-            items: [
-              {
-                id: "reminder-one",
-                title: "Провери утрешния отчет",
-                dueAt: "2026-08-22T06:00:00.000Z",
-                status: "scheduled",
-              },
-            ],
-          },
-  });
-
+  const calls = [];
+  let openedDay = false;
+  dom.window.NovariumV2 = { openSheet: async (name) => { openedDay = name === "day"; } };
+  dom.window.fetch = async (url) => {
+    calls.push(url);
+    return { ok: true, json: async () => ({ items: [{ id: "reminder-one", title: "Провери утрешния отчет", dueAt: "2026-08-22T06:00:00.000Z", status: "scheduled" }] }) };
+  };
   dom.window.SynchronTaskJournal.open();
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise(resolve => setTimeout(resolve, 0));
   const text = dom.window.document.body.textContent;
   assert.match(text, /Готово/u);
   assert.match(text, /Чакам/u);
   assert.match(text, /Следва/u);
-  assert.match(text, /Сравни отчетите/u);
   assert.match(text, /Провери утрешния отчет/u);
-  assert.match(script, /\/api\/reminders/u);
+  assert.deepEqual(calls, ["/api/reminders"]);
+  const link = [...dom.window.document.querySelectorAll("button")].find(node => node.textContent.includes("AI задачи и резултати"));
+  link.click();
+  assert.equal(openedDay, true);
+});
+
+test("roadmap remains stored but is visible only to the actual console owner", () => {
+  const dom = createHarness();
+  dom.window.fetch = async () => ({ok:true,json:async()=>({items:[]})});
+  dom.window.document.body.dataset.userRole = "member";
+  dom.window.SynchronTaskJournal.open();
+  assert.equal(dom.window.document.querySelector('[data-task-id="autonomous-delivery"]'), null);
+  const old = JSON.parse(dom.window.localStorage.getItem("synchronTaskJournalV2:owner"));
+  assert.equal(old.some(task=>task.id==="autonomous-delivery"),true);
+  dom.window.document.body.dataset.userRole = "owner";
+  dom.window.SynchronTaskJournal.open();
+  assert.ok(dom.window.document.querySelector('[data-task-id="autonomous-delivery"]'));
+  const consumer = createHarness({host:"novariumai.com"});
+  consumer.window.fetch = async () => ({ok:true,json:async()=>({items:[]})});
+  consumer.window.document.body.dataset.userRole = "owner";
+  consumer.window.SynchronTaskJournal.open();
+  assert.equal(consumer.window.document.querySelector('[data-task-id="autonomous-delivery"]'), null);
+  dom.window.close();
+  consumer.window.close();
 });
 
 test("мобилният изглед остава в една колона", async () => {
@@ -204,4 +203,31 @@ test("мобилният изглед остава в една колона", as
   );
   assert.match(styles, /@media \(max-width: 520px\)/u);
   assert.match(styles, /\.task-card \{\s*grid-template-columns: 1fr;/u);
+});
+
+test("device journal is isolated by authenticated account, legacy remains unassigned", () => {
+  const dom = createHarness();
+  const journal = dom.window.SynchronTaskJournal;
+  dom.window.fetch = async () => ({ok:true,json:async()=>({items:[]})});
+  const old = JSON.stringify([{id:"old",title:"Unassigned legacy",status:"now"}]);
+  dom.window.localStorage.setItem("synchronTaskJournalV1",old);
+  journal.setNextStep("Owner private note");
+  journal.open();
+  assert.match(dom.window.document.body.textContent,/Owner private note/u);
+  journal.setIdentity(null);
+  assert.equal(dom.window.document.getElementById("dataDrawer").hidden,true);
+  assert.doesNotMatch(dom.window.document.body.textContent,/Owner private note/u);
+  dom.window.document.body.dataset.userRole = "member";
+  journal.setIdentity({id:"member"});
+  journal.open();
+  assert.doesNotMatch(dom.window.document.body.textContent,/Owner private note|Unassigned legacy/u);
+  journal.setNextStep("Member private note");
+  assert.notEqual(journal.storageKey,"synchronTaskJournalV2:owner");
+  dom.window.document.body.dataset.userRole = "owner";
+  journal.setIdentity({id:"owner"});
+  journal.open();
+  assert.match(dom.window.document.body.textContent,/Owner private note/u);
+  assert.doesNotMatch(dom.window.document.body.textContent,/Member private note|Unassigned legacy/u);
+  assert.equal(dom.window.localStorage.getItem("synchronTaskJournalV1"),old);
+  dom.window.close();
 });

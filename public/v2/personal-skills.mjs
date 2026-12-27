@@ -508,7 +508,7 @@ export function renderSkillForm(skill, container, context) {
     next.hidden = false;
     const original = previous.avatarTaskMode
       ? "Възложи задача"
-      : "Избери асистент";
+      : "Аватар → Асистенти";
     status.textContent = `Има започната заявка от „${original}“. Провери „Моят ден“ и се върни в същото меню, за да възстановиш точно тази заявка. Тук не може да бъде повторена.`;
   } else if (previous) {
     attached = previous;

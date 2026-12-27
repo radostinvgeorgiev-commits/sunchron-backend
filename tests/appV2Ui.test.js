@@ -117,7 +117,7 @@ test("Моят ден, Хора, Услуги, История и Плъгини 
   const window = run("https://novariumai.com/?ui=v2");
   assert.deepEqual(
     [...window.NovariumV2.modules],
-    ["day", "people", "more", "specialists", "history", "search", "trust", "workspace"],
+    ["day", "people", "more", "ownerTools", "avatar", "specialists", "history", "search", "trust", "workspace"],
   );
   for (const name of [
     "day",
@@ -140,22 +140,17 @@ test("Моят ден, Хора, Услуги, История и Плъгини 
   );
 });
 
-test("Хора loads each community module only for its own section", () => {
-  const people = readFileSync(
-    new URL("../public/v2/people.mjs", import.meta.url),
-    "utf8",
-  );
-  for (const name of ["messages", "calls", "feed", "channels"]) {
-    assert.match(people, new RegExp(`import\\(\`/modules/${name}\\.js`, "u"));
+test("Общност opens the actual unified community instead of loading preview modules", () => {
+  const people = readFileSync(new URL("../public/v2/people.mjs", import.meta.url), "utf8");
+  for (const route of ["novarium:dm","novarium:community","novarium:media"]) {
+    assert.ok(people.includes(route), route);
   }
-  assert.doesNotMatch(
-    people,
-    /^import .*\/modules\//mu,
-    "no community module is imported up front",
-  );
-  assert.doesNotMatch(people, /innerHTML/u);
+  assert.doesNotMatch(people, /createSheet|innerHTML|\/modules\//u);
+  const community = readFileSync(new URL("../public/community.js", import.meta.url), "utf8");
+  for (const [id,label] of [["feed","Мрежа"],["chat","Чат"],["media","Медия"],["market","Пазар"],["services","Услуги"]]) {
+    assert.ok(community.includes(`["${id}", "${label}",`), label);
+  }
 });
-
 test("Моят ден gathers the day plan, tasks, reminders and routines", () => {
   const day = readFileSync(
     new URL("../public/v2/day.mjs", import.meta.url),
@@ -225,10 +220,13 @@ test("„Услуги“ only fires existing events and is a module of its own",
 });
 
 test("„Още“ has secondary destinations; chat history/search and connections stay canonical", () => {
-  assert.match(more, /sheet: "specialists"/u);
+  assert.match(more, /sheet: "avatar"/u);
+  assert.match(more, /options: \{ skillsOnly: true \}/u);
+  assert.match(more, /options: \{ advisorOnly: true \}/u);
+  assert.match(more, /sheet: "ownerTools"/u);
   assert.match(more, /novarium:knowledge-files/u);
   assert.match(more, /novarium:avatar-profile/u);
-  assert.match(more, /section: "channels"/u);
+  assert.doesNotMatch(more, /section: "channels"/u); // Channels are in People, not a second preview route.
   assert.doesNotMatch(more, /sheet: "(?:history|search|day)"/u);
   assert.doesNotMatch(more, /profileStatusBtn|sidebarLogoutBtn|"\/plans"|"\/privacy"|clickId: "toolsBtn"|clickId: "connectionsBtn"/u);
   assert.match(more, /createSheet\("Още"\)/u);
@@ -236,7 +234,7 @@ test("„Още“ has secondary destinations; chat history/search and connectio
   assert.match(index, /id="profileConnectionsBtn"/u);
   assert.match(index, /id="toolsBtn"/u);
   assert.match(index, /id="connectionsBtn"/u);
-  assert.match(more, /document.body.dataset.userRole !== "owner"/u);
+  assert.match(more, /document.body.dataset.userRole === "owner"/u);
   assert.match(rail, /id: "nvRailMore"/u);
 });
 
@@ -292,5 +290,5 @@ test("the Council offers every working engine and all 5 simultaneously", () => {
     "openai",
     "deepseek",
   ]);
-  assert.match(index, /Избери до 5 двигателя едновременно/u);
+  assert.match(index, /Избери до 5 двигателя.*до 6 единици/u);
 });

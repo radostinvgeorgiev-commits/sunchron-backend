@@ -138,7 +138,7 @@ function renderList(container, items, query, category, dialog, context) {
   const filtered = filterSpecialists(items, query);
   const skills = personal?.skills || [];
   const nodes =
-    dialog.dataset.avatarTaskMode === "true"
+    dialog.dataset.avatarTaskMode === "true" || dialog.dataset.skillsOnly === "true"
       ? []
       : [
           sheetButton(
@@ -202,7 +202,7 @@ function renderList(container, items, query, category, dialog, context) {
     container.replaceChildren(...nodes);
     return;
   }
-  if (category !== "all") {
+  if (category !== "all" && dialog.dataset.advisorOnly !== "true") {
     const available = skills.filter(
       (skill) =>
         !query.trim() ||
@@ -264,6 +264,14 @@ function renderList(container, items, query, category, dialog, context) {
       nodes.push(card);
     }
     if (category === "personal") {
+      nodes.push(
+        note("Специална задача в отделна среда: Claude може да върне готови файлове. Използването е по избор и за потребители струва 10 единици; не стартира при отваряне."),
+        sheetButton("Специална задача с Claude · 10 единици", "fa-file-export", () => {
+          dialog.close();
+          context.closeMobileMenu?.();
+          context.dispatch("novarium:claude-work");
+        }),
+      );
       container.replaceChildren(...nodes);
       return;
     }
@@ -375,10 +383,15 @@ function build(context) {
   return dialog;
 }
 
-export function open(context, { fetchImpl, avatarTaskMode = false } = {}) {
+export function open(context, { fetchImpl, avatarTaskMode = false, skillsOnly = false, advisorOnly = false } = {}) {
   if (!sheet) sheet = build(context);
   const list = sheet.querySelector("[data-v2-specialists-list]");
   sheet.dataset.avatarTaskMode = String(avatarTaskMode);
+  sheet.dataset.skillsOnly = String(skillsOnly);
+  sheet.dataset.advisorOnly = String(advisorOnly);
+  const title = avatarTaskMode || skillsOnly ? "Асистенти · изпълними умения" : advisorOnly ? "Специалисти · консултации" : "Асистенти и умения";
+  sheet.setAttribute("aria-label", title);
+  sheet.querySelector(".v2-sheet-heading").textContent = title;
   const search = sheet.querySelector('input[type="search"]');
   const category = sheet.querySelector("[data-v2-specialist-category]");
   // Never reuse another session's catalogue/job state or late response.
@@ -386,8 +399,11 @@ export function open(context, { fetchImpl, avatarTaskMode = false } = {}) {
   personal = null;
   custom = null;
   search.value = "";
-  category.value = avatarTaskMode ? "personal" : "popular";
-  category.hidden = avatarTaskMode;
+  category.value = avatarTaskMode || skillsOnly ? "personal" : "popular";
+  category.hidden = avatarTaskMode || skillsOnly;
+  const personalOption = category.querySelector('option[value="personal"]');
+  personalOption.disabled = advisorOnly;
+  personalOption.hidden = advisorOnly;
   const work = ++generation;
   list.replaceChildren(note("Зареждам асистентите…"));
   show(sheet);
@@ -417,9 +433,9 @@ export function open(context, { fetchImpl, avatarTaskMode = false } = {}) {
     }
   };
   return Promise.all([
-    avatarTaskMode ? Promise.resolve(null) : fetchSpecialists(fetchImpl),
-    readPersonalSkills(fetchImpl),
-    avatarTaskMode ? Promise.resolve(null) : fetchCustom(),
+    avatarTaskMode || skillsOnly ? Promise.resolve(null) : fetchSpecialists(fetchImpl),
+    advisorOnly ? Promise.resolve(null) : readPersonalSkills(fetchImpl),
+    avatarTaskMode || skillsOnly ? Promise.resolve(null) : fetchCustom(),
   ]).then(([items, data, own]) => {
     if (work !== generation) return sheet;
     personal = data;

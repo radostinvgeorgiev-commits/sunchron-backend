@@ -11,6 +11,7 @@ import { FULL_DESCRIPTIONS, MEDIA_DESCRIPTIONS, startStubServer } from "./stub-s
 import { appV2 } from "./app-v2.mjs";
 import { ownerConsole } from "./owner-console.mjs";
 import { dmComposer } from "./dm-composer.mjs";
+import { avatarChatMobile } from "./avatar-chat-mobile.mjs";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const publicIndex = process.argv.indexOf("--public");
@@ -79,7 +80,11 @@ async function clickNavigationAction(page, key) {
   const name = { addons: "Добавки", causes: "Каузи (80%)", knowledge: "Библиотека", meeting: "Запис от среща", search: "Търси в интернет", compare: "Сравни модели" }[key];
   if (!name) throw new Error(`Unknown navigation action: ${key}`);
   await page.locator("#nvRailMore").click();
-  await page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first().getByRole("button", { name, exact: true }).click();
+  const sheet = page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
+  if (key === "addons") {
+    await sheet.getByRole("button",{name:"Аватар",exact:true}).click();
+    await sheet.getByRole("button",{name:"Добавки и плъгини",exact:true}).click();
+  } else await sheet.getByRole("button", { name, exact: true }).click();
 }
 
 async function checkAvatarMenu(page) {
@@ -178,7 +183,11 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     }, selector);
   const assistantSheet = () => page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
   const toggleWorkFromMore = async () => {
-    await page.locator("#nvRailMore").click();
+    if (await page.locator("#nvRailControl").isVisible()) await page.locator("#nvRailControl").click();
+    else {
+      await page.locator("#nvRailMore").click();
+      await assistantSheet().getByRole("button", { name: "Работа", exact: true }).click();
+    }
     await assistantSheet().getByRole("button", { name: "Работа / Чат", exact: true }).click();
   };
   const pickSpecialist = async (id) => {
@@ -305,6 +314,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     await page.waitForTimeout(400);
     expect((await page.locator("#sendBtn i").getAttribute("class")).includes("fa-arrow-up"), "бутонът не се върна");
     expect(!(await page.locator("#chatInput").isDisabled()), "полето остана заключено");
+    await pickNone();
   });
   await step(`${label}: асистент и подсказка с „/“`, async () => {
     await pickSpecialist("lawyer");
@@ -334,7 +344,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     await page.click("#modelPickerBtn");
     let menu = await page.locator("#modelPickerMenu").innerText();
     expect(menu.includes("Vertex Gemini") && !menu.includes("Gemini 3.5 Flash Lite"), `в „Работа“ се виждат чат модели: ${menu}`);
-    expect(await page.locator("#modelPickerMenu #councilModeBtn").isVisible(), "Съветът е изгубен в Работен режим");
+    expect(await page.locator("#composerAvatarTaskBtn + #councilModeBtn").isVisible(), "Съветът е изгубен в Работен режим");
     await page.locator("#modelPickerMenu button", { hasText: "Vertex Gemini" }).click();
     expect((await page.textContent("#modelPickerLabel")).includes("Vertex Gemini"), "моделът за работа не се избра");
     await toggleWorkFromMore();
@@ -593,7 +603,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect(await page.locator(".chat-input-area .composer-pickers #composerPluginsBtn").isVisible(), "няма избор на асистент в композитора");
     expect(await page.locator("#nvRailMore").isVisible(), "няма „Още“ в навигацията");
     await page.click("#modelPickerBtn");
-    expect(await page.locator("#modelPickerMenu #councilModeBtn").isVisible(), "Съветът не е в стратегията");
+    expect(await page.locator("#composerAvatarTaskBtn + #councilModeBtn").isVisible(), "Съветът не е в стратегията");
     await page.keyboard.press("Escape");
     expect(await page.locator("#composerAvatarBtn, #composerNewChatBtn, #composerHistoryBtn, #composerServicesBtn").count() === 0, "дублирани навигационни бутони");
     expect(await page.locator(".chat-input-area #sendBtn").isVisible(), "няма изпращане в композитора");
@@ -693,13 +703,15 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     await page.fill("#chatInput", "");
   });
   await step(`${label}: „Работа с Claude“ връща текст и файл за изтегляне`, async () => {
-    await openMine("addons");
+    await page.locator("#composerAvatarTaskBtn").click();
+    await assistantSheet().getByRole("button",{name:"Специална задача с Claude · 10 единици",exact:true}).click();
     const box = page.locator(".addon-dialog");
     await box.waitFor({ state: "visible", timeout: 5000 });
     const pane = box.locator('[data-pane="claude"]');
     await pane.waitFor({ state: "visible", timeout: 5000 });
     await pane.locator('input[name="skill"][value="pptx"]').check();
     await pane.locator('[name="task"]').fill("Реклама за NovariumAI");
+    page.once("dialog", dialog=>dialog.accept());
     await pane.locator(".claude-work-run").click();
     await pane.locator(".claude-work-output").waitFor({ state: "visible", timeout: 8000 });
     expect((await pane.locator(".claude-work-output").innerText()).includes("Реклама за NovariumAI (pptx)"), "Claude не върна текста");
@@ -728,10 +740,14 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     await choice.waitFor({ timeout: 5000 });
     expect(await choice.isChecked(), "умението не е избрано");
     await pane.locator('[name="task"]').fill("Реклама");
+    page.once("dialog", dialog=>dialog.accept());
     await pane.locator(".claude-work-run").click();
     await pane.locator(".claude-work-output").waitFor({ state: "visible", timeout: 8000 });
     await page.waitForFunction(() => document.querySelector(".claude-work-output")?.textContent.startsWith("Умения:"), null, { timeout: 8000 });
     expect((await pane.locator(".claude-work-output").innerText()).includes(name), "умението не стигна до Claude");
+    await box.locator(".share-close").click();
+    await openMine("addons");
+    await box.locator('[data-tab="mine"]').click();
     await row.locator('[data-action="delete"]').click().catch(() => null);
     await box.locator(".share-close").click();
   });
@@ -894,7 +910,10 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     const youtube = page.locator('[data-live-check="google:youtube"]');
     expect((await youtube.innerText()) === "Още не е разрешен", "неразрешеният YouTube е показан като повреден");
     expect((await page.locator('a.tool-connect-btn[href="/api/google/connect?add=youtube"]').count()) === 1, "няма бутон „Разреши“ за YouTube");
-    // Tools without a Google call get their own real check too.
+    // A real AI probe must be an explicit, confirmed owner action.
+    expect((await page.locator('[data-live-check="core:openai-web-search"]').innerText()).includes("без жива проверка"), "проверката е започнала без избор");
+    page.once("dialog", dialog => dialog.accept());
+    await page.locator("[data-confirm-core-probe]").click();
     await page.locator('[data-live-check="core:openai-web-search"].allow').waitFor({ timeout: 5000 });
     const photos = await page.locator(".tool-status-card", { hasText: "Снимки" }).innerText();
     expect(photos.includes("Не отговаря") && photos.includes("претоварен"), `снимките светят без проверка: ${photos}`);
@@ -1054,8 +1073,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect((await page.locator(".messages, #chatMessages").first().innerText()).includes("3 сцени по 8 секунди"), "не пише колко сцени се правят");
   });
   await step(`${label}: „Съвет“ + видео — бутон „Изключи Съвет и направи видеото“`, async () => {
-    await page.locator("#modelPickerBtn").click();
-    await page.locator("#modelPickerMenu #councilModeBtn").click();
+    await page.locator("#councilModeBtn").click();
     await page.locator('input[name="councilProvider"]').first().check();
     await send("Направи ми видео с куче");
     await chatFree();
@@ -1105,8 +1123,9 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     await page.click(".causes-dialog .share-close");
   });
   await step(`${label}: търсене в интернет с източници`, async () => {
+    await pickSpecialist("secretary");
     await page.fill("#chatInput", "Какво ново днес?");
-    await openMine("search");
+    await page.locator('.assistant-tools [data-tool="web"]').click();
     await page.waitForTimeout(600);
     const reply = await last().innerText();
     expect(reply.includes("Намерен отговор.") && reply.includes("Източник едно"), "няма отговор с източник");
@@ -1138,8 +1157,7 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect((await last().locator(".answer-sources").count()) === 0, "има източници там, където няма такива");
   });
   await step(`${label}: Съвет в колони`, async () => {
-    await page.locator("#modelPickerBtn").click();
-    await page.locator("#modelPickerMenu #councilModeBtn").click();
+    await page.locator("#councilModeBtn").click();
     await page.locator('input[name="councilProvider"][value="vertex-open"]').check();
     await send("Въпрос за Съвета");
     await page.waitForTimeout(900);
@@ -1153,7 +1171,9 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
   });
   await step(`${label}: сляпо сравнение`, async () => {
     await page.fill("#chatInput", "Кое е по-добро?");
-    await openMine("compare");
+    await page.locator("#councilModeBtn").click();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.locator("#councilBlindCompareBtn").click();
     await page.waitForTimeout(500);
     const box = page.locator(".compare-box").last();
     expect(!(await box.innerText()).includes("Claude"), "имената се виждат преди гласуване");
@@ -2042,6 +2062,7 @@ if (publicOrigin) {
   await communityChat(stub.origin, { width: 320, height: 740 });
   await communityChat(stub.origin, { width: 1280, height: 800 });
   await step("Чат с хора: полето е достъпно над навигацията и клавиатурата", () => dmComposer(browser, stub.origin));
+  await step("Аватар: видим отговор, клавиатура и контролирано превъртане", () => avatarChatMobile(browser, stub.origin));
   await step("Чат с хора: входящо обаждане, видео и превод между двама", () => communityCalls(browser, stub.origin));
   await narrowPhoneRow(stub.origin);
   await toolSwitches(stub.origin);

@@ -26,7 +26,7 @@
     },
     {
       id: "nvRailPeople",
-      label: "Хора",
+      label: "Общност",
       icon: "fa-users",
       run: () => openSheet("people", () => event("novarium:dm")),
     },
@@ -36,6 +36,21 @@
       icon: "fa-ellipsis",
       run: () => openSheet("more", () => event("novarium:services")),
     },
+  ];
+  // Visibility is not authority: existing server role/host gates still
+  // protect every owner operation. Never use a query or storage flag here.
+  const ownerVisible = () => /^(?:(?:www\.)?cloudaicore\.com|localhost|127\.0\.0\.1|\[::1\])\.?$/iu.test(location.hostname)
+    && document.body.dataset.userRole === "owner"
+    && !document.getElementById("appShell")?.hidden
+    && document.getElementById("projectsMenuBtn")?.hidden === false;
+  const ownerAction = (action) => () => {
+    if (ownerVisible()) return action();
+  };
+  const OWNER = [
+    { id: "nvRailProjects", label: "Проекти", icon: "fa-folder-tree", run: ownerAction(() => document.getElementById("projectsMenuBtn")?.click()) },
+    { id: "nvRailAssistants", label: "Асистенти", icon: "fa-briefcase", run: ownerAction(() => location.assign("/owner")) },
+    { id: "nvRailMemory", label: "Памет", icon: "fa-brain", run: ownerAction(() => document.getElementById("memoryBtn")?.click()) },
+    { id: "nvRailControl", label: "Контролен център", icon: "fa-sliders", run: ownerAction(() => openSheet("ownerTools")) },
   ];
   const CHAT_ACTIONS = [
     {
@@ -90,6 +105,9 @@
       const status = document.getElementById("nvNavigationStatus");
       if (status) status.textContent = "";
       try {
+        if (node.id !== "nvRailFold" && document.getElementById("councilModeBtn")?.getAttribute("aria-pressed") === "true") {
+          document.getElementById("councilModeBtn").click();
+        }
         await item.run();
       } catch {
         if (status)
@@ -167,7 +185,20 @@
     const main = document.createElement("div");
     main.className = "nv-rail-main";
     for (const item of MAIN) main.append(button(item));
-    rail.append(head, main);
+    const owner = document.createElement("div");
+    owner.className = "nv-rail-owner";
+    owner.hidden = true;
+    owner.setAttribute("role", "group");
+    owner.setAttribute("aria-label", text("Работа"));
+    for (const item of OWNER) owner.append(button(item));
+    rail.append(head, main, owner);
+    const refreshOwner = () => { owner.hidden = !ownerVisible(); };
+    new MutationObserver(refreshOwner).observe(document.body, { attributes: true, attributeFilter: ["data-user-role"] });
+    const shell = document.getElementById("appShell");
+    const projects = document.getElementById("projectsMenuBtn");
+    if (shell) new MutationObserver(refreshOwner).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
+    if (projects) new MutationObserver(refreshOwner).observe(projects, { attributes: true, attributeFilter: ["hidden"] });
+    refreshOwner();
     document.body.append(rail);
     document.body.classList.add("nv-rail-on");
     let folded = false;
@@ -180,29 +211,44 @@
     // is ready. Re-render from canonical source labels after it loads.
     globalThis.NovariumLocale?.ready?.then(refreshLabels).catch(() => {});
     // iOS/Android keyboards can resize visualViewport without changing dvh.
-    // Hide the tabbar only while a focused chat input is behind the keyboard;
-    // restore it as soon as the keyboard/zoom changes or the input blurs.
+    // Hide the tabbar while the keyboard covers either chat composer.
+    // Restore it when the viewport recovers, not on premature focus loss.
     const viewport = globalThis.visualViewport;
     if (viewport) {
+      let baselineHeight = Math.max(globalThis.innerHeight, viewport.height);
+      let baselineWidth = globalThis.innerWidth;
       const syncKeyboard = () => {
-        const keyboard =
-          // A send/attachment button can take focus before the keyboard
-          // closes. Keep the composer in place until the viewport recovers.
-          (document.activeElement?.id === "chatInput" ||
-            document.activeElement?.closest?.(".dm-composer")) &&
-          viewport.scale === 1 &&
-          globalThis.innerHeight - viewport.height > 100 &&
-          globalThis.innerWidth <= 900;
+        const mobile = globalThis.innerWidth <= 900 && viewport.scale === 1;
+        const height = viewport.height;
+        const width = globalThis.innerWidth;
+        const wasOpen = document.body.classList.contains("nv-keyboard-open");
+        // A rotation or genuine width change establishes a fresh viewport.
+        if (width !== baselineWidth) {
+          baselineWidth = width;
+          baselineHeight = Math.max(globalThis.innerHeight, height);
+        }
+        const active = document.activeElement;
+        const editing = active?.id === "chatInput" ||
+          active?.closest?.(".dm-composer");
+        // iOS can shrink only visualViewport; Android may shrink innerHeight
+        // too. Hold the keyboard layout through send-button focus/blur until
+        // the viewport recovers (otherwise the button moves under the finger).
+        if (!wasOpen && !editing) baselineHeight = Math.max(globalThis.innerHeight, height);
+        else baselineHeight = Math.max(baselineHeight, globalThis.innerHeight, height);
+        const keyboard = mobile && (wasOpen || editing) && baselineHeight - height > 100;
         document.body.classList.toggle("nv-keyboard-open", keyboard);
-        if (keyboard)
-          document.documentElement.style.setProperty(
-            "--nv-visual-height",
-            `${Math.floor(viewport.height)}px`,
-          );
-        else
-          document.documentElement.style.removeProperty("--nv-visual-height");
+        const style = document.documentElement.style;
+        if (keyboard) {
+          style.setProperty("--nv-visual-height", `${Math.floor(height)}px`);
+          style.setProperty("--nv-visual-top", `${Math.max(0, Math.floor(viewport.offsetTop || 0))}px`);
+        } else {
+          style.removeProperty("--nv-visual-height");
+          style.removeProperty("--nv-visual-top");
+        }
       };
       viewport.addEventListener("resize", syncKeyboard);
+      viewport.addEventListener("scroll", syncKeyboard);
+      globalThis.addEventListener("resize", syncKeyboard);
       document.addEventListener("focusin", syncKeyboard);
       document.addEventListener("focusout", () =>
         globalThis.requestAnimationFrame(syncKeyboard),

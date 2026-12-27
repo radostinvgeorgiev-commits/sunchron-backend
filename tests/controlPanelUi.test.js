@@ -3437,3 +3437,14 @@ test("every request on the panel has a route on the server", async (t) => {
     .map(({ method, path }) => `${method} ${path}`);
   assert.deepEqual(missing, []);
 });
+
+test("paid read probes require confirmation but cache-only status is safe to view",async t=>{
+  const panel = await openPanel(t,{yes:false});
+  await panel.run("GET","/health/status");
+  await panel.run("GET","/api/tools/check");
+  assert.deepEqual(panel.requests(),[]);
+  await panel.run("GET","/health/status?cached=1");
+  assert.deepEqual(panel.requests(),["GET /health/status?cached=1"]);
+  await panel.run("GET","/health/status?cached=1&cached=0");
+  assert.deepEqual(panel.requests(),["GET /health/status?cached=1"]);
+});

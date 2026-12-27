@@ -255,13 +255,22 @@ function signsInOrOut({ method, path }) {
 }
 
 // Every request other than a read is sent only after a yes: it can change
-// the person's data or use paid AI. A read is sent at once; a few reads
-// (/health/status, /api/tools/check) ask each AI once in 10 minutes
-// whether it answers, which costs next to nothing. A sign-in or sign-out
+// the person's data or use paid AI. Ordinary reads are sent at once;
+// live provider probes also require confirmation. A sign-in or sign-out
 // lets the kept file go (see sendRequest), so its question says so: by the
 // file's name, or, while the file is hidden (see state.veil), without it.
 function confirmChange(method, path) {
-  if (["GET", "HEAD"].includes(method)) return true;
+  if (["GET", "HEAD"].includes(method)) {
+    const route = routeKey(path);
+    let cached = false;
+    try {
+      const flags = new URL(path, window.location.href).searchParams.getAll("cached");
+      cached = flags.length === 1 && flags[0] === "1";
+    } catch {}
+    if (route === "/api/tools/check" || (route === "/health/status" && !cached))
+      return window.confirm("Тази проверка може да направи тестова AI заявка и разход; точната цена не е известна предварително. Да продължа ли?");
+    return true;
+  }
   let question =
     QUESTIONS_BY_PATH[routeKey(path)] ||
     `Да изпратя ли ${method} ${path}? Заявката може да промени твои данни или да ползва платен AI.`;

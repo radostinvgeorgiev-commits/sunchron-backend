@@ -38,3 +38,5 @@
 .claude-work-recent { margin-top: 10px; }
 .addon-editor label[hidden], .claude-work-addons[hidden], .addon-test[hidden] { display: none; }
 .addon-kind { background: #e8eefc; color: #23408e; }
+
+.addon-dialog .addon-tabs[hidden] { display: none !important; }

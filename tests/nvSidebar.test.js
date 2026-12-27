@@ -36,7 +36,10 @@ test("one rail has the four primary sections; New/History/Search are one header 
 test("owner controls do not appear in the primary navigation", async () => {
   for (const [site, role] of [["https://novariumai.com/", "owner"], ["https://cloudaicore.com/", "member"]]) {
     const { dom } = await page(site, role);
-    assert.equal(dom.window.document.querySelectorAll("#nvRailProjects, #nvRailLibrary, #nvRailConnections, #nvRailPlugins").length, 0);
+    const owner = dom.window.document.querySelector(".nv-rail-owner");
+    assert.equal(owner.hidden,true);
+    dom.window.document.getElementById("nvRailControl").click();
+    assert.equal(owner.hidden,true);
   }
 });
 

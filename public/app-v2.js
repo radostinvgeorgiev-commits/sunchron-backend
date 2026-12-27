@@ -9,11 +9,13 @@
 // sets up that three-column layout); "Хора" in turn
 // loads public/modules/{messages,calls,feed,channels}.js per section.
 (() => {
-  const VERSION = "20261227-owner-consumer-r2";
+  const VERSION = "20261227-navigation-r3";
   const MODULES = Object.freeze({
     day: () => import(`/v2/day.mjs?v=${VERSION}`),
     people: () => import(`/v2/people.mjs?v=${VERSION}`),
     more: () => import(`/v2/more.mjs?v=${VERSION}`),
+    ownerTools: () => import(`/v2/more.mjs?v=${VERSION}`).then((module) => ({ open: module.openOwnerTools })),
+    avatar: () => import(`/v2/more.mjs?v=${VERSION}`).then((module) => ({ open: module.openAvatar })),
     specialists: () => import(`/v2/specialists.mjs?v=${VERSION}`),
     history: () => import(`/v2/history.mjs?v=${VERSION}`),
     search: () => import(`/v2/search.mjs?v=${VERSION}`),

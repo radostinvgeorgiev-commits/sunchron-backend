@@ -494,3 +494,31 @@
   outline: 2px solid #4a2fc9;
   outline-offset: 2px;
 }
+
+/* Keep project/readiness surfaces consistent with the selected v2 theme.
+   Legacy work-mode colors were light even on a dark theme. */
+html[data-ui="v2"] #dataDrawer :is(.work-manager-intro, .work-storage-note, .work-choice-card, .work-agent-edit, .work-manager-form, .work-project-tools label, .work-advanced-settings, .work-activity-item, .work-project-chat-action) {
+  color: var(--v2-text) !important;
+  background: var(--v2-surface-2) !important;
+  border-color: var(--v2-border) !important;
+}
+html[data-ui="v2"] #dataDrawer :is(.work-manager-form input, .work-manager-form textarea, .work-manager-form select, .work-form-cancel) {
+  color: var(--v2-text) !important;
+  background: var(--v2-surface) !important;
+  border-color: var(--v2-border) !important;
+}
+html[data-ui="v2"] #dataDrawer :is(.work-choice-card small, .work-advanced-settings > summary) { color: var(--v2-muted) !important; }
+html[data-ui="v2"] #dataDrawer :is(.work-save-notice, .work-save-error) {
+  background: var(--v2-surface-2) !important;
+  color: var(--v2-text) !important;
+  border-inline-start: 3px solid var(--v2-accent);
+}
+html[data-ui="v2"] #dataDrawer .work-save-error { border-inline-start-color: var(--v2-danger); }
+html[data-ui="v2"] #dataDrawer .work-choice-card.active { border-color: var(--v2-accent) !important; }
+
+html[data-ui="v2"] #dataDrawer :is(.work-project-chat-controls > :first-child, .work-project-chat-action[aria-current="true"], .work-manager-form button:not(.work-form-cancel)) {
+  color: var(--v2-on-accent) !important;
+  background: var(--v2-accent) !important;
+  border-color: var(--v2-accent) !important;
+}
+html[data-ui="v2"] #dataDrawer .work-activity-item :is(strong,small) { color: var(--v2-text) !important; }

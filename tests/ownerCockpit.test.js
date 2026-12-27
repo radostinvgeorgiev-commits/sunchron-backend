@@ -132,7 +132,7 @@ test("owner flow stays read-only and renders untrusted values as plain text", as
           bridge: { status: "operational", tools: 56 },
         },
       });
-    if (path === "/health/status")
+    if (path === "/health/status?cached=1")
       return jsonResponse({
         status: "ok",
         models: [{ name: "Claude", working: true, state: "working" }],

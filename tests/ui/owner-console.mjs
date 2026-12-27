@@ -67,9 +67,28 @@ export async function ownerConsole(browser, origin) {
     for (const viewport of [{ width: 320, height: 740 }, { width: 390, height: 844 }, { width: 430, height: 844 }, { width: 1280, height: 800 }]) {
       const page = await scopedBrowser.newPage({ viewport, locale: "bg-BG" });
       try {
+        let liveProbes=0;
+        const watch = req => {
+          const url = new URL(req.url());
+          if(url.pathname==="/health/status" && url.searchParams.get("cached")!=="1") liveProbes++;
+        };
+        page.on("request",watch);
         await page.goto(consoleOrigin + "/owner");
         await page.locator("#ownerCockpit").waitFor();
         await page.locator("#assistantStatus").getByText("3/3 източника", { exact: true }).waitFor();
+        await page.locator("[data-owner-probe]").waitFor({state:"visible"});
+        assert.equal(liveProbes,0);
+        if(viewport.width===390) {
+          page.once("dialog", dialog=>dialog.dismiss());
+          await page.locator("[data-owner-probe]").click();
+          assert.equal(liveProbes,0);
+          page.once("dialog", dialog=>dialog.accept());
+          const explicit = page.waitForRequest(req=>new URL(req.url()).pathname==="/health/status" && !new URL(req.url()).search);
+          await page.locator("[data-owner-probe]").click();
+          await explicit;
+          assert.equal(liveProbes,1);
+        }
+        page.off("request",watch);
         assert.match(await page.locator("#ownerGithubAgent").innerText(), /изпълнение не е проверено/u);
         assert.match(await page.locator("#ownerCloudAgent").innerText(), /неконфигурирано/u);
         assert.match(await page.locator("#ownerConnectedAgent").innerText(), /Antigravity: има разрешение; изпълнение не е проверено/u);
@@ -78,13 +97,85 @@ export async function ownerConsole(browser, origin) {
         await page.getByRole("link", { name: "Отвори работата", exact: true }).click();
         await page.locator("#dataDrawer").waitFor({state:"visible"});
         assert.match(await page.locator("#dataDrawerTitle").innerText(), /Проекти и работни режими/u);
-        if (viewport.width === 390) {
+        assert.equal(await page.locator("#dataDrawer").getAttribute("aria-labelledby"), "dataDrawerTitle");
+        const contrast = () => page.locator("#dataDrawer").evaluate((drawer) => {
+          const rgb = (color) => color.match(/\d+(?:\.\d+)?/g).slice(0, 3).map(Number);
+          const light = (color) => rgb(color).map(x => { x /= 255; return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }).reduce((sum,x,i) => sum + x * [.2126,.7152,.0722][i], 0);
+          return [".work-manager-intro", ".work-storage-note", ".work-project-context-form", ".work-project-tools label"].map(selector => {
+            const style = getComputedStyle(drawer.querySelector(selector));
+            const a = light(style.color), b = light(style.backgroundColor);
+            return {selector, ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05)};
+          });
+        });
+        for (const theme of ["cosmos","day"]) {
+          await page.evaluate((theme) => { NovariumTheme.setTheme(theme); NovariumTheme.setSeniorMode(true); }, theme);
+          assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme);
+          assert.ok((await contrast()).every(({ratio}) => ratio >= 4.5), JSON.stringify(await contrast()));
+        }
+        await page.evaluate(() => { NovariumTheme.setTheme("cosmos"); NovariumTheme.setSeniorMode(false); });
+        await page.locator("#closeDataDrawerBtn").click();
+        const ownerNav = page.locator(".nv-rail-owner");
+        assert.equal(await ownerNav.isVisible(), viewport.width >= 901);
+        if (viewport.width >= 901) {
+          for (const id of ["nvRailProjects", "nvRailAssistants", "nvRailMemory", "nvRailControl"]) {
+            const button = page.locator("#" + id);
+            assert.ok(await button.isVisible() && await button.getAttribute("aria-label"));
+          }
+          await page.locator("#nvRailFold").click();
+          assert.equal(await page.locator("#nvRailControl span").isVisible(), true);
+          await page.locator("#nvRailFold").click();
+          await page.locator("#nvRailProjects").focus();
+          await page.keyboard.press("Enter");
+          await page.locator("#dataDrawer").waitFor({state:"visible"});
+          await page.locator("#closeDataDrawerBtn").click();
+        } else {
+          await page.locator("#nvRailMore").click();
+          await page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first().getByRole("button",{name:"Работа",exact:true}).click();
+          await page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first().getByRole("button",{name:"Проекти",exact:true}).click();
+          await page.locator("#dataDrawer").waitFor({state:"visible"});
+          await page.locator("#closeDataDrawerBtn").click();
+        }
+        if (viewport.width === 390 || viewport.width === 1280) {
           await page.goto(consoleOrigin + "/?owner_workspace=integrations");
           await page.locator("#dataDrawer").waitFor({ state: "visible" });
           assert.match(await page.locator("#dataDrawerTitle").innerText(), /Работен център/u);
+          await page.locator(".action-center-card").first().waitFor();
+          const checkCards = async (selectors) => {
+            const values = await page.locator("#dataDrawer").evaluate((drawer, selectors) => {
+              const light = (color) => color.match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number).map(x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4}).reduce((sum,x,i)=>sum+x*[.2126,.7152,.0722][i],0);
+              return selectors.map(([cardSelector,textSelector]) => {
+                const card=drawer.querySelector(cardSelector);
+                const text=card.querySelector(textSelector);
+                const foreground=getComputedStyle(text).color, background=getComputedStyle(card).backgroundColor;
+                const fg=light(foreground), bg=light(background);
+                return {cardSelector,textSelector,foreground,background,ratio:(Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)};
+              });
+            },selectors);
+            assert.ok(values.every(value=>value.ratio>=4.5 && !value.background.startsWith("rgba(")),JSON.stringify(values));
+          };
+          for(const theme of ["cosmos","day"]) {
+            await page.evaluate(theme=>{NovariumTheme.setTheme(theme);NovariumTheme.setSeniorMode(true)},theme);
+            await checkCards([[".action-center-card","strong"],[".work-center-card","strong"],[".work-center-capability-group","strong"]]);
+          }
+          await page.evaluate(()=>{NovariumTheme.setTheme("cosmos");NovariumTheme.setSeniorMode(false)});
+          await page.locator("#closeDataDrawerBtn").click();
+          if(viewport.width>=901) await page.locator("#nvRailControl").click();
+          else {
+            await page.locator("#nvRailMore").click();
+            await page.locator(".v2-sheet[open],.v2-panel:not([hidden])").first().getByRole("button",{name:"Работа",exact:true}).click();
+          }
+          await page.locator(".v2-sheet[open],.v2-panel:not([hidden])").first().getByRole("button",{name:"Активност",exact:true}).click();
+          await page.locator(".activity-totals > div").first().waitFor();
+          for(const theme of ["cosmos","day"]) {
+            await page.evaluate(theme=>{NovariumTheme.setTheme(theme);NovariumTheme.setSeniorMode(true)},theme);
+            await checkCards([[".activity-totals > div","strong"],[".activity-totals > div","span"]]);
+          }
+          await page.evaluate(()=>{NovariumTheme.setTheme("cosmos");NovariumTheme.setSeniorMode(false)});
+          await page.locator("#closeDataDrawerBtn").click();
         }
         await page.goto(customerOrigin + "/?owner_workspace=work");
         await page.locator("#chatInput").waitFor({state:"visible"});
+        assert.equal(await page.locator(".nv-rail-owner").isVisible(), false);
         await page.locator("#nvRailMore").click();
         const sheet = page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
         await sheet.locator('[data-v2-sheet="trust"]').waitFor();
@@ -134,6 +225,7 @@ export async function ownerConsole(browser, origin) {
       await memberPage.goto(customerOrigin);
       await memberPage.locator("#chatInput").waitFor({state:"visible"});
       await memberPage.waitForFunction(() => document.body.dataset.userRole === "member");
+      assert.equal(await memberPage.locator(".nv-rail-owner").isVisible(), false);
       await memberPage.locator("#nvRailDay").click();
       await memberPage.locator(".v2-sheet[open], .v2-panel:not([hidden])").first().waitFor();
     } finally { await memberPage.close(); }

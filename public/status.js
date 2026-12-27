@@ -37,12 +37,12 @@
 
   async function refresh() {
     try {
-      const response = await fetch("/health/status", { cache: "no-store" });
+      const response = await fetch("/health/status?cached=1", { cache: "no-store" });
       if (!response.ok) throw new Error("status");
       const data = await response.json();
       title.textContent = TITLES[data.status] || TITLES.down;
       document.body.dataset.status = data.status;
-      meta.textContent = `Проверено в ${new Date(data.checkedAt || Date.now()).toLocaleTimeString("bg-BG", { hour: "2-digit", minute: "2-digit" })}`;
+      meta.textContent = "Сайтът е проверен; статусът на моделите е от последна проверка или конфигурация. Не е изпратена AI заявка.";
 
       const items = COMPONENTS.map((c) => {
         const live = data.components?.[c.id];
@@ -54,7 +54,8 @@
         }
         return row(c.label, state);
       });
-      list.replaceChildren(...items);
+      const models = (Array.isArray(data.models) ? data.models : []).map(model => row(model.name, model.state || (model.working === true ? "working" : "unknown")));
+      list.replaceChildren(...items, ...models);
     } catch {
       title.textContent = TITLES.down;
       document.body.dataset.status = "down";

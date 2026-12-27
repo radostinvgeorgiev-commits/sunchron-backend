@@ -1,5 +1,5 @@
 import express from "express";
-import { probeAiProviders } from "../services/aiProviderProbeService.js";
+import { probeAiProviders, readCachedAiProviderProbes } from "../services/aiProviderProbeService.js";
 import {
   isMemoryBackendConfigured,
   isPersistenceBackendConfigured,
@@ -656,14 +656,16 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
 // ten minutes at most) and returns no reasons, keys or internal details.
 export function createPublicStatusHandler({
   probe = probeAiProviders,
+  cachedProbe = readCachedAiProviderProbes,
   ready = async () => (await getReadinessStatus()).status === "ready",
   env = process.env,
 } = {}) {
-  return async (_req, res) => {
+  return async (req, res) => {
+    const cachedOnly = req?.query?.cached === "1";
     res.setHeader("Cache-Control", "public, max-age=60");
     let probeModels = [];
     try {
-      probeModels = (await probe()).map(
+      probeModels = (await (cachedOnly ? cachedProbe({ env }) : probe())).map(
         ({ id, label, configured, working }) => ({
           id,
           name: label,
@@ -672,7 +674,7 @@ export function createPublicStatusHandler({
             configured === true
               ? working === true
                 ? "working"
-                : "error"
+                : cachedOnly && working === null ? "unknown" : "error"
               : "disabled",
         }),
       );
@@ -691,7 +693,7 @@ export function createPublicStatusHandler({
             id,
             name,
             working: false,
-            state: "error",
+            state: cachedOnly ? "unknown" : "error",
           }
         : {
             id,
@@ -724,15 +726,17 @@ export function createPublicStatusHandler({
       enabledModels.length > 0 &&
       enabledModels.every(({ working }) => working === true);
     const someModels = enabledModels.some(({ working }) => working === true);
+    const unknownModels = cachedOnly && enabledModels.some(({ state }) => state === "unknown");
     res.json({
       status:
-        !siteReady || (!someModels && enabledModels.length > 0)
+        !siteReady || (!someModels && !unknownModels && enabledModels.length > 0)
           ? "down"
           : allModels
             ? "ok"
             : "partial",
       site: siteReady,
       models,
+      ...(cachedOnly ? { probeMode: "cached" } : {}),
       checkedAt: new Date().toISOString(),
     });
   };

@@ -1069,6 +1069,47 @@ AI търси в тях при всеки въпрос|AI searches them for ever
 Два модела, ти избираш по-добрия|Two models; you pick the better one
 Изключи Съвета|Turn off AI Council
 Съвет|AI Council
+Оркестър|Orchestra
+Оркестър: избери AI двигатели|Orchestra: choose AI models
+Оркестър: избери AI двигатели и сравни отговорите|Orchestra: choose AI models and compare replies
+Изключи Оркестъра|Turn off Orchestra
+до 6 единици|up to 6 credits
+Избери до 5 двигателя. Само след „Изпрати“: до 6 единици за опитите и обобщението. Избраният основен модел остава същият.|Choose up to 5 models. Only after Send: up to 6 credits for attempts and synthesis. Your selected main model stays unchanged.
+1 единица на AI опит; Оркестър до 6.|1 credit per AI attempt; Orchestra up to 6.
+Контролен център|Control center
+Табло и асистенти|Dashboard and assistants
+Работен център и връзки|Work center and connections
+Разширен контролен панел|Advanced control panel
+Работа и система|Work and system
+Лични отметки|Personal checklist
+Работни задачи и напомняния|Work tasks and reminders
+AI задачи на аватара|Avatar AI tasks
+Моите данни и управление на профила|My data and account controls
+Памет и данни|Memory and data
+Предложения за памет|Memory suggestions
+Провери ядро и AI модели|Check core and AI models
+Проверката може да направи тестови AI заявки и разход. Точната цена не е известна предварително. Да продължа ли?|The check may make test AI requests and incur costs. The exact cost is not known in advance. Continue?
+Избери специалист|Choose specialist
+Добавки и плъгини|Add-ons and plugins
+Настройки на аватара|Avatar settings
+Асистенти · изпълними умения|Assistants · executable skills
+Специална задача с Claude|Special Claude task
+Специална задача с Claude · 10 единици|Special Claude task · 10 credits
+Специална задача с Claude · 10 единици за потребител|Special Claude task · 10 credits per user
+Отделна среда; избраните файлови умения и конектори ще бъдат използвани.|Separate environment; selected file skills and connectors will be used.
+Специалисти · консултации|Specialists · advice
+Аватар → Асистенти|Avatar → Assistants
+Gmail · четене|Gmail · read
+Тази проверка е само за четене на имейли. Изпращането е отделно разрешение, не е проверено тук и изисква потвърждение.|This check is for reading mail only. Sending uses a separate permission, is not checked here, and requires confirmation.
+Каузи и забавление|Causes and entertainment
+Два AI модела; единиците зависят от избраните модели.|Two AI models; credits depend on the selected models.
+За потребител: 2 единици за една снимка.|For a user: 2 credits per image.
+Медия, пазар и каузи|Media, marketplace and causes
+Аватар и помощ|Avatar and help
+Отвори NovariumAI|Open NovariumAI
+Връзки и разрешения|Connections and permissions
+Разрешения на инструментите|Tool permissions
+Нова работна задача|New work task
 NovariumAI е твоят личен AI аватар: разговори, контролирана памет, задачи, Google, GitHub и видео под твой контрол. Безплатен старт без банкова карта. Продукт на NovariumAI.|NovariumAI is your personal AI avatar: conversations, memory you control, tasks, Google, GitHub and video, all under your control. Start free with no bank card. A NovariumAI product.
 NovariumAI · Твоят личен AI аватар|NovariumAI · Your personal AI avatar
 NovariumAI — твоят личен AI аватар|NovariumAI — your personal AI avatar

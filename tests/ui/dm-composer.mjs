@@ -47,7 +47,7 @@ export async function dmComposer(browser, origin) {
 
       await page.goto(origin + "/?lang=bg");
       await page.locator("#nvRailPeople").click();
-      await page.locator('[data-v2-open="dm"]').click();
+      await page.locator('.community-dialog [data-pane="chat"]').waitFor({state:"visible"});
       const peer = page.locator(".dm-people button").first();
       await peer.click();
       await page.locator(".dm-call-link").first().waitFor();

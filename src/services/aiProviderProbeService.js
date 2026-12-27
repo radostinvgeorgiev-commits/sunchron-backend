@@ -33,6 +33,18 @@ export function resetAiProviderProbeCache() {
   cache.clear();
 }
 
+// Read-only view for navigation. An empty/stale cache is unknown, never
+// a signal to issue a provider call and never a false green/red status.
+export function readCachedAiProviderProbes({ env = process.env, now = Date.now } = {}) {
+  return PROBE_PROVIDERS.map(({ id, label }) => {
+    if (!isVertexAiConfigured(env)) return { id, label, configured: false, working: false };
+    const prior = cache.get(id);
+    return prior && now() - prior.checkedAt < PROBE_TTL_MS
+      ? { ...prior.result }
+      : { id, label, configured: true, working: null };
+  });
+}
+
 export async function probeAiProviders({
   env = process.env,
   request = requestAiResponse,

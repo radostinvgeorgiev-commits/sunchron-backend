@@ -657,6 +657,7 @@ AI отговорът приключи неочаквано.|The AI response end
 Още|More
 Проекти и режими|Projects and modes
 Автоматичен|Automatic
+Основен модел на сайта · резервен при нужда|Site default model · backup if needed
 Разговор|Conversation
 Изпълни|Run
 Сподели разговора|Share conversation

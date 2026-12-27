@@ -358,6 +358,7 @@ import {
   resolveWorkAgentModel,
   resolveChatModelChoice,
   CHAT_MODEL_CHOICES,
+  configuredComparisonCandidates,
   WORK_MODEL_CHOICES,
   routeSelectedWorkAgentCapabilities,
   sanitizeWorkContext,
@@ -3079,9 +3080,7 @@ router.post("/compare", async (req, res) => {
   if (!message || message.length > 2000) {
     return res.status(400).json({ error: "Напиши въпрос до 2000 знака.", code: "COMPARE_MESSAGE_INVALID" });
   }
-  const candidates = CHAT_MODEL_CHOICES.slice(1)
-    .map((choice) => ({ ...choice, provider: resolveWorkAgentProvider(choice.id) }))
-    .filter(({ provider }) => provider && isAiProviderConfigured(provider));
+  const candidates = configuredComparisonCandidates(isAiProviderConfigured);
   const providers = [...new Set(candidates.map(({ provider }) => provider))];
   if (providers.length < 2) {
     return res.status(503).json({ error: "Трябват поне два свързани модела.", code: "COMPARE_NOT_AVAILABLE" });
@@ -3535,8 +3534,8 @@ router.post("/chat", async (req, res) => {
   const cleanWorkContext =
     interactionMode === "work" ? sanitizeWorkContext(workContext) : null;
   // A model picked in the chat picker applies outside Work mode, and only
-  // when its provider is configured; in "auto" mode smart routing picks the
-  // economical model for simple chat and the stronger model for complex/work tasks.
+  // when its provider is configured; "auto" delegates to the site's current
+  // primary model and backup policy, not a manually chosen provider.
   const pickedChatModel = interactionMode === "work" ? undefined : resolveChatModelChoice(model);
   const pickedChatProvider = resolveWorkAgentProvider(pickedChatModel);
   const explicitChatModel =

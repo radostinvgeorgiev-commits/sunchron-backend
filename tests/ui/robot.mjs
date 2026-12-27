@@ -12,6 +12,7 @@ import { appV2 } from "./app-v2.mjs";
 import { ownerConsole } from "./owner-console.mjs";
 import { dmComposer } from "./dm-composer.mjs";
 import { avatarChatMobile } from "./avatar-chat-mobile.mjs";
+import { modelPicker } from "./model-picker.mjs";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const publicIndex = process.argv.indexOf("--public");
@@ -2078,6 +2079,7 @@ if (publicOrigin) {
   await communityChat(stub.origin, { width: 320, height: 740 });
   await communityChat(stub.origin, { width: 1280, height: 800 });
   await step("Чат с хора: полето е достъпно над навигацията и клавиатурата", () => dmComposer(browser, stub.origin));
+  await step("Избор на модел: Автоматичен, достъпен списък и запазен избор", () => modelPicker(browser, stub.origin, stub.requests));
   await step("Аватар: видим отговор, клавиатура и контролирано превъртане", () => avatarChatMobile(browser, stub.origin));
   await step("Чат с хора: входящо обаждане, видео и превод между двама", () => communityCalls(browser, stub.origin));
   await narrowPhoneRow(stub.origin);

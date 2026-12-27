@@ -23,6 +23,7 @@ const SERVICES = [
 ];
 
 const OWNER_TOOLS = [
+  { label: "Асистенти / Работа", icon: "fa-briefcase", href: "/owner" },
   { label: "Контролен панел", icon: "fa-sliders", href: "/panel" },
   { label: "Проекти", icon: "fa-folder-tree", clickId: "projectsMenuBtn" },
   { label: "Код", icon: "fa-code", clickId: "codeMenuBtn" },
@@ -46,6 +47,10 @@ let ownerSection = null;
 // (РАДКО, 14.12.2026).
 export function isCustomerSite(hostname = globalThis.location?.hostname) {
   return /^(?:www\.)?novariumai\.com\.?$/iu.test(String(hostname || ""));
+}
+
+export function isWorkCenterSite(hostname = globalThis.location?.hostname) {
+  return /^(?:(?:www\.)?cloudaicore\.com|localhost|127\.0\.0\.1|\[::1\])\.?$/iu.test(String(hostname || ""));
 }
 
 function appendItems(container, items, dialog, context) {
@@ -90,7 +95,7 @@ function buildGroup(title, items, dialog, context) {
 
 function build(context) {
   const dialog = createSheet("Още");
-  ownerSection = isCustomerSite()
+  ownerSection = !isWorkCenterSite()
     ? null
     : buildGroup("Проекти & Код", OWNER_TOOLS, dialog, context);
   dialog.append(

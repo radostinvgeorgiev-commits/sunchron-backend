@@ -58,9 +58,9 @@ function siteTools() {
   }
 }
 
-async function page(t, { lang = "bg", role = "member", routes = {} } = {}) {
+async function page(t, { lang = "bg", role = "member", host = role === "owner" ? "cloudaicore.com" : "novariumai.com", routes = {} } = {}) {
   const dom = new JSDOM(html, {
-    url: `https://novariumai.com/?lang=${lang}`,
+    url: `https://${host}/?lang=${lang}`,
     runScripts: "outside-only",
     pretendToBeVisual: true,
     virtualConsole: new VirtualConsole(),

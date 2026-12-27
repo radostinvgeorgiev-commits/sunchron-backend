@@ -1006,6 +1006,7 @@
   }
 
   async function openWorkCenter() {
+    if (globalThis.isOwnerWorkCenter?.() !== true) return;
     title.textContent = "Работен център";
     drawer.hidden = false;
     backdrop.hidden = false;

@@ -215,3 +215,37 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+.owner-nav, .owner-action-grid {
+  display: grid;
+  gap: .6rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: .8rem;
+}
+.owner-assistants { margin-bottom: .8rem; }
+.owner-action-grid { margin-top: .75rem; margin-bottom: 0; }
+.owner-action-grid article {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: .6rem;
+  padding: .8rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.owner-action-grid h3 { margin: 0; font-size: 1rem; }
+.owner-action-grid p { margin: 0; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+.owner-nav .ghost-link, .owner-action-grid .ghost-link, .card-actions :is(.ghost-link, button) {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.owner-action-grid .ghost-link { margin-top: auto; }
+.owner-shell :is(a, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 600px) {
+  .owner-action-grid { grid-template-columns: 1fr; }
+  .kv { flex-wrap: wrap; }
+  .kv-value { text-align: left; }
+}

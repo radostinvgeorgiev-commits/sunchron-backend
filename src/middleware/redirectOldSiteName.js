@@ -35,7 +35,7 @@ export const GOOGLE_REVIEW_PAGES = /^\/(?:(?:privacy|terms)\/?)?$/iu;
 const KEPT_ON_OLD_NAME = [
   /^\/api(?:\/|$)/iu,
   /^\/(?:chat|memory|permissions|cloud|github|calendar|search|admin)(?:\/|$)/iu,
-  /^\/(?:panel|owner|work)(?:\/|$)/iu,
+  /^\/(?:panel|owner|work)(?:\/|\.html?\/?$|$)/iu,
   /^\/mcp(?:\/|$)/iu,
   /^\/\.well-known(?:\/|$)/iu,
   /^\/oauth(?:\/|$)/iu,
@@ -46,7 +46,7 @@ const KEPT_ON_OLD_NAME = [
 // for customers). Their files and calls are left alone.
 export const CUSTOMER_SITE_HOSTS = new Set(["novariumai.com", "www.novariumai.com"]);
 export const WORK_CENTER_ORIGIN = "https://cloudaicore.com";
-const WORK_CENTER_PAGES = /^\/(?:(?:panel|owner|work)(?:\/|\.html?$|$))/iu;
+const WORK_CENTER_PAGES = /^\/(?:(?:panel|owner|work)(?:\/|\.html?\/?$|$))/iu;
 
 // The work center's start page, with or without its query ("/?lang=en").
 const WORK_CENTER_START = /^\/$/u;
@@ -90,12 +90,15 @@ export function redirectOldSiteName({
       .replace(/:\d+$/u, "")
       .replace(/\.$/u, "");
     const path = String(req.path || "");
+    // Match encoded owner-page aliases the same way as static serving.
+    let ownerPagePath = path;
+    try { ownerPagePath = decodeURIComponent(path); } catch { /* malformed path: normal routing */ }
     if (CUSTOMER_SITE_HOSTS.has(host)) {
-      if (!WORK_CENTER_PAGES.test(path) || !isPage(req)) return next();
+      if (!WORK_CENTER_PAGES.test(ownerPagePath) || !isPage(req)) return next();
       return movePage(req, res, next, WORK_CENTER_ORIGIN);
     }
     if (!OLD_SITE_HOSTS.has(host)) return next();
-    if (KEPT_ON_OLD_NAME.some((kept) => kept.test(path)) || !isPage(req)) return next();
+    if (WORK_CENTER_PAGES.test(ownerPagePath) || KEPT_ON_OLD_NAME.some((kept) => kept.test(path)) || !isPage(req)) return next();
     if (WORK_CENTER_START.test(path)) return next();
     if (keepGoogleReviewPages && GOOGLE_REVIEW_PAGES.test(path)) return next();
     if (SIGNED_IN.test(String(req.get("cookie") || ""))) return next();

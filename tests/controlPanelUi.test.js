@@ -48,8 +48,8 @@ test("the panel lives at /panel on the work center; the home page and Повер
   process.env.NODE_ENV = "test";
   const { default: request } = await import("supertest");
   const { default: app } = await import("../server.js");
-  const panel = await request(app).get("/panel").set("Host", "cloudaicore.com").expect(200);
-  assert.match(panel.text, /NovariumAI · Control Panel/u);
+  const panel = await request(app).get("/panel").set("Host", "cloudaicore.com").expect(302);
+  assert.equal(panel.headers.location, "/?owner_login=1");
   // Not kept by the browser, as the site's own pages are not.
   assert.match(panel.headers["cache-control"], /no-store/u);
   const home = await request(app).get("/").set("Host", "novariumai.com").expect(200);

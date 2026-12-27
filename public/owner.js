@@ -29,6 +29,10 @@
     workContent: document.getElementById("workContent"),
     peopleContent: document.getElementById("peopleContent"),
     diagContent: document.getElementById("diagContent"),
+    assistantStatus: document.getElementById("assistantStatus"),
+    ownerGithubAgent: document.getElementById("ownerGithubAgent"),
+    ownerCloudAgent: document.getElementById("ownerCloudAgent"),
+    ownerConnectedAgent: document.getElementById("ownerConnectedAgent"),
   };
 
   function clearNode(node) {
@@ -565,6 +569,35 @@
     );
   }
 
+  async function loadAssistantCard() {
+    setCardStatus(els.assistantStatus, "Зареждане…", "neutral");
+    const [health, github, grants] = await Promise.all([
+      fetchJson("/health/integrations"), fetchJson("/api/github/status"), fetchJson("/api/connections"),
+    ]);
+    const tools = health.ok && Array.isArray(health.data?.tools) ? health.data.tools : [];
+    const stateOf = (id) => {
+      const item = tools.find((tool) => tool.id === id);
+      if (!item) return "Не е проверено";
+      if (!item.configured || !item.executable || !item.enabled) return "Недостъпно или неконфигурирано";
+      if (item.authenticated === false) return "Нужно е свързване";
+      return "Конфигурирано; изпълнение не е проверено";
+    };
+    const githubState = github.ok
+      ? github.data?.connected === true && github.data?.authorized === true ? "GitHub: връзката е потвърдена" : "GitHub: не е потвърдена връзка"
+      : "GitHub: статусът е недостъпен";
+    els.ownerGithubAgent.textContent = `${githubState}. Copilot: ${stateOf("github-copilot-agent")}. Анализ на код: ${stateOf("openai-codex")}.`;
+    els.ownerCloudAgent.textContent = `Четене: ${stateOf("google-cloud-read")}. Диагностика: ${stateOf("google-cloud-diagnostics")}. Записът изисква отделно потвърждение.`;
+    const clients = grants.ok && grants.data?.configured === true && Array.isArray(grants.data.connections)
+      ? [...new Set(grants.data.connections.map((item) => cleanText(item.client, 60)).filter(Boolean))] : null;
+    els.ownerConnectedAgent.textContent = clients === null
+      ? "Списъкът с разрешени MCP връзки е недостъпен или неконфигуриран."
+      : clients.length
+        ? `Разрешени връзки: ${clients.join(", ")}. Antigravity: ${clients.some((item) => item.toLowerCase() === "antigravity") ? "има разрешение" : "няма разрешена връзка"}; изпълнение не е проверено.`
+        : "Няма разрешени MCP връзки. Antigravity не е свързан.";
+    const count = [health, github, grants].filter((item) => item.ok).length;
+    setCardStatus(els.assistantStatus, `${count}/3 източника`, count === 3 ? "ok" : "warn");
+  }
+
   async function refreshAll() {
     if (!state.ownerApproved || state.refreshing) return;
     state.refreshing = true;
@@ -576,6 +609,7 @@
       loadGithubCard(),
       loadWorkCard(),
       loadPeopleCard(),
+      loadAssistantCard(),
     ]);
 
     state.cards = { health, github, work, people };

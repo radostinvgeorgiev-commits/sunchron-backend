@@ -812,6 +812,20 @@ export function startStubServer(port = 0) {
     }
     if (p === "/api/ai-spend") return json(res, { month: "2026-11", totalUsd: 1, limitUsd: 10, percent: 10, models: [] });
     // Work mode keeps its state on the server; echo it back like the real one.
+    if (p === "/api/workspaces/preferences") {
+      const current = () => ({ persisted: Boolean(workspace), state: { preferences: { memoryMode: workspace?.preferences?.memoryMode || "confirm" } } });
+      if (req.method === "PUT") {
+        let body = "";
+        req.on("data", (chunk) => (body += chunk));
+        req.on("end", () => {
+          const preferences = JSON.parse(body || "{}").state?.preferences;
+          workspace = { ...(workspace || {}), preferences };
+          json(res, current());
+        });
+        return undefined;
+      }
+      return json(res, current());
+    }
     if (p === "/api/workspaces" && req.method === "PUT") {
       let body = "";
       req.on("data", (chunk) => (body += chunk));

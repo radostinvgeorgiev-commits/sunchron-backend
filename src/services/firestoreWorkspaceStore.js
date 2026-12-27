@@ -25,11 +25,11 @@ export function createFirestoreWorkspaceStore({
   const collection = collectionName(env);
   return Object.freeze({
     backend: "firestore",
-    get(id) {
-      return store.get(collection, id);
+    get(id, options = {}) {
+      return store.get(collection, id, options);
     },
-    set(id, data) {
-      return store.set(collection, id, data);
+    set(id, data, options = {}) {
+      return store.set(collection, id, data, options);
     },
     delete(id) {
       return store.delete(collection, id);

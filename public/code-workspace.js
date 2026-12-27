@@ -91,6 +91,7 @@
   }
 
   function open() {
+    if (globalThis.isOwnerWorkCenter?.() !== true) return;
     if (dialog.open) return;
     if (dialog.parentElement?.id === "workspacePanel" && globalThis.NovariumWorkspace) {
       globalThis.NovariumWorkspace.close();

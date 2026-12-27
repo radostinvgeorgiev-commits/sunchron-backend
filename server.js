@@ -82,6 +82,7 @@ import { createAvatarProfileRouter } from "./src/routes/avatarProfileRouter.js";
 import { createCausesRouter } from "./src/routes/causesRouter.js";
 import { createCommunityRouter } from "./src/routes/communityRouter.js";
 import { createRoutinesRouter } from "./src/routes/routinesRouter.js";
+import { createPersonalSkillsRouter, createPersonalSkillWorkerRouter } from "./src/routes/personalSkillsRouter.js";
 import { createGeminiLiveRouter } from "./src/routes/geminiLiveRouter.js";
 import { createDailyQuizRouter } from "./src/routes/dailyQuizRouter.js";
 import { createDirectMessageRouter } from "./src/routes/directMessageRouter.js";
@@ -451,6 +452,8 @@ app.use(
   privateApiRateLimiter,
   createRoutinesRouter({ service: getRoutinesService() }),
 );
+app.use("/api/personal-skills", requireOwnerSession, privateApiRateLimiter, createPersonalSkillsRouter());
+app.use("/api/internal/personal-skills", privateApiRateLimiter, createPersonalSkillWorkerRouter());
 app.use(
   "/api/live",
   requireOwnerSession,

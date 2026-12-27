@@ -51,6 +51,7 @@ import { clearTaskRuns, exportTaskRuns } from "./taskRunService.js";
 import { getKnowledgeFilesService } from "./knowledgeFilesService.js";
 import { getUserLibraryService } from "./userLibraryService.js";
 import { getRoutinesService } from "./routinesService.js";
+import { getPersonalSkillService } from "./personalSkillService.js";
 import { getDailyQuizService } from "./dailyQuizService.js";
 import {
   clearCouncilIntents,
@@ -158,6 +159,7 @@ export async function exportAccountData(
       getKnowledgeFilesService().exportAll(ownerId),
     readLibrary = (ownerId) => getUserLibraryService().read(ownerId),
     listRoutines = (ownerId) => getRoutinesService().list(ownerId),
+    listPersonalSkills = (ownerId) => getPersonalSkillService().exportAll(ownerId),
     readDailyQuiz = (ownerId) => getDailyQuizService().exportAll(ownerId),
     listCouncilRequests = (ownerId) => listCouncilIntentsForExport(ownerId),
     listArchiveKnowledge = (ownerId) => listApprovedKnowledgeForExport(ownerId),
@@ -206,6 +208,7 @@ export async function exportAccountData(
     knowledgeFiles,
     library,
     routines,
+    personalSkills,
     dailyQuiz,
     councilRequests,
     archiveKnowledge,
@@ -246,6 +249,7 @@ export async function exportAccountData(
       listKnowledgeFiles(ownerId),
       readLibrary(ownerId),
       listRoutines(ownerId),
+      listPersonalSkills(ownerId),
       readDailyQuiz(ownerId),
       listCouncilRequests(ownerId),
       listArchiveKnowledge(ownerId),
@@ -326,6 +330,7 @@ export async function exportAccountData(
     knowledgeFiles: list(knowledgeFiles),
     library: library || null,
     routines: list(routines),
+    personalSkills: list(personalSkills),
     dailyQuiz: dailyQuiz || null,
     councilRequests: list(councilRequests),
     archiveKnowledge: list(archiveKnowledge),
@@ -471,6 +476,7 @@ export async function deleteAccount(
     clearKnowledgeFiles = (ownerId) => getKnowledgeFilesService().clear(ownerId),
     clearLibrary = (ownerId) => getUserLibraryService().clear(ownerId),
     clearRoutines = (ownerId) => getRoutinesService().clear(ownerId),
+    clearPersonalSkills = (ownerId) => getPersonalSkillService().clear(ownerId),
     clearDailyQuiz = (ownerId) => getDailyQuizService().clear(ownerId),
     clearCouncilRequests = (ownerId) => clearCouncilIntents(ownerId),
     // Device tokens are kept under the email, so this takes the identity.
@@ -526,6 +532,8 @@ export async function deleteAccount(
     : await confirmWithRecentSignIn(client, identity, session, now());
 
   const ownerId = identity.memoryOwnerId;
+  // Fence background tasks before disconnecting connectors or deleting auth.
+  await clearPersonalSkills(ownerId);
   await revokeGrants({ subject: identity.id });
   await deleteGrants({ subject: identity.id, memoryOwnerId: ownerId });
   await disconnectGoogle(identity);

@@ -51,6 +51,7 @@ function emptyExportDeps() {
     listKnowledgeFiles: async () => [],
     readLibrary: async () => null,
     listRoutines: async () => [],
+    listPersonalSkills: async () => [],
     readDailyQuiz: async () => null,
     listCouncilRequests: async () => [],
     listArchiveKnowledge: async () => [],
@@ -117,6 +118,7 @@ test("export contains the member's own data and no system records", async () => 
       assert.equal(ownerId, "owner-1");
       return [{ id: "p1", specialist: "doctor", title: "Дневник", facts: [{ id: "f1", kind: "place", text: "Алергия към пеницилин." }], parts: [{ number: 1, title: "", text: "Днес…" }] }];
     },
+    listPersonalSkills: async (ownerId) => ((seen.personalSkills = ownerId), [{ id: "job-1", status: "completed", input: { note: "synthetic" }, result: { artifacts: [{ filename: "report.csv", base64: "c3ludGhldGlj" }] } }]),
     listTodos: async (ownerId) => ((seen.todos = ownerId), [{ id: "t1", text: "Купи мляко", done: false }]),
     listMedia: async (owner) => ((seen.media = owner), { videos: [{ id: "v1", title: "Моето видео" }] }),
     readEarlyAccess: async (email) => ((seen.earlyAccess = email), null),
@@ -153,6 +155,8 @@ test("export contains the member's own data and no system records", async () => 
   // The plan comes with its receipts, usage records and daily counts.
   assert.deepEqual(Object.keys(data.plan), ["plan", "remaining", "expiresAt", "receipts", "usage", "dailyCounts"]);
   assert.equal(data.todos[0].text, "Купи мляко");
+  assert.equal(data.personalSkills[0].result.artifacts[0].filename, "report.csv");
+  assert.equal(seen.personalSkills, "owner-1");
   assert.equal(data.media.videos[0].title, "Моето видео");
   assert.equal(data.contactMessages[0].ticket, "N-1");
   assert.deepEqual(data.activeDays, ["2026-11-25"]);
@@ -264,6 +268,7 @@ function deletionDeps(calls, { signIn } = {}) {
     clearKnowledgeFiles: async (ownerId) => calls.push(["knowledge-files", ownerId]),
     clearLibrary: async (ownerId) => calls.push(["library", ownerId]),
     clearRoutines: async (ownerId) => calls.push(["routines", ownerId]),
+    clearPersonalSkills: async (ownerId) => calls.push(["personal-skills", ownerId]),
     clearDailyQuiz: async (ownerId) => calls.push(["daily-quiz", ownerId]),
     clearCouncilRequests: async (ownerId) => calls.push(["council", ownerId]),
     clearPushTokens: async (owner) => calls.push(["push-tokens", owner.email]),
@@ -308,6 +313,7 @@ test("deletion requires the phrase and a fresh password check, then removes ever
   assert.deepEqual(result, { deleted: true, memories: 3, conversations: 5 });
   assert.deepEqual(calls, [
     ["signIn", { email: "member@example.test", password: "right" }],
+    ["personal-skills", "owner-1"],
     ["revoke", { subject: "uid-1" }],
     ["grants", { subject: "uid-1", memoryOwnerId: "owner-1" }],
     ["google", "owner-1", "member"],

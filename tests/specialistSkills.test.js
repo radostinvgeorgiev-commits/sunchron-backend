@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { specialistCapabilities } from "../src/services/assistantPresets.js";
 import { getSkillCatalog, parseSkillMarkdown, skillToolsFor } from "../src/services/skillCatalogService.js";
+import { listPersonalSkills } from "../src/services/personalSkillRegistry.js";
 
 // RADKO 15.12.2026: „Първо 3 специалиста докрай“ — the Синоптик, the Секретар
 // and the Трейдър each have a skill that names the real tools it runs.
@@ -43,15 +44,23 @@ test("a specialist runs both its own tools and its skills' tools, once each", ()
 });
 
 test("skills adapted from GitHub name their source and MIT license", () => {
-  const adapted = getSkillCatalog().filter((skill) => skill.source);
+  const adapted = getSkillCatalog().filter((skill) => skill.source && !skill.executor);
   assert.ok(adapted.length >= 2);
   for (const skill of adapted) assert.match(skill.license, /^MIT\b/u, skill.name);
 });
 
-test("every specialist's skills name its real tools; only one without tools stays instructions", () => {
+test("specialist procedures name real capabilities; local workflows link to a registered executable", () => {
   const catalog = getSkillCatalog();
+  const registered = new Map(listPersonalSkills().map((workflow) => [workflow.id, workflow]));
   for (const skill of catalog) {
-    if (specialistCapabilities(skill.specialist).length) {
+    if (skill.executor) {
+      const workflow = registered.get(skill.executor);
+      assert.ok(workflow?.tools.length, `${skill.id} has no registered workflow handler`);
+      assert.equal(workflow.specialist, skill.specialist);
+      assert.equal(workflow.version, skill.version);
+      assert.ok(skill.source && skill.license);
+      assert.deepEqual([...skill.tools], workflow.capabilities);
+    } else if (specialistCapabilities(skill.specialist).length) {
       assert.ok(skill.tools.length, `${skill.specialist}/${skill.name} names no tools`);
     }
   }

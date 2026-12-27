@@ -45,6 +45,10 @@ test("blocks personal data and paid AI routes without owner sign-in", async () =
     ["get", "/api/tasks"],
     ["post", "/api/tasks"],
     ["post", "/api/tasks/status/confirm"],
+    ["get", "/api/personal-skills"],
+    ["post", "/api/personal-skills"],
+    ["post", "/api/personal-skills/missing/run"],
+    ["get", "/api/personal-skills/missing/artifacts/plan"],
     ["get", "/api/task-runs"],
     ["post", "/api/task-runs"],
     ["get", "/permissions/audit"],
@@ -115,4 +119,25 @@ test("GitHub API reads use the verified owner OAuth session", async () => {
     if (originalToken === undefined) delete process.env.GITHUB_TOKEN;
     else process.env.GITHUB_TOKEN = originalToken;
   }
+});
+
+test("mounted personal workflow uses verified sign-in and HTTPS JSON mutation, downloads actual owner draft", async () => {
+  const session = await createGitHubSession(
+    { access_token: "synthetic-owner-only" },
+    async () => new Response(JSON.stringify({ login: "radostinvgeorgiev-commits" }), { status: 200 }),
+  );
+  const cookie = `synchron_github_session=${session.id}`;
+  const auth = (req) => req.set("Cookie", cookie).set("Host", "cloudaicore.com").set("X-Forwarded-Proto", "https");
+  const write = (req, body = {}) => auth(req).set("Origin", "https://cloudaicore.com").send(body);
+  const api = request(app);
+  const input = { skillId: "secretary/draft-file", input: { recipient: "synthetic-owner@example.invalid", subject: "Test draft", purpose: "No external send" }, budgetUnits: 0, permissions: [], idempotencyKey: "mounted-synthetic-owner-001", schedule: "manual", timezone: "Europe/Sofia" };
+  await auth(api.post("/api/personal-skills")).send(input).expect(403);
+  const made = await write(api.post("/api/personal-skills"), input).expect(201);
+  assert.equal(made.body.job.status, "ready");
+  const id = made.body.job.id;
+  const ran = await write(api.post(`/api/personal-skills/${id}/run`)).expect(200);
+  assert.equal(ran.body.job.status, "completed");
+  const file = await auth(api.get(`/api/personal-skills/${id}/artifacts/email`)).expect(200);
+  assert.match(file.text, /synthetic-owner@example.invalid/u);
+  await write(api.delete(`/api/personal-skills/${id}`)).expect(204);
 });

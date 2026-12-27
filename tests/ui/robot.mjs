@@ -9,6 +9,7 @@ import { television } from "./television.mjs";
 import { makeZip } from "./make-zip.mjs";
 import { FULL_DESCRIPTIONS, MEDIA_DESCRIPTIONS, startStubServer } from "./stub-server.mjs";
 import { appV2 } from "./app-v2.mjs";
+import { ownerConsole } from "./owner-console.mjs";
 import { dmComposer } from "./dm-composer.mjs";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
@@ -2036,6 +2037,7 @@ if (publicOrigin) {
   await step("Мрежа: браузър и чат едновременно на компютър", () => webPanel(browser, stub.origin, { width: 1280, height: 800 }));
   await step("Мрежа: браузър и чат едновременно на телефон", () => webPanel(browser, stub.origin, { width: 390, height: 844 }));
   await step("Четири раздела на телефон и компютър, асистенти и Моят ден", () => appV2(browser, stub.origin));
+  await step("Отделен собственически център и потребителски сайт", () => ownerConsole(browser, stub.origin));
   await step("Табло: „Назад“ не връща написаното в конзолата и grantId", () => controlPanelBack(stub.origin));
   await communityChat(stub.origin, { width: 320, height: 740 });
   await communityChat(stub.origin, { width: 1280, height: 800 });

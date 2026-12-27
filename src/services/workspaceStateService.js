@@ -397,8 +397,17 @@ export async function loadWorkspaceState(
 export async function saveWorkspaceState(
   ownerId,
   value,
-  { client, env = process.env, now } = {},
+  { client, env = process.env, now, preserveMemoryMode = false } = {},
 ) {
+  if (preserveMemoryMode) {
+    return mergeWorkspaceDocument(ownerId, { client, env, now }, (data, timestamp) => ({
+      ...data,
+      state: normalizeWorkspaceState({
+        ...value,
+        preferences: { memoryMode: normalizeWorkspaceState(data?.state).preferences.memoryMode },
+      }, { now: timestamp }),
+    }));
+  }
   const documentId = workspaceDocumentId(ownerId);
   const updatedAt = now || new Date().toISOString();
   const state = normalizeWorkspaceState(value, { now: updatedAt });
@@ -418,6 +427,56 @@ export async function saveWorkspaceState(
     );
   }
   return { state, persisted: true, updatedAt };
+}
+
+// Atomic read/merge/write: a stale consumer preference update may not erase
+// a concurrent owner project save, and the owner project save does not restore
+// a stale memory setting. Never fall back to an unconditional write.
+async function mergeWorkspaceDocument(ownerId, { client, env = process.env, now } = {}, update) {
+  const documentId = workspaceDocumentId(ownerId);
+  const store = workspaceStore({ client, env });
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      const document = await store.get(documentId, { includeMetadata: true });
+      if (document && !document.updateTime) {
+        throw new WorkspaceStateError("Версията на работната област не е достъпна.", 503, "WORKSPACE_VERSION_UNAVAILABLE");
+      }
+      const updatedAt = now || new Date().toISOString();
+      const data = update(document?.data || {}, updatedAt);
+      await store.set(documentId, {
+        ...data,
+        schemaVersion: 2,
+        ownerHash: documentId,
+        updatedAt,
+      }, document ? { updateTime: document.updateTime } : { createOnly: true });
+      return { state: data.state, persisted: true, updatedAt };
+    } catch (error) {
+      if (error instanceof WorkspaceStateError) throw error;
+      if (["FAILED_PRECONDITION", "ALREADY_EXISTS", "ABORTED"].includes(error?.upstreamErrorStatus) || [409, 412].includes(error?.upstreamStatus)) {
+        continue;
+      }
+      throw new WorkspaceStateError("Настройката не можа да бъде запазена.", 503, "WORKSPACE_SAVE_FAILED");
+    }
+  }
+  throw new WorkspaceStateError("Работната област беше променена едновременно. Опитай пак.", 409, "WORKSPACE_UPDATE_CONFLICT");
+}
+export function workspacePreferenceView(result) {
+  return {
+    state: { preferences: { memoryMode: VALID_MEMORY_MODES.has(result?.state?.preferences?.memoryMode) ? result.state.preferences.memoryMode : "confirm" } },
+    persisted: result?.persisted === true,
+    updatedAt: result?.updatedAt || null,
+  };
+}
+
+export async function saveWorkspaceMemoryMode(ownerId, mode, options = {}) {
+  if (!VALID_MEMORY_MODES.has(mode)) {
+    throw new WorkspaceStateError("Невалидна настройка на паметта.", 400, "WORKSPACE_PREFERENCE_INVALID");
+  }
+  return workspacePreferenceView(await mergeWorkspaceDocument(ownerId, options, (data, timestamp) => {
+    const state = data.state && typeof data.state === "object" && !Array.isArray(data.state)
+      ? data.state : normalizeWorkspaceState(null, { now: timestamp });
+    return { ...data, state: { ...state, preferences: { ...state.preferences, memoryMode: mode } } };
+  }));
 }
 
 export async function deleteWorkspaceState(

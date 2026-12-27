@@ -116,7 +116,7 @@ test("the work center stays on cloudaicore.com: its start page and the owner's p
   // РАДКО, 14.12.2026: cloudaicore.com is the owner's work center.
   const after = { keepGoogleReviewPages: false };
   for (const host of ["cloudaicore.com", "www.cloudaicore.com"]) {
-    for (const url of ["/", "/?lang=en", "/panel", "/owner", "/work", "/work/", "/Work/projects", "/admin", "/admin/contact"]) {
+    for (const url of ["/", "/?lang=en", "/panel", "/owner", "/owner.html", "/panel.html", "/%6fwner.html", "/work", "/work/", "/Work/projects", "/admin", "/admin/contact"]) {
       for (const options of [{}, after]) {
         assert.equal(run({ host, url, dest: "document", options }), "next", `${host}${url}`);
         assert.equal(run({ host, url, dest: "empty", mode: "navigate", options }), "next", `${host}${url}`);
@@ -333,7 +333,7 @@ test("the real site: the old name's pages move, its sign-in return, connectors a
   // is served there.
   const panel = await request(app).get("/panel").set("Host", "novariumai.com").set("Sec-Fetch-Dest", "document").expect(301);
   assert.equal(panel.headers.location, "https://cloudaicore.com/panel");
-  await request(app).get("/panel").set("Host", "cloudaicore.com").set("Sec-Fetch-Dest", "document").expect(200);
+  await request(app).get("/panel").set("Host", "cloudaicore.com").set("Sec-Fetch-Dest", "document").expect(302);
   // A file a page loads, the health check, a connector's discovery and a
   // sign-in return are answered on the old name itself.
   await request(app).get("/landing.js").set("Host", "cloudaicore.com").set("Sec-Fetch-Dest", "script").expect(200);

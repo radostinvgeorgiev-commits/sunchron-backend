@@ -30,11 +30,13 @@ export function createApiRateLimiter({
   code = "RATE_LIMIT_EXCEEDED",
   message = "Твърде много заявки. Опитай отново след малко.",
   keyGenerator,
+  skip,
 } = {}) {
   return rateLimit({
     windowMs,
     limit: limitFromEnvironment(name, limit, fallback),
     ...(keyGenerator ? { keyGenerator } : {}),
+    ...(skip ? { skip } : {}),
     standardHeaders: "draft-8",
     legacyHeaders: false,
     handler(req, res) {

@@ -4,15 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#0B0F17" />
-    <title>NovariumAI · Режим Собственик (Read-Only)</title>
+    <title>NovariumAI · Работен център на собственика</title>
     <link rel="stylesheet" href="/owner.css" />
   </head>
   <body>
     <main class="owner-shell">
       <header class="owner-header">
         <div>
-          <h1>Режим Собственик · Фаза 1 (Read-Only)</h1>
-          <p>Само преглед и диагностика. Без write/delete операции.</p>
+          <h1>Режим Собственик</h1>
+          <p>Отделен работен център за управление на проекта. Тук се преглеждат резултати; действията се изпълняват в съществуващите инструменти с потвърждение.</p>
         </div>
         <div class="owner-meta">
           <span id="ownerIdentity">Проверка на сесията…</span>
@@ -28,7 +28,23 @@
       </section>
 
       <section id="ownerCockpit" class="owner-cockpit" hidden>
-        <div class="owner-grid">
+        <nav class="owner-nav" aria-label="Работен център">
+          <a class="ghost-link" href="/">Личен чат</a>
+          <a class="ghost-link" href="#ownerAssistants">Асистенти / Работа</a>
+          <a class="ghost-link" href="#ownerOverview">Статус и задачи</a>
+          <a class="ghost-link" href="/panel">Контролен панел</a>
+        </nav>
+        <section class="owner-card owner-assistants" id="ownerAssistants" aria-labelledby="ownerAssistantsTitle">
+          <header class="card-head"><h2 id="ownerAssistantsTitle">Асистенти / Работа</h2><span id="assistantStatus" class="card-status" role="status">Чака…</span></header>
+          <p class="note">Избери съществуваща работа. Състоянието е от конфигурацията и връзките, не обещание за успешно изпълнение. Няма автоматично изпращане или нови права.</p>
+          <div class="owner-action-grid">
+            <article><h3>Проекти и агенти</h3><p>Избор на задача, модел и работен контекст.</p><a class="ghost-link" href="/?owner_workspace=work">Отвори работата</a></article>
+            <article><h3>GitHub и Copilot</h3><p id="ownerGithubAgent">Непроверено.</p><a class="ghost-link" href="/?owner_workspace=code">Код и преглед</a></article>
+            <article><h3>Cloud Run</h3><p id="ownerCloudAgent">Непроверено.</p><a class="ghost-link" href="/?owner_workspace=system">Системен контрол</a></article>
+            <article><h3>Antigravity и свързани асистенти</h3><p id="ownerConnectedAgent">Непроверено.</p><a class="ghost-link" href="/?owner_workspace=integrations">Работен център и връзки</a></article>
+          </div>
+        </section>
+        <div class="owner-grid" id="ownerOverview">
           <article class="owner-card">
             <header class="card-head">
               <h2>Жив статус и AI модели</h2>

@@ -50,7 +50,7 @@ test("days follow Sofia time and ad variants map to fields", () => {
 
 test("the page is the owner's only and the counts are wired in", () => {
   const server = readFileSync(new URL("../server.js", import.meta.url), "utf8");
-  assert.match(server, /"\/api\/activity",\s*requireOwnerSession,\s*requirePrimaryOwner,/u);
+  assert.match(server, /"\/api\/activity",\s*requireOwnerSession,\s*requireWorkCenterOwner,/u);
   const chat = readFileSync(new URL("../src/routes/chat.js", import.meta.url), "utf8");
   assert.match(chat, /recordActivity\(\{ messages: 1 \}\)/u);
   const auth = readFileSync(new URL("../src/routes/userAuthRouter.js", import.meta.url), "utf8");

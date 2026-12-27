@@ -54,6 +54,7 @@ import userAuthRouter, { handleGoogleSignInCallback } from "./src/routes/userAut
 import { startOnCallbackOrigin } from "./src/middleware/startOnCallbackOrigin.js";
 import { signInFirst } from "./src/middleware/signInFirst.js";
 import { redirectOldSiteName } from "./src/middleware/redirectOldSiteName.js";
+import { ownerPageGate, ownerToolIdentity, requireWorkCenterOwner, isOwnerPageRequest } from "./src/middleware/ownerWorkCenter.js";
 import { returnToConnectStart } from "./src/middleware/returnToConnectStart.js";
 import { isGoogleSignInCallback } from "./src/services/googleSignInService.js";
 import { getActivityService } from "./src/services/activityService.js";
@@ -203,6 +204,14 @@ app.use((req, res, next) => {
 // novariumai.com, except the owner's work center; the owner's pages opened on
 // novariumai.com move to cloudaicore.com (src/middleware/redirectOldSiteName.js).
 app.use(redirectOldSiteName());
+// Do not consume the OAuth, session-read or general API budget for owner
+// pages. Bound their own session verification and file reads separately.
+const ownerPageRateLimiter = createApiRateLimiter({
+  limit: 120,
+  code: "OWNER_PAGE_RATE_LIMIT_EXCEEDED",
+  skip: (req) => !isOwnerPageRequest(req),
+});
+app.use(ownerPageRateLimiter, ownerPageGate());
 app.post(
   "/api/product/webhook",
   express.raw({ type: "application/json", limit: "128kb" }),
@@ -274,7 +283,7 @@ app.use(
 app.use(
   "/admin/early-access",
   requireOwnerSession,
-  requirePrimaryOwner,
+  requireWorkCenterOwner,
   privateApiRateLimiter,
   createEarlyAccessAdminRouter(),
 );
@@ -284,7 +293,7 @@ app.use("/api/contact", createContactRouter());
 app.use(
   "/admin/contact",
   requireOwnerSession,
-  requirePrimaryOwner,
+  requireWorkCenterOwner,
   privateApiRateLimiter,
   createContactAdminRouter(),
 );
@@ -292,7 +301,7 @@ app.use(
 app.get(
   "/api/activity",
   requireOwnerSession,
-  requirePrimaryOwner,
+  requireWorkCenterOwner,
   privateApiRateLimiter,
   async (req, res) => {
     try {
@@ -330,7 +339,7 @@ const clip = (value, max) => String(value ?? "").replace(/[\u0000-\u001f\u007f]/
 app.post(
   "/api/tools/report",
   requireOwnerSession,
-  requirePrimaryOwner,
+  requireWorkCenterOwner,
   privateApiRateLimiter,
   (req, res) => {
     const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 40) : [];
@@ -344,7 +353,7 @@ app.post(
 app.get(
   "/api/tools/check",
   requireOwnerSession,
-  requirePrimaryOwner,
+  requireWorkCenterOwner,
   privateApiRateLimiter,
   async (req, res) => {
     try {
@@ -364,6 +373,7 @@ app.get(
 app.use(
   "/api/tools/switches",
   requireOwnerSession,
+  (req, _res, next) => { req.owner = ownerToolIdentity(req); next(); },
   privateApiRateLimiter,
   createToolSwitchRouter({ service: getToolSwitchService() }),
 );
@@ -544,14 +554,14 @@ app.use(
 app.use(
   "/api/ai-spend",
   requireOwnerSession,
-  requirePrimaryOwner,
+  requireWorkCenterOwner,
   privateApiRateLimiter,
   createAiSpendRouter(),
 );
 app.use(
   "/api/code-workspace",
   requireOwnerSession,
-  requirePrimaryOwner,
+  requireWorkCenterOwner,
   paidAiRateLimiter,
   codeWorkspaceRouter,
 );
@@ -659,28 +669,28 @@ app.use(
 app.use(
   "/api/tester-auth",
   requireOwnerSession,
-  requirePrimaryOwner,
+  requireWorkCenterOwner,
   privateApiRateLimiter,
   testerAuthAdminRouter,
 );
 app.use(
   "/api/system",
   requireOwnerSession,
-  requirePrimaryOwner,
+  requireWorkCenterOwner,
   privateApiRateLimiter,
   systemRouter,
 );
 app.use(
   "/cloud",
   requireOwnerSession,
-  requirePrimaryOwner,
+  requireWorkCenterOwner,
   privateApiRateLimiter,
   cloudRouter,
 );
 app.use(
   "/github",
   requireOwnerSession,
-  requirePrimaryOwner,
+  requireWorkCenterOwner,
   privateApiRateLimiter,
   githubRouter,
 );
@@ -694,7 +704,7 @@ app.use(
 app.use(
   "/permissions",
   requireOwnerSession,
-  requirePrimaryOwner,
+  requireWorkCenterOwner,
   privateApiRateLimiter,
   permissionsRouter,
 );
@@ -756,10 +766,7 @@ app.get("/help", (_req, res) =>
 // API console. Its calls go through the person's own session, as the site's do.
 // Like the site's own pages it is not kept: Back after a sign-in as someone
 // else then loads it anew, without the answers of the person before.
-app.get("/panel", (_req, res) => {
-  res.setHeader("Cache-Control", "no-store, max-age=0");
-  res.sendFile("public/panel.html", { root: process.cwd() });
-});
+// The owner page gate above serves /panel and /owner before static files.
 app.get("/plans", (req, res) => {
   if (req.method === "GET" && !req.query.request) {
     logCampaignEvent("campaign_landing", readCampaignAttribution(req.query));

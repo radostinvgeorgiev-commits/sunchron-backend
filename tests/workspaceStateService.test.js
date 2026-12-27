@@ -252,3 +252,34 @@ test("current Grok, Claude, OpenAI and Vertex picker IDs survive workspace persi
   });
   assert.deepEqual(state.agents.slice(0, models.length).map(({ model }) => model), models);
 });
+
+test("memory preference CAS retries concurrent project save without erasing any project/agent/run", async () => {
+  const { saveWorkspaceMemoryMode } = await import("../src/services/workspaceStateService.js");
+  const { createFirestoreWorkspaceStore } = await import("../src/services/firestoreWorkspaceStore.js");
+  const { createLocalDocumentStore } = await import("../src/services/localDocumentStore.js");
+  const store = createFirestoreWorkspaceStore({ documentStore: createLocalDocumentStore() });
+  const ownerId = "synthetic-race";
+  const initial = { projects: [{ id: "original", name: "Initial project" }], preferences: { memoryMode: "confirm" } };
+  await saveWorkspaceState(ownerId, initial, { client: store });
+  let attempted = 0;
+  const racing = { get: (...args) => store.get(...args), set: async (id, value, options) => {
+    attempted++;
+    if (attempted === 1) {
+      const newer = await store.get(id);
+      newer.data.state.projects[0].name = "Concurrent update";
+      newer.data.state.projects[0].run = { summary: "Concurrent run" };
+      newer.data.state.agents[0].name = "Concurrent agent";
+      await store.set(id, newer.data);
+    }
+    return store.set(id, value, options);
+  } };
+  const result = await saveWorkspaceMemoryMode(ownerId, "disabled", { client: racing });
+  assert.equal(attempted, 2);
+  assert.deepEqual(result.state, { preferences: { memoryMode: "disabled" } });
+  const current = await loadWorkspaceState(ownerId, { client: store });
+  assert.equal(current.state.projects[0].name, "Concurrent update");
+  assert.equal(current.state.projects[0].run.summary, "Concurrent run");
+  assert.equal(current.state.agents[0].name, "Concurrent agent");
+  const staleSave = await saveWorkspaceState(ownerId, initial, { client: store, preserveMemoryMode: true });
+  assert.equal(staleSave.state.preferences.memoryMode, "disabled");
+});

@@ -95,7 +95,7 @@
     <script src="/landing.js?v=20261128c" defer></script>
     <script src="/nv-rails.js?v=20261201-compact-header" defer></script>
     <!-- v2 shell, off unless ?ui=v2 (public/app-v2.js) -->
-    <script src="/app-v2.js?v=20261227-consumer-tasks-r1" defer></script>
+    <script src="/app-v2.js?v=20261227-owner-consumer-r2" defer></script>
   </head>
   <body>
     <section class="auth-gate landing" id="authGate" aria-labelledby="publicTitle">
@@ -460,7 +460,7 @@
           <span>Нов разговор</span>
         </button>
         <div class="tool-hooks" hidden aria-hidden="true">
-          <button id="permissionsBtn" type="button" data-owner-only>
+          <button id="permissionsBtn" type="button" data-owner-only data-work-center-only>
             <i class="fa-solid fa-shield-halved"></i><span>Разрешения</span>
           </button>
           <button id="voiceBtn" class="voice-btn" type="button" aria-label="Гласово въвеждане" title="Гласово въвеждане">
@@ -485,7 +485,7 @@
                 type="button"
                 aria-label="Код"
                 aria-haspopup="dialog"
-                data-owner-only
+                data-owner-only data-work-center-only
                 hidden
               >
                 <i class="fa-solid fa-code" aria-hidden="true"></i>
@@ -494,7 +494,7 @@
             </div>
             <div class="work-context-controls">
               <button
-                id="workContextBtn"
+                id="workContextBtn" data-owner-only data-work-center-only
                 class="work-context-button"
                 type="button"
                 aria-label="Проекти и работни режими"
@@ -511,7 +511,7 @@
           <button id="gmailBtn" type="button">Gmail</button>
           <button id="googleCalendarBtn" type="button">Google Calendar</button>
           <button id="googleMapsBtn" type="button">Google Maps</button>
-          <button id="systemConfigurationBtn" type="button">
+          <button id="systemConfigurationBtn" type="button" data-owner-only data-work-center-only>
             Системен контрол
           </button>
         </div>
@@ -575,7 +575,7 @@
             <button type="button" data-nav-event="novarium:causes"><i class="fa-solid fa-hand-holding-heart" aria-hidden="true"></i><span>Каузи (80%)</span></button>
             <button type="button" data-nav-event="novarium:daily-quiz"><i class="fa-solid fa-star" aria-hidden="true"></i><span>Дневна викторина</span></button>
           </details>
-          <details class="sidebar-group" id="module-projects-code-terminal" data-work-center-only>
+          <details class="sidebar-group" id="module-projects-code-terminal" data-owner-only data-work-center-only hidden>
             <summary><i class="fa-solid fa-code" aria-hidden="true"></i><span>Проекти &amp; Код &amp; Терминал</span></summary>
             <button id="projectsMenuBtn" type="button" data-owner-only data-work-center-only><i class="fa-solid fa-folder-tree" aria-hidden="true"></i><span>Проекти</span></button>
             <button id="codeMenuBtn" type="button" data-owner-only data-work-center-only><i class="fa-solid fa-code" aria-hidden="true"></i><span>Код</span></button>
@@ -594,6 +594,7 @@
           </details>
         </nav>
         <div id="profileActions" class="profile-actions" hidden>
+          <a class="profile-menu-link" href="/owner" data-owner-only data-work-center-only hidden><i class="fa-solid fa-lock" aria-hidden="true"></i><span>Режим Собственик</span></a>
           <button id="profileToolsBtn" type="button"><i class="fa-solid fa-plug" aria-hidden="true"></i><span>Връзки и плъгини</span></button>
           <button id="profileConnectionsBtn" type="button"><i class="fa-solid fa-link" aria-hidden="true"></i><span>Свързани AI асистенти</span></button>
           <button id="profileStatusBtn" type="button"><i class="fa-solid fa-user" aria-hidden="true"></i><span>Профил</span></button>

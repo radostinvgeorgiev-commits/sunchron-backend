@@ -376,6 +376,13 @@ function isCustomerSite(hostname = globalThis.location?.hostname) {
   return /^(?:www\.)?novariumai\.com\.?$/iu.test(String(hostname || ""));
 }
 
+function isWorkCenterSite(hostname = globalThis.location?.hostname) {
+  return /^(?:(?:www\.)?cloudaicore\.com|localhost|127\.0\.0\.1|\[::1\])\.?$/iu.test(String(hostname || ""));
+}
+function isOwnerWorkCenter() {
+  return document.body.dataset.userRole === "owner" && isWorkCenterSite();
+}
+
 function applyAuthenticatedUser(user) {
   state.authenticatedUser = user;
   const displayName = user?.displayName || chatText("Потребител");
@@ -390,10 +397,13 @@ function applyAuthenticatedUser(user) {
   for (const item of document.querySelectorAll("[data-owner-only]")) {
     item.hidden = !isOwner;
   }
+  for (const item of document.querySelectorAll("[data-work-center-only]")) {
+    item.hidden = !isOwner;
+  }
   // novariumai.com is the clean site for customers; the owner's work tools
   // (Проекти, Код, Работен център, Активност) live on the work center,
   // cloudaicore.com (РАДКО, 14.12.2026).
-  if (isCustomerSite()) {
+  if (!isWorkCenterSite()) {
     for (const item of document.querySelectorAll("[data-work-center-only]")) {
       item.hidden = true;
     }
@@ -445,9 +455,15 @@ async function init() {
 
 async function startApplication(user) {
   if (state.applicationStarted) return;
+  if (/^(?:www\.)?cloudaicore\.com\.?$/iu.test(location.hostname) && user?.role !== "owner") {
+    globalThis.location.replace("https://novariumai.com/");
+    return;
+  }
   state.applicationStarted = true;
   applyAuthenticatedUser(user);
-  globalThis.SynchronWorkMode?.init(user, {
+  // Do not load/save the owner's work project from the consumer shell.
+  // Its own chat continues normally without touching the console's state.
+  if (isWorkCenterSite()) globalThis.SynchronWorkMode?.init(user, {
     getActiveId: () => state.sessionId,
     list: () => state.conversations,
     open: (id) => openConversation(id, { withinProject: true }),
@@ -459,7 +475,7 @@ async function startApplication(user) {
   // Parts that loaded before sign-in (e.g. the assistants row) reload now,
   // so signing in with a password needs no page refresh.
   document.dispatchEvent(new CustomEvent("novarium:signed-in"));
-  if (user?.role === "owner") {
+  if (isOwnerWorkCenter()) {
     globalThis.SynchronCodeWorkspace?.afterSignIn();
     globalThis.SynchronAiSpend?.start();
   }
@@ -536,6 +552,17 @@ async function startApplication(user) {
 
   await restoreConversation();
   await loadConversations();
+  // Explicit links from the separately authenticated cockpit open existing
+  // views only. They neither prepare nor execute any action.
+  if (isOwnerWorkCenter()) {
+    const url = new URL(location.href);
+    const target = { work: "workContextBtn", code: "codeWorkspaceBtn", integrations: "workCenterBtn", system: "systemConfigurationBtn" }[url.searchParams.get("owner_workspace")];
+    if (typeof target === "string") {
+      url.searchParams.delete("owner_workspace");
+      history.replaceState({}, "", url.pathname + url.search + url.hash);
+      document.getElementById(target)?.click();
+    }
+  }
 }
 
 function updateSessionDisplay() {
@@ -1319,7 +1346,7 @@ const GITHUB_TOOL_IDS = new Set(["github-read", "github-write", "github-confirme
 function liveCheckOf(tool) {
   const check = LIVE_TOOL_CHECKS[tool?.id];
   if (!check) return "";
-  return check.startsWith("core:") && document.body.dataset.userRole !== "owner" ? "" : check;
+  return check.startsWith("core:") && !isOwnerWorkCenter() ? "" : check;
 }
 
 function toolState(tool, googleConnected, githubConnected) {
@@ -1382,7 +1409,7 @@ const LIVE_TOOL_CHECKS = {
 // Tells the server which tools showed as not working (names and badge text
 // only), so a problem is seen without the owner sending a screenshot.
 function reportBrokenTools(container) {
-  if (document.body.dataset.userRole !== "owner") return;
+  if (!isOwnerWorkCenter()) return;
   const items = [...container.querySelectorAll(".permission-badge.deny")].map((badge) => {
     const card = badge.closest("article") || badge.parentElement;
     return {
@@ -1613,7 +1640,7 @@ async function openToolsDrawer() {
   openDataDrawer(chatText("Инструменти"));
   toolsDrawerOpen = true;
   renderDrawerLoading();
-  const owner = document.body.dataset.userRole === "owner";
+  const owner = isOwnerWorkCenter();
   try {
     const [healthResponse, googleResponse, githubResponse, chatgptResponse, switchesResponse] =
       await Promise.all([
@@ -1783,6 +1810,7 @@ function renderEnvironmentGroup(area, items) {
 }
 
 async function openSystemConfigurationDrawer() {
+  if (!isOwnerWorkCenter()) return;
   openDataDrawer("Системен контрол");
   renderDrawerLoading();
   try {
@@ -2296,7 +2324,7 @@ async function openMemoryDrawer() {
         `/memory/profile${state.showMemoryHistory ? "?includeHistory=true" : ""}`,
         { cache: "no-store" },
       ),
-      fetch("/api/workspaces", { cache: "no-store" }).catch(() => null),
+      fetch("/api/workspaces/preferences", { cache: "no-store" }).catch(() => null),
       fetch("/memory/knowledge", { cache: "no-store" }).catch(() => null),
       fetch("/api/avatar-link", { cache: "no-store", credentials: "same-origin" }).catch(() => null),
       fetch("/api/task-runs", { cache: "no-store" }).catch(() => null),
@@ -2680,6 +2708,7 @@ function renderApprovedKnowledge() {
 }
 
 async function openPermissionsDrawer() {
+  if (!isOwnerWorkCenter()) return;
   openDataDrawer("Разрешения");
   renderDrawerLoading();
   try {
@@ -2907,13 +2936,11 @@ async function handleDataDrawerAction(event) {
     ) {
       return;
     }
-    const previous = state.memoryWorkspace.state.preferences || {};
-    state.memoryWorkspace.state.preferences = { ...previous, memoryMode: mode };
     try {
-      const response = await fetch("/api/workspaces", {
+      const response = await fetch("/api/workspaces/preferences", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ state: state.memoryWorkspace.state }),
+        body: JSON.stringify({ state: { preferences: { memoryMode: mode } } }),
       });
       if (!response.ok)
         throw new Error("Настройката не можа да бъде запазена.");

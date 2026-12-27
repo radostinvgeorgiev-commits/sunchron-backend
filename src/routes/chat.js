@@ -1,3 +1,4 @@
+import { isWorkCenterRequest, ownerWorkAllowed, ownerToolIdentity } from "../middleware/ownerWorkCenter.js";
 import { RUNTIME_LOG_CAPABILITY, RuntimeLogError } from "../services/runtimeLogService.js";
 import { detectRuntimeLogRequest, mentionsRuntimeLogs } from "../services/runtimeLogIntent.js";
 import { analyzeOwnerRepositoryFile, isOwnerRepositoryAnalysisIntent, OwnerRepositoryAnalysisError, REPO_ANALYSIS_HELP } from "../services/ownerRepositoryAnalysisService.js";
@@ -3501,13 +3502,16 @@ router.post("/chat", async (req, res) => {
   if (ownGoogle?.restored) res.append("Set-Cookie", googleSessionCookie(ownGoogle.id));
   const googleConnection = ownGoogle?.connection || null;
   const googleSessionId = ownGoogle?.id || "";
-  const githubSessionId =
-    parseGitHubCookies(req.headers.cookie).synchron_github_session || "";
+  const ownerToolsAllowed = ownerWorkAllowed(req);
+  const githubSessionId = ownerToolsAllowed
+    ? parseGitHubCookies(req.headers.cookie).synchron_github_session || ""
+    : "";
   const ownerId = req.owner.memoryOwnerId;
-  const ownerToolsAllowed = req.owner.role === "owner";
-  const capabilityPlanningAllowed = canPlanCapabilities(req.owner);
+  const isOwnerAccount = req.owner.role === "owner";
+  const toolIdentity = ownerToolIdentity(req);
+  const capabilityPlanningAllowed = canPlanCapabilities(toolIdentity);
   // Every account that is not the owner pays units for pictures and video.
-  const mediaAvailable = mediaAvailability(process.env, { member: !ownerToolsAllowed });
+  const mediaAvailable = mediaAvailability(process.env, { member: !isOwnerAccount });
   const cleanSessionId = typeof sessionId === "string" ? sessionId.trim() : "";
   const cleanMessage = typeof message === "string" ? message.trim() : "";
   const councilRequested =
@@ -3517,6 +3521,9 @@ router.post("/chat", async (req, res) => {
     (council === true || isMultiEngineCouncilRequest(cleanMessage));
   const cleanRecentHistory = normalizeRecentConversationHistory(recentHistory);
   const interactionMode = normalizeInteractionMode(mode);
+  if (!isWorkCenterRequest(req) && interactionMode === "work") {
+    return res.status(403).json({ code: "OWNER_WORK_CENTER_REQUIRED", error: "Работният режим е достъпен в отделния режим за собственика." });
+  }
   const cleanWorkContext =
     interactionMode === "work" ? sanitizeWorkContext(workContext) : null;
   // A model picked in the chat picker applies outside Work mode, and only
@@ -3845,7 +3852,7 @@ router.post("/chat", async (req, res) => {
       rewrite: rewrite === true,
       mediaCard,
       available: mediaAvailable,
-      member: !ownerToolsAllowed,
+      member: !isOwnerAccount,
       language,
     }))
   ) {
@@ -3869,7 +3876,7 @@ router.post("/chat", async (req, res) => {
       logSafeError("[Free chat] count", error);
     }
   }
-  if (!ownerToolsAllowed && !freeChatTurn) {
+  if (!isOwnerAccount && !freeChatTurn) {
     // Reserve the worst-case cost, including implicit Council and fallback calls.
     if (councilIntentId)
       return res
@@ -4349,7 +4356,7 @@ router.post("/chat", async (req, res) => {
   // out of every step below and named as theirs to turn on again.
   const capabilitiesOff = await getToolSwitchService().capabilitiesOff(ownerId);
   const toolInventory = buildToolInventory({
-    identity: req.owner,
+    identity: toolIdentity,
     connections: { google: googleConnection, githubSessionId },
     language,
     mode: interactionMode,
@@ -4515,7 +4522,7 @@ router.post("/chat", async (req, res) => {
   }
   // A member confirms only steps on their own Google (checked per step when
   // the task runs).
-  if (taskConfirmationId && !ownerToolsAllowed && !isMemberIdentity(req.owner)) {
+  if (taskConfirmationId && !ownerToolsAllowed && !isMemberIdentity(toolIdentity)) {
     return res.status(403).json({
       error: "Записващите действия са достъпни само за собственика.",
       code: "OWNER_ONLY",
@@ -5118,7 +5125,7 @@ router.post("/chat", async (req, res) => {
         apiKey: openAiApiKey,
         geminiApiKey,
         allowGoogle:
-          filterCapabilityRequestsForIdentity([{ capability: "mail.read" }], req.owner, {
+          filterCapabilityRequestsForIdentity([{ capability: "mail.read" }], toolIdentity, {
             ownGoogle: memberToolOptions.ownGoogle,
           }).length > 0,
         capabilitiesOff,
@@ -5173,7 +5180,7 @@ router.post("/chat", async (req, res) => {
           description: plainVideo?.prompt || cleanMessage,
           seconds: clipSeconds,
           turns: councilRequested ? [] : effectiveHistory,
-          member: !ownerToolsAllowed,
+          member: !isOwnerAccount,
           english: useEnglishReplyFallback(language),
           fallback: Boolean(plainVideo),
         })
@@ -5183,7 +5190,7 @@ router.post("/chat", async (req, res) => {
     // Отнема до половин минута.“, with what it costs a member).
     const started = longClip || mediaYesReply(
       { items: plainMedia, offered: plainMedia, missing: null, offeredMissing: null },
-      { made: new Set(), member: !ownerToolsAllowed, english: useEnglishReplyFallback(language) },
+      { made: new Set(), member: !isOwnerAccount, english: useEnglishReplyFallback(language) },
     );
     const video = Boolean(longClip || plainVideo);
     const fullReply = councilRequested && started.media
@@ -5287,7 +5294,7 @@ router.post("/chat", async (req, res) => {
           plainWordsPlan,
           detectCapabilityRequests(taskMessage, { toolInventory: true }),
         ),
-        req.owner,
+        toolIdentity,
         memberToolOptions,
       )
     : [];
@@ -5301,7 +5308,7 @@ router.post("/chat", async (req, res) => {
   // branch above. Never let a short yes, Council selection or planner read
   // them and pass log text into ordinary model evidence/history.
   const normalizeCapabilityRequests = (requests) =>
-    filterCapabilityRequestsForIdentity(requests, req.owner, memberToolOptions)
+    filterCapabilityRequestsForIdentity(requests, toolIdentity, memberToolOptions)
       .filter(({ capability }) => capability !== RUNTIME_LOG_CAPABILITY &&
         (!mentionsRuntimeLogs(taskMessage) || !["system.integrations.status", "infrastructure.googlecloud.read", "infrastructure.googlecloud.diagnostics.read"].includes(capability)));
   let durableTaskRunId = null;
@@ -5451,7 +5458,7 @@ router.post("/chat", async (req, res) => {
       googleSessionId,
       githubSessionId,
       ownerId,
-      identity: req.owner,
+      identity: toolIdentity,
       sessionId: cleanSessionId,
       workContext: cleanWorkContext,
       ...(language ? { language } : {}),
@@ -5965,7 +5972,7 @@ router.post("/chat", async (req, res) => {
     // the person's press on the card, or a short yes to that offer, makes
     // them (on the page).
     const offer = !identityReply && chatMedia ? mediaOffer(mediaReplyText(aiResponse, fullReply), chatMedia) : null;
-    const media = offer?.card ? chatMediaEvent(offer.items, { member: !ownerToolsAllowed }) : null;
+    const media = offer?.card ? chatMediaEvent(offer.items, { member: !isOwnerAccount }) : null;
     const repeatedCorrection = !identityReply
       ? detectRepeatedAvatarCorrectionSuggestion(
           cleanMessage,

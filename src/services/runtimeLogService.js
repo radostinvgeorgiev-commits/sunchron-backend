@@ -82,6 +82,33 @@ async function metadataToken(fetchImpl) {
   return payload.access_token;
 }
 
+// Validate the full filter before *any* adapter in a compound read runs.
+export function validateRuntimeLogInput(
+  { source = "runtime", minutes, severity, limit = 50, contains, buildId, includeText = true, invalidFilter = false } = {},
+) {
+  if (!SOURCES.includes(source)) {
+    throw new RuntimeLogError("Невалиден източник на логове.", 400, "RUNTIME_LOGS_INVALID_FILTER");
+  }
+  const isBuild = source === "build";
+  if (buildId !== undefined && (!isBuild || typeof buildId !== "string" || !LOG_ID_PATTERN.test(buildId))) {
+    throw new RuntimeLogError("Невалиден build ID или източник. Посочи точния ID от Cloud Build.", 400, "RUNTIME_LOGS_INVALID_FILTER");
+  }
+  if (invalidFilter || typeof includeText !== "boolean" ||
+      (minutes !== undefined && (!Number.isSafeInteger(minutes) || minutes < 1)) ||
+      (!Number.isSafeInteger(limit) || limit < 1) ||
+      (severity !== undefined && !SEVERITIES.includes(severity)) ||
+      (contains !== undefined && (typeof contains !== "string" || !contains.trim() || contains !== contains.trim() || contains.length > 80))) {
+    throw new RuntimeLogError("Невалиден филтър, период, лимит или severity за логовете.", 400, "RUNTIME_LOGS_INVALID_FILTER");
+  }
+  if (contains !== undefined && !/^[\p{L}\p{N} ._:\-[\]]+$/u.test(contains)) {
+    throw new RuntimeLogError(
+      "Търсеният текст може да съдържа само букви, цифри, интервали и . _ : - [ ].",
+      400,
+      "RUNTIME_LOGS_INVALID_FILTER",
+    );
+  }
+}
+
 export async function readRuntimeLogs(
   { source = "runtime", minutes, severity, limit = 50, contains, buildId, includeText = true, invalidFilter = false } = {},
   {
@@ -101,21 +128,9 @@ export async function readRuntimeLogs(
   if (!/^[a-z][a-z0-9-]{0,62}$/u.test(service)) {
     throw new RuntimeLogError("Невалидна Cloud Run услуга.", 400);
   }
-  if (!SOURCES.includes(source)) {
-    throw new RuntimeLogError("Невалиден източник на логове.", 400, "RUNTIME_LOGS_INVALID_FILTER");
-  }
+  validateRuntimeLogInput({ source, minutes, severity, limit, contains, buildId, includeText, invalidFilter });
   const safeSource = source;
   const isBuild = safeSource === "build";
-  if (buildId !== undefined && (!isBuild || typeof buildId !== "string" || !LOG_ID_PATTERN.test(buildId))) {
-    throw new RuntimeLogError("Невалиден build ID или източник. Посочи точния ID от Cloud Build.", 400, "RUNTIME_LOGS_INVALID_FILTER");
-  }
-  if (invalidFilter || typeof includeText !== "boolean" ||
-      (minutes !== undefined && (!Number.isSafeInteger(minutes) || minutes < 1)) ||
-      (!Number.isSafeInteger(limit) || limit < 1) ||
-      (severity !== undefined && !SEVERITIES.includes(severity)) ||
-      (contains !== undefined && (typeof contains !== "string" || !contains.trim() || contains !== contains.trim() || contains.length > 80))) {
-    throw new RuntimeLogError("Невалиден филтър, период, лимит или severity за логовете.", 400, "RUNTIME_LOGS_INVALID_FILTER");
-  }
   // Build step output is logged as INFO/DEFAULT and a failed build may be days old.
   const maxMinutes = isBuild ? 10_080 : 1440;
   const safeMinutes = Math.min(minutes ?? (isBuild ? 1440 : 60), maxMinutes);
@@ -138,13 +153,6 @@ export async function readRuntimeLogs(
   ];
   if (typeof contains === "string" && contains.trim()) {
     const term = contains.trim().slice(0, 80);
-    if (!/^[\p{L}\p{N} ._:\-[\]]+$/u.test(term)) {
-      throw new RuntimeLogError(
-        "Търсеният текст може да съдържа само букви, цифри, интервали и . _ : - [ ].",
-        400,
-        "RUNTIME_LOGS_INVALID_FILTER",
-      );
-    }
     filters.push(`"${term}"`);
   }
   const token = await (accessTokenProvider || (() => metadataToken(fetchImpl)))();

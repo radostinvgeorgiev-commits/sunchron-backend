@@ -1,5 +1,5 @@
 import { isWorkCenterRequest, ownerWorkAllowed, ownerToolIdentity } from "../middleware/ownerWorkCenter.js";
-import { RUNTIME_LOG_CAPABILITY, RuntimeLogError } from "../services/runtimeLogService.js";
+import { RUNTIME_LOG_CAPABILITY, RuntimeLogError, validateRuntimeLogInput } from "../services/runtimeLogService.js";
 import { detectRuntimeLogRequest, mentionsRuntimeLogs } from "../services/runtimeLogIntent.js";
 import { analyzeOwnerRepositoryFile, isOwnerRepositoryAnalysisIntent, OwnerRepositoryAnalysisError, REPO_ANALYSIS_HELP } from "../services/ownerRepositoryAnalysisService.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -1864,6 +1864,114 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
     ? requests.filter(({ capability }) => !broadLogSubstitutes.has(capability)) : requests);
 }
 
+// These are direct, current-turn project reads, not a planner suggestion or
+// permission to execute a "yes". Only the existing owner work-center may
+// run them. The generic detector remains available for mixed/user tools.
+const DIRECT_PROJECT_READS = new Set([
+  "code.read", "code.task-status", "code.copilot-task-status",
+  "infrastructure.googlecloud.read", RUNTIME_LOG_CAPABILITY,
+]);
+const PROJECT_READ_VERB = /^(?:(?:моля|please)[,\s]+)?(?:(?:може\s+ли\s+да|можеш\s+ли\s+да|can\s+you|could\s+you)\s+)?(?:провери|покажи|прочети|изброй|дай|виж|read|show|check|list|get|fetch)\s+/iu;
+const PROJECT_READ_OBJECT = /^(?:(?:ми|ме|me|the|only|само|реално|актуалн[а-я]*|точн[а-я]*)\s+)*(?:(?:за\s+четене|read[\s-]*only)\s+)?(?:(?:последн[а-я]*|най-нов[а-я]*|текущ[а-я]*|активн[а-я]*|latest|last|current|active|статус(?:а|ът)?|състояние(?:то)?|обзор|overview|sha|commit|комит[а-я]*|сл[яе]т[а-я]*|merged|merge)\s+(?:(?:на|of|в|от|for)\s+)?)*(?:github|ги[тд][\s-]*хъб|(?:pull[\s-]*request|pr)(?=\s|#|$)|main\b|cloud\s*run|google\s*cloud|хранилище(?:то)?\b)/iu;
+const READ_ONLY_TRAILER = /^(?:само\s+(?:за\s+)?четене|без\s+(?:кодови\s+)?промени|не\s+прави\s+(?:никакви\s+)?промени|не\s+използвай\s+други\s+инструменти|read[\s-]*only|no\s+changes|do\s+not\s+make\s+changes)[.!?\s]*$/iu;
+const ownerReadUnavailableReply = (language) => useEnglishReplyFallback(language)
+  ? "Project tools are available only in the [Owner work center](https://cloudaicore.com/owner). Open the owner chat there and enter the exact read-only request. No tool was run."
+  : "Инструментите за проекта са само в [Режим Собственик](https://cloudaicore.com/owner). Отвори там работния чат и въведи точната заявка за четене. Тук не е изпълнен инструмент.";
+function sendOwnerReadUnavailable(res, language) {
+  startEventStream(res, { noStore: true });
+  writeEvent(res, "token", { token: ownerReadUnavailableReply(language) });
+  writeEvent(res, "done", { ok: false, mode: "owner-read-unavailable", capabilities: [], conversationPersisted: false });
+  res.end();
+}
+
+// Separate commands only outside quoted literals and parenthesized arguments.
+// No generic subtask splitting is safe on a log query (even punctuation and
+// "and show ..." may be literal filter data).
+function splitOwnerReadCommands(text) {
+  const commands = [];
+  let start = 0, quote = "", depth = 0, malformed = false;
+  const separator = /^(?:[;\n]+|,\s+(?=(?:провери|покажи|изброй|дай|върни|виж|check|show|list)\s)|\s+(?:и|and)\s+(?=(?:(?:провери|покажи|прочети|изброй|дай|виж|използвай|извикай|не\s+(?:прави|използвай)|read|show|check|list|get|fetch|use|call)\s|read_runtime_logs(?=\s|\(|$))))/iu;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      // The log grammar does not interpret backslash escapes. Treat quotes
+      // identically to that grammar and let validation reject illegal data.
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "`" || (ch === "'" && !/[\p{L}\p{N}]/u.test(text[i - 1] || ""))) {
+      quote = ch; continue;
+    }
+    if (ch === "(") { depth++; continue; }
+    if (ch === ")") { if (depth) depth--; else malformed = true; continue; }
+    if (depth) continue;
+    const tail = text.slice(i);
+    const match = tail.match(separator);
+    // A sentence boundary is only a separator outside quotes/arguments.
+    const delim = match?.[0] || (/[.!?]/u.test(text[i - 1] || "") ? tail.match(/^\s+/u)?.[0] : null);
+    if (!delim) continue;
+    const part = text.slice(start, i).trim();
+    // Unparenthesized assigned parameters are ambiguous across boundaries.
+    // Preserve the full value/query for its exact parser rather than treating
+    // a trailing word as another tool authorization.
+    if (detectRuntimeLogRequest(part) && /\b(?:source|contains|severity|minutes|limit|includeText|build[_\s-]*id)\s*[:=]/iu.test(part) &&
+        !/\)\s*[.!?]?$/u.test(part)) continue;
+    commands.push(part);
+    start = i + delim.length;
+    i = start - 1;
+  }
+  commands.push(text.slice(start).trim());
+  return { commands: commands.filter(Boolean), malformed: malformed || !!quote || depth !== 0 };
+}
+
+export function detectExplicitOwnerReadRequests(message) {
+  const clean = typeof message === "string" ? message.trim() : "";
+  if (!clean || hasExplicitNoToolBoundary(clean)) return [];
+  const { commands, malformed } = splitOwnerReadCommands(clean);
+  const fullLog = detectRuntimeLogRequest(clean);
+  // A standalone exact log always retains the original full parser semantics,
+  // even when its filter contains punctuation or words resembling commands.
+  const parts = commands.filter(part => !READ_ONLY_TRAILER.test(part));
+  const parsedLogs = parts.map(detectRuntimeLogRequest);
+  if (malformed) {
+    const log = fullLog || parsedLogs.find(Boolean);
+    return log ? [{ ...log, input: { ...log.input, invalidFilter: true } }] : [];
+  }
+  if (commands.length === 1 && fullLog) return [fullLog];
+  // Validate every recognized log clause before even considering another read.
+  for (const log of parsedLogs.filter(Boolean)) {
+    try { validateRuntimeLogInput(log.input); } catch { return [log]; }
+  }
+  if (isMergedBranchCleanupPlanRequest(clean) || isGitHubWriteRequest(parts.filter((_, i) => !parsedLogs[i]).join(". "))) return [];
+  const requests = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i], log = parsedLogs[i];
+    if (log) { requests.push(log); continue; }
+    if (/["'`|„“«»]|(?:пример|example|цитирай|quote|инструкция|how\s+to|как\s+да|запомни|remember|(?:do\s+not|don't|never)\s+use\s+tools)/iu.test(part)) return [];
+    const explicitTool = /^(?:използвай|ползвай|извикай|use|call)\s+(?:инструмента\s+|the\s+tool\s+)?github\s+read(?:\s|[.:,]|$)/iu.test(part);
+    const verb = part.match(PROJECT_READ_VERB);
+    if ((!explicitTool && (!verb || !PROJECT_READ_OBJECT.test(part.slice(verb[0].length)))) ||
+        /(?:изпрати|публикувай|стартирай|задействай|изтрий|промени|възложи|send\s+|publish|delete\s+|trigger|deploy\s+now)/iu.test(part)) return [];
+    const detected = detectCapabilityRequests(part, { toolInventory: true });
+    if (!detected.length || detected.some(({ capability }) => !DIRECT_PROJECT_READS.has(capability)))
+      return [];
+    requests.push(...detected);
+  }
+  // The same GitHub read may spell out overview, main and merged PR in
+  // separate clauses. Combine these exact vetted words once. Never merge
+  // duplicate log filters, since that could expand the requested scope.
+  const grouped = new Map();
+  for (const request of requests) {
+    const prior = grouped.get(request.capability);
+    if (!prior) grouped.set(request.capability, request);
+    else if (request.capability === "code.read") grouped.set(request.capability, {
+      ...prior, message: `${prior.message}\n${request.message}`,
+    });
+    else return [];
+  }
+  return grouped.size > 0 && grouped.size <= 3 ? [...grouped.values()] : [];
+}
+
 // One read of the day: one day's events, the coming events, the tasks or
 // the day's mail.
 function dayRequestKey(request) {
@@ -3667,58 +3775,79 @@ router.post("/chat", async (req, res) => {
     res.end();
     return;
   }
-  // Explicit read-only infrastructure requests use the real adapter without
-  // sending the query or the returned log text to a model. This also keeps
+  // Explicit current-turn project reads use the real adapters without
+  // sending their query or returned data to a planner or model on this turn. This also keeps
   // the primary avatar's clarification, Council and generic status paths
   // from replacing a log read with an unrelated probe.
   const logRequest = !image && !councilIntentId && !hasExplicitNoToolBoundary(cleanMessage)
     ? detectRuntimeLogRequest(cleanMessage) : null;
-  if (logRequest) {
+  const directProjectReads = !image && !councilIntentId && !rewrite
+    ? detectExplicitOwnerReadRequests(cleanMessage) : [];
+  const readRequests = directProjectReads.length ? directProjectReads : logRequest ? [logRequest] : [];
+  if (readRequests.length) {
+    const readingLogs = readRequests.some(({ capability }) => capability === RUNTIME_LOG_CAPABILITY);
     if (!ownerToolsAllowed) {
-      return res.status(403).json({ error: "Логовете са достъпни само за собственика.", code: "RUNTIME_LOGS_FORBIDDEN" });
+      if (isOwnerAccount && !isWorkCenterRequest(req)) {
+        sendOwnerReadUnavailable(res, language);
+        return;
+      }
+      return res.status(403).json({
+        error: readingLogs ? "Логовете са достъпни само за собственика." : "Инструментите за проекта са достъпни само за собственика.",
+        code: readingLogs ? "RUNTIME_LOGS_FORBIDDEN" : "OWNER_WORK_CENTER_REQUIRED",
+      });
+    }
+    // Fail closed on any invalid filter before dispatching GitHub, Cloud
+    // metadata, or another adapter in the same compound request.
+    try {
+      for (const read of readRequests) if (read.capability === RUNTIME_LOG_CAPABILITY) validateRuntimeLogInput(read.input);
+    } catch (error) {
+      if (error instanceof RuntimeLogError && error.status === 400)
+        return res.status(400).json({ error: error.message, code: error.code });
+      throw error;
     }
     let result;
     try {
       const off = await getToolSwitchService().capabilitiesOff(ownerId);
       if (off.unavailable) return res.status(503).json({ error: "Няма достъп до настройките на инструментите.", code: "TOOL_SWITCH_UNAVAILABLE" });
-      if (off.has(RUNTIME_LOG_CAPABILITY)) {
-        return res.status(403).json({ error: "read_runtime_logs е разкачен в „Инструменти“.", code: "TOOL_SWITCHED_OFF" });
+      const blocked = readRequests.find(({ capability }) => off.has(capability));
+      if (blocked) {
+        return res.status(403).json({ error: `${capabilityLabel(blocked.capability)} е разкачен в „Инструменти“.`, code: "TOOL_SWITCHED_OFF" });
       }
       result = await orchestrateTask({
         message: cleanMessage,
-        fallbackRequests: [logRequest],
+        fallbackRequests: readRequests,
         planningAllowed: false,
         executeFn: executeCapability,
-        executionContext: { ownerId, identity: req.owner, sessionId: cleanSessionId, language, runtimeLogReadAuthorized: true },
+        executionContext: { ownerId, identity: req.owner, githubSessionId, sessionId: cleanSessionId, language, runtimeLogReadAuthorized: readingLogs },
         audit: auditAction,
       });
     } catch (error) {
-      logSafeError("[Runtime logs] Request failed", error);
-      return res.status(503).json({ error: "read_runtime_logs временно не е достъпен.", code: "RUNTIME_LOGS_UNAVAILABLE" });
+      logSafeError("[Owner project read] Request failed", error);
+      return res.status(503).json({ error: readingLogs ? "read_runtime_logs временно не е достъпен." : "Четенето на проекта временно не е достъпно.", code: readingLogs ? "RUNTIME_LOGS_UNAVAILABLE" : "OWNER_READ_UNAVAILABLE" });
     }
-    const invalidLogInput = result.results[0]?.error;
-    if (invalidLogInput instanceof RuntimeLogError && invalidLogInput.status === 400) {
+    const invalidLogInput = result.results.find(({ error }) => error instanceof RuntimeLogError && error.status === 400)?.error;
+    if (readRequests.length === 1 && invalidLogInput instanceof RuntimeLogError && invalidLogInput.status === 400) {
       return res.status(400).json({ error: invalidLogInput.message, code: invalidLogInput.code });
     }
     const reply = buildCapabilityReplies(result.results, { language }).join("\n\n");
     // Redacted text is shown once to the authenticated owner. Persist the
     // metadata-only receipt, not log contents accessible through chat history.
-    const receipt = result.results[0]?.result?.metadata?.runtimeLogSummary;
-    const persisted = await saveConversationTurnBestEffort(
-      cleanSessionId, cleanMessage, receipt
-        ? `${receipt}\n\nТекстът на логовете не се пази в историята.` : reply, ownerId,
-    );
-    res.setHeader("X-Novarium-Transient-Reply", "runtime-logs");
-    startEventStream(res);
-    writeEvent(res, "transient", { kind: "runtime-logs" });
+    const receipt = result.results.find(({ request }) => request.capability === RUNTIME_LOG_CAPABILITY)?.result?.metadata?.runtimeLogSummary;
+    const storedReply = readingLogs
+      ? receipt ? `${receipt}\n\nТекстът на логовете не се пази в историята.` : "Четенето на логовете не е потвърдено; текстът не се пази."
+      : reply;
+    const persisted = await saveConversationTurnBestEffort(cleanSessionId, cleanMessage, storedReply, ownerId);
+    if (readingLogs) res.setHeader("X-Novarium-Transient-Reply", "runtime-logs");
+    startEventStream(res, { noStore: true });
+    if (readingLogs) writeEvent(res, "transient", { kind: "runtime-logs" });
     writeEvent(res, "token", { token: reply });
     writeEvent(res, "done", {
-      transientReply: "runtime-logs",
+      ...(readingLogs ? { transientReply: "runtime-logs" } : {}),
       // Metadata only: client history may retain this receipt, never the text.
       ...(receipt ? { transientReceipt: receipt } : {}),
       ok: result.task.status !== "failed",
       mode: "verified-tool-output",
-      capabilities: [RUNTIME_LOG_CAPABILITY],
+      capabilities: readRequests.map(({ capability }) => capability),
       task: result.task,
       ...getConversationPersistenceMetadata(persisted),
     });
@@ -3757,6 +3886,18 @@ router.post("/chat", async (req, res) => {
           code: "AVATAR_CLARIFICATION_HISTORY_UNAVAILABLE",
         });
       }
+    }
+  }
+  // A legacy answer may have offered GitHub Read on the consumer host.
+  // Never send that stored "yes" to the planner/model as an unavailable tool.
+  // Only authenticated stored history is considered, not browser-supplied turns.
+  if (isOwnerAccount && !ownerToolsAllowed && isShortYes(cleanMessage) && storedAvatarHistory) {
+    const { step } = shortContinuation(cleanMessage, storedAvatarHistory);
+    if (step && !isGitHubWriteRequest(step) &&
+        (mentionsRuntimeLogs(step) || detectCapabilityRequests(step, { offer: true, toolInventory: true })
+          .some(({ capability }) => DIRECT_PROJECT_READS.has(capability)))) {
+      sendOwnerReadUnavailable(res, language);
+      return;
     }
   }
   // The explicit Drive destination is separate from profile memory. No

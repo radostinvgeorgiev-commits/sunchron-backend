@@ -337,14 +337,18 @@ test("normal chat does not call the removed DigitalOcean agent when OpenAI is un
 
 test("verified GitHub results bypass AI rewriting", async () => {
   const originalFetch = globalThis.fetch;
+  const { DEFAULT_OPENAI_PLANNER_MODEL } = await import("../src/services/novariumService.js");
+  const plannerModel = process.env.OPENAI_PLANNER_MODEL || DEFAULT_OPENAI_PLANNER_MODEL;
   let openAiCalls = 0;
+  let validPlannerCalls = 0;
   let githubCalls = 0;
 
   globalThis.fetch = async (url, options = {}) => {
     if (String(url).includes("api.openai.com/v1/responses")) {
       openAiCalls += 1;
       const body = JSON.parse(options.body);
-      if (body.model === "gpt-4.1-mini") {
+      if (body.model === plannerModel) {
+        validPlannerCalls += 1;
         return new Response(
           JSON.stringify({
             output: [
@@ -403,11 +407,28 @@ test("verified GitHub results bypass AI rewriting", async () => {
       })
       .expect(200);
 
-    assert.equal(openAiCalls, 1);
+    assert.equal(openAiCalls, 0, "an explicit current-turn read bypasses the planner");
     assert.equal(githubCalls, 1);
     assert.match(response.text, /Последната реална промяна в GitHub е/u);
     assert.match(response.text, /abc1234 — Agentic result/u);
     assert.match(response.text, /"mode":"verified-tool-output"/u);
+
+    // Non-direct wording takes the existing planner path. Verified tool
+    // output must still bypass any second model call.
+    const planned = await request(app)
+      .post("/chat/chat")
+      .set("Cookie", OWNER_COOKIE)
+      .send({
+        sessionId: "agentic-tool-planned-test",
+        message: "Моля те, покажи последния commit в GitHub.",
+      })
+      .expect(200);
+    assert.equal(openAiCalls, 1, "planner called once, no model rewrite");
+    assert.equal(validPlannerCalls, 1, "successful configured planner fixture");
+    assert.equal(githubCalls, 2);
+    assert.match(planned.text, /Последната реална промяна в GitHub е/u);
+    assert.match(planned.text, /abc1234 — Agentic result/u);
+    assert.match(planned.text, /"mode":"verified-tool-output"/u);
   } finally {
     globalThis.fetch = originalFetch;
   }

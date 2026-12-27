@@ -118,11 +118,12 @@ export function createLocalDocumentStore() {
     },
     async query(
       collection,
-      { filters = [], limit = 200, orderBy, includeMetadata = false, startAfterId } = {},
+      { filters = [], limit = 200, orderBy, includeMetadata = false, startAfterId, selectFields } = {},
     ) {
       if (!Array.isArray(filters) || filters.length < 1) {
         throw invalidQuery("Firestore query изисква поне един точен филтър.");
       }
+      if(selectFields!==undefined&&(!Array.isArray(selectFields)||!selectFields.length||selectFields.some(field=>typeof field!=="string"||!/^[A-Za-z0-9_]+$/u.test(field))))throw invalidQuery("Невалидна Firestore projection.");
       const checks = filters.map((filter) => {
         const operator = String(filter.op || "EQUAL").toUpperCase();
         const check = OPERATORS[operator];
@@ -162,7 +163,11 @@ export function createLocalDocumentStore() {
       }
       return rows
         .slice(0, safeLimit)
-        .map(({ id, record }) => result(id, record, includeMetadata));
+        .map(({ id, record }) => {
+          const row=result(id,record,includeMetadata);
+          if(selectFields)row.data=Object.fromEntries(selectFields.filter(field=>Object.hasOwn(row.data,field)).map(field=>[field,row.data[field]]));
+          return row;
+        });
     },
     queryEqual(collection, field, value, limit = 200, options = {}) {
       return this.query(collection, {
@@ -171,6 +176,7 @@ export function createLocalDocumentStore() {
         orderBy: options.orderBy,
         includeMetadata: options.includeMetadata,
         startAfterId: options.startAfterId,
+        selectFields: options.selectFields,
       });
     },
     async get(collection, id, options = {}) {
@@ -210,7 +216,8 @@ export function createLocalDocumentStore() {
         throw error;
       }
       for (const operation of operations) {
-        if (operation.type !== "set" && operation.type !== "delete") {
+        if (operation.type === "verify" && !operation.updateTime)throw invalidQuery("Firestore verify изисква updateTime.");
+        if (operation.type !== "set" && operation.type !== "delete" && operation.type!=="verify") {
           const error = new Error("Непозната Firestore write операция.");
           error.code = "FIRESTORE_INVALID_WRITE";
           error.status = 503;
@@ -224,8 +231,9 @@ export function createLocalDocumentStore() {
           },
         );
       }
-      for (const operation of operations) apply(operation);
-      return { writeResults: operations.map(() => ({})) };
+      const writes=operations.filter(operation=>operation.type!=="verify");
+      for (const operation of writes) apply(operation);
+      return { writeResults: writes.map(() => ({})) };
     },
   });
 }

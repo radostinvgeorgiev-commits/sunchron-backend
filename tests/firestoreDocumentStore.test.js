@@ -388,3 +388,49 @@ test("Firestore failures do not expose upstream bodies or credentials", async ()
     },
   );
 });
+
+test("Firestore ownership projection requests only ownerId, never conversation text", async () => {
+  const fetchImpl=async(url,options={})=>{
+    if(String(url).includes('metadata.google.internal'))return jsonResponse({access_token:'runtime-token',expires_in:3600});
+    const requestBody=JSON.parse(options.body);
+    assert.deepEqual(requestBody.structuredQuery.select,{fields:[{fieldPath:'ownerId'}]});
+    return jsonResponse([{document:{name:'projects/test/databases/(default)/documents/chat/id',fields:encodeFirestoreFields({ownerId:'owner'})}}]);
+  };
+  const store=createFirestoreDocumentStore({env:ENV,fetchImpl});
+  assert.deepEqual(await store.queryEqual('chat','sessionId','session',1,{selectFields:['ownerId']}),[{id:'id',data:{ownerId:'owner'}}]);
+});
+
+test('verify-only dependency participates in documented read-write REST transaction and is never written',async()=>{
+  const calls=[];
+  const name=`projects/${ENV.GOOGLE_CLOUD_PROJECT}/databases/(default)/documents/oauth/grant`;
+  const version='2026-12-27T13:00:00.000000Z';
+  const fetchImpl=async(url,options={})=>{
+    if(String(url).includes('metadata.google.internal'))return jsonResponse({access_token:'runtime-token',expires_in:3600});
+    const body=JSON.parse(options.body);calls.push({url:String(url),body});
+    if(String(url).endsWith(':beginTransaction')){assert.deepEqual(body,{options:{readWrite:{}}});return jsonResponse({transaction:'TX'});}
+    if(String(url).endsWith(':batchGet')){assert.equal(body.transaction,'TX');assert.deepEqual(body.documents,[name]);return jsonResponse([{found:{name,updateTime:version}}]);}
+    if(String(url).endsWith(':commit')){assert.equal(body.transaction,'TX');assert.equal(body.writes.length,1);assert.match(body.writes[0].update.name,/\/tasks\/task$/);assert.equal(JSON.stringify(body.writes).includes(name),false);return jsonResponse({writeResults:[{}]});}
+    assert.fail('Unexpected REST call');
+  };
+  const store=createFirestoreDocumentStore({env:ENV,fetchImpl});
+  await store.commitOperations([{type:'set',collection:'tasks',id:'task',data:{result:'marker'}},{type:'verify',collection:'oauth',id:'grant',updateTime:version}]);
+  assert.deepEqual(calls.map(x=>x.url.split(':').at(-1)),['beginTransaction','batchGet','commit']);
+});
+
+test('transaction version mismatch rolls back without committing any task write; transaction abort surfaces',async()=>{
+  for(const mode of ['version-changed','aborted']){
+    const calls=[];const name=`projects/${ENV.GOOGLE_CLOUD_PROJECT}/databases/(default)/documents/oauth/grant`,version='2026-12-27T13:00:00.000000Z';
+    const fetchImpl=async(url,options={})=>{
+      if(String(url).includes('metadata.google.internal'))return jsonResponse({access_token:'runtime-token',expires_in:3600});
+      const method=String(url).split(':').at(-1);calls.push(method);
+      if(method==='beginTransaction')return jsonResponse({transaction:'TX'});
+      if(method==='batchGet')return jsonResponse([{found:{name,updateTime:mode==='version-changed'?'2026-12-27T13:00:01.000000Z':version}}]);
+      if(method==='commit')return jsonResponse({error:{status:'ABORTED'}},409);
+      if(method==='rollback')return jsonResponse({});
+      assert.fail('Unexpected REST call');
+    };
+    const store=createFirestoreDocumentStore({env:ENV,fetchImpl});
+    await assert.rejects(store.commitOperations([{type:'set',collection:'tasks',id:'task',data:{result:'marker'}},{type:'verify',collection:'oauth',id:'grant',updateTime:version}]),e=>['FAILED_PRECONDITION','ABORTED'].includes(e.upstreamErrorStatus));
+    assert.deepEqual(calls,mode==='version-changed'?['beginTransaction','batchGet','rollback']:['beginTransaction','batchGet','commit','rollback']);
+  }
+});

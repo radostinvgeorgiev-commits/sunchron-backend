@@ -1,5 +1,6 @@
 import { removeStaleConfirmations } from "./confirmationService.js";
 import { removeExpiredMemorySuggestions } from "./memorySuggestionService.js";
+import { getDotBridgeService } from "./dotBridgeService.js";
 import { removeEndedMcpGrants } from "./mcpOAuthService.js";
 import { removeExpiredAuditEntries } from "./permissionService.js";
 import { removeExpiredContactMessages } from "../routes/contactRouter.js";
@@ -43,6 +44,7 @@ export const PERIODIC_CLEANUP_STEPS = Object.freeze([
   ["callRooms", () => removeStaleCallRooms()],
   ["gmailReplies", async () => (await deleteExpiredGmailData())?.deleted],
   ["gmailConnectorReads", () => getGmailExposureService().removeEnded()],
+  ["dotBridge", () => getDotBridgeService().cleanupExpired()],
 ]);
 
 let running = null;

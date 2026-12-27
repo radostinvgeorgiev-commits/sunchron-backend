@@ -201,6 +201,22 @@ export function createFirestoreMemoryStore({
         startAfterId = nextCursor;
       }
     },
+    // Dot pilot: prove that the chat exists and belongs exclusively to this
+    // account. Never expose message text, and fail closed at the page cap.
+    async ownsConversationSession(sessionId, ownerId) {
+      let startAfterId, seen = false;
+      for (let pages = 0; pages < MAX_SESSION_CONVERSATION_PAGES; pages += 1) {
+        const page = await store.queryEqual(conversationCollection, "sessionId", sessionId,
+          CONVERSATION_EXPORT_PAGE_SIZE, { orderBy: { field: "__name__", direction: "ASCENDING" }, startAfterId, selectFields:["ownerId"] });
+        if (page.some(document => document.data?.ownerId !== ownerId)) return false;
+        if (page.length) seen = true;
+        if (page.length < CONVERSATION_EXPORT_PAGE_SIZE) return seen;
+        const cursor = page.at(-1)?.id;
+        if (!cursor || cursor === startAfterId) return false;
+        startAfterId = cursor;
+      }
+      return false;
+    },
     // The newest messages of one chat. Reads the chat's own messages page by
     // page (the person's first 1 000 messages may leave a busy person's
     // current chat out), keeps only the person's own and leaves expired

@@ -818,6 +818,24 @@
               <i class="fa-solid fa-arrow-up"></i><span>Изпрати</span>
             </button>
           </div>
+          <details id="dotBridgePanel" data-owner-only hidden>
+            <summary>Dot · личен ChatGPT асистент</summary>
+            <p id="dotBridgeStatus" role="status">Провери връзката с този разговор.</p>
+            <p id="dotBridgeThread"></p>
+            <button type="button" id="dotBridgeRefresh">Провери връзката / резултатите</button>
+            <button type="button" id="dotBridgePreparePair" hidden>Подготви връзката с моя личен Dot</button>
+            <p id="dotBridgePairCode"></p>
+            <form id="dotBridgeForm" hidden>
+              <label for="dotBridgeSubscription">Подписка за този разговор</label>
+              <select id="dotBridgeSubscription" required></select>
+              <button type="button" id="dotBridgeRevoke">Прекрати подписката</button>
+              <label for="dotBridgeText">Само текстът, който решиш да споделиш (без пароли, лична памет и имейли)</label>
+              <textarea id="dotBridgeText" rows="3" maxlength="2000" required></textarea>
+              <label><input id="dotBridgeConsent" type="checkbox" required> Разрешавам еднократно предаване на този текст и връщане само на текстов отговор. Без външни действия.</label>
+              <button type="submit" id="dotBridgeSend">Изпрати разрешената заявка</button>
+            </form>
+            <div id="dotBridgeRequests" aria-live="polite"></div>
+          </details>
           <div class="composer-note">
             <span class="member-usage-note"
               >1 единица на AI опит; Council до 6.
@@ -1004,6 +1022,7 @@
     <script src="/markdown-renderer.js?v=20260728-xss"></script>
     <script src="/work-mode.js?v=20261201-compact-header"></script>
     <script src="/code-workspace.js"></script>
+    <script src="/dot-bridge.js"></script>
     <script src="/assets/20261127-media-v4/app.js"></script>
     <script src="/accessibility.js?v=20260728-font-stepper"></script>
     <script src="/assets/20260730-connections-v1/work-center.js"></script>

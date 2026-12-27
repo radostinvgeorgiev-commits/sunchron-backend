@@ -65,11 +65,29 @@ export function sign(secret, eventId, timestamp, body) {
 // IPv6-only callbacks fail closed. Redirects are never followed.
 export function createCallbackSender(
   allowedHosts,
-  { resolve = lookup, request = https.request } = {},
+  { resolve = lookup, request = https.request, deadlineMs = 10000 } = {},
 ) {
   return async (subscription, payload, id) => {
     const url = validateCallback(subscription.url, allowedHosts);
-    const addresses = await resolve(url.hostname, { all: true, family: 4 });
+    // Absolute deadline starts before DNS. A late resolver result cannot start
+    // HTTPS after timeout. Keep the existing inactivity timeout as defense.
+    const deadline = Date.now() + deadlineMs;
+    let dnsTimer;
+    let addresses;
+    try {
+      addresses = await Promise.race([
+        resolve(url.hostname, { all: true, family: 4 }),
+        new Promise((_, reject) => {
+          dnsTimer = setTimeout(
+            () => reject(new Error("Callback DNS deadline exceeded")),
+            deadlineMs,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(dnsTimer);
+    }
+    if (Date.now() >= deadline) throw new Error("Callback deadline exceeded");
     if (
       !addresses.length ||
       addresses.some((a) => a.family !== 4 || !publicIPv4(a.address))
@@ -82,6 +100,12 @@ export function createCallbackSender(
       throw new Error("Event exceeds 256 KiB");
     const timestamp = String(Math.floor(Date.now() / 1000));
     return new Promise((resolveResponse, reject) => {
+      let deadlineTimer;
+      const finish = (error, result) => {
+        clearTimeout(deadlineTimer);
+        if (error) reject(error);
+        else resolveResponse(result);
+      };
       const req = request(
         url,
         {
@@ -109,17 +133,30 @@ export function createCallbackSender(
               res.destroy(new Error("Callback response too large"));
             else chunks.push(chunk);
           });
-          res.on("error", reject);
+          res.on("error", (error) => finish(error));
           res.on("end", () =>
-            resolveResponse({
+            finish(null, {
               status: res.statusCode,
               body: Buffer.concat(chunks).toString(),
             }),
           );
         },
       );
-      req.setTimeout(10000, () => req.destroy(new Error("Callback timeout")));
-      req.on("error", reject);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        req.destroy();
+        finish(new Error("Callback deadline exceeded"));
+        return;
+      }
+      deadlineTimer = setTimeout(() => {
+        const error = new Error("Callback deadline exceeded");
+        finish(error);
+        req.destroy(error);
+      }, remaining);
+      req.setTimeout(remaining, () =>
+        req.destroy(new Error("Callback timeout")),
+      );
+      req.on("error", (error) => finish(error));
       req.end(body);
     });
   };

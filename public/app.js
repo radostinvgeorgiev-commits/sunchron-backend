@@ -540,6 +540,7 @@ async function startApplication(user) {
 
 function updateSessionDisplay() {
   elements.sessionIdDisplay.textContent = state.sessionId;
+  globalThis.NovariumDotBridge?.setThread(state.sessionId, state.authenticatedUser?.role === "owner");
 }
 
 async function showWelcomeMessage() {

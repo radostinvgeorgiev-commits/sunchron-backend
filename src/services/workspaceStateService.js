@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { resolvePersistenceBackend } from "../config/memoryBackend.js";
 import { createFirestoreWorkspaceStore } from "./firestoreWorkspaceStore.js";
+import { listWorkAgentModels } from "./workModeService.js";
 
 let firestoreStore = null;
 let firestoreConfiguration = null;
@@ -29,12 +30,9 @@ const VALID_RUN_STATUSES = new Set([
   "ready_for_next_step",
   "blocked",
 ]);
-const VALID_MODELS = new Set([
-  "auto",
-  "vertex-gemini-2.5-flash",
-  "vertex-gemma-4-26b",
-  "vertex-deepseek-v4.1-flash",
-]);
+// Keep current explicit picker IDs, not just the Google models. Historical
+// model names below still migrate for existing older workspaces.
+const VALID_MODELS = new Set(listWorkAgentModels().map(({ id }) => id));
 const LEGACY_MODEL_MIGRATIONS = new Map([
   ...[
     "gpt-5.6-sol",

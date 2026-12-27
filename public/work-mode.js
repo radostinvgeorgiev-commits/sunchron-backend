@@ -16,7 +16,13 @@
   });
   const MODEL_OPTIONS = Object.freeze({
     auto: "Автоматичен · препоръчано",
+    "vertex-gemini-3.8-flash": "Vertex Gemini · Google Cloud",
     "vertex-gemini-2.5-flash": "Vertex Gemini · Google Cloud",
+    claude: "Claude Sonnet 5.5 · Anthropic",
+    "claude-opus": "Claude Opus 5.5 · Anthropic",
+    "claude-haiku": "Claude Haiku 5.5 · Anthropic",
+    grok: "Grok 4.5 · xAI",
+    openai: "GPT-5.3 Codex · OpenAI",
     "vertex-gemma-4-26b": "Vertex Gemma · Google Cloud",
     "vertex-deepseek-v4.1-flash": "DeepSeek V4.1 Flash · Google Cloud",
   });
@@ -1214,6 +1220,12 @@
 
   function onDone(data, sent = {}) {
     if (!workState || (sent.mode || workState.mode) !== "work") return;
+    if (data?.contextExcluded === true) {
+      // The scoped analysis is transient. Do not retain activity or bind a
+      // conversation to the project, and do not mark a refused operation ready.
+      setWorkStatus(data.ok === true ? "ready" : "blocked");
+      return;
+    }
     recordActivity(data?.task);
     const run = normalizeProjectRun(data?.projectRun);
     const projectId = cleanText(data?.projectRun?.projectId, 80);
@@ -1245,7 +1257,7 @@
     if (run?.needsUserDecision) setWorkStatus("needs-input");
     else if (run?.status === "blocked") setWorkStatus("blocked");
     else if (status === "waiting_confirmation") setWorkStatus("needs-input");
-    else if (status === "failed" || status === "partial")
+    else if (data?.ok === false || status === "failed" || status === "partial")
       setWorkStatus("blocked");
     else setWorkStatus("ready");
   }

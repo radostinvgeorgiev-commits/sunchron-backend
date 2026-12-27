@@ -175,6 +175,7 @@ export async function requestOpenAIResponse({
   outputSchema,
   outputSchemaName = "structured_response",
   maxOutputTokens,
+  requireReportedModel = false,
 }) {
   if (!apiKey) {
     throw new NovariumError(
@@ -246,6 +247,7 @@ export async function requestOpenAIResponse({
         ? { truncated: true }
         : {}),
       provider: "openai",
+      ...(requireReportedModel ? { reportedModel: typeof data?.model === "string" ? data.model : null } : {}),
       model:
         typeof data?.model === "string" && data.model.trim()
           ? data.model.trim()
@@ -360,6 +362,8 @@ export async function requestGrokResponse({
   fetchImpl = fetch,
   signal,
   jsonMode = false,
+  maxOutputTokens,
+  requireReportedModel = false,
 }) {
   if (!apiKey) {
     throw new NovariumError(
@@ -369,6 +373,7 @@ export async function requestGrokResponse({
     );
   }
 
+  const outputLimit = outputTokenLimit(maxOutputTokens);
   await reservePublicAiCall(input, "grok", model);
   const response = await fetchImpl(apiUrl, {
     method: "POST",
@@ -380,7 +385,12 @@ export async function requestGrokResponse({
       model,
       messages: normalizeChatMessages(input),
       stream: false,
-      ...(publicAiOutputLimit() ? { max_tokens: publicAiOutputLimit() } : {}),
+      // Official xAI chat-completions reference: max_completion_tokens
+      // bounds visible output, not reasoning or total billing. Keep the
+      // historical max_tokens for existing member-budget calls.
+      ...(outputLimit ? Number.isInteger(maxOutputTokens) && maxOutputTokens > 0
+        ? { max_completion_tokens: outputLimit }
+        : { max_tokens: outputLimit } : {}),
       ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
     }),
     signal,
@@ -410,6 +420,7 @@ export async function requestGrokResponse({
         ? { truncated: true }
         : {}),
       provider: "grok",
+      ...(requireReportedModel ? { reportedModel: typeof data?.model === "string" ? data.model : null } : {}),
       model:
         typeof data?.model === "string" && data.model.trim()
           ? data.model.trim()
@@ -464,6 +475,7 @@ export async function requestClaudeResponse({
   fetchImpl = fetch,
   signal,
   maxTokens = 2048,
+  requireReportedModel = false,
 }) {
   if (!apiKey && !claudeFederationConfig(env)) {
     throw new NovariumError(
@@ -501,7 +513,7 @@ export async function requestClaudeResponse({
   });
   if (!response.ok) {
     console.error(
-      `[Claude] Upstream request failed: ${response.status}${await describeClaudeError(response)}`,
+      `[Claude] Upstream request failed: ${response.status}${requireReportedModel ? "" : await describeClaudeError(response)}`,
     );
     throw new NovariumError(
       `Claude върна грешка ${response.status}.`,
@@ -527,6 +539,7 @@ export async function requestClaudeResponse({
       text,
       ...(data?.stop_reason === "max_tokens" ? { truncated: true } : {}),
       provider: "claude",
+      ...(requireReportedModel ? { reportedModel: typeof data?.model === "string" ? data.model : null } : {}),
       model: data?.model || model,
     },
     (Number(data?.usage?.input_tokens) || 0) +
@@ -558,6 +571,7 @@ async function requestVertexOpenResponse({
   fetchImpl,
   authClient,
   signal,
+  requireReportedModel = false,
 } = {}) {
   await reservePublicAiCall(input, "vertex-open", model, creditsForChatModel(model));
   const result = await requestVertexOpenModel({
@@ -566,6 +580,7 @@ async function requestVertexOpenResponse({
     location: "global",
     input,
     maxTokens: publicAiOutputLimit() || maxTokens,
+    requireReportedModel,
     // The same two minutes as every other chat model: a long answer from
     // DeepSeek took over a minute and fell to the backup (live 14.12). The
     // chat's own deadline (signal) still stops it sooner when it must.

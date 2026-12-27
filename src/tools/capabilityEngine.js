@@ -120,10 +120,7 @@ import {
   formatSystemConfigurationReport,
   getSystemConfigurationReport,
 } from "../services/systemConfigurationService.js";
-import {
-  isCodexAgentConfigured,
-  runCodexProjectAnalysis,
-} from "../services/codexAgentService.js";
+import { isOwnerRepositoryAnalysisConfigured, REPO_ANALYSIS_HELP } from "../services/ownerRepositoryAnalysisService.js";
 import {
   findToolsByCapability,
   listTools,
@@ -306,8 +303,8 @@ export function getToolRuntimeAvailability(
       );
     case "openai-codex":
       return configured(
-        isCodexAgentConfigured(env),
-        "Кодовият агент (Vertex Gemini) не е конфигуриран.",
+        isOwnerRepositoryAnalysisConfigured(env),
+        "GitHub кодовият анализ няма конфигуриран AI модел.",
         "CODEX_AGENT_NOT_CONFIGURED",
       );
     case "google-firestore-memory":
@@ -430,7 +427,6 @@ export async function buildIntegrationStatusReport(
             id === getAiProviderStatus(env).primaryProvider && working,
         ),
     ],
-    ["Vertex Gemini код", isCodexAgentConfigured(env)],
   ];
   const sessionTools = [
     [
@@ -462,6 +458,7 @@ export async function buildIntegrationStatusReport(
       .map(([name]) => `• ${name}`),
     "",
     "Състояние на останалите връзки:",
+    `• GitHub кодов анализ — ${isOwnerRepositoryAnalysisConfigured(env) ? "наличен модел; изисква избран модел, файл и GitHub сесия; реалният анализ не е проверен" : "няма конфигуриран модел"}`,
     ...sessionTools
       .filter(([, available]) => !available)
       .map(([name, , reason]) => `• ${name} — ${reason}`),
@@ -898,22 +895,10 @@ const executors = Object.freeze({
       },
     };
   },
-  "openai-codex": async ({ input }) => {
-    const result = await runCodexProjectAnalysis({
-      message: input.message,
-      projectId: input.workContext?.project?.id,
-      projectName: input.workContext?.project?.name,
-      projectObjective: input.workContext?.project?.objective,
-      previousRun: input.workContext?.project?.run,
-      model:
-        input.workContext?.agent?.model === "auto"
-          ? undefined
-          : input.workContext?.agent?.model,
-    });
-    return {
-      output: result.output,
-      metadata: Object.freeze({ projectRun: result.projectRun }),
-    };
+  "openai-codex": async () => {
+    // No model-generated plan or broad work-mode request authorizes sending code.
+    // The person's explicit, scoped command is handled by the owner chat entry point.
+    throw new CapabilityError(REPO_ANALYSIS_HELP, "REPO_ANALYSIS_SCOPE_REQUIRED", 400);
   },
   "google-calendar-read": async ({ input }) => {
     if (!(await hasSession(input.googleSessionId))) {

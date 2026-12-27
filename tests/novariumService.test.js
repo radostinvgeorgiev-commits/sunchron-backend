@@ -290,3 +290,20 @@ test("generic AI dispatch and status are explicit without exposing keys", async 
   assert.equal(result.provider, "grok");
   assert.equal(result.text, "Работи.");
 });
+
+test("scoped Grok output cap uses documented visible completion limit and actual reported model", async () => {
+  for (const reported of ["other-grok-model", null, "grok-4.5"]) {
+    const result = await requestGrokResponse({
+      apiKey: "synthetic", model: "grok-4.5", requireReportedModel: true,
+      input: [{ role: "user", content: "synthetic input" }], maxOutputTokens: 2000,
+      fetchImpl: async (_url, options) => {
+        const body = JSON.parse(options.body);
+        assert.equal(body.max_completion_tokens, 2000);
+        assert.equal(Object.hasOwn(body, "max_tokens"), false);
+        return Response.json({ ...(reported ? { model: reported } : {}), choices: [{ message: { content: "ok" } }] });
+      },
+    });
+    assert.equal(result.reportedModel, reported);
+    assert.equal(result.model, reported || "grok-4.5");
+  }
+});

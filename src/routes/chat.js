@@ -1,5 +1,6 @@
 import { RUNTIME_LOG_CAPABILITY, RuntimeLogError } from "../services/runtimeLogService.js";
 import { detectRuntimeLogRequest, mentionsRuntimeLogs } from "../services/runtimeLogIntent.js";
+import { analyzeOwnerRepositoryFile, isOwnerRepositoryAnalysisIntent, OwnerRepositoryAnalysisError, REPO_ANALYSIS_HELP } from "../services/ownerRepositoryAnalysisService.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   AVATAR_FINAL,
@@ -2544,7 +2545,7 @@ function capabilityLabel(capability) {
   if (capability === "calendar.read") return "календар";
   if (capability === "calendar.write") return "запис в календара";
   if (capability === "code.read") return "GitHub";
-  if (capability === "code.analyze") return "Claude код";
+  if (capability === "code.analyze") return "GitHub кодов анализ";
   if (capability === "code.task-status") return "GitHub задача";
   if (capability === "code.write") return "GitHub запис";
   if (capability === "github.pull-request.merge")
@@ -2923,7 +2924,7 @@ export function buildToolEvidence(replies, { english = false, includesCodexRevie
           "Write the answer in the language of the latest request, not in the language of any other context.",
         ],
         codex: [
-          "The code analysis result (Claude) is already verified input for NovariumAI. Analyze it, say what is actually proven and suggest only one next step.",
+          "The code analysis result is already verified input for NovariumAI. Analyze it, say what is actually proven and suggest only one next step.",
           "Do not send a new task automatically and do not claim a code change without a separately confirmed capability process.",
         ],
       }
@@ -2938,7 +2939,7 @@ export function buildToolEvidence(replies, { english = false, includesCodexRevie
           "Отговори на езика на последната заявка, а не на езика на останалия контекст.",
         ],
         codex: [
-          "Резултатът от кодовия анализ (Claude) вече е проверен вход за NovariumAI. Анализирай го, посочи какво реално е доказано и предложи само една следваща стъпка.",
+          "Резултатът от кодовия анализ вече е проверен вход за NovariumAI. Анализирай го, посочи какво реално е доказано и предложи само една следваща стъпка.",
           "Не изпращай автоматично нова задача и не заявявай запис в кода без отделно потвърден capability процес.",
         ],
       };
@@ -3487,6 +3488,7 @@ router.post("/chat", async (req, res) => {
     mediaCard,
     primaryAvatar,
     workspaceContext,
+    ownerRepositoryAnalysisConsent,
   } = req.body || {};
   // Only this account's own Google connection is used: this browser's, or
   // the account's newest one, which this browser then keeps (the person
@@ -3584,6 +3586,59 @@ router.post("/chat", async (req, res) => {
       error: `Съобщението трябва да е до ${MAX_CHAT_MESSAGE_LENGTH} знака.`,
       code: "CHAT_MESSAGE_TOO_LONG",
     });
+  }
+  if (isOwnerRepositoryAnalysisIntent(cleanMessage)) {
+    let reply, success = false, served = {}, errorCode;
+    try {
+      if (!ownerToolsAllowed) throw new OwnerRepositoryAnalysisError(
+        "Само собственикът може да анализира кода на проекта.", "REPO_ANALYSIS_OWNER_REQUIRED", 403,
+      );
+      if (interactionMode !== "work" || councilRequested || councilIntentId || image || rewrite) {
+        throw new OwnerRepositoryAnalysisError(REPO_ANALYSIS_HELP, "REPO_ANALYSIS_WORK_REQUIRED", 400);
+      }
+      if (ownerRepositoryAnalysisConsent !== true) {
+        throw new OwnerRepositoryAnalysisError(
+          "Въведи лично точната заявка в работния чат; автоматична препоръка не дава съгласие за изпращане на кода.",
+          "REPO_ANALYSIS_CONSENT_REQUIRED", 403,
+        );
+      }
+      const result = await analyzeOwnerRepositoryFile({
+        message: cleanMessage,
+        identity: req.owner,
+        githubSessionId,
+        modelChoice: workContext?.agent?.model, // Exact current picker ID; never migrate a stale external provider to Gemini.
+        capabilitiesOff: await getToolSwitchService().capabilitiesOff(ownerId),
+        readCapabilitiesOff: () => getToolSwitchService().capabilitiesOff(ownerId),
+      });
+      reply = result.output;
+      success = true;
+      served = { provider: result.provider, model: result.model };
+      await auditAction({
+        action: "code.execute.read", decision: "allow", outcome: "succeeded",
+        resource: result.repository, details: `file:${result.path}@${result.sha};provider:${result.provider}`,
+        sessionId: cleanSessionId,
+      });
+    } catch (error) {
+      logSafeError("[Owner repository analysis] Failed", error);
+      errorCode = safeErrorCode(error, "REPO_ANALYSIS_FAILED");
+      reply = error instanceof OwnerRepositoryAnalysisError
+        ? error.message
+        : error?.name === "GitHubServiceError" && [401, 403].includes(error.status)
+          ? `GitHub отказа четене (${error.status}). Нужен е активен собственически достъп; нищо не е изпратено към модела.`
+          : "GitHub или избраният модел върна грешка. Няма резервен модел и няма запис в GitHub.";
+      await auditAction({
+        action: "code.execute.read", decision: "allow", outcome: "failed",
+        resource: "owner-repository-analysis", details: safeErrorCode(error, "REPO_ANALYSIS_FAILED"),
+        sessionId: cleanSessionId,
+      });
+    }
+    // Do not save file excerpts or model output to general conversation memory
+    // where another provider could read them on a later turn.
+    startEventStream(res);
+    writeEvent(res, "token", { token: reply });
+    writeEvent(res, "done", { ok: success, mode: "owner-repository-analysis", ...served, ...(errorCode ? { errorCode } : {}), capabilities: ["code.analyze"], memoryAvailable: false, conversationPersisted: false, contextExcluded: true });
+    res.end();
+    return;
   }
   // Explicit read-only infrastructure requests use the real adapter without
   // sending the query or the returned log text to a model. This also keeps

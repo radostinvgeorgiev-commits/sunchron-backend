@@ -71,6 +71,7 @@ export async function requestVertexOpenModel({
   fetchImpl = globalThis.fetch,
   authClient,
   signal,
+  requireReportedModel = false,
 } = {}) {
   const config = resolveVertexAiConfig(env);
   if (!config.enabled || !config.projectId) {
@@ -122,7 +123,8 @@ export async function requestVertexOpenModel({
   return {
     text,
     provider: "vertex-open",
-    model,
+    model: requireReportedModel && typeof data?.model === "string" ? data.model : model,
+    ...(requireReportedModel ? { reportedModel: typeof data?.model === "string" ? data.model : null } : {}),
     ...(choice?.finish_reason === "length" ? { truncated: true } : {}),
     usage: {
       inputTokens: Number(data?.usage?.prompt_tokens) || 0,

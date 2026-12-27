@@ -1543,6 +1543,7 @@ OAuth връзката не е конфигурирана|The OAuth connection i
 Активни MCP връзки: {count} · разрешения: {scopes}|Active MCP connections: {count} · permissions: {scopes}
 Да отнема ли всички активни права на ChatGPT до NovariumAI?|Remove all of ChatGPT's active permissions to NovariumAI?
 Claude код|Code with Claude
+GitHub кодов анализ|GitHub code analysis
 Проверява commit-и и файлове. Само за четене.|Checks commits and files. Read only.
 NovariumAI генерира ограничена кодова промяна и след точно потвърждение създава отделен branch, атомарен commit и Pull Request.|NovariumAI writes a limited code change and, after an exact confirmation, creates a separate branch, one commit and a pull request.
 Създава отделен branch, файл, commit или Pull Request само след точно потвърждение. Merge, secrets и production deployment са забранени.|Creates a separate branch, file, commit or pull request only after an exact confirmation. Merging, secrets and production deployment are not allowed.

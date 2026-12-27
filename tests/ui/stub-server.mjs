@@ -501,7 +501,7 @@ export function startStubServer(port = 0) {
         { id: "youtube-channel", name: "Моят YouTube канал", enabled: true, executable: true, configured: true },
         { id: "openai-web-search", name: "Търсене в интернет", enabled: true, executable: true, configured: true },
         // The owner's own: a member does not see it.
-        { id: "openai-codex", name: "Claude код", enabled: true, executable: true, configured: true },
+        { id: "openai-codex", name: "GitHub кодов анализ", enabled: true, executable: true, configured: true },
       ] });
     }
     if (p === "/api/google/save" && req.method === "POST") {

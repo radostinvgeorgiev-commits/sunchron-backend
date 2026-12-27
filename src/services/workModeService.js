@@ -369,6 +369,7 @@ export const WORK_MODEL_CHOICES = Object.freeze([
   { id: "vertex-gemini-3.8-flash", label: "Vertex Gemini", hint: "Google Cloud · 3.8 Flash" },
   { id: "claude", label: "Claude Sonnet 5.5", hint: "Anthropic" },
   { id: "claude-opus", label: "Claude Opus 5.5", hint: "Anthropic" },
+  { id: "claude-haiku", label: "Claude Haiku 5.5", hint: "Anthropic" },
   { id: "grok", label: "Grok 4.5", hint: "xAI" },
   { id: "openai", label: "GPT-5.3 Codex", hint: "OpenAI" },
   { id: "vertex-gemma-4-26b", label: "Vertex Gemma", hint: "Google Cloud" },

@@ -186,7 +186,7 @@ test("the owner's „Инструменти“ is all English on the English pag
     node.querySelector("strong")?.textContent === "ChatGPT",
   );
   assert.match(chatgpt.textContent, /Active MCP connections: 1 · permissions: 2/u);
-  assert.equal(view.card("openai-codex")?.querySelector("strong")?.textContent, "Code with Claude");
+  assert.equal(view.card("openai-codex")?.querySelector("strong")?.textContent, "GitHub code analysis");
   assert.equal(view.card("github-read")?.querySelector(".tool-connect-btn")?.textContent, "Connect GitHub");
 
   // „Разкачи“ on ChatGPT asks first, in English; a „no“ sends nothing.

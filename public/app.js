@@ -465,9 +465,9 @@ async function startApplication(user) {
   }
   updateSessionDisplay();
 
-  elements.sendBtn.addEventListener("click", () => {
+  elements.sendBtn.addEventListener("click", (event) => {
     if (state.chatBusy) stopGeneration();
-    else sendMessage();
+    else sendMessage({ manualSubmit: event.isTrusted === true });
   });
   elements.councilModeBtn?.addEventListener("click", () => {
     setCouncilMode(!state.councilMode);
@@ -480,7 +480,7 @@ async function startApplication(user) {
   elements.chatInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      sendMessage();
+      sendMessage({ manualSubmit: event.isTrusted === true });
     }
   });
   elements.chatInput.addEventListener("input", resizeChatInput);
@@ -1200,13 +1200,22 @@ function talkAfterListening() {
   }
   if (said) {
     state.talkEmpty = 0;
+    if (/^(?:анализирай\s+github|analy[sz]e\s+github)(?:\s|$)/iu.test(said)) {
+      // Speech recognition is not approval to disclose a repository file.
+      // Keep the transcript and require a fresh, trusted send/Enter action.
+      stopTalkMode();
+      const notice = appendMessage("agent", chatText("Провери разпознатия текст и избрания модел, после натисни „Изпрати“."), null, { remember: false });
+      restrictPrivateRepositoryTurn(notice?.closest(".assistant-turn"));
+      elements.chatInput.focus();
+      return;
+    }
     // A picture or a clip is still being made: send once the chat is free.
     if (state.chatBusy) {
       clearTimeout(state.talkTimer);
       state.talkTimer = setTimeout(talkAfterListening, 500);
       return;
     }
-    void sendMessage();
+    void sendMessage({ automaticSpeech: true });
     return;
   }
   state.talkEmpty += 1;
@@ -3393,6 +3402,19 @@ function createAssistantTurn(text = "", showActions = true) {
   return { turn, message, actions };
 }
 
+function restrictPrivateRepositoryTurn(turn) {
+  if (!turn) return;
+  turn.classList.add("context-excluded");
+  delete turn.__request;
+  turn.querySelectorAll('button[data-action]:not([data-action="copy"])').forEach(button => button.remove());
+}
+
+function renderPrivateRepositoryText(element, value) {
+  // Plain text, not model-controlled Markdown/remote images/links.
+  element.dataset.rawText = value;
+  element.textContent = value;
+}
+
 function markAvatarChatTurn(turn, stage) {
   turn.dataset.avatarStage = stage;
   const byline = document.createElement("small");
@@ -4726,6 +4748,7 @@ async function handleMessageAction(event) {
   if (!text) return;
 
   const action = button.dataset.action;
+  if (turn?.classList.contains("context-excluded") && action !== "copy") return;
 
   if (
     action === "memory-candidate-save" ||
@@ -4854,6 +4877,7 @@ function isPageMediaLine(item) {
 // are made and paid for, and their card keeps them as made, so a yes sent
 // again never makes them again.
 function resendFrom(userTurn, request, modelOverride = "") {
+  if (userTurn?.classList.contains("context-excluded")) return;
   let removedUserTurns = 0;
   // What the removed cards made: those pictures and clips stay on screen.
   const madeBefore = new Set();
@@ -4862,7 +4886,7 @@ function resendFrom(userTurn, request, modelOverride = "") {
     const next = node.nextElementSibling;
     if (!node.classList.contains("media-turn")) {
       // A question that got no answer left the history when it failed.
-      if (node.classList.contains("user-turn") && !node.classList.contains("unsent-turn")) {
+      if (node.classList.contains("user-turn") && !node.classList.contains("unsent-turn") && !node.classList.contains("context-excluded")) {
         removedUserTurns += 1;
       }
       for (const card of node.querySelectorAll(":scope > .media-proposals")) {
@@ -5121,6 +5145,7 @@ function showSaveGoogleNote(turn, message, url = "", linkLabel = "") {
 }
 
 async function saveAnswerToGoogle(button, turn, text, kind) {
+  if (turn?.classList.contains("context-excluded")) return;
   const question = previousUserTurn(turn)?.__request?.text || "";
   const title = (question || text).replace(/\s+/gu, " ").trim().slice(0, 80);
   button.disabled = true;
@@ -5165,6 +5190,7 @@ async function saveAnswerToGoogle(button, turn, text, kind) {
 }
 
 function startEditingMessage(userTurn) {
+  if (userTurn?.classList.contains("context-excluded")) return;
   if (userTurn.querySelector(".message-edit")) return;
   const message = userTurn.querySelector(".message.user");
   const editor = document.createElement("div");
@@ -5286,6 +5312,8 @@ async function sendMessage({
   // Words a button sends for the person; what they are writing stays in the box.
   say = "",
   withoutCouncil = false,
+  manualSubmit = false,
+  automaticSpeech = false,
 } = {}) {
   const text = resend ? String(resend.text || "").trim() : say || elements.chatInput.value.trim();
   const image = resend ? resend.image || null : say ? null : state.pendingImage;
@@ -5326,7 +5354,11 @@ async function sendMessage({
   // only the items it has not queued or made when the message is a short yes.
   const answeredCard = latestMediaCard();
   const sentTurn = appendMessage("user", messageText, image, { remember: false }).closest(".user-turn");
-  const sentEntry = rememberConversationMessage("user", messageText);
+  // Explicit scoped GitHub analysis is transient. Do not send its question or
+  // result to another AI on any following turn, including partial responses.
+  let privateRepositoryTurn = /^(?:анализирай\s+github|analy[sz]e\s+github)(?:\s|$)/iu.test(messageText.trim());
+  if (privateRepositoryTurn) restrictPrivateRepositoryTurn(sentTurn);
+  const sentEntry = privateRepositoryTurn ? null : rememberConversationMessage("user", messageText);
   if (!resend && !say) {
     elements.chatInput.value = "";
     resizeChatInput();
@@ -5354,6 +5386,10 @@ async function sendMessage({
       body: JSON.stringify({
         sessionId: sentSessionId,
         message: messageText,
+        // A selected file/model must be explicitly submitted as a typed
+        // owner command; a model-suggested button or retry is not consent.
+        ...(privateRepositoryTurn && manualSubmit === true && !automaticSpeech && !say && !resend && !modelOverride && !councilIntentId && interaction?.mode === "work" && !image && !councilMode
+          ? { ownerRepositoryAnalysisConsent: true } : {}),
         ...(primaryAvatar ? { primaryAvatar: true } : {}),
         language: chatLocale?.language,
         image,
@@ -5395,6 +5431,7 @@ async function sendMessage({
     transientRuntimeLogs = response.headers.get("X-Novarium-Transient-Reply") === "runtime-logs";
     const assistantTurn = createAssistantTurn("", false);
     if (!transientRuntimeLogs) assistantTurn.turn.classList.add("chat-answer");
+    if (privateRepositoryTurn) restrictPrivateRepositoryTurn(assistantTurn.turn);
     responseBubble = assistantTurn.message;
     responseActions = assistantTurn.actions;
 
@@ -5424,7 +5461,8 @@ async function sendMessage({
             responseBubble.textContent = fullText;
             responseBubble.dataset.rawText = fullText;
             responseBubble.style.whiteSpace = "pre-wrap";
-          } else renderAgentText(responseBubble, fullText);
+          } else if (privateRepositoryTurn) renderPrivateRepositoryText(responseBubble, fullText);
+          else renderAgentText(responseBubble, fullText);
         } else if (parsed.event === "transient" && parsed.data?.kind === "runtime-logs") {
           transientRuntimeLogs = true;
           assistantTurn.turn.classList.remove("chat-answer");
@@ -5465,6 +5503,13 @@ async function sendMessage({
           if (primaryAvatar && parsed.data?.provider && parsed.data?.mode !== "council") {
             markAvatarChatTurn(assistantTurn.turn, "final");
           }
+          if (parsed.data?.contextExcluded === true) {
+            privateRepositoryTurn = true;
+            restrictPrivateRepositoryTurn(sentTurn);
+            restrictPrivateRepositoryTurn(assistantTurn.turn);
+            renderPrivateRepositoryText(responseBubble, fullText);
+            state.recentConversationMessages = state.recentConversationMessages.filter((item) => item !== sentEntry);
+          }
           globalThis.SynchronWorkMode?.onDone(parsed.data, {
             projectId: interaction?.workContext?.project.id,
             sessionId: sentSessionId,
@@ -5476,6 +5521,7 @@ async function sendMessage({
             parsed.data?.model,
             parsed.data?.linkedProjectContext,
           );
+          if (privateRepositoryTurn) continue;
           showAnswerSources(responseBubble, parsed.data?.sources);
           if (interaction?.mode !== "work" && parsed.data?.mode !== "avatar-drive") offerTodos(responseBubble, fullText);
           showMemoryCandidates(responseBubble, parsed.data?.memoryCandidates);
@@ -5567,18 +5613,22 @@ async function sendMessage({
 
     if (transientRuntimeLogs) {
       if (transientReceipt) rememberConversationMessage("assistant", transientReceipt);
-    } else rememberConversationMessage("assistant", fullText);
+    } else {
+      if (!privateRepositoryTurn) rememberConversationMessage("assistant", fullText);
+    }
     responseActions.hidden = avatarClarification || transientRuntimeLogs;
     logAction(avatarClarification ? "Получено уточнение от аватара" : "Получен AI отговор");
-    talkReply = transientRuntimeLogs ? "" : fullText;
-    await loadConversations();
+    if (!privateRepositoryTurn) {
+      talkReply = transientRuntimeLogs ? "" : fullText;
+      await loadConversations();
+    }
   } catch (error) {
     stopTalkMode();
     if (abort.signal.aborted) {
       // Stopped by the person: keep what arrived and let them retry.
       const partial = responseBubble?.dataset.rawText || responseBubble?.innerText || "";
       if (responseBubble && partial.trim()) {
-        if (!transientRuntimeLogs) rememberConversationMessage("assistant", partial);
+        if (!transientRuntimeLogs && !privateRepositoryTurn) rememberConversationMessage("assistant", partial);
         if (responseActions) responseActions.hidden = transientRuntimeLogs;
         responseBubble.closest(".assistant-turn")?.classList.add("is-stopped");
       } else {

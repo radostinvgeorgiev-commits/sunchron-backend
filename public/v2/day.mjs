@@ -11,7 +11,279 @@ import {
   show,
 } from "./sheet.mjs";
 
+import {
+  artifactLink,
+  el,
+  personalRequest,
+  personalDelete,
+  readPersonalSkills,
+  validEvidence,
+  validPersonalResult,
+} from "./personal-skills.mjs";
+
 let sheet = null;
+let revision = 0;
+const LABELS = Object.freeze({
+  queued: "Чака",
+  retry_wait: "Чака повторен опит",
+  waiting_permission: "Чака връзка или разрешение",
+  planning: "Планиране",
+  running: "Работи",
+  paused: "Пауза",
+  waiting_input: "Липсва информация",
+  waiting_confirmation: "Чака потвърждение",
+  partial: "Частично изпълнена",
+  completed: "Завършена",
+  failed: "Неуспешна",
+  cancelled: "Спряна",
+  scheduled: "Насрочена",
+  ready: "Готова за ръчно стартиране",
+  active: "Активна",
+});
+
+export function taskStatus(run, personal = false) {
+  const evidence = personal ? run?.result?.evidence : run?.verificationEvidence;
+  const proven = personal
+    ? validPersonalResult(run)
+    : Array.isArray(evidence) &&
+      evidence.some(
+        (item) => item?.verified === true && item.source && item.facts?.length,
+      );
+  if (
+    personal &&
+    run?.status === "queued" &&
+    run.schedule !== "manual" &&
+    dateLabel(run.nextRunAt)
+  )
+    return "Насрочена";
+  return run?.status === "completed" && !proven
+    ? "Отчетена като завършена, без проверено доказателство"
+    : LABELS[run?.status] || "Неизвестен статус";
+}
+
+function dateLabel(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
+}
+
+function evidenceNodes(evidence, personal, result) {
+  return (Array.isArray(evidence) ? evidence : []).slice(0, 10).map((item) => {
+    const source = personal ? item?.tool : item?.source;
+    const at = personal ? dateLabel(item?.timestamp) : "";
+    const facts = Array.isArray(item?.facts) ? item.facts.join(" · ") : "";
+    return el(
+      "p",
+      `${personal ? (validEvidence(item, result) ? "Отчетен инструмент" : "Непотвърден инструмент") : item?.verified === true ? "Проверен източник" : "Непотвърден източник"}: ${source || "Няма"}${at ? ` · ${at}` : ""}${facts ? ` · ${facts}` : ""}`,
+    );
+  });
+}
+
+function taskActions(run, personal) {
+  if (!run?.id) return [];
+  if (personal) {
+    if (!/^[a-f0-9]{64}$/u.test(run.id)) return [];
+    if (["cancelled", "completed"].includes(run.status))
+      return [["delete", "Изтрий"]];
+    return [
+      ...(["ready", "queued", "retry_wait"].includes(run.status) &&
+      run.schedule === "manual"
+        ? [["run", "Изпълни"]]
+        : []),
+      ...(["ready", "queued", "retry_wait", "running"].includes(run.status)
+        ? [["pause", "Пауза"]]
+        : []),
+      ...(["paused", "failed", "waiting_permission"].includes(run.status)
+        ? [["resume", "Възстанови"]]
+        : []),
+      ["cancel", "Спри"],
+      ...(run.status === "failed" ? [["delete", "Изтрий"]] : []),
+    ];
+  }
+  return [
+    ...(["planning", "running", "partial"].includes(run.status)
+      ? [["pause", "Пауза"]]
+      : []),
+    ...(["paused", "partial", "failed"].includes(run.status)
+      ? [["resume", "Възстанови"]]
+      : []),
+    ...(!["completed", "cancelled"].includes(run.status)
+      ? [["cancel", "Спри"]]
+      : []),
+  ];
+}
+
+export function taskCard(run, personal, refresh) {
+  const card = el("article", "", "v2-skill-card");
+  card.dataset.v2DayRun = run.id || "";
+  card.append(
+    el("h4", String(run.title || "AI задача")),
+    el("p", taskStatus(run, personal), "v2-skill-status"),
+  );
+  const when = dateLabel(run.nextAttemptAt || run.nextRunAt || run.dueAt);
+  if (when)
+    card.append(
+      el(
+        "p",
+        `${personal ? (run.nextAttemptAt ? "Следващ повторен опит" : "Следващо изпълнение") : "Срок"}: ${when}`,
+      ),
+    );
+  if (personal) {
+    card.append(
+      el(
+        "p",
+        `Резултат: ${validPersonalResult(run) ? "последно записано изпълнение с доказателства" : run.result ? "непотвърдено изпълнение" : "няма записан артефакт"}`,
+      ),
+    );
+    const completed = dateLabel(run.result?.completedAt);
+    if (completed)
+      card.append(el("p", `Последен отчетен резултат: ${completed}`));
+    if (run.lastError)
+      card.append(
+        el(
+          "p",
+          `Последна грешка: ${typeof run.lastError === "string" ? run.lastError : String(run.lastError.message || "Изпълнението не е потвърдено")}`,
+        ),
+      );
+    const cost = Number.isFinite(run.result?.costUnits)
+      ? `${run.result.costUnits} единици`
+      : "Не е отчетена";
+    const budget = Number.isFinite(run.budgetUnits)
+      ? `${run.budgetUnits} единици`
+      : "Не е указан";
+    card.append(el("p", `Цена: ${cost} · Лимит: ${budget}`));
+    for (const artifact of Array.isArray(run.result?.artifacts)
+      ? run.result.artifacts
+      : []) {
+      const link = artifactLink(run, artifact);
+      if (link) card.append(link, el("p", `SHA-256: ${artifact.sha256}`));
+    }
+  } else {
+    card.append(el("p", "Цена или лимит: не са върнати от услугата"));
+    if (run.nextAction)
+      card.append(el("p", `Следваща стъпка: ${run.nextAction}`));
+  }
+  const nodes = evidenceNodes(
+    personal ? run.result?.evidence : run.verificationEvidence,
+    personal,
+    run.result,
+  );
+  card.append(
+    ...(nodes.length
+      ? nodes
+      : [el("p", "Няма записано доказателство за резултат.")]),
+  );
+  const actions = el("div", "", "v2-skill-actions");
+  const message = el("p", "", "v2-skill-status");
+  message.setAttribute("role", "status");
+  for (const [action, label] of taskActions(run, personal)) {
+    const button = sheetButton(
+      label,
+      action === "pause"
+        ? "fa-pause"
+        : action === "cancel"
+          ? "fa-stop"
+          : action === "delete"
+            ? "fa-trash"
+            : "fa-play",
+      async () => {
+        if (button.disabled) return;
+        if (
+          action === "cancel" &&
+          !globalThis.confirm("Да спра ли тази задача?")
+        )
+          return;
+        if (
+          action === "delete" &&
+          !globalThis.confirm(
+            "Да изтрия ли необратимо тази задача и всичките ѝ записани артефакти?",
+          )
+        )
+          return;
+        const buttons = [...actions.querySelectorAll("button")];
+        buttons.forEach((b) => (b.disabled = true));
+        message.textContent = "Изпращам заявката…";
+        try {
+          if (personal && action === "delete") await personalDelete(run.id);
+          else if (personal)
+            await personalRequest(`/${encodeURIComponent(run.id)}/${action}`);
+          else {
+            const response = await fetch(
+              `/api/task-runs/${encodeURIComponent(run.id)}/${action}`,
+              {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(
+                  action === "pause"
+                    ? {
+                        reason:
+                          "Потребителят постави задачата на пауза от Моят ден.",
+                      }
+                    : {},
+                ),
+              },
+            );
+            if (!response.ok) throw new Error("Услугата отказа промяната.");
+          }
+          await refresh();
+        } catch (error) {
+          message.textContent = `${error?.message || "Заявката не е потвърдена."} Обнови списъка преди повторение.`;
+          buttons.forEach((b) => (b.disabled = false));
+        }
+      },
+    );
+    actions.append(button);
+  }
+  if (personal && run.status === "waiting_permission")
+    actions.append(
+      sheetButton("Провери връзките", "fa-plug", () => {
+        card.closest("dialog, .v2-panel")?.close?.();
+        document.getElementById("profileToolsBtn")?.click();
+      }),
+    );
+  card.append(actions, message);
+  return card;
+}
+
+function renderRuns(target, runs, personal, refresh) {
+  if (runs === null) {
+    target.append(
+      note("Списъкът не можа да се зареди. Обнови или опитай отново."),
+    );
+    return;
+  }
+  if (!runs.length) {
+    target.append(note("Няма задачи в този списък."));
+    return;
+  }
+  const scheduled = (run) =>
+    run.status === "scheduled" ||
+    (personal &&
+      run.status === "queued" &&
+      run.schedule !== "manual" &&
+      Boolean(dateLabel(run.nextRunAt)));
+  const groups = [
+    [
+      "Текущи и чакащи",
+      (run) =>
+        !["completed", "cancelled"].includes(run.status) && !scheduled(run),
+    ],
+    ["Насрочени", scheduled],
+    [
+      "Завършени и спрени",
+      (run) => ["completed", "cancelled"].includes(run.status),
+    ],
+  ];
+  for (const [label, matches] of groups) {
+    const items = runs.filter(matches);
+    if (items.length)
+      target.append(
+        heading(label),
+        ...items.map((run) => taskCard(run, personal, refresh)),
+      );
+  }
+}
 
 async function readItems(url) {
   try {
@@ -65,7 +337,22 @@ function build(context) {
   const lists = document.createElement("div");
   lists.className = "v2-sheet-list";
   lists.dataset.v2DayLists = "";
-  dialog.append(heading("Моят ден"), plan, lists);
+  const runs = el("div", "", "v2-sheet-list");
+  runs.dataset.v2DayRuns = "";
+  runs.setAttribute("aria-live", "polite");
+  const shell = document.getElementById("appShell");
+  if (shell)
+    new MutationObserver(() => {
+      if (!shell.hidden) return;
+      revision++;
+      runs.replaceChildren();
+      lists.replaceChildren();
+      dialog.close();
+    }).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
+  const refresh = sheetButton("Обнови задачите", "fa-rotate", () =>
+    open(context),
+  );
+  dialog.append(heading("Моят ден"), plan, lists, refresh, runs);
   dialog.append(
     sheetButton(
       "Моята седмица",
@@ -114,10 +401,35 @@ function fill(dialog, context, counts) {
 export function open(context) {
   if (!sheet) sheet = build(context);
   const lists = sheet.querySelector("[data-v2-day-lists]");
+  const target = sheet.querySelector("[data-v2-day-runs]");
   lists.replaceChildren(note("Зареждам…"));
+  target.replaceChildren(note("Зареждам задачите…"));
+  const request = ++revision;
   show(sheet);
-  return summary().then((counts) => {
+  return Promise.all([
+    summary(),
+    readItems("/api/task-runs"),
+    readPersonalSkills(),
+  ]).then(([counts, runs, personal]) => {
+    if (request !== revision) return sheet;
     fill(sheet, context, counts);
+    target.replaceChildren(heading("Задачи на аватара"));
+    renderRuns(target, runs, false, () => open(context));
+    target.append(heading("Лични умения и резултати"));
+    if (personal) {
+      // A configured worker is not proof of actual scheduled execution.
+      target.append(
+        note(
+          personal.workerConfigured
+            ? "Фоновият работник е конфигуриран; изпълнението се доказва от резултатите."
+            : "Фоновото изпълнение още не е конфигурирано.",
+        ),
+      );
+      renderRuns(target, personal.jobs, true, () => open(context));
+    } else
+      target.append(
+        note("Личните изпълними умения не са достъпни или още не са свързани."),
+      );
     return sheet;
   });
 }

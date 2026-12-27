@@ -43,6 +43,7 @@ export function loadModule(name) {
 
 let sheet = null;
 let current = "chats";
+let generation = 0;
 
 function goTo(dialog, context, event) {
   return () => {
@@ -52,50 +53,87 @@ function goTo(dialog, context, event) {
   };
 }
 
-async function chats(dialog, context) {
-  const [{ listThreads }, { getIceServers }] = await Promise.all([
-    loadModule("messages"),
-    loadModule("calls"),
-  ]);
-  const [threads, iceServers] = await Promise.all([
-    listThreads(),
-    getIceServers(),
-  ]);
-  const relayed = iceServers.some((server) =>
-    [].concat(server?.urls || []).some((url) => /^turns?:/u.test(String(url))),
-  );
-  const rows = threads
-    .slice(0, 8)
-    .map((thread) =>
-      sheetRow(
-        thread.peerName || "Потребител",
-        thread.lastMessage || "",
-        "fa-comment",
-        goTo(dialog, context, "novarium:dm"),
-        { v2Thread: thread.peer || "" },
-      ),
-    );
+export function directPeopleLinks(dialog, context) {
   return [
-    ...(rows.length ? rows : [note("Все още нямаш разговори.")]),
-    note(
-      relayed
-        ? "Гласови и видеообаждания с превод: готови и през мобилни мрежи."
-        : "Обажданията работят, но през някои мобилни мрежи може да не се свържат.",
-      { v2Calls: relayed ? "relay" : "direct" },
+    sheetButton(
+      "Входящи",
+      "fa-inbox",
+      () => {
+        dialog.close();
+        context.closeMobileMenu?.();
+        document.getElementById("inboxBtn")?.click();
+      },
+      { v2Open: "inbox" },
     ),
     sheetButton(
       "Всички разговори и обаждания",
       "fa-comments",
       goTo(dialog, context, "novarium:dm"),
-      {
-        v2Open: "dm",
-      },
+      { v2Open: "dm" },
+    ),
+    sheetButton(
+      "Отвори стената",
+      "fa-people-group",
+      goTo(dialog, context, "novarium:community"),
+      { v2Open: "community" },
+    ),
+    sheetButton(
+      "Отвори каналите",
+      "fa-tv",
+      goTo(dialog, context, "novarium:media"),
+      { v2Open: "media" },
     ),
   ];
 }
 
-async function wall(dialog, context) {
-  const { listPosts } = await loadModule("feed");
+async function chats(dialog, context, loader) {
+  const [threads, ice] = await Promise.allSettled([
+    loader("messages").then(({ listThreads }) => listThreads()),
+    loader("calls").then(({ getIceServers }) => getIceServers()),
+  ]);
+  const rows =
+    threads.status === "fulfilled" && Array.isArray(threads.value)
+      ? threads.value
+          .slice(0, 8)
+          .map((thread) =>
+            sheetRow(
+              thread.peerName || "Потребител",
+              thread.lastMessage || "",
+              "fa-comment",
+              goTo(dialog, context, "novarium:dm"),
+              { v2Thread: thread.peer || "" },
+            ),
+          )
+      : null;
+  const relayed =
+    ice.status === "fulfilled" &&
+    Array.isArray(ice.value) &&
+    ice.value.some((server) =>
+      []
+        .concat(server?.urls || [])
+        .some((url) => /^turns?:/u.test(String(url))),
+    );
+  return [
+    ...(rows === null
+      ? [
+          note(
+            "Прегледът на разговорите не се зареди. Можеш да отвориш пълния раздел.",
+          ),
+        ]
+      : rows.length
+        ? rows
+        : [note("Все още нямаш разговори.")]),
+    note(
+      relayed
+        ? "Върната е TURN настройка. Реалното обаждане и преводът трябва да се проверят в разговор."
+        : "TURN връзката не е потвърдена. Реалното обаждане и преводът трябва да се проверят в разговор.",
+      { v2Calls: relayed ? "configured" : "unverified" },
+    ),
+  ];
+}
+
+async function wall(dialog, context, loader) {
+  const { listPosts } = await loader("feed");
   const posts = await listPosts();
   const rows = posts
     .slice(0, 6)
@@ -108,21 +146,11 @@ async function wall(dialog, context) {
         { v2Post: post.id || "" },
       ),
     );
-  return [
-    ...(rows.length ? rows : [note("Още няма публикации.")]),
-    sheetButton(
-      "Отвори стената",
-      "fa-people-group",
-      goTo(dialog, context, "novarium:community"),
-      {
-        v2Open: "community",
-      },
-    ),
-  ];
+  return rows.length ? rows : [note("Още няма публикации.")];
 }
 
-async function channels(dialog, context) {
-  const { listVideos } = await loadModule("channels");
+async function channels(dialog, context, loader) {
+  const { listVideos } = await loader("channels");
   const videos = await listVideos();
   const rows = videos
     .slice(0, 6)
@@ -135,21 +163,14 @@ async function channels(dialog, context) {
         { v2Video: video.id || "" },
       ),
     );
-  return [
-    ...(rows.length ? rows : [note("Още няма видеа в каналите.")]),
-    sheetButton(
-      "Отвори каналите",
-      "fa-tv",
-      goTo(dialog, context, "novarium:media"),
-      { v2Open: "media" },
-    ),
-  ];
+  return rows.length ? rows : [note("Още няма видеа в каналите.")];
 }
 
 const RENDER = { chats, wall, channels };
 
-async function showSection(dialog, context, id) {
+export async function showSection(dialog, context, id, loader = loadModule) {
   current = id;
+  const request = ++generation;
   for (const tab of dialog.querySelectorAll("[data-v2-people-tab]")) {
     tab.setAttribute("aria-selected", String(tab.dataset.v2PeopleTab === id));
   }
@@ -158,12 +179,12 @@ async function showSection(dialog, context, id) {
   body.replaceChildren(note("Зареждам…"));
   let items;
   try {
-    items = await RENDER[id](dialog, context);
+    items = await RENDER[id](dialog, context, loader);
   } catch {
     items = [note("Не можах да заредя това сега. Опитай отново след малко.")];
   }
   // Another tab may have been chosen while this one loaded.
-  if (current === id) body.replaceChildren(...items);
+  if (current === id && generation === request) body.replaceChildren(...items);
 }
 
 function build(context) {
@@ -187,7 +208,19 @@ function build(context) {
   const body = document.createElement("div");
   body.className = "v2-sheet-list";
   body.dataset.v2PeopleBody = "";
-  dialog.append(heading("Хора"), tabs, body);
+  const direct = document.createElement("div");
+  direct.className = "v2-sheet-list";
+  direct.dataset.v2PeopleDirect = "";
+  direct.append(...directPeopleLinks(dialog, context));
+  dialog.append(heading("Хора"), direct, tabs, body);
+  const shell = document.getElementById("appShell");
+  if (shell)
+    new MutationObserver(() => {
+      if (!shell.hidden) return;
+      generation++;
+      body.replaceChildren();
+      dialog.close();
+    }).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
   return dialog;
 }
 

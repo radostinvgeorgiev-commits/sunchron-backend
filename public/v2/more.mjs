@@ -1,27 +1,9 @@
-// "Още" — one hub for the sections and tools that have no button of their
-// own. The account, the themes and Режим за възрастни are in the NovariumAI
-// menu (top left); Аватар, История and Специалисти are on the composer;
-// Търсене, Библиотека (Моите файлове) and Връзки are main buttons of the left
-// bar. RADKO 15.12: „Услуги“ stood in three places for different things, so
-// this hub is „Още“ and „Услуги“ is only the tab of the Пазар.
+// On-demand secondary destinations. Day and People have their own primary tabs.
 import { createSheet, heading, sheetButton, show } from "./sheet.mjs";
 
-const EVERYDAY = [
-  { label: "Моят ден", icon: "fa-sun", sheet: "day" },
-  { label: "Моята седмица", icon: "fa-calendar-week", event: "novarium:weekly-plan" },
-  { label: "Задачи и напомняния", icon: "fa-list-check", clickId: "focusBtn" },
-  { label: "Рутини", icon: "fa-repeat", event: "novarium:routines" },
-];
-
-const PEOPLE = [
-  { label: "Хора", icon: "fa-user-group", sheet: "people" },
-  { label: "Социална мрежа", icon: "fa-users", event: "novarium:community" },
-  { label: "Съобщения и Видео", icon: "fa-comments", event: "novarium:dm" },
-  { label: "Входящи", icon: "fa-inbox", clickId: "inboxBtn" },
-  { label: "Сравни модели", icon: "fa-scale-balanced", event: "novarium:blind-compare" },
-];
-
 const MEMORY_MEDIA = [
+  { label: "Библиотека", icon: "fa-book", event: "novarium:knowledge-files" },
+  { label: "Канали", icon: "fa-circle-play", sheet: "people", section: "channels" },
   { label: "Памет", icon: "fa-brain", clickId: "memoryBtn" },
   { label: "Моите данни", icon: "fa-shield-halved", clickId: "myDataBtn" },
   { label: "Телевизия и Радио", icon: "fa-tv", clickId: "televisionBtn" },
@@ -30,6 +12,7 @@ const MEMORY_MEDIA = [
 ];
 
 const SERVICES = [
+  { label: "Сравни модели", icon: "fa-scale-balanced", event: "novarium:blind-compare" },
   { label: "Пазар и услуги", icon: "fa-store", event: "novarium:market" },
   { label: "Добавки", icon: "fa-puzzle-piece", clickId: "sidebarPluginsBtn" },
   { label: "Каузи (80%)", icon: "fa-hand-holding-heart", event: "novarium:causes" },
@@ -44,14 +27,13 @@ const OWNER_TOOLS = [
   { label: "Проекти", icon: "fa-folder-tree", clickId: "projectsMenuBtn" },
   { label: "Код", icon: "fa-code", clickId: "codeMenuBtn" },
   { label: "Работен център", icon: "fa-table-cells-large", clickId: "workCenterBtn" },
+  { label: "Работа / Чат", icon: "fa-briefcase", clickId: "workModeToolbarBtn" },
   { label: "Активност", icon: "fa-chart-column", clickId: "activityBtn" },
 ];
 
-// Профил, Планове, Поверителност, Изход, the themes and Режим за възрастни
-// live in the NovariumAI menu (top left) only; the composer row already has
-// Аватар, История and Плъгини (RADKO 14.12: „дублиращите ги махни“).
+// Account, connections, themes, senior mode and logout stay in the logo menu.
 const ACCOUNT = [
-  { label: "Свързани AI асистенти", icon: "fa-link", clickId: "connectionsBtn" },
+  { label: "Моят аватар", icon: "fa-user-astronaut", event: "novarium:avatar-profile" },
   { label: "Публичен линк", icon: "fa-link", event: "novarium:avatar-link" },
   { label: "Помощ и връзки", icon: "fa-circle-question", href: "/help" },
 ];
@@ -81,7 +63,7 @@ function appendItems(container, items, dialog, context) {
           dialog.close();
           context.closeMobileMenu();
           if (item.sheet) {
-            context.openSheet(item.sheet);
+            context.openSheet(item.sheet, ...(item.section ? [item.section] : []));
           } else if (item.event) {
             context.dispatch(item.event);
           } else if (item.clickId) {
@@ -112,21 +94,27 @@ function build(context) {
     ? null
     : buildGroup("Проекти & Код", OWNER_TOOLS, dialog, context);
   dialog.append(
+    buildGroup("Асистенти", [{ label: "Асистенти и умения", icon: "fa-user-tie", sheet: "specialists" }], dialog, context),
     buildGroup("Пазар, Добавки & Каузи", SERVICES, dialog, context),
-    buildGroup("Ежедневие & Задачи", EVERYDAY, dialog, context),
-    buildGroup("Хора & Комуникация", PEOPLE, dialog, context),
     buildGroup("Памет & Медия", MEMORY_MEDIA, dialog, context),
     ...(ownerSection ? [ownerSection] : []),
     buildGroup("Аватар & Помощ", ACCOUNT, dialog, context),
   );
+  new MutationObserver(refreshOwnerSection).observe(document.body, { attributes: true, attributeFilter: ["data-user-role"] });
+  const shell = document.getElementById("appShell");
+  if (shell) new MutationObserver(() => { if (shell.hidden) { if (ownerSection) ownerSection.hidden = true; dialog.close(); } }).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
   return dialog;
+}
+
+function refreshOwnerSection() {
+  if (ownerSection) {
+    const ownerBtn = document.getElementById("projectsMenuBtn");
+    ownerSection.hidden = document.body.dataset.userRole !== "owner" || !ownerBtn || ownerBtn.hidden;
+  }
 }
 
 export function open(context) {
   if (!sheet) sheet = build(context);
-  if (ownerSection) {
-    const ownerBtn = document.getElementById("projectsMenuBtn");
-    ownerSection.hidden = !ownerBtn || ownerBtn.hidden;
-  }
+  refreshOwnerSection();
   return show(sheet);
 }

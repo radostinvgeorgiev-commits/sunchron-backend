@@ -10,7 +10,9 @@
 
   // ---- The person's own assistants and prompts --------------------------
   let library = { assistants: [], prompts: [] };
+  let libraryGeneration = 0;
   const saveLibrary = async () => {
+    const generation = libraryGeneration;
     const response = await fetch("/api/library", {
       method: "PUT",
       credentials: "same-origin",
@@ -19,16 +21,29 @@
     });
     if (response.ok) {
       const data = await response.json();
+      if (generation !== libraryGeneration) return false;
       library = { assistants: data.assistants || [], prompts: data.prompts || [] };
     }
     return response.ok;
   };
-  fetch("/api/library", { credentials: "same-origin" })
-    .then((response) => (response.ok ? response.json() : null))
-    .then((data) => {
-      if (data) library = { assistants: data.assistants || [], prompts: data.prompts || [] };
-    })
-    .catch(() => {});
+  const refreshLibrary = async () => {
+    const generation = ++libraryGeneration;
+    try {
+      const response = await fetch("/api/library", { credentials: "same-origin", cache: "no-store" });
+      if (!response.ok) return false;
+      const data = await response.json();
+      if (generation !== libraryGeneration) return false;
+      library = { assistants: data.assistants || [], prompts: data.prompts || [] };
+      return true;
+    } catch { return false; }
+  };
+  void refreshLibrary();
+  const shell = $("appShell");
+  if (shell) new MutationObserver(() => {
+    if (!shell.hidden) return;
+    libraryGeneration++;
+    library = { assistants: [], prompts: [] };
+  }).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
 
   // A small form above the message box: a name and a text.
   const form = document.createElement("form");
@@ -40,6 +55,9 @@
     <div><button type="button" class="library-cancel"></button><button type="submit" class="primary"></button></div>`;
   form.querySelector(".library-cancel").textContent = text("Откажи");
   form.querySelector(".primary").textContent = text("Запази");
+  const formError = document.createElement("p");
+  formError.setAttribute("role", "status");
+  form.append(formError);
   composer.prepend(form);
   let formDone = null;
   const openForm = ({ title, namePlaceholder, textPlaceholder, maxLength, value = "" }, done) => {
@@ -52,6 +70,7 @@
     body.placeholder = textPlaceholder;
     body.maxLength = maxLength;
     formDone = done;
+    formError.textContent = "";
     form.hidden = false;
     name.focus();
   };
@@ -61,8 +80,14 @@
     const name = form.querySelector("input").value.trim();
     const body = form.querySelector("textarea").value.trim();
     if (!name || !body) return;
-    form.hidden = true;
-    await formDone?.(name, body);
+    const button = form.querySelector(".primary");
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      if (await formDone?.(name, body) === false) throw new Error("Записът не е потвърден.");
+      form.hidden = true;
+    } catch { formError.textContent = text("Записът не е потвърден. Опитай отново."); }
+    finally { button.disabled = false; }
   });
 
   // ---- Assistants -------------------------------------------------------
@@ -244,6 +269,37 @@
     input.focus();
   });
 
+  const openNewAssistant = () => {
+    openPicker(false);
+    openForm(
+      {
+        title: text("Нов асистент"),
+        namePlaceholder: text("Име, например „Моят счетоводител“"),
+        textPlaceholder: text("Как да отговаря: роля, стил, какво да внимава"),
+        maxLength: 1500,
+      },
+      async (name, instruction) => {
+        if (!await refreshLibrary()) return false;
+        library.assistants = [...library.assistants, { name, instruction }];
+        if (await saveLibrary()) {
+          const saved = library.assistants.at(-1);
+          setAssistant({ id: `custom:${saved.id}`, label: saved.name, icon: "fa-user-pen" });
+          return true;
+        }
+        return false;
+      },
+    );
+  };
+  document.addEventListener("novarium:new-custom-assistant", openNewAssistant);
+  ui().removeCustomAssistant = async (id) => {
+    if (!await refreshLibrary()) return false;
+    if (!library.assistants.some((assistant) => assistant.id === id)) return false;
+    library.assistants = library.assistants.filter((assistant) => assistant.id !== id);
+    if (!await saveLibrary()) return false;
+    if (current?.id === `custom:${id}`) setAssistant(null);
+    return true;
+  };
+
   const renderPicker = () => {
     const own = library.assistants.map((assistant) => ({
       id: `custom:${assistant.id}`,
@@ -259,24 +315,7 @@
     add.innerHTML = `<i class="fa-solid fa-plus" aria-hidden="true"></i><span><strong></strong><small></small></span>`;
     add.querySelector("strong").textContent = text("Нов мой асистент");
     add.querySelector("small").textContent = text("Име и указания как да отговаря");
-    add.addEventListener("click", () => {
-      openPicker(false);
-      openForm(
-        {
-          title: text("Нов асистент"),
-          namePlaceholder: text("Име, например „Моят счетоводител“"),
-          textPlaceholder: text("Как да отговаря: роля, стил, какво да внимава"),
-          maxLength: 1500,
-        },
-        async (name, instruction) => {
-          library.assistants = [...library.assistants, { name, instruction }];
-          if (await saveLibrary()) {
-            const saved = library.assistants.at(-1);
-            setAssistant({ id: `custom:${saved.id}`, label: saved.name, icon: "fa-user-pen" });
-          }
-        },
-      );
-    });
+    add.addEventListener("click", openNewAssistant);
     const none = document.createElement("button");
     none.type = "button";
     none.className = "assistant-none";
@@ -370,6 +409,7 @@
     }
   };
   document.addEventListener("novarium:signed-in", () => {
+    void refreshLibrary();
     if (!assistants.length) loadAssistants();
     refreshGoogleTools();
   });

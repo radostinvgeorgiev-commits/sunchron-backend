@@ -1,204 +1,345 @@
-/* The left bar (nv-sidebar.js): main buttons, recent chats. Only while the
-   app is open (signed in); the start page before sign-in has none. */
-.nv-rail,
-.nv-rail-backdrop,
-.nv-rail-menu {
+/* One nav, side rail on computers and bottom bar on phones. */
+.nv-rail {
   display: none;
 }
-
 body:has(#appShell:not([hidden])) .nv-rail {
-  --nv-rail-w: 248px;
   position: fixed;
-  inset: 0 auto 0 0;
   z-index: 60;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
   box-sizing: border-box;
-  width: var(--nv-rail-w);
-  padding: 10px 8px 12px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  color: var(--v2-text, #eef1f5);
-  background: var(--v2-surface, #161a21);
-  border-right: 1px solid var(--v2-border, #2a303b);
+  color: var(--v2-text);
+  background: var(--v2-surface);
+  border-color: var(--v2-border);
 }
-
 .nv-rail-head {
   display: flex;
   justify-content: flex-end;
-  min-height: 36px;
 }
-
 .nv-rail-main {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-bottom: 10px;
+  gap: 4px;
 }
-
-.nv-rail :is(.nv-rail-btn, .nv-rail-icon, .nv-rail-chat) {
+.nv-rail :is(.nv-rail-btn, .nv-rail-icon),
+.nv-chat-action {
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 38px;
-  padding: 0 10px;
+  gap: 8px;
+  min-width: 0;
+  min-height: var(--v2-tap, 44px);
+  padding: 8px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--v2-radius-sm);
   color: inherit;
-  font: inherit;
-  font-size: 0.95rem;
-  text-align: left;
   background: transparent;
+  font: inherit;
+  font-size: var(--v2-text-sm);
   cursor: pointer;
 }
-
+.nv-rail-btn {
+  width: 100%;
+}
 .nv-rail .nv-rail-icon {
-  width: 38px;
+  width: 44px;
   justify-content: center;
-  padding: 0;
 }
-
-.nv-rail :is(.nv-rail-btn, .nv-rail-icon, .nv-rail-chat):hover,
-.nv-rail :is(.nv-rail-btn, .nv-rail-icon, .nv-rail-chat):focus-visible,
-.nv-rail .nv-rail-chat.active {
-  background: var(--v2-surface-2, #1f2530);
-}
-
-.nv-rail .nv-rail-btn i {
-  width: 18px;
-  color: var(--v2-accent, #6d8cff);
-  text-align: center;
-}
-
-.nv-rail .nv-rail-icon span {
+.nv-rail-icon span {
   display: none;
 }
-
-.nv-rail [hidden] {
-  display: none !important;
+.nv-rail :is(.nv-rail-btn, .nv-rail-icon):hover,
+.nv-rail-btn[aria-current="page"],
+.nv-chat-action:hover {
+  background: var(--v2-surface-2);
 }
-
-.nv-rail-title {
-  margin: 4px 10px 2px;
-  color: var(--v2-muted, #9aa4b2);
-  font-size: 0.78rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+.nv-rail :is(.nv-rail-btn, .nv-rail-icon):focus-visible,
+.nv-chat-action:focus-visible {
+  box-shadow: var(--v2-focus);
 }
-
-.nv-rail-recent {
+.nv-rail-btn i,
+.nv-chat-action i {
+  color: var(--v2-accent);
+  text-align: center;
+}
+.nv-chat-actions {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+.nv-chat-action {
+  justify-content: center;
+  min-width: 44px;
+}
+#nvNavigationStatus:empty {
+  display: none;
+}
+#nvNavigationStatus {
+  position: absolute;
+  inset: 100% 0 auto;
+  background: var(--v2-surface);
+  padding: 8px;
 }
 
-.nv-rail .nv-rail-chat {
-  display: block;
-  min-height: 34px;
-  overflow: hidden;
-  color: var(--v2-text, #eef1f5);
-  font-size: 0.9rem;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.nv-rail .nv-rail-all {
-  margin-top: 4px;
-  color: var(--v2-muted, #9aa4b2);
-}
-
-/* Computer: the bar stands on the left and the app moves over. */
 @media (min-width: 901px) {
-  body.nv-rail-on:has(#appShell:not([hidden])) #appShell {
-    margin-left: var(--nv-rail-w, 248px) !important;
-    width: calc(100% - var(--nv-rail-w, 248px)) !important;
-    max-width: calc(100% - var(--nv-rail-w, 248px)) !important;
-  }
-
   body.nv-rail-on {
-    --nv-rail-w: 248px;
+    --nv-rail-w: 176px;
   }
-
-  /* Folded: a narrow bar, but every button keeps its name under the icon. */
-  body.nv-rail-on.nv-rail-folded,
-  body.nv-rail-folded:has(#appShell:not([hidden])) .nv-rail {
+  body.nv-rail-on:has(#appShell:not([hidden])) #appShell {
+    margin-left: var(--nv-rail-w) !important;
+    width: calc(100% - var(--nv-rail-w)) !important;
+    max-width: calc(100% - var(--nv-rail-w)) !important;
+  }
+  body:has(#appShell:not([hidden])) .nv-rail {
+    inset: 0 auto 0 0;
+    width: var(--nv-rail-w);
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 8px;
+    border-right: 1px solid var(--v2-border);
+  }
+  /* Folded: every section retains its label. */
+  body.nv-rail-folded:has(#appShell:not([hidden])) .nv-rail,
+  body.nv-rail-on.nv-rail-folded {
     --nv-rail-w: 84px;
   }
-
-  body.nv-rail-folded .nv-rail :is(.nv-rail-title, .nv-rail-recent) {
-    display: none;
-  }
-
-  body.nv-rail-folded .nv-rail .nv-rail-btn {
+  body.nv-rail-folded .nv-rail-btn {
     flex-direction: column;
     justify-content: center;
-    gap: 3px;
-    min-height: 52px;
-    padding: 6px 2px;
+    gap: 4px;
     text-align: center;
   }
-
-  body.nv-rail-folded .nv-rail .nv-rail-btn span {
+  body.nv-rail-folded .nv-rail-btn span {
     display: block;
     max-width: 100%;
-    font-size: 0.68rem;
-    line-height: 1.15;
-    white-space: normal;
     overflow-wrap: anywhere;
   }
-
-  body.nv-rail-folded .nv-rail .nv-rail-head {
+  body.nv-rail-folded .nv-rail-head {
     justify-content: center;
   }
 }
-
-/* Phone: the bar slides in from the ☰ button next to the logo. */
+/* Phone: all four sections always available. The chat is sized ABOVE the bar. */
 @media (max-width: 900px) {
-  body:has(#appShell:not([hidden])) .nv-rail-menu {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 auto;
-    width: 40px;
-    height: 40px;
-    margin-right: 4px;
-    border: 0;
-    border-radius: 10px;
-    color: var(--v2-text, #eef1f5);
-    background: transparent;
-    font-size: 1.1rem;
+  html[data-ui="v2"] body:has(#appShell:not([hidden])) #appShell.app-shell,
+  html[data-ui="v2"]
+    body:has(#appShell:not([hidden]))
+    #appShell
+    #chat-container {
+    height: calc(
+      100dvh - var(--v2-bar-height) - env(safe-area-inset-bottom, 0px)
+    ) !important;
+    max-height: calc(
+      100dvh - var(--v2-bar-height) - env(safe-area-inset-bottom, 0px)
+    ) !important;
+    min-height: 0 !important;
   }
-
-  .nv-rail-menu span,
-  .nv-rail-head {
-    display: none !important;
-  }
-
   body:has(#appShell:not([hidden])) .nv-rail {
-    width: min(300px, 84vw);
-    z-index: 1001;
-    transform: translateX(-102%);
-    transition: transform 0.2s ease;
+    inset: auto 0 0;
+    width: 100%;
+    height: calc(var(--v2-bar-height) + env(safe-area-inset-bottom, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-top: 1px solid var(--v2-border);
   }
-
-  body.nv-rail-open:has(#appShell:not([hidden])) .nv-rail {
-    transform: none;
+  body.nv-keyboard-open:has(#appShell:not([hidden])) .nv-rail {
+    display: none;
   }
-
-  body.nv-rail-open:has(#appShell:not([hidden])) .nv-rail-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 1000;
-    display: block;
-    background: rgba(0, 0, 0, 0.5);
+  html[data-ui="v2"]
+    body.nv-keyboard-open:has(#appShell:not([hidden]))
+    #appShell.app-shell,
+  html[data-ui="v2"]
+    body.nv-keyboard-open:has(#appShell:not([hidden]))
+    #appShell
+    #chat-container {
+    height: var(--nv-visual-height, 100dvh) !important;
+    max-height: var(--nv-visual-height, 100dvh) !important;
+  }
+  .nv-rail-head {
+    display: none;
+  }
+  .nv-rail-main {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0;
+  }
+  .nv-rail-btn {
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    padding: 4px 2px;
+    text-align: center;
+  }
+  .nv-rail-btn span {
+    white-space: normal;
+  }
+  .nv-chat-action span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .nv-chat-action {
+    padding: 4px;
+  }
+  #brandAccountBtn {
+    min-height: var(--v2-tap, 44px);
+  }
+  #brandAccountBar {
+    gap: 4px;
+  }
+  #brandAccountBar .brand-account-text small {
+    display: none;
+  }
+  #appShell .composer-pickers .composer-bar-btn {
+    min-height: var(--v2-tap, 44px) !important;
+  }
+}
+@media (max-width: 360px) {
+  #brandAccountBar .brand-account-text {
+    display: none;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .nv-rail {
-    transition: none !important;
+/* Shared cards and live state use the existing v2 tokens. */
+html[data-ui="v2"] .v2-skill-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--v2-border);
+  border-radius: var(--v2-radius-md);
+  color: var(--v2-text);
+  background: var(--v2-surface-2);
+}
+html[data-ui="v2"] .v2-skill-card h4 {
+  margin: 0;
+  font-size: var(--v2-text-md);
+}
+html[data-ui="v2"] .v2-skill-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--v2-text-sm);
+}
+html[data-ui="v2"] .v2-skill-card .v2-skill-status {
+  color: var(--v2-muted);
+}
+html[data-ui="v2"] .v2-skill-card label {
+  display: grid;
+  gap: 4px;
+}
+html[data-ui="v2"] .v2-skill-card :is(input, textarea, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--v2-tap);
+  color: var(--v2-text);
+  background: var(--v2-surface);
+  border: 1px solid var(--v2-border);
+  padding: 8px;
+  border-radius: var(--v2-radius-sm);
+  font: inherit;
+}
+html[data-ui="v2"] .v2-skill-card button {
+  min-height: var(--v2-tap);
+}
+html[data-ui="v2"] .v2-skill-card .v2-skill-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+html[data-ui="v2"] .v2-skill-card .v2-skill-actions > * {
+  flex: 1 1 120px;
+}
+html[data-ui="v2"] .v2-skill-select {
+  font: inherit;
+  min-height: var(--v2-tap);
+  color: var(--v2-text);
+  background: var(--v2-surface);
+  border: 1px solid var(--v2-border);
+  border-radius: var(--v2-radius-sm);
+  padding: 6px;
+}
+html[data-ui="v2"] #appShell #modelPickerMenu #councilModeBtn {
+  width: 100%;
+  min-height: var(--v2-tap);
+  color: var(--v2-text) !important;
+  background: var(--v2-surface-2) !important;
+  border: 1px solid var(--v2-border) !important;
+  border-radius: var(--v2-radius-sm);
+  box-shadow: none !important;
+}
+html[data-ui="v2"]
+  #appShell
+  #modelPickerMenu
+  #councilModeBtn[aria-pressed="true"] {
+  border-color: var(--v2-accent) !important;
+}
+@media (max-width: 900px) {
+  html[data-ui="v2"] #appShell.workspace-open > #workspacePanel {
+    max-height: calc(
+      100dvh - var(--v2-bar-height) - env(safe-area-inset-bottom, 0px)
+    ) !important;
   }
+  html[data-ui="v2"] .community-overlay,
+  html[data-ui="v2"] .community-drawer,
+  html[data-ui="v2"] #communityModal {
+    max-height: calc(
+      100dvh - var(--v2-bar-height) - env(safe-area-inset-bottom, 0px)
+    );
+  }
+}
+@media (max-width: 600px) {
+  html[data-ui="v2"]
+    #appShell
+    #chat-container
+    .composer-pickers
+    #modelPickerMenu {
+    bottom: calc(120px + var(--v2-bar-height)) !important;
+  }
+}
+
+html[data-ui="v2"] .v2-skill-card [hidden] {
+  display: none !important;
+}
+html[data-ui="v2"] .v2-skill-card input[type="checkbox"] {
+  width: auto;
+  min-height: 24px;
+  accent-color: var(--v2-accent);
+}
+html[data-ui="v2"] #appShell #modelPickerMenu #councilModeBtn i {
+  visibility: visible;
+}
+@media (max-width: 653px) {
+  html[data-ui="v2"] #appShell.workspace-open #brandAccountBar {
+    padding-top: calc(52px + env(safe-area-inset-top, 0px));
+  }
+}
+@media (min-width: 901px) {
+  #appShell.workspace-open .nv-chat-action span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+#nvChatActions #chatOptions {
+  flex: 0 0 auto;
+  margin: 0;
+}
+#nvChatActions #chatOptions > summary {
+  min-width: 44px;
+  min-height: var(--v2-tap, 44px);
+}
+#nvChatActions #chatOptions .chat-options-menu {
+  z-index: 65;
+  color: var(--v2-text);
+  background: var(--v2-surface);
+  border-color: var(--v2-border);
+}
+#nvChatActions #chatOptions .chat-options-menu button {
+  color: var(--v2-text);
+  min-height: var(--v2-tap, 44px);
 }

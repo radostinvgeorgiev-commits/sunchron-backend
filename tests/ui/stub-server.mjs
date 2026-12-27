@@ -1,6 +1,7 @@
 // A tiny stand-in for the NovariumAI server, so the browser robot can click
 // through the real page (public/) without sign-in, secrets or AI cost.
 import http from "node:http";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -183,6 +184,9 @@ export function startStubServer(port = 0) {
   const visitorQuestions = [];
   const feedback = [];
   let library = { assistants: [], prompts: [] };
+  // Mock only: the backend #898 separately verifies real per-owner storage.
+  const personalJobs = { owner: [], member: [] };
+  const draftSkill = { id: "secretary/draft-file", specialist: "secretary", title: "Чернова на имейл", description: "Редактируем текст, без изпращане", mode: "executable", tools: ["personal-email-draft"], artifactType: "text/plain", capabilities: [], recurring: false, costUnits: 0, maximumUnits: 0, inputSchema: { type: "object", required: ["recipient", "subject", "purpose"], properties: { recipient: { type: "string", format: "email", title: "Получател", maxLength: 254 }, subject: { type: "string", title: "Тема", maxLength: 160 }, purpose: { type: "string", title: "Съдържание", maxLength: 2000, format: "textarea" } } } };
   let files = [];
   let avatarProfile = {};
   let causes = [];
@@ -199,7 +203,7 @@ export function startStubServer(port = 0) {
       return json(res, {
         configured: true, registrationEnabled: true, registrationMode: "public",
         authProvider: "identity-platform", googleSignIn: true, authenticated: true,
-        user: { id: "u", email: "robot@example.test", displayName: "Робот", role: memberSession ? "member" : "owner" },
+        user: { id: memberSession ? "u-member" : "u-owner", email: memberSession ? "member@example.test" : "robot@example.test", displayName: "Робот", role: memberSession ? "member" : "owner" },
       });
     }
     if (p === "/health/status") {
@@ -615,6 +619,43 @@ export function startStubServer(port = 0) {
         json(res, { saved: true }, 201);
       });
       return undefined;
+    }
+    if (p === "/api/personal-skills" || p.startsWith("/api/personal-skills/")) {
+      const jobs = personalJobs[memberSession ? "member" : "owner"];
+      if (p === "/api/personal-skills" && req.method === "GET") return json(res, { skills: [draftSkill], jobs, workerConfigured: false, workerStatus: "not_configured" });
+      if (p === "/api/personal-skills" && req.method === "POST") {
+        let body = "";
+        req.on("data", (chunk) => body += chunk);
+        req.on("end", () => {
+          const sent = JSON.parse(body || "{}");
+          if (sent.skillId !== draftSkill.id || sent.budgetUnits !== 0 || !sent.idempotencyKey || !sent.input?.recipient || !sent.input?.subject || !sent.input?.purpose || sent.schedule !== "manual") return json(res, { error: "Невалидна тестова задача" }, 400);
+          const job = { id: createHash("sha256").update(`${memberSession ? "member" : "owner"}:${sent.idempotencyKey}`).digest("hex"), title: sent.title, skillId: sent.skillId, budgetUnits: sent.budgetUnits, schedule: sent.schedule, status: "ready" };
+          jobs.push(job); return json(res, { job }, 201);
+        });
+        return;
+      }
+      const [, , , rawId, action, artifact] = p.split("/");
+      const id = decodeURIComponent(rawId || "");
+      const job = jobs.find((item) => item.id === id);
+      if (!job) return json(res, { error: "Не е намерена задача" }, 404);
+      if (!action && req.method === "DELETE" && ["completed", "cancelled", "failed"].includes(job.status)) {
+        jobs.splice(jobs.indexOf(job), 1); res.writeHead(204); return res.end();
+      }
+      if (action === "run" && req.method === "POST") {
+        job.status = "completed";
+        const occurrenceAt = "2026-12-27T13:00:00.000Z";
+        const completion = "2026-12-27T13:00:01.000Z";
+        const occurrenceId = createHash("sha256").update(`${job.id}\0${Date.parse(occurrenceAt)}`).digest("hex");
+        const result = { occurrenceId, occurrenceAt, costUnits: 0, completedAt: completion, artifacts: [{ id: "email", filename: "email-draft.txt", bytes: 10, contentType: "text/plain", sha256: createHash("sha256").update("Mock draft").digest("hex") }] };
+        job.lastRunAt = completion;
+        job.history = [structuredClone(result)];
+        job.result = { ...result, aiProviderCalled: false, evidence: [{ tool: "personal-email-draft", timestamp: occurrenceAt, facts: ["stub: draft, not sent"] }] };
+        return json(res, { job });
+      }
+      if (action === "artifacts" && artifact === "email" && req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "text/plain", "Content-Disposition": 'attachment; filename="email-draft.txt"' }); return res.end("Mock draft");
+      }
+      return json(res, { error: "Неподдържано тестово действие" }, 400);
     }
     if (p === "/chat/assistants") return json(res, { items: ASSISTANTS });
     if (p.startsWith("/api/share/") && req.method === "GET") return json(res, { shared: false });

@@ -1,7 +1,5 @@
-// "Специалисти (30) + Скилове" for the v2 shell: lazy-loaded sheet showing
-// the 8 core specialists first plus live search across all 30 presets and
-// their real tools from GET /chat/assistants. Text is always set via
-// textContent (never as HTML).
+// Асистенти: search or category first; advice presets and actual executable
+// skills are shown separately. No inferred readiness from role labels.
 import {
   createSheet,
   heading,
@@ -10,6 +8,14 @@ import {
   sheetRow,
   show,
 } from "./sheet.mjs";
+
+import {
+  el,
+  readPersonalSkills,
+  renderSkillForm,
+  skillExecutable,
+  skillReadiness,
+} from "./personal-skills.mjs";
 
 export const TOP_SPECIALIST_IDS = Object.freeze([
   "lawyer",
@@ -33,6 +39,9 @@ const DISCLAIMERS = Object.freeze({
 
 let sheet = null;
 let cachedItems = null;
+let personal = null;
+let custom = null;
+let generation = 0;
 
 export function specialistDisclaimer(id) {
   const key = typeof id === "string" ? id.trim() : "";
@@ -115,28 +124,172 @@ function selectSpecialist(item, dialog, context) {
   );
   dialog.close();
   context?.closeMobileMenu?.();
+  document.getElementById("chatInput")?.focus({ preventScroll: true });
 }
 
-function renderList(container, items, query, dialog, context) {
+const CATEGORIES = Object.freeze({
+  popular: "Основни",
+  personal: "Изпълними умения",
+  all: "Всички консултанти",
+  custom: "Мои асистенти",
+});
+
+function renderList(container, items, query, category, dialog, context) {
   const filtered = filterSpecialists(items, query);
-  if (!filtered.length) {
-    container.replaceChildren(note("Няма намерен специалист за това търсене."));
+  const skills = personal?.skills || [];
+  const nodes = [
+    sheetButton(
+      "Моят аватар (без специалист)",
+      "fa-robot",
+      () => selectSpecialist({ id: "" }, dialog, context),
+      { v2AssistantReset: "" },
+    ),
+  ];
+  if (category === "custom") {
+    nodes.push(heading("Мои асистенти"));
+    if (!custom) nodes.push(note("Личните асистенти не можаха да се заредят."));
+    else
+      for (const item of filterSpecialists(custom, query)) {
+        nodes.push(
+          sheetRow(
+            item.label,
+            "Лична консултантска роля",
+            "fa-user-pen",
+            () => selectSpecialist(item, dialog, context),
+            { v2Specialist: item.id },
+          ),
+        );
+        if (globalThis.SynchronUi?.removeCustomAssistant)
+          nodes.push(
+            sheetButton(`Изтрий ${item.label}`, "fa-trash", async () => {
+              if (
+                !globalThis.confirm(
+                  "Да изтрия ли указанията на този личен асистент?",
+                )
+              )
+                return;
+              if (
+                await globalThis.SynchronUi.removeCustomAssistant(item.rawId)
+              ) {
+                custom = custom.filter((saved) => saved.rawId !== item.rawId);
+                renderList(container, items, query, category, dialog, context);
+              } else
+                container.append(
+                  note(
+                    "Изтриването не е потвърдено. Опитай отново след обновяване.",
+                  ),
+                );
+            }),
+          );
+      }
+    nodes.push(
+      sheetButton(
+        "Нов мой асистент",
+        "fa-plus",
+        () => {
+          dialog.close();
+          context.closeMobileMenu?.();
+          document.dispatchEvent(
+            new CustomEvent("novarium:new-custom-assistant"),
+          );
+        },
+        { v2CustomNew: "" },
+      ),
+    );
+    container.replaceChildren(...nodes);
     return;
   }
-
-  const nodes = [];
-  // One „Свържи ме с истински специалист“ button for the whole list, after the
-  // first specialist that needs it (Юрист and Лекар used to show it twice).
+  if (category !== "all") {
+    const available = skills.filter(
+      (skill) =>
+        !query.trim() ||
+        [skill.title, skill.description, skill.specialist].some((value) =>
+          String(value || "")
+            .toLowerCase()
+            .includes(query.trim().toLowerCase()),
+        ),
+    );
+    nodes.push(heading("Изпълними умения"));
+    if (!personal)
+      nodes.push(
+        note(
+          "Изпълнимите умения още не са достъпни или не могат да бъдат проверени. Можеш да избереш консултант за разговор.",
+        ),
+      );
+    else if (!available.length)
+      nodes.push(note("Няма умения за това търсене."));
+    for (const skill of available) {
+      const card = el("article", "", "v2-skill-card");
+      card.dataset.v2PersonalSkill = skill.id;
+      card.append(
+        el("h4", String(skill.title)),
+        el("p", String(skill.description || "")),
+        el(
+          "p",
+          `Инструменти: ${Array.isArray(skill.tools) ? skill.tools.join(", ") : "Не са потвърдени"}`,
+        ),
+        el("p", `Резултат: ${skill.artifactType || "Не е указан"}`),
+        el(
+          "p",
+          `Цена: ${skillExecutable(skill) ? "0 единици" : "Не е потвърдена"}`,
+        ),
+        el("p", skillReadiness(skill), "v2-skill-status"),
+      );
+      const actions = el("div", "", "v2-skill-actions");
+      const form = el("div");
+      const start = sheetButton("Започни задача", "fa-play", () =>
+        renderSkillForm(skill, form, {
+          ...context,
+          workerConfigured: personal?.workerConfigured,
+          close: () => dialog.close(),
+        }),
+      );
+      start.disabled = !skillExecutable(skill);
+      const settings = sheetButton("Настройки", "fa-sliders", () => {
+        dialog.close();
+        context.closeMobileMenu?.();
+        document.getElementById("brandAccountBtn")?.click();
+      });
+      actions.append(start, settings);
+      card.append(actions, form);
+      nodes.push(card);
+    }
+    if (category === "personal") {
+      container.replaceChildren(...nodes);
+      return;
+    }
+  }
+  nodes.push(
+    heading(
+      query.trim() || category === "all"
+        ? "Консултанти"
+        : "Основни консултанти",
+    ),
+  );
+  // Category-first: show only the top eight initially, then a deliberate
+  // choice of All, or search across every role.
+  const selected =
+    query.trim() || category === "all"
+      ? filtered
+      : partitionSpecialists(filtered).top;
+  if (!selected.length)
+    nodes.push(note("Няма намерен консултант за това търсене."));
   let marketButtonShown = false;
-  const appendCard = (item) => {
+  for (const item of selected) {
     const icon =
       typeof item?.icon === "string" && item.icon.startsWith("fa-")
         ? item.icon
         : "fa-user-tie";
+    const detail = [
+      formatToolsDetail(item),
+      "Консултира в чат; изпълнение на задача не е потвърдено.",
+    ]
+      .filter(Boolean)
+      .join(" · ");
     nodes.push(
       sheetRow(
-        String(item?.label || item?.id || "Специалист"),
-        formatToolsDetail(item),
+        String(item?.label || item?.id || "Консултант"),
+        detail,
         icon,
         () => selectSpecialist(item, dialog, context),
         { v2Specialist: String(item?.id || "") },
@@ -145,57 +298,71 @@ function renderList(container, items, query, dialog, context) {
     const notice = specialistDisclaimer(item?.id);
     if (notice) {
       nodes.push(note(notice.text, { v2SpecialistNotice: item.id }));
-      if (marketButtonShown) return;
-      marketButtonShown = true;
-      nodes.push(
-        sheetButton(
-          notice.marketplaceCta,
-          "fa-store",
-          () => {
-            dialog.close();
-            context?.closeMobileMenu?.();
-            context?.dispatch?.("novarium:marketplace");
-          },
-          { v2SpecialistMarket: item.id },
-        ),
-      );
-    }
-  };
-
-  if (query.trim()) {
-    filtered.forEach(appendCard);
-  } else {
-    const { top, rest } = partitionSpecialists(filtered);
-    if (top.length) {
-      nodes.push(heading("Топ 8 плъгина"));
-      top.forEach(appendCard);
-    }
-    if (rest.length) {
-      nodes.push(heading(`Всички останали (${rest.length})`));
-      rest.forEach(appendCard);
+      if (!marketButtonShown) {
+        marketButtonShown = true;
+        nodes.push(
+          sheetButton(
+            notice.marketplaceCta,
+            "fa-store",
+            () => {
+              dialog.close();
+              context?.closeMobileMenu?.();
+              context?.dispatch?.("novarium:services");
+            },
+            { v2SpecialistMarket: item.id },
+          ),
+        );
+      }
     }
   }
-
   container.replaceChildren(...nodes);
 }
 
 function build(context) {
-  const dialog = createSheet("Плъгини и умения");
+  const dialog = createSheet("Асистенти и умения");
   const search = document.createElement("input");
   search.type = "search";
   search.className = "v2-sheet-search";
-  search.placeholder = "Търси плъгин или умение…";
-  search.setAttribute("aria-label", "Търси плъгин или умение");
-
+  search.placeholder = "Търси асистент или умение…";
+  search.setAttribute("aria-label", "Търси асистент или умение");
+  const category = el("select", "", "v2-skill-select");
+  category.setAttribute("aria-label", "Категория асистенти");
+  category.dataset.v2SpecialistCategory = "";
+  for (const [value, label] of Object.entries(CATEGORIES)) {
+    const option = el("option", label);
+    option.value = value;
+    category.append(option);
+  }
   const list = document.createElement("div");
   list.className = "v2-sheet-list";
   list.dataset.v2SpecialistsList = "";
-
-  search.addEventListener("input", () => {
-    if (cachedItems) renderList(list, cachedItems, search.value, dialog, context);
-  });
-
-  dialog.append(heading("Плъгини (33) · Скилове"), search, list);
+  list.setAttribute("aria-live", "polite");
+  const render = () => {
+    if (cachedItems)
+      renderList(
+        list,
+        cachedItems,
+        search.value,
+        category.value,
+        dialog,
+        context,
+      );
+  };
+  search.addEventListener("input", render);
+  category.addEventListener("change", render);
+  dialog.append(heading("Асистенти и умения"), search, category, list);
+  const shell = document.getElementById("appShell");
+  if (shell)
+    new MutationObserver(() => {
+      if (!shell.hidden) return;
+      generation++;
+      cachedItems = null;
+      personal = null;
+      custom = null;
+      search.value = "";
+      list.replaceChildren();
+      dialog.close();
+    }).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
   return dialog;
 }
 
@@ -203,15 +370,57 @@ export function open(context, { fetchImpl } = {}) {
   if (!sheet) sheet = build(context);
   const list = sheet.querySelector("[data-v2-specialists-list]");
   const search = sheet.querySelector('input[type="search"]');
-  list.replaceChildren(note("Зареждам плъгините…"));
+  const category = sheet.querySelector("[data-v2-specialist-category]");
+  // Never reuse another session's catalogue/job state or late response.
+  cachedItems = null;
+  personal = null;
+  custom = null;
+  search.value = "";
+  category.value = "popular";
+  const work = ++generation;
+  list.replaceChildren(note("Зареждам асистентите…"));
   show(sheet);
-  return fetchSpecialists(fetchImpl).then((items) => {
-    if (!items) {
-      list.replaceChildren(note("Не можах да заредя списъка с плъгини."));
+  const fetchCustom = async () => {
+    try {
+      const response = await (fetchImpl || globalThis.fetch)("/api/library", {
+        cache: "no-store",
+        credentials: "same-origin",
+      });
+      if (!response.ok) return null;
+      const data = await response.json();
+      return Array.isArray(data?.assistants)
+        ? data.assistants
+            .filter(
+              (item) =>
+                typeof item.id === "string" && typeof item.name === "string",
+            )
+            .map((item) => ({
+              id: `custom:${item.id}`,
+              rawId: item.id,
+              label: item.name,
+              icon: "fa-user-pen",
+            }))
+        : null;
+    } catch {
+      return null;
+    }
+  };
+  return Promise.all([
+    fetchSpecialists(fetchImpl),
+    readPersonalSkills(fetchImpl),
+    fetchCustom(),
+  ]).then(([items, data, own]) => {
+    if (work !== generation) return sheet;
+    personal = data;
+    custom = own;
+    if (!items && !data && !own) {
+      list.replaceChildren(
+        note("Не можах да заредя асистентите. Затвори и опитай отново."),
+      );
       return sheet;
     }
-    cachedItems = items;
-    renderList(list, items, search?.value || "", sheet, context);
+    cachedItems = items || [];
+    renderList(list, cachedItems, search.value, category.value, sheet, context);
     return sheet;
   });
 }

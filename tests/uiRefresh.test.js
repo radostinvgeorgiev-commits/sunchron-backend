@@ -82,7 +82,7 @@ test("composer has one plus, one microphone, model/advice and send; new chat sta
     assert.match(composer, new RegExp(`id="${id}"`, "u"));
   }
   assert.doesNotMatch(composer, /id="newChatBtn"|id="voiceBtn"|id="talkBtn"|id="workModeToolbarBtn"/u);
-  assert.match(refresh, /Keep the new-chat action in the sidebar/u);
+  assert.match(refresh, /Keep the new-chat action in navigation/u);
   assert.match(html, /id="newChatBtn"/u);
 });
 

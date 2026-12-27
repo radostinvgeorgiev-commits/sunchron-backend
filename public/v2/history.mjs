@@ -1,21 +1,12 @@
 // "История" sheet: shows the existing conversation search and list in a clean
 // dialog so the person can switch or search chats without a sidebar drawer.
-import { createSheet, heading, sheetButton, show } from "./sheet.mjs";
+import { createSheet, heading, show } from "./sheet.mjs";
 
 let sheet = null;
 let body = null;
 
 function build() {
   const dialog = createSheet("История на разговорите");
-  const actions = document.createElement("div");
-  actions.className = "v2-sheet-list";
-  actions.append(
-    sheetButton("Нов разговор", "fa-pen-to-square", () => {
-      dialog.close();
-      document.getElementById("newChatBtn")?.click();
-    }),
-  );
-
   body = document.createElement("div");
   body.className = "v2-history-sheet-body";
   body.addEventListener("click", (event) => {
@@ -24,7 +15,7 @@ function build() {
     }
   });
 
-  dialog.append(heading("История на разговорите"), actions, body);
+  dialog.append(heading("История на разговорите"), body);
   return dialog;
 }
 

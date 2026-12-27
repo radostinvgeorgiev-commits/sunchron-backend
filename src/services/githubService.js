@@ -472,6 +472,13 @@ export function pullRequestNumberOf(message) {
   return match ? Number(match[1]) : 0;
 }
 
+const latestMergedMainAsked = (text) =>
+  /(?:последн[а-я]*|най-нов[а-я]*|latest|last|recent).{0,55}(?:сл[яе]т[а-я]*|merged|merge)(?:.{0,30}(?:\bpr\b|pull[\s-]*request|пул[\s-]*рек[а-я]*))?|(?:сл[яе]т[а-я]*|merged).{0,30}(?:\bpr\b|pull[\s-]*request).{0,25}(?:последн[а-я]*|latest|last)/iu.test(text);
+const mainHeadAsked = (text) =>
+  /(?:\bmain\b.{0,35}\b(?:sha|commit|head)\b|\b(?:sha|commit|head)\b.{0,35}\bmain\b|комит[а-я]*.{0,35}\bmain\b)/iu.test(text);
+const githubOverviewAsked = (text) =>
+  /(?:\bgithub\b|ги[тд][\s-]*хъб).{0,35}(?:overview|обзор|общ\s+статус|състояние)|(?:overview|обзор|общ\s+статус|състояние).{0,35}(?:\bgithub\b|ги[тд][\s-]*хъб)/iu.test(text);
+
 export function isGitHubReadRequest(message) {
   const text = typeof message === "string" ? message.trim().toLowerCase() : "";
   return (
@@ -479,6 +486,8 @@ export function isGitHubReadRequest(message) {
       text,
     ) ||
     pullRequestNumberOf(text) > 0 ||
+    mainHeadAsked(text) ||
+    (latestMergedMainAsked(text) && /(?:\bpr\b|pull[\s-]*request|пул[\s-]*рек|\bmain\b)/iu.test(text)) ||
     /\b(commit|комит|хранилищ|репозитор)/u.test(text) ||
     /последн(?:ата|ите)\s+промян/u.test(text)
   );
@@ -737,6 +746,52 @@ export async function answerGitHubItemStatus(number, readOptions = {}) {
   ].join("\n");
 }
 
+// GitHub's default branch need not be main. An explicit main SHA is
+// fetched from that ref, and always rendered in full.
+async function readMainHead(repository, readOptions) {
+  const data = await githubRequest(`/repos/${repository}/commits?sha=main&per_page=1`, {}, readOptions);
+  const item = Array.isArray(data) ? data[0] : null;
+  if (!item || !/^[a-f0-9]{40}$/iu.test(item.sha || "")) {
+    throw new GitHubServiceError("GitHub не върна проверим SHA на main.", 503, "GITHUB_MAIN_SHA_UNAVAILABLE");
+  }
+  return item;
+}
+
+// A closed PR is not necessarily merged. Sort by updated timestamp and
+// compare actual merged_at; updated_at can be later because of any comment.
+// Read a bounded number of pages, claiming latest only once an older
+// update boundary proves no unexamined PR could have merged later.
+async function readLatestMergedMain(repository, readOptions) {
+  let latest = null;
+  let checked = 0;
+  let complete = false;
+  for (let page = 1; page <= 3; page++) {
+    const rows = await githubRequest(`/repos/${repository}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=${page}`, {}, readOptions);
+    if (!Array.isArray(rows)) throw new GitHubServiceError("GitHub не върна списък на затворените PR.", 503, "GITHUB_MERGED_PR_UNAVAILABLE");
+    checked += rows.length;
+    for (const row of rows) {
+      const mergedAt = Date.parse(row?.merged_at || "");
+      if (row?.base?.ref === "main" && Number.isSafeInteger(row.number) && row.number > 0 && Number.isFinite(mergedAt) &&
+          (!latest || mergedAt > Date.parse(latest.merged_at))) latest = row;
+    }
+    const lastUpdated = Date.parse(rows.at(-1)?.updated_at || "");
+    if (rows.length < 100 || (latest && Number.isFinite(lastUpdated) && lastUpdated <= Date.parse(latest.merged_at))) {
+      complete = true;
+      break;
+    }
+  }
+  return { latest, checked, complete };
+}
+
+function mergedMainLine({ latest, checked, complete }) {
+  if (!latest) return complete ? "Няма слети Pull Request-и към main." : `Не намерих слят Pull Request към main сред ${checked} проверени; не е доказано, че няма други.`;
+  return [
+    `${complete ? "Последен слят Pull Request към main" : `Най-нов слят Pull Request сред ${checked} проверени (непълен преглед)`}: #${latest.number} — ${latest.title || ""}.`,
+    `Слят: ${latest.merged_at}${/^[a-f0-9]{40}$/iu.test(latest.merge_commit_sha || "") ? `; merge SHA: ${latest.merge_commit_sha}` : ""}.`,
+    ...(latest.html_url ? [latest.html_url] : []),
+  ].join("\n");
+}
+
 export async function answerGitHubReadRequest(message, readOptions = {}) {
   if (
     !isGitHubReadRequest(message) &&
@@ -752,15 +807,39 @@ export async function answerGitHubReadRequest(message, readOptions = {}) {
       await getPullRequestDetails(pullNumber, getConfiguredRepository(), readOptions),
     );
   }
-  const architectureAnswer = await answerRepositoryArchitectureQuestion(
-    text,
-    readOptions,
-  );
+  const architectureAnswer = await answerRepositoryArchitectureQuestion(text, readOptions);
   if (architectureAnswer) return architectureAnswer;
   const asksForOpenPullRequests =
-    /(?:отворен(?:и|ите)?\s+(?:pull\s*request|pr)|(?:pull\s*request|pr)(?:-а|-и|s)?\s+.*отворен|колко\s+.*(?:pull\s*request|pr))/iu.test(
-      text,
-    );
+    /(?:отворен(?:и|ите)?\s+(?:pull\s*request|pr)|(?:pull\s*request|pr)(?:-а|-и|s)?\s+.*отворен|колко\s+.*(?:pull\s*request|pr))/iu.test(text);
+  const asksForDetails =
+    /(?:кои|изброй|файлов|файли|diff|разлик|подробност|какво точно|във всеки файл)/u.test(text);
+  const overview = githubOverviewAsked(text);
+  const wantsMain = mainHeadAsked(text) || overview;
+  const wantsMerged = latestMergedMainAsked(text) || overview;
+  if (wantsMerged || (wantsMain && (!asksForDetails || asksForOpenPullRequests))) {
+    const repository = getConfiguredRepository();
+    const [main, merged, summary, openPulls] = await Promise.all([
+      wantsMain ? readMainHead(repository, readOptions) : null,
+      wantsMerged ? readLatestMergedMain(repository, readOptions) : null,
+      overview ? getGitHubReadOverview({ repository, limit: 5, accessToken: normalizeAccessToken(readOptions) }) : null,
+      asksForOpenPullRequests ? listOpenPullRequests(repository, 50, readOptions) : null,
+    ]);
+    return [
+      `GitHub — ${repository} (само за четене).`,
+      ...(main ? [`main SHA: ${main.sha}`, `Последният commit в main е ${main.sha} — ${main.commit?.message || ""}`] : []),
+      ...(merged ? [mergedMainLine(merged)] : []),
+      ...(openPulls ? [
+        `Отворени Pull Request-и: ${openPulls.length === 50 ? "поне 50" : openPulls.length}.`,
+        ...openPulls.map(pr => `• #${pr.number} — ${pr.title}${pr.draft ? " (draft)" : ""}`),
+      ] : []),
+      ...(summary ? [
+        `Отворени PR (до 5): ${summary.pullRequests.length}.`,
+        ...summary.pullRequests.map(pr => `• #${pr.number} — ${pr.title}`),
+        `Отворени задачи (до 5): ${summary.issues.length}.`,
+        `Последни GitHub Actions (до 5): ${summary.workflowRuns.map(run => `${run.name || run.workflowName || "Workflow"}: ${run.conclusion || run.status || "неизвестно"}`).join("; ") || "няма върнати записи"}.`,
+      ] : []),
+    ].join("\n");
+  }
   if (asksForOpenPullRequests) {
     const repository = getConfiguredRepository();
     const asksForLatestCommit =
@@ -784,10 +863,6 @@ export async function answerGitHubReadRequest(message, readOptions = {}) {
     ].join("\n");
   }
   const explicitRef = message.match(/\b[a-f0-9]{7,40}\b/iu)?.[0];
-  const asksForDetails =
-    /(?:кои|изброй|файлов|файли|diff|разлик|подробност|какво точно|във всеки файл)/u.test(
-      text,
-    );
 
   if (asksForDetails) {
     const ref =

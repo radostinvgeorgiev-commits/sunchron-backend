@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import express from "express";
+import request from "supertest";
+
+process.env.NODE_ENV = "test";
+process.env.MEMORY_BACKEND = "local";
+process.env.PERSISTENCE_BACKEND = "local";
+process.env.GITHUB_API_URL = "https://github.test";
+process.env.GITHUB_REPOSITORY = "fixture-owner/fixture-repo";
+process.env.GOOGLE_CLOUD_PROJECT = "fixture-project";
+process.env.K_SERVICE = "fixture-service";
+process.env.K_REVISION = "fixture-revision";
+process.env.APP_COMMIT_SHA = "b".repeat(40);
+// A configured (synthetic) provider must not be used, even as a planner.
+process.env.OPENAI_API_KEY = "fixture-only";
+const { default: router, detectExplicitOwnerReadRequests } = await import("../src/routes/chat.js");
+const { saveConversationTurn, listConversationMessages } = await import("../src/services/memoryService.js");
+const { answerGitHubReadRequest } = await import("../src/services/githubService.js");
+const { RUNTIME_LOG_CAPABILITY } = await import("../src/services/runtimeLogService.js");
+
+const fullSha = "a".repeat(40);
+const mergeSha = "c".repeat(40);
+const merged = { number: 913, title: "Synthetic merge", base: { ref: "main" }, merged_at: "2026-12-27T13:00:00Z", updated_at: "2026-12-27T13:00:00Z", merge_commit_sha: mergeSha };
+const prompt = "Провери GitHub и кажи последния слят PR и SHA на main.";
+function api(role = "owner") {
+  return request(express().use(express.json(), (req, res, next) => {
+    if (!role) return res.status(401).end();
+    req.owner = { role, memoryOwnerId: `fixture-direct-${role}` };
+    next();
+  }, router));
+}
+const post = (host, text, sessionId, role = "owner") =>
+  api(role).post("/chat").set("Host", host).send({ message: text, sessionId, primaryAvatar: true });
+
+function fake(t, overrides = {}) {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options = {}) => {
+    const u = new URL(url);
+    calls.push({ host: u.hostname, path: u.pathname + u.search, method: options.method || "GET", body: options.body ? JSON.parse(options.body) : null });
+    if (u.hostname === "github.test") {
+      assert.equal(options.method || "GET", "GET");
+      if (u.pathname.endsWith("/commits") && u.searchParams.get("sha") === "main")
+        return Response.json([{ sha: fullSha, commit: { message: "Synthetic head" } }]);
+      if (u.pathname.endsWith("/pulls") && u.searchParams.get("state") === "closed") {
+        assert.equal(u.searchParams.get("base"), "main");
+        assert.equal(u.searchParams.get("sort"), "updated");
+        return Response.json(overrides.closed?.(u) || [
+          { number: 914, title: "Closed without merge", base: { ref: "main" }, merged_at: null, updated_at: "2026-12-27T14:00:00Z" },
+          { ...merged, number: 912, title: "Older merge commented recently", merged_at: "2026-12-26T13:00:00Z", updated_at: "2026-12-27T13:30:00Z" },
+          merged,
+        ]);
+      }
+      if (u.pathname.endsWith("/commits"))
+        return Response.json([{ sha: fullSha, commit: { message: "Fixture latest" } }]);
+      if (u.pathname.endsWith("/pulls")) return Response.json([]);
+      if (u.pathname.endsWith("/issues")) return Response.json([]);
+      if (u.pathname.endsWith("/actions/runs")) return Response.json({ workflow_runs: [] });
+      if (u.pathname.endsWith("/fixture-repo")) return Response.json({ full_name: "fixture-owner/fixture-repo", default_branch: "not-main" });
+    }
+    if (u.hostname === "metadata.google.internal") return Response.json({ access_token: "fixture-token" });
+    if (u.hostname === "logging.googleapis.com") return Response.json({ entries: [{ timestamp: "2026-12-27T13:00:00Z", severity: "ERROR", textPayload: "failed step secret fixture@example.test", resource: { labels: { revision_name: "fixture-revision" } } }] });
+    throw new Error(`Unexpected synthetic outbound request: ${u.hostname}${u.pathname}`);
+  });
+  return calls;
+}
+test("owner explicit latest merged PR/main SHA uses only exact real read adapters, no planner", async t => {
+  const calls = fake(t);
+  const r = await post("cloudaicore.com", prompt, "fixture-owner-main").expect(200);
+  assert.match(r.text, /"mode":"verified-tool-output"/u);
+  assert.match(r.text, /"ok":true/u);
+  assert.ok(r.text.includes(fullSha));
+  assert.ok(r.text.includes(mergeSha));
+  assert.match(r.text, /#913 — Synthetic merge/u);
+  assert.doesNotMatch(r.text, /Closed without merge|Older merge commented|transientReply/u);
+  assert.deepEqual(calls.map(x => x.host), ["github.test", "github.test"]);
+  assert.ok(calls.some(x => x.path.includes("commits?sha=main")));
+  assert.ok(calls.some(x => x.path.includes("pulls?state=closed&base=main")));
+});
+test("Cloud Run explicit status reads serving metadata with zero outbound requests", async t => {
+  const calls = fake(t);
+  const r = await post("cloudaicore.com", "Покажи Cloud Run статус", "fixture-owner-run").expect(200);
+  assert.match(r.text, /fixture-service/u);
+  assert.match(r.text, /fixture-revision/u);
+  assert.match(r.text, /"mode":"verified-tool-output"/u);
+  assert.deepEqual(calls, []);
+});
+test("consumer owner host link and previous yes are honest, no Github/model calls; members denied", async t => {
+  const calls = fake(t);
+  const r = await post("novariumai.com", prompt, "fixture-consumer-main").expect(200);
+  assert.match(r.text, /https:\/\/cloudaicore.com\/owner/u);
+  assert.match(r.text, /"ok":false/u);
+  assert.match(r.text, /"capabilities":\[\]/u);
+  await saveConversationTurn("fixture-consumer-yes", "Провери GitHub", "Мога да проверя GitHub Read. Да продължа ли?", "fixture-direct-owner");
+  const yes = await post("novariumai.com", "да", "fixture-consumer-yes").expect(200);
+  assert.match(yes.text, /owner-read-unavailable/u);
+  await post("cloudaicore.com", prompt, "fixture-member", "member").expect(403);
+  await post("cloudaicore.com", prompt, "fixture-anon", null).expect(401);
+  assert.deepEqual(calls, []);
+});
+test("explicit tool invocation and compound reads stay deterministic, log content transient", async t => {
+  const calls = fake(t);
+  const explicit = await post("cloudaicore.com", "Използвай инструмента read_runtime_logs и покажи последните 5 логове от Cloud Run.", "fixture-use-logs").expect(200);
+  assert.match(explicit.text, /read_runtime_logs/u);
+  assert.equal(calls.find(x => x.host === "logging.googleapis.com").body.pageSize, 5);
+  calls.length = 0;
+  const r = await post("cloudaicore.com", "Провери GitHub и Cloud Run статуса и прочети последните 2 логове от Cloud Run с текст", "fixture-compound").expect(200);
+  assert.ok(r.text.includes("fixture-service") && r.text.includes("Fixture latest"));
+  assert.match(r.text, /failed step/u);
+  assert.doesNotMatch(r.text, /fixture@example.test/u);
+  assert.equal(r.headers["x-novarium-transient-reply"], "runtime-logs");
+  assert.deepEqual(calls.map(x => x.host).sort(), ["github.test", "logging.googleapis.com", "metadata.google.internal"].sort());
+  const history = await listConversationMessages("fixture-compound", undefined, "fixture-direct-owner");
+  assert.doesNotMatch(history.at(-1).content, /failed step|Fixture latest/u);
+  assert.match(history.at(-1).content, /не се пази в историята/u);
+});
+test("read-only fast path is strict about current command; no quoted instructions, writes or unrelated tools", () => {
+  for (const text of [
+    "да", "Напиши пример: Покажи GitHub overview", "Как да прочета GitHub?",
+    "Покажи GitHub и изпрати имейл", "Провери календара и GitHub",
+    "Слей PR #913 в GitHub", "Провери GitHub и не използвай инструменти",
+    "Покажи ми описание на GitHub", "Провери GitHub и промени README",
+  ]) assert.deepEqual(detectExplicitOwnerReadRequests(text), [], text);
+  for (const text of [prompt, "Покажи SHA на main", "Провери GitHub и не прави промени", "Покажи Cloud Run статус"])
+    assert.equal(detectExplicitOwnerReadRequests(text).length, 1, text);
+  assert.deepEqual(detectExplicitOwnerReadRequests("Провери GitHub и Cloud Run статуса и прочети последните 2 логове от Cloud Run").map(r => r.capability), ["infrastructure.googlecloud.read", "code.read", RUNTIME_LOG_CAPABILITY]);
+});
+test("bounded merged-PR pagination does not claim exact latest when unseen newer merges are possible", async t => {
+  const calls = fake(t, { closed: () => Array.from({ length: 100 }, (_, i) => ({ number: i + 1, base: { ref: "main" }, updated_at: "2026-12-27T14:00:00Z", merged_at: i === 0 ? merged.merged_at : null, title: "Fixture bounded" })) });
+  const reply = await answerGitHubReadRequest(prompt);
+  assert.match(reply, /непълен преглед/u);
+  assert.doesNotMatch(reply, /Последен слят Pull Request към main/u);
+  assert.equal(calls.filter(x => x.path.includes("state=closed")).length, 3);
+});
+
+test("typed owner read overrides an old clarification and honors own disabled tool", async t => {
+  const calls = fake(t);
+  await saveConversationTurn("fixture-prior-clarification", "Друго", "Кое точно имаш предвид?", "fixture-direct-owner", { replySource: "avatar-clarification-question" });
+  const result = await post("cloudaicore.com", prompt, "fixture-prior-clarification").expect(200);
+  assert.match(result.text, /verified-tool-output/u);
+  assert.ok(result.text.includes(fullSha));
+  calls.length = 0;
+  const { getToolSwitchService } = await import("../src/services/toolSwitchService.js");
+  const service = getToolSwitchService();
+  const identity = { role: "owner", memoryOwnerId: "fixture-direct-owner" };
+  await service.set(identity.memoryOwnerId, identity, "github-read", false);
+  try {
+    const blocked = await post("cloudaicore.com", prompt, "fixture-off").expect(403);
+    assert.equal(blocked.body.code, "TOOL_SWITCHED_OFF");
+    assert.deepEqual(calls, []);
+  } finally { await service.set(identity.memoryOwnerId, identity, "github-read", true); }
+});
+
+test("separately asked GitHub overview and main/merge clauses are combined without planner", async t => {
+  const calls = fake(t);
+  const message = "Покажи GitHub overview и покажи последния слят PR и SHA на main.";
+  assert.equal(detectExplicitOwnerReadRequests(message).length, 1);
+  const r = await post("cloudaicore.com", message, "fixture-overview").expect(200);
+  assert.ok(r.text.includes(fullSha));
+  assert.match(r.text, /#913 — Synthetic merge/u);
+  assert.match(r.text, /Отворени PR/u);
+  assert.ok(calls.every(x => x.host === "github.test" && x.method === "GET"));
+});
+
+test("quoted log filters remain literal; never dispatch a command from a filter", async t => {
+  const calls = fake(t);
+  for (const [index, literal] of ["x and show GitHub", "x. show GitHub", "x and прочети Cloud Run", "example and show GitHub"].entries()) {
+    const message = 'read_runtime_logs(source=runtime, contains="' + literal + '", includeText=true)';
+    const parsed = detectExplicitOwnerReadRequests(message);
+    assert.deepEqual(parsed.map(r => r.capability), [RUNTIME_LOG_CAPABILITY]);
+    assert.equal(parsed[0].input.contains, literal);
+    const r = await post("cloudaicore.com", message, "fixture-quoted-log-" + index).expect(200);
+    assert.match(r.text, /verified-tool-output/u);
+    assert.deepEqual(calls.map(x => x.host), ["metadata.google.internal", "logging.googleapis.com"]);
+    assert.ok(calls[1].body.filter.includes('"' + literal + '"'));
+    calls.length = 0;
+  }
+  for (const [index, message] of [
+    'read_runtime_logs(source=runtime, contains="x; show GitHub", includeText=true)',
+    'Провери GitHub и прочети логове от Cloud Run contains="x; show GitHub"',
+    'Провери GitHub и прочети логове от Cloud Run source=unknown',
+    'Провери GitHub и прочети логове от Cloud Run contains="x and show GitHub',
+    'Провери GitHub и read_runtime_logs(source=runtime, contains="x and show GitHub", includeText=bogus)',
+    'read_runtime_logs(source=runtime, contains="x and show GitHub", includeText=true',
+    'read_runtime_logs source=runtime contains=x and show GitHub',
+  ].entries()) {
+    const r = await post("cloudaicore.com", message, "fixture-malformed-log-" + index).expect(400);
+    assert.equal(r.body.code, "RUNTIME_LOGS_INVALID_FILTER", message);
+    assert.deepEqual(calls, [], message);
+  }
+  // An explicit new command outside a correctly closed call may still run.
+  const compound = 'read_runtime_logs(source=runtime, contains="x and show GitHub", includeText=true); Покажи GitHub overview';
+  const r = await post("cloudaicore.com", compound, "fixture-outside-log").expect(200);
+  assert.match(r.text, /verified-tool-output/u);
+  assert.ok(calls.some(x => x.host === "github.test"));
+  assert.ok(calls.find(x => x.host === "logging.googleapis.com").body.filter.includes('"x and show GitHub"'));
+  assert.ok(calls.every(x => ["metadata.google.internal", "logging.googleapis.com", "github.test"].includes(x.host)));
+});

@@ -18,7 +18,7 @@ export function detectRuntimeLogRequest(message) {
   // Bare tool syntax and the explicit call/invoke command are the only
   // exceptions. A quoted or structured message is never a tool invocation.
   const polite = text.replace(/^(?:(?:моля|please)[,\s]+)?(?:(?:може\s+ли\s+да|можеш\s+ли\s+да|can\s+you|could\s+you)\s+)?/iu, "");
-  const directInvoke = /^(?:извикай|изпълни|call|invoke)\s+(?:инструмента\s+|the\s+tool\s+)?`?read_runtime_logs`?(?=\s|[:(]|$)/iu.test(polite) ||
+  const directInvoke = /^(?:извикай|изпълни|използвай|ползвай|call|invoke|use)\s+(?:инструмента\s+|the\s+tool\s+)?`?read_runtime_logs`?(?=\s|[:(]|$)/iu.test(polite) ||
     /^`?read_runtime_logs`?(?:\s*\(|\s+(?:source|build[_\s-]*id|limit|minutes|severity|contains|includeText)\s*[:=]|\s*$)/iu.test(polite);
   const readVerb = /^(?:прочети|прочетеш|прочиташ|покажи|покажеш|провери|изброй|дай|виж|read|show|check|list|fetch|get)(?=\s|:)/iu;
   const recent = /^(?:последните|последни|най-новите|latest|last|recent)(?=\s)/iu;

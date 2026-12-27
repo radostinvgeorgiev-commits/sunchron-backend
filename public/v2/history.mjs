@@ -10,9 +10,10 @@ function build() {
   body = document.createElement("div");
   body.className = "v2-history-sheet-body";
   body.addEventListener("click", (event) => {
-    if (event.target.closest(".conversation-item") && !event.target.closest("button[data-action]")) {
-      dialog.close();
-    }
+    // app.js renders button.conversation[data-session-id], not
+    // .conversation-item. Its own delegated click handler remains intact.
+    const choice = event.target.closest("button[data-session-id]");
+    if (choice && body.querySelector("#conversationList")?.contains(choice)) dialog.close();
   });
 
   dialog.append(heading("История на разговорите"), body);

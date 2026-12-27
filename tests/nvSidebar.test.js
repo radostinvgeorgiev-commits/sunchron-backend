@@ -54,3 +54,10 @@ test("a folded bar keeps every button's name under its icon", () => {
   // The bar itself narrows too: the opening rule wins on an id, so the folded rule names it the same way.
   assert.match(folded, /body\.nv-rail-folded:has\(#appShell:not\(\[hidden\]\)\) \.nv-rail/u);
 });
+
+test("conversation menu's header stacking context beats neon direct chat children", () => {
+  const css = readFileSync(new URL("../public/nv-sidebar.css", import.meta.url), "utf8");
+  const neon = readFileSync(new URL("../public/app-neon.css", import.meta.url), "utf8");
+  assert.match(neon, /#appShell #chat-container\.chatPanel > \*\s*\{[^}]*z-index: 1/u);
+  assert.match(css, /#appShell #chat-container\.chatPanel > #brandAccountBar\s*\{[^}]*z-index: 45/u);
+});

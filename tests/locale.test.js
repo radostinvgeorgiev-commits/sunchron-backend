@@ -210,3 +210,20 @@ test("each additional language offered has a bundled catalog", async () => {
   }
   dom.window.close();
 });
+
+test("all four rail labels and their accessible names use the selected language", async () => {
+  const sidebar = await readPublic("nv-sidebar.js");
+  for (const [language, labels] of [
+    ["bg", ["Чат", "Моят ден", "Хора", "Още"]],
+    ["en", ["Chat", "My day", "People", "More"]],
+    ["de", ["Chat", "Mein Tag", "Personen", "Mehr"]],
+  ]) {
+    const { window } = await render('<!doctype html><body><div id="brandAccountBar"></div></body>', { path: `/?lang=${language}` });
+    try {
+      window.eval(sidebar); await Promise.resolve();
+      const buttons = [...window.document.querySelectorAll("#nvRail .nv-rail-main button")];
+      assert.deepEqual(buttons.map((button) => button.textContent.trim()), labels);
+      assert.deepEqual(buttons.map((button) => button.getAttribute("aria-label")), labels);
+    } finally { window.close(); }
+  }
+});

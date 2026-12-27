@@ -72,6 +72,7 @@
     node.type = "button";
     node.id = item.id;
     node.className = className;
+    node.dataset.nvLabel = item.label;
     node.title = text(item.label);
     node.setAttribute("aria-label", text(item.label));
     if (item.id === "nvRailChat") node.setAttribute("aria-current", "page");
@@ -104,7 +105,8 @@
     document.body.classList.toggle("nv-rail-folded", folded);
     const fold = document.getElementById("nvRailFold");
     if (fold) {
-      const label = text(folded ? "Разгъни менюто" : "Свий менюто");
+      fold.dataset.nvLabel = folded ? "Разгъни менюто" : "Свий менюто";
+      const label = text(fold.dataset.nvLabel);
       fold.title = label;
       fold.setAttribute("aria-label", label);
       fold.querySelector("i").className =
@@ -129,6 +131,17 @@
     status.id = "nvNavigationStatus";
     status.setAttribute("role", "status");
     bar.append(actions, status);
+  }
+
+  function refreshLabels() {
+    for (const control of document.querySelectorAll("#nvRail [data-nv-label], #nvChatActions [data-nv-label]")) {
+      const label = text(control.dataset.nvLabel);
+      control.title = label;
+      control.setAttribute("aria-label", label);
+      const span = control.querySelector("span");
+      if (span) span.textContent = label;
+    }
+    document.getElementById("nvRail")?.setAttribute("aria-label", text("Основни раздели"));
   }
 
   function start() {
@@ -163,6 +176,9 @@
     } catch {}
     setFolded(folded);
     addChatActions();
+    // Dynamic controls may be built before the asynchronous locale catalog
+    // is ready. Re-render from canonical source labels after it loads.
+    globalThis.NovariumLocale?.ready?.then(refreshLabels).catch(() => {});
     // iOS/Android keyboards can resize visualViewport without changing dvh.
     // Hide the tabbar only while a focused chat input is behind the keyboard;
     // restore it as soon as the keyboard/zoom changes or the input blurs.
@@ -193,7 +209,7 @@
     if (!document.getElementById("nvChatActions")) {
       const watch = new MutationObserver(() => {
         addChatActions();
-        if (document.getElementById("nvChatActions")) watch.disconnect();
+        if (document.getElementById("nvChatActions")) { refreshLabels(); watch.disconnect(); }
       });
       watch.observe(document.body, { childList: true, subtree: true });
     }

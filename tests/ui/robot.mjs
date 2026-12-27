@@ -149,6 +149,13 @@ async function openPage(origin, viewport, path = "/") {
   return { page, errors };
 }
 
+async function openConversationActions(page) {
+  const menu = page.locator("#nvChatActions #chatOptions");
+  await menu.locator("summary").waitFor({ state: "visible" });
+  if (await menu.getAttribute("open") === null) await menu.locator("summary").click();
+  await menu.locator(".chat-options-menu").waitFor({ state: "visible" });
+}
+
 async function signedInFlows(origin, requests, label, viewport, feedback, media, memoryWrites = []) {
   const { page, errors } = await openPage(origin, viewport);
   const last = () => page.locator(".assistant-turn").last();
@@ -1153,19 +1160,19 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect(feedback.at(-1).votes?.[0]?.kind === "win", "гласът не е изпратен");
   });
   await step(`${label}: видимо меню за търсене и изтегляне на разговора`, async () => {
-    await page.locator("#nvChatActions #chatOptions > summary").click();
+    await openConversationActions(page);
     await page.locator("#conversationFindBtn").click();
     await page.locator("#conversationQuery").fill("договор");
     expect(await page.locator("#conversationFindCount").isVisible(), "няма резултат за търсене");
     await page.locator("#conversationFindClose").click();
-    await page.locator("#nvChatActions #chatOptions > summary").click();
+    await openConversationActions(page);
     page.once("dialog", (dialog) => dialog.accept());
     const download = page.waitForEvent("download");
     await page.locator("#conversationExportBtn").click();
     expect((await download).suggestedFilename().startsWith("novarium-razgovor-"), "няма текстов експорт");
   });
   await step(`${label}: „Сподели разговора“`, async () => {
-    await page.locator("#nvChatActions #chatOptions > summary").click();
+    await openConversationActions(page);
     await page.locator("#conversationShareBtn").click();
     await page.click(".share-create");
     await page.waitForTimeout(400);
@@ -1868,7 +1875,22 @@ async function leftRail(origin) {
         await page.locator(".v2-history-sheet-body #conversationList button[data-session-id]").first().waitFor({ state: "visible" });
         const history = page.locator(".v2-history-sheet-body #conversationList button[data-session-id]");
         expect(await history.count() >= 12, "скорошните разговори не са достъпни");
+        // The visible close and keyboard Escape must dismiss the route, not
+        // merely make an underlying input visible behind the modal.
+        const historySheet = page.locator(".v2-sheet[open], .v2-panel:not([hidden])").filter({ has: history.first() });
+        await historySheet.locator(".v2-sheet-close").click();
+        await historySheet.waitFor({ state: "hidden" });
+        await page.click("#nvRailAll");
+        await historySheet.waitFor({ state: "visible" });
+        await historySheet.locator(".v2-sheet-close").focus();
+        await page.keyboard.press("Escape");
+        await historySheet.waitFor({ state: "hidden" });
+        await page.click("#nvRailAll");
+        await historySheet.waitFor({ state: "visible" });
+        const openedId = await history.nth(1).getAttribute("data-session-id");
         await history.nth(1).click();
+        await historySheet.waitFor({ state: "hidden" });
+        await page.waitForFunction((id) => [...document.querySelectorAll("#conversationList button.active[data-session-id]")].some((button) => button.dataset.sessionId === id), openedId, { timeout: 5000 });
         await page.locator("#chatInput").waitFor({ state: "visible" });
         await page.click("#nvRailSearch");
         await page.locator("[data-v2-search-input]").waitFor({ state: "visible", timeout: 5000 });

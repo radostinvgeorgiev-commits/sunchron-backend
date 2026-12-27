@@ -16,7 +16,8 @@ async function verifyViewport(page, origin, viewport) {
   page.on("request", onRequest);
 
   try {
-    await page.goto(`${origin}/`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${origin}/?lang=bg`, { waitUntil: "domcontentloaded" });
+    await page.evaluate(() => window.NovariumLocale.ready);
     await page.locator("#chatInput").waitFor({ state: "visible", timeout: 10000 });
 
     assert.equal(
@@ -191,7 +192,7 @@ async function customerSiteHidesOwnerTools(browser, origin) {
     ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
     args: ["--no-sandbox", `--host-resolver-rules=MAP novariumai.com ${local.hostname}`],
   });
-  const page = await customerBrowser.newPage({ viewport: { width: 1280, height: 800 } });
+  const page = await customerBrowser.newPage({ viewport: { width: 1280, height: 800 }, locale: "bg-BG" });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
@@ -221,7 +222,7 @@ async function customerSiteHidesOwnerTools(browser, origin) {
 // own scoped collection and does not invent a successful result. Production
 // account separation and backend permission enforcement are separate tests.
 async function personalSkillFlow(browser, origin) {
-  const ownerPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const ownerPage = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: "bg-BG" });
   let other;
   try {
     await ownerPage.goto(origin);
@@ -246,7 +247,7 @@ async function personalSkillFlow(browser, origin) {
     assert.equal(result.ok(), true);
     assert.match(await job.innerText(), new RegExp(createHash("sha256").update(await result.body()).digest("hex")));
     await fetch(`${origin}/__robot/member-session`);
-    other = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    other = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: "bg-BG" });
     await other.goto(origin);
     const secondIdentity = (await (await other.request.get(`${origin}/api/auth/session`)).json()).user;
     assert.notEqual(firstIdentity.id, secondIdentity.id);
@@ -266,8 +267,19 @@ async function personalSkillFlow(browser, origin) {
   }
 }
 
+async function verifyEnglishNavigation(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: "en-US" });
+  try {
+    await page.goto(`${origin}/?lang=en`, { waitUntil: "domcontentloaded" });
+    await page.evaluate(() => window.NovariumLocale.ready);
+    await page.locator("#nvRailChat").waitFor({ state: "visible" });
+    const labels = await page.locator("#nvRail .nv-rail-main button").evaluateAll((buttons) => buttons.map((button) => ({ text: button.textContent.trim(), aria: button.getAttribute("aria-label") })));
+    assert.deepEqual(labels, ["Chat", "My day", "People", "More"].map((label) => ({ text: label, aria: label })));
+  } finally { await page.close(); }
+}
+
 export async function appV2(browser, origin) {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: "bg-BG" });
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
@@ -276,6 +288,7 @@ export async function appV2(browser, origin) {
   } finally {
     await page.close();
   }
+  await verifyEnglishNavigation(browser, origin);
   await customerSiteHidesOwnerTools(browser, origin);
   await personalSkillFlow(browser, origin);
 }

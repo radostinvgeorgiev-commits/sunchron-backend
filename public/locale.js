@@ -8,6 +8,7 @@
   english.set("Сървър онлайн", "Server online");
   english.set("Сървър офлайн", "Server offline");
   english.set("Действия за разговора", "Conversation actions");
+  english.set("Хора", "People");
   english.set("Изтегли разговора", "Download conversation");
   const shortcutPhrases = [
     ["Отвори общността", "Open the community"],
@@ -57,6 +58,27 @@
     es: ["Servidor en línea", "Servidor sin conexión", "Acciones de conversación", "Descargar conversación"],
     fr: ["Serveur en ligne", "Serveur hors ligne", "Actions de la conversation", "Télécharger la conversation"],
   };
+  // The new four-section navigation must not mix a Bulgarian label into an
+  // otherwise translated rail, even for compact locale catalogs.
+  const navigationKeys = ["Chat", "My day", "People", "More"];
+  const navigationLabels = {
+    ar: ["الدردشة", "يومي", "الأشخاص", "المزيد"],
+    de: ["Chat", "Mein Tag", "Personen", "Mehr"],
+    el: ["Συνομιλία", "Η μέρα μου", "Άνθρωποι", "Περισσότερα"],
+    es: ["Chat", "Mi día", "Personas", "Más"],
+    fr: ["Chat", "Ma journée", "Personnes", "Plus"],
+    hi: ["चैट", "मेरा दिन", "लोग", "और"],
+    it: ["Chat", "La mia giornata", "Persone", "Altro"],
+    nl: ["Chat", "Mijn dag", "Mensen", "Meer"],
+    pl: ["Czat", "Mój dzień", "Ludzie", "Więcej"],
+    pt: ["Chat", "Meu dia", "Pessoas", "Mais"],
+    ro: ["Chat", "Ziua mea", "Persoane", "Mai multe"],
+    sr: ["Чет", "Мој дан", "Људи", "Више"],
+    tr: ["Sohbet", "Günüm", "Kişiler", "Daha fazla"],
+    uk: ["Чат", "Мій день", "Люди", "Більше"],
+    ur: ["چیٹ", "میرا دن", "لوگ", "مزید"],
+    zh: ["聊天", "我的一天", "联系人", "更多"],
+  };
   const currentLabelKeys = [
     "Server online",
     "Server offline",
@@ -89,6 +111,9 @@
         const response = await fetch(`/locales/${language}.json`);
         if (!response.ok) throw new Error("Language catalog is unavailable.");
         const translated = await response.json();
+        navigationLabels[language]?.forEach((label, index) => {
+          translated[navigationKeys[index]] = label;
+        });
         currentLabels[language]?.forEach((label, index) => {
           translated[currentLabelKeys[index]] = label;
         });

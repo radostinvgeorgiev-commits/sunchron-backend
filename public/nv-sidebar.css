@@ -343,3 +343,11 @@ html[data-ui="v2"] #appShell #modelPickerMenu #councilModeBtn i {
   color: var(--v2-text);
   min-height: var(--v2-tap, 44px);
 }
+
+/* app-neon.css creates a stacking context for every direct chat child. The
+   header must be above messages and composer, not just the nested menu. */
+html[data-ui="v2"] #appShell #chat-container.chatPanel > #brandAccountBar {
+  position: relative;
+  z-index: 45;
+  flex: 0 0 auto;
+}

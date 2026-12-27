@@ -1,4 +1,4 @@
-import { detectRuntimeLogRequest } from "./runtimeLogIntent.js";
+import { detectRuntimeLogRequest, mentionsRuntimeLogs } from "./runtimeLogIntent.js";
 import { RUNTIME_LOG_CAPABILITY, RuntimeLogError } from "./runtimeLogService.js";
 import { isVertexAiConfigured } from "./vertexAiGeminiService.js";
 import { randomUUID } from "node:crypto";
@@ -476,7 +476,8 @@ async function sendMcpAgentMessageInScope(
       filterCapabilityRequestsForIdentity(requests, safeIdentity, {
         ownGoogle: Boolean(memberGoogleSessionId),
         capabilitiesOff,
-      }),
+      }).filter(({ capability }) => (capability !== RUNTIME_LOG_CAPABILITY || Boolean(runtimeLogRequest)) &&
+        (runtimeLogRequest || !mentionsRuntimeLogs(cleanMessage) || !["system.integrations.status", "infrastructure.googlecloud.read", "infrastructure.googlecloud.diagnostics.read"].includes(capability))),
     routeRequests: (requests) =>
       runtimeLogRequest ? requests : routeSelectedWorkAgentCapabilities(
         requests,
@@ -495,6 +496,7 @@ async function sendMcpAgentMessageInScope(
       workContext: sanitizedWorkContext,
       identity: safeIdentity,
       mcpRequest: true,
+      runtimeLogReadAuthorized: Boolean(runtimeLogRequest),
       prepareConfirmation: true,
       createTaskConfirmation: (options) =>
         createTaskConfirmation({

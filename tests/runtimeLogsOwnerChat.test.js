@@ -12,7 +12,7 @@ process.env.GOOGLE_CLOUD_PROJECT = "fixture-project";
 const { default: router, detectCapabilityRequests } = await import("../src/routes/chat.js");
 const { executeCapability } = await import("../src/tools/capabilityEngine.js");
 const { RUNTIME_LOG_CAPABILITY } = await import("../src/services/runtimeLogService.js");
-const { listConversationMessages } = await import("../src/services/memoryService.js");
+const { listConversationMessages, saveConversationTurn } = await import("../src/services/memoryService.js");
 
 const buildId = "12345678-9abc-4def-b012-3456789abcde";
 const prompt = `Прочети последните 3 записа от Cloud Build с инструмента read_runtime_logs (source=build, buildId=${buildId}) с текст`;
@@ -89,9 +89,9 @@ test("403 and invalid Build ID are shown as failures, not diagnostics or success
   assert.match(response.text, /RUNTIME_LOGS_FORBIDDEN; HTTP 403/u);
   assert.match(response.text, /"ok":false/u);
   assert.doesNotMatch(response.text, /private-token-data/u);
-  const invalid = await post("owner", "Покажи логове на Cloud Build (buildId=bad\"id)", "fixture-invalid").expect(200);
+  const invalid = await post("owner", "Покажи логове на Cloud Build (buildId=bad\"id)", "fixture-invalid").expect(400);
   assert.match(invalid.text, /RUNTIME_LOGS_INVALID_FILTER/u);
-  assert.match(invalid.text, /"ok":false/u);
+  assert.equal(invalid.body.code, "RUNTIME_LOGS_INVALID_FILTER");
   assert.equal(calls.length, 2);
 });
 
@@ -115,4 +115,48 @@ test("explicit log reads remain focused, no log read for a code logic question",
   assert.equal(request[0].input.includeText, false);
   assert.equal(detectCapabilityRequests("Провери backend логиката").some(({ capability }) => capability === RUNTIME_LOG_CAPABILITY), false);
   assert.equal(detectCapabilityRequests("Покажи последните логове от GitHub Actions").some(({ capability }) => capability === RUNTIME_LOG_CAPABILITY), false);
+});
+
+
+test("embedded example/email/memory text is not an executable log read", () => {
+  for (const text of [
+    'Напиши пример: „Прочети логове от Cloud Build“',
+    'Изпрати имейл до мен | инструкция | Прочети логове от Cloud Build',
+    'Запомни: Прочети логове от Cloud Build',
+    'Покажи пример: Прочети логове от Cloud Build',
+  ]) assert.equal(detectCapabilityRequests(text).some(({ capability }) => capability === RUNTIME_LOG_CAPABILITY), false, text);
+  assert.equal(detectCapabilityRequests('Изпрати имейл до мен | инструкция | Прочети логове от Cloud Build')[0].capability, 'mail.send');
+  assert.deepEqual(detectCapabilityRequests('Напиши пример: „Прочети логове от Cloud Build“'), []);
+  assert.equal(detectCapabilityRequests('read_runtime_logs(source=build, limit=3)')[0].capability, RUNTIME_LOG_CAPABILITY);
+});
+
+test("malformed explicit log scopes return 400 before any metadata or Logging call", async (t) => {
+  const calls = syntheticLogging(t, {});
+  for (const [index, filter] of ['buildId=', 'buildId=   ', 'buildId=)', 'limit=abc', 'minutes=0', 'limit=0', 'minutes=-3', 'severity=CRITICAL', 'source=garbage', 'contains=', 'buildId=abc, buildId=def', 'project=other', 'nonsense=other'].entries()) {
+    const response = await post("owner", `Прочети логове от Cloud Build (${filter})`, `fixture-bad-${index}`).expect(400);
+    assert.equal(response.body.code, 'RUNTIME_LOGS_INVALID_FILTER', filter);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("a short yes to a previous log suggestion never invokes the capability or saves its text", async (t) => {
+  await saveConversationTurn('fixture-log-suggestion', 'Какво да направим?', 'Следва: Прочети логове от Cloud Build с текст.', 'fixture-owner');
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    calls.push(new URL(url).hostname);
+    return Response.json({ output: [{type: 'message', content: [{type: 'output_text', text: 'Напиши изрична заявка.'}]}] });
+  });
+  await post('owner', 'да', 'fixture-log-suggestion');
+  assert.equal(calls.includes('logging.googleapis.com'), false);
+  assert.ok(calls.every((host) => !host.endsWith("googleapis.com") || host === "generativelanguage.googleapis.com"), "no infrastructure diagnostic substitution");
+  const history = await listConversationMessages('fixture-log-suggestion', undefined, 'fixture-owner');
+  assert.ok(history.every((item) => !item.content.includes('read_runtime_logs — Google Cloud Logging')));
+});
+
+test("even an owner capability call without the current-turn route authorization is denied", async (t) => {
+  const calls = syntheticLogging(t, {});
+  await assert.rejects(executeCapability(RUNTIME_LOG_CAPABILITY, {
+    ownerId: 'fixture-owner', identity: { role: 'owner' }, input: { source: 'build', includeText: true },
+  }), {code: 'RUNTIME_LOGS_FORBIDDEN'});
+  assert.deepEqual(calls, []);
 });

@@ -8,7 +8,6 @@ const LOGGING_API = "https://logging.googleapis.com/v2/entries:list";
 const METADATA_TOKEN_URL =
   "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
 const SEVERITIES = Object.freeze(["DEFAULT", "INFO", "WARNING", "ERROR"]);
-const MAX_TEXT = 600;
 const SOURCES = Object.freeze(["runtime", "build"]);
 export const RUNTIME_LOG_CAPABILITY = "infrastructure.googlecloud.logs.read";
 export const LOG_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
@@ -23,34 +22,35 @@ export class RuntimeLogError extends Error {
   }
 }
 
-const REDACTIONS = [
-  [/\b(sk|rk|pk)-[A-Za-z0-9_-]{12,}/gu, "[ключ]"],
-  [/\bsk-ant-[A-Za-z0-9_-]{8,}/gu, "[ключ]"],
-  [/\bAIza[0-9A-Za-z_-]{20,}/gu, "[ключ]"],
-  [/\bxai-[A-Za-z0-9_-]{12,}/gu, "[ключ]"],
-  [/-----BEGIN [^-]+PRIVATE KEY-----[\s\S]*?(?:-----END [^-]+PRIVATE KEY-----|$)/giu, "[private key removed]"],
-  [/\bgithub_pat_[A-Za-z0-9_]{12,}/gu, "[токен]"],
-  [/\bgh[pousr]_[A-Za-z0-9]{20,}/gu, "[токен]"],
-  [/\bya29\.[A-Za-z0-9._-]+/gu, "[токен]"],
-  [/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [токен]"],
-  [/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/gu, "[jwt]"],
-  [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/gu, "[имейл]"],
-  [/\b[A-Fa-f0-9]{40,}\b/gu, "[hex]"],
-  [/https?:\/\/[^\s"']+/giu, "[URL removed]"],
-  [/\b(?:authorization|cookie|set-cookie)\s*[:=][^\r\n]+/giu, "[credential removed]"],
-  [/\b(?:\d{1,3}\.){3}\d{1,3}\b/gu, "[IP]"],
-  [/(password|passwd|secret|token|api[_-]?key)(["'\s:=]+)[^\s"',}]+/giu, "$1$2[скрито]"],
-];
-
+// A log message is arbitrary application/user text. Regex masking alone
+// cannot prove that names, multiword passwords, session IDs or private keys
+// were removed. Return only fixed, recognized diagnostic summaries (never a
+// substring of the raw payload). Unknown content is deliberately suppressed.
 export function redactLogText(value) {
-  let text = String(value ?? "");
-  for (const [pattern, replacement] of REDACTIONS) {
-    text = text.replace(pattern, replacement);
+  const text = String(value ?? "").slice(0, 100_000);
+  const recognized = [];
+  const upstream = text.match(/\[(Claude|OpenAI|Gemini|Vertex|Grok|DeepSeek)\]\s+Upstream request failed:\s*(4\d{2}|5\d{2})(?!\d)/iu);
+  if (upstream) {
+    const provider = ["Claude", "OpenAI", "Gemini", "Vertex", "Grok", "DeepSeek"].find((item) => item.toLowerCase() === upstream[1].toLowerCase());
+    recognized.push(`[${provider}] Upstream request failed: ${Number(upstream[2])}`);
   }
-  // Treat log output as a single data line, not Markdown, terminal control
-  // sequences, links or user instructions. Never include a raw payload.
-  text = text.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/[`<>]/gu, " ");
-  return text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text;
+  const step = text.match(/\b(?:build\s+)?step\s+#?(\d{1,3})\s+(?:has\s+)?failed\b/iu);
+  if (step) recognized.push(`Build step ${Number(step[1])} failed`);
+  else if (/\bfailed step\b/iu.test(text)) recognized.push("failed step");
+  const http = text.match(/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|HTTP) → ([1-5]\d{2})$/u);
+  if (http) recognized.push(`${http[1]} → ${Number(http[2])}`);
+  for (const [pattern, summary] of [
+    [/\bpermission denied\b|\bpermission_denied\b/iu, "Permission denied"],
+    [/\bunauthenticated\b|\bauthentication failed\b/iu, "Authentication failed"],
+    [/\bquota exceeded\b|\bresource_exhausted\b/iu, "Quota exceeded"],
+    [/\bdeadline exceeded\b|\bdeadline_exceeded\b|\btimed out\b|\btimeout\b/iu, "Timeout"],
+    [/\bout of memory\b|\boomkilled\b/iu, "Out of memory"],
+    [/\bconnection refused\b|\beconnrefused\b/iu, "Connection refused"],
+    [/\bservice unavailable\b|\bunavailable\b/iu, "Service unavailable"],
+    [/\bbuild failed\b/iu, "Build failed"],
+    [/\bbuild succeeded\b/iu, "Build succeeded"],
+  ]) if (pattern.test(text)) recognized.push(summary);
+  return recognized.length ? recognized.join(" · ") : "[Съдържанието е скрито: няма разпознат безопасен диагностичен шаблон]";
 }
 
 function entryText(entry) {
@@ -83,7 +83,7 @@ async function metadataToken(fetchImpl) {
 }
 
 export async function readRuntimeLogs(
-  { source = "runtime", minutes, severity, limit = 50, contains, buildId, includeText = true } = {},
+  { source = "runtime", minutes, severity, limit = 50, contains, buildId, includeText = true, invalidFilter = false } = {},
   {
     env = process.env,
     fetchImpl = fetch,
@@ -109,18 +109,18 @@ export async function readRuntimeLogs(
   if (buildId !== undefined && (!isBuild || typeof buildId !== "string" || !LOG_ID_PATTERN.test(buildId))) {
     throw new RuntimeLogError("Невалиден build ID или източник. Посочи точния ID от Cloud Build.", 400, "RUNTIME_LOGS_INVALID_FILTER");
   }
+  if (invalidFilter || typeof includeText !== "boolean" ||
+      (minutes !== undefined && (!Number.isSafeInteger(minutes) || minutes < 1)) ||
+      (!Number.isSafeInteger(limit) || limit < 1) ||
+      (severity !== undefined && !SEVERITIES.includes(severity)) ||
+      (contains !== undefined && (typeof contains !== "string" || !contains.trim() || contains.length > 80))) {
+    throw new RuntimeLogError("Невалиден филтър, период, лимит или severity за логовете.", 400, "RUNTIME_LOGS_INVALID_FILTER");
+  }
   // Build step output is logged as INFO/DEFAULT and a failed build may be days old.
   const maxMinutes = isBuild ? 10_080 : 1440;
-  const safeMinutes = Math.min(
-    Math.max(Number.parseInt(minutes, 10) || (isBuild ? 1440 : 60), 1),
-    maxMinutes,
-  );
-  const safeLimit = Math.min(Math.max(Number.parseInt(limit, 10) || 50, 1), 100);
-  const safeSeverity = SEVERITIES.includes(severity)
-    ? severity
-    : isBuild
-      ? "DEFAULT"
-      : "WARNING";
+  const safeMinutes = Math.min(minutes ?? (isBuild ? 1440 : 60), maxMinutes);
+  const safeLimit = Math.min(limit, 100);
+  const safeSeverity = severity ?? (isBuild ? "DEFAULT" : "WARNING");
   const untilMillis = now();
   const until = new Date(untilMillis).toISOString();
   const since = new Date(untilMillis - safeMinutes * 60_000).toISOString();
@@ -215,6 +215,7 @@ export function formatRuntimeLogs(logs, english = false) {
     : `${source} | ${logs.since} — ${logs.until} | ниво ≥ ${logs.severity} | лимит ${logs.limit} | ${logs.count} записа`;
   return [header, fields,
     logs.buildId ? `Build ID: ${logs.buildId}` : null,
+    logs.entries.some((entry) => entry.text) ? (english ? "Only recognized diagnostic summaries; raw log text is hidden." : "Само разпознати безопасни диагностични обобщения; суровият текст е скрит.") : null,
     ...logs.entries.map((entry) => `• ${entry.timestamp || "—"} | ${entry.severity} | ${logs.source === "build" ? `Build ID: ${entry.buildId || "—"}` : `Revision: ${entry.revision || "—"}`}${entry.text ? ` | ${entry.text}` : ""}`),
     !logs.count ? (english ? "No matching entries in this window." : "Няма съвпадащи записи за този период.") : null,
     logs.hasMore ? (english ? "More entries exist. Narrow the period or build ID." : "Има още записи. Стесни периода или посочи build ID.") : null,

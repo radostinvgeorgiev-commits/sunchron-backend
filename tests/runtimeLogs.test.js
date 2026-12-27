@@ -103,3 +103,12 @@ test("the MCP log tool is owner-only and read-only", async () => {
   // Clients that only read `content` still get the entries as JSON.
   assert.deepEqual(JSON.parse(result.content[1].text), result.structuredContent);
 });
+
+
+test("diagnostic summaries never expose arbitrary messages, names or multiword credentials", () => {
+  const text = redactLogText('session_id=123-secret sid=xxx "private_key":"not-a-PEM-secret" "password":"multi word secret" client_secret=abcd Cookie: hidden; Alice Example +359 888 123 456');
+  assert.match(text, /няма разпознат безопасен диагностичен шаблон/u);
+  assert.doesNotMatch(text, /123-secret|xxx|PEM-secret|multi word secret|abcd|hidden|Alice|359/u);
+  const safe = redactLogText('Alice Example +359 888 123 456 password="multi word secret" [Claude] Upstream request failed: 401');
+  assert.equal(safe, '[Claude] Upstream request failed: 401');
+});

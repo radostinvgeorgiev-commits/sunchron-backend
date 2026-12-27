@@ -1387,7 +1387,7 @@ const executors = Object.freeze({
   "google-cloud-runtime-logs": async ({ input, runtimeEnvironment }) => {
     // The site supplies the authenticated req.owner; an MCP conversation must
     // additionally possess the same audit.read scope as the direct MCP tool.
-    if (!input.ownerId || input.identity?.role !== "owner" ||
+    if (input.runtimeLogReadAuthorized !== true || !input.ownerId || input.identity?.role !== "owner" ||
         (input.mcpRequest === true && input.identity.mode !== "legacy-static-bearer" && !(Array.isArray(input.identity.scopes) && input.identity.scopes.includes("synchron:audit.read")))) {
       throw new RuntimeLogError("Само провереният собственик с разрешение audit.read може да чете тези логове.", 403, "RUNTIME_LOGS_FORBIDDEN");
     }

@@ -1,5 +1,5 @@
 import { RUNTIME_LOG_CAPABILITY, RuntimeLogError } from "../services/runtimeLogService.js";
-import { detectRuntimeLogRequest } from "../services/runtimeLogIntent.js";
+import { detectRuntimeLogRequest, mentionsRuntimeLogs } from "../services/runtimeLogIntent.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   AVATAR_FINAL,
@@ -1854,7 +1854,11 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
       message,
     });
   }
-  return withoutRepeatedDayParts(requests);
+  // A quoted, negative or otherwise non-executable log mention must not
+  // silently become a broad status/diagnostics request either.
+  const broadLogSubstitutes = new Set(["system.integrations.status", "infrastructure.googlecloud.read", "infrastructure.googlecloud.diagnostics.read"]);
+  return withoutRepeatedDayParts(mentionsRuntimeLogs(message)
+    ? requests.filter(({ capability }) => !broadLogSubstitutes.has(capability)) : requests);
 }
 
 // One read of the day: one day's events, the coming events, the tasks or
@@ -3603,12 +3607,16 @@ router.post("/chat", async (req, res) => {
         fallbackRequests: [logRequest],
         planningAllowed: false,
         executeFn: executeCapability,
-        executionContext: { ownerId, identity: req.owner, sessionId: cleanSessionId, language },
+        executionContext: { ownerId, identity: req.owner, sessionId: cleanSessionId, language, runtimeLogReadAuthorized: true },
         audit: auditAction,
       });
     } catch (error) {
       logSafeError("[Runtime logs] Request failed", error);
       return res.status(503).json({ error: "read_runtime_logs временно не е достъпен.", code: "RUNTIME_LOGS_UNAVAILABLE" });
+    }
+    const invalidLogInput = result.results[0]?.error;
+    if (invalidLogInput instanceof RuntimeLogError && invalidLogInput.status === 400) {
+      return res.status(400).json({ error: invalidLogInput.message, code: invalidLogInput.code });
     }
     const reply = buildCapabilityReplies(result.results, { language }).join("\n\n");
     // Redacted text is shown once to the authenticated owner. Persist the
@@ -3618,9 +3626,14 @@ router.post("/chat", async (req, res) => {
       cleanSessionId, cleanMessage, receipt
         ? `${receipt}\n\nТекстът на логовете не се пази в историята.` : reply, ownerId,
     );
+    res.setHeader("X-Novarium-Transient-Reply", "runtime-logs");
     startEventStream(res);
+    writeEvent(res, "transient", { kind: "runtime-logs" });
     writeEvent(res, "token", { token: reply });
     writeEvent(res, "done", {
+      transientReply: "runtime-logs",
+      // Metadata only: client history may retain this receipt, never the text.
+      ...(receipt ? { transientReceipt: receipt } : {}),
       ok: result.task.status !== "failed",
       mode: "verified-tool-output",
       capabilities: [RUNTIME_LOG_CAPABILITY],
@@ -5213,8 +5226,13 @@ router.post("/chat", async (req, res) => {
     cleanMessage,
     ...personTextsOf(effectiveHistory),
   ]);
+  // Runtime logs are executed exclusively by the explicit-current-turn
+  // branch above. Never let a short yes, Council selection or planner read
+  // them and pass log text into ordinary model evidence/history.
   const normalizeCapabilityRequests = (requests) =>
-    filterCapabilityRequestsForIdentity(requests, req.owner, memberToolOptions);
+    filterCapabilityRequestsForIdentity(requests, req.owner, memberToolOptions)
+      .filter(({ capability }) => capability !== RUNTIME_LOG_CAPABILITY &&
+        (!mentionsRuntimeLogs(taskMessage) || !["system.integrations.status", "infrastructure.googlecloud.read", "infrastructure.googlecloud.diagnostics.read"].includes(capability)));
   let durableTaskRunId = null;
   const pendingTaskRunWrites = [];
   let taskRunWriteChain = Promise.resolve();

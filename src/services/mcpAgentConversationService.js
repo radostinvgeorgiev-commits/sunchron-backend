@@ -1,3 +1,5 @@
+import { detectRuntimeLogRequest } from "./runtimeLogIntent.js";
+import { RUNTIME_LOG_CAPABILITY, RuntimeLogError } from "./runtimeLogService.js";
 import { isVertexAiConfigured } from "./vertexAiGeminiService.js";
 import { randomUUID } from "node:crypto";
 
@@ -243,19 +245,27 @@ async function sendMcpAgentMessageInScope(
     role: "member",
     displayName: "Потребител",
   };
+  const runtimeLogRequest = !hasExplicitNoToolBoundary(cleanMessage) && detectRuntimeLogRequest(cleanMessage);
+  if (runtimeLogRequest && (safeIdentity.role !== "owner" ||
+      (safeIdentity.mode !== "legacy-static-bearer" && !(Array.isArray(safeIdentity.scopes) && safeIdentity.scopes.includes("synchron:audit.read"))))) {
+    throw new RuntimeLogError("Логовете изискват собственик и разрешение audit.read.", 403, "RUNTIME_LOGS_FORBIDDEN");
+  }
   const noToolBoundary =
     hasExplicitNoToolBoundary(cleanMessage) ||
-    hasExplicitNoAdditionalToolsBoundary(cleanMessage);
+    (!runtimeLogRequest && hasExplicitNoAdditionalToolsBoundary(cleanMessage));
   const taskConfirmationId = extractTaskConfirmationId(cleanMessage);
   // What the person turned off with „Разкачи“ in „Инструменти“: read first,
   // so the words below never ask about such a tool, nothing plans it, and a
   // confirmed task with a step on it does not run.
   const capabilitiesOff = noToolBoundary ? null : await readCapabilitiesOff(cleanOwnerId);
+  if (runtimeLogRequest && capabilitiesOff?.has?.(RUNTIME_LOG_CAPABILITY)) {
+    throw new RuntimeLogError("read_runtime_logs не е достъпен в „Инструменти“.", 403, "RUNTIME_LOGS_FORBIDDEN");
+  }
   // Mail in the person's own words („каво имам в пошата“, „прати мейл до мен
   // …“), read the same way as in the site chat (item 3). Here a write is
   // still only prepared: it runs after the owner's exact confirmation.
   const plainWordsPlan =
-    noToolBoundary || taskConfirmationId || !canPlanCapabilities(safeIdentity)
+    noToolBoundary || runtimeLogRequest || taskConfirmationId || !canPlanCapabilities(safeIdentity)
       ? Object.freeze({ type: "none" })
       : await readWords({
           message: cleanMessage,
@@ -352,6 +362,7 @@ async function sendMcpAgentMessageInScope(
       );
   const planningAllowed =
     !noToolBoundary &&
+    !runtimeLogRequest &&
     plainWordsPlan.type !== "requests" &&
     canPlanCapabilities(safeIdentity) &&
     Boolean(process.env.OPENAI_API_KEY || process.env.GEMINI_API_KEY || isVertexAiConfigured());
@@ -467,7 +478,7 @@ async function sendMcpAgentMessageInScope(
         capabilitiesOff,
       }),
     routeRequests: (requests) =>
-      routeSelectedWorkAgentCapabilities(
+      runtimeLogRequest ? requests : routeSelectedWorkAgentCapabilities(
         requests,
         sanitizedWorkContext,
         cleanMessage,
@@ -483,6 +494,7 @@ async function sendMcpAgentMessageInScope(
       sessionId: cleanOwnerId,
       workContext: sanitizedWorkContext,
       identity: safeIdentity,
+      mcpRequest: true,
       prepareConfirmation: true,
       createTaskConfirmation: (options) =>
         createTaskConfirmation({
@@ -521,7 +533,10 @@ async function sendMcpAgentMessageInScope(
         reasoningEffort: "low",
         verbosity: "medium",
       });
-  const saved = await saveTurnBestEffort(saveTurn, cleanSessionId, cleanMessage, response, cleanOwnerId);
+  const runtimeLogReceipt = capabilityResults.find((item) => item.result?.metadata?.runtimeLogSummary)?.result?.metadata?.runtimeLogSummary;
+  const saved = await saveTurnBestEffort(saveTurn, cleanSessionId, cleanMessage,
+    runtimeLogReceipt ? `${runtimeLogReceipt}\n\nТекстът на логовете не се пази в историята.` : response,
+    cleanOwnerId);
 
   return Object.freeze({
     sessionId: cleanSessionId,

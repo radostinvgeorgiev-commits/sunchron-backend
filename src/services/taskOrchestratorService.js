@@ -1,3 +1,4 @@
+import { RUNTIME_LOG_CAPABILITY } from "./runtimeLogService.js";
 import {
   planCapabilities,
   shouldUseAgentPlanner,
@@ -63,7 +64,9 @@ export async function orchestrateTask({
     message: "Проверявам задачата и избирам нужните инструменти…",
   });
 
-  if (planningAllowed && shouldPlanFn(message, fallback)) {
+  // An explicit log query already carries its exact source, ID and limit.
+  // A second AI plan could broaden it into diagnostics or a different read.
+  if (planningAllowed && !fallback.some(({ capability }) => capability === RUNTIME_LOG_CAPABILITY) && shouldPlanFn(message, fallback)) {
     try {
       const planned = normalizeRequests(
         await planFn({ ...plannerContext, message }),

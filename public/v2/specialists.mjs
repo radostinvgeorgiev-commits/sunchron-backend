@@ -137,14 +137,17 @@ const CATEGORIES = Object.freeze({
 function renderList(container, items, query, category, dialog, context) {
   const filtered = filterSpecialists(items, query);
   const skills = personal?.skills || [];
-  const nodes = [
-    sheetButton(
-      "Моят аватар (без специалист)",
-      "fa-robot",
-      () => selectSpecialist({ id: "" }, dialog, context),
-      { v2AssistantReset: "" },
-    ),
-  ];
+  const nodes =
+    dialog.dataset.avatarTaskMode === "true"
+      ? []
+      : [
+          sheetButton(
+            "Моят аватар (без специалист)",
+            "fa-robot",
+            () => selectSpecialist({ id: "" }, dialog, context),
+            { v2AssistantReset: "" },
+          ),
+        ];
   if (category === "custom") {
     nodes.push(heading("Мои асистенти"));
     if (!custom) nodes.push(note("Личните асистенти не можаха да се заредят."));
@@ -237,12 +240,18 @@ function renderList(container, items, query, category, dialog, context) {
       );
       const actions = el("div", "", "v2-skill-actions");
       const form = el("div");
-      const start = sheetButton("Започни задача", "fa-play", () =>
-        renderSkillForm(skill, form, {
-          ...context,
-          workerConfigured: personal?.workerConfigured,
-          close: () => dialog.close(),
-        }),
+      const start = sheetButton(
+        dialog.dataset.avatarTaskMode === "true"
+          ? "Подготви лична задача"
+          : "Започни задача",
+        "fa-play",
+        () =>
+          renderSkillForm(skill, form, {
+            ...context,
+            avatarTaskMode: dialog.dataset.avatarTaskMode === "true",
+            workerConfigured: personal?.workerConfigured,
+            close: () => dialog.close(),
+          }),
       );
       start.disabled = !skillExecutable(skill);
       const settings = sheetButton("Настройки", "fa-sliders", () => {
@@ -366,9 +375,10 @@ function build(context) {
   return dialog;
 }
 
-export function open(context, { fetchImpl } = {}) {
+export function open(context, { fetchImpl, avatarTaskMode = false } = {}) {
   if (!sheet) sheet = build(context);
   const list = sheet.querySelector("[data-v2-specialists-list]");
+  sheet.dataset.avatarTaskMode = String(avatarTaskMode);
   const search = sheet.querySelector('input[type="search"]');
   const category = sheet.querySelector("[data-v2-specialist-category]");
   // Never reuse another session's catalogue/job state or late response.
@@ -376,7 +386,8 @@ export function open(context, { fetchImpl } = {}) {
   personal = null;
   custom = null;
   search.value = "";
-  category.value = "popular";
+  category.value = avatarTaskMode ? "personal" : "popular";
+  category.hidden = avatarTaskMode;
   const work = ++generation;
   list.replaceChildren(note("Зареждам асистентите…"));
   show(sheet);
@@ -406,9 +417,9 @@ export function open(context, { fetchImpl } = {}) {
     }
   };
   return Promise.all([
-    fetchSpecialists(fetchImpl),
+    avatarTaskMode ? Promise.resolve(null) : fetchSpecialists(fetchImpl),
     readPersonalSkills(fetchImpl),
-    fetchCustom(),
+    avatarTaskMode ? Promise.resolve(null) : fetchCustom(),
   ]).then(([items, data, own]) => {
     if (work !== generation) return sheet;
     personal = data;

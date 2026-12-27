@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { Router } from "express";
 import { PersonalSkillError } from "../services/personalSkillRegistry.js";
 import { getPersonalSkillService } from "../services/personalSkillService.js";
+import { prepareConsumerAssistantTask } from "../services/consumerAssistantOrchestrator.js";
 
 function sendError(res, error) {
   if (error instanceof PersonalSkillError)
@@ -86,6 +87,17 @@ export function createPersonalSkillsRouter({
     "/",
     handle(async (ownerId, req, res) =>
       res.status(201).json({ job: await service.create(ownerId, req.body) }),
+    ),
+  );
+  // The avatar offers the same built-in workflows; this prepares a durable
+  // manual job only. No planner/model invocation, foreign account, free-form
+  // tool dispatch or scheduling is accepted. Run remains a separate action.
+  router.post(
+    "/assistant/prepare",
+    handle(async (ownerId, req, res) =>
+      res.status(201).json({
+        job: await prepareConsumerAssistantTask(service, ownerId, req.body),
+      }),
     ),
   );
   router.post(

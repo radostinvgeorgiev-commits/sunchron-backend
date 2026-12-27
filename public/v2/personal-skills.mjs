@@ -223,6 +223,7 @@ function submissionScope(doc) {
 
 export function renderSkillForm(skill, container, context) {
   if (!skillExecutable(skill)) return;
+  const avatarTaskMode = context.avatarTaskMode === true;
   const form = el("form", "", "v2-skill-card");
   const schema = skill.inputSchema;
   const fields = [];
@@ -289,7 +290,7 @@ export function renderSkillForm(skill, container, context) {
   timeLabel.append(localTime);
   const weekLabel = el("label", "Ден от седмицата");
   weekLabel.append(weekday);
-  if (skill.recurring && context.workerConfigured) {
+  if (skill.recurring && context.workerConfigured && !context.avatarTaskMode) {
     const scheduleLabel = el("label", "Кога да изпълнявам");
     scheduleLabel.append(schedule);
     form.append(
@@ -301,7 +302,7 @@ export function renderSkillForm(skill, container, context) {
         "Графикът се запазва; фоновото изпълнение се доказва от резултата в „Моят ден“.",
       ),
     );
-  } else if (skill.recurring)
+  } else if (skill.recurring && !context.avatarTaskMode)
     form.append(
       el(
         "p",
@@ -321,7 +322,9 @@ export function renderSkillForm(skill, container, context) {
     weekday.disabled = weekLabel.hidden;
     submit.textContent =
       schedule.value === "manual"
-        ? "Започни сега · 0 единици"
+        ? context.avatarTaskMode
+          ? "Подготви задача · 0 единици"
+          : "Започни сега · 0 единици"
         : "Запази график · 0 единици";
   };
   schedule.addEventListener("change", syncSchedule);
@@ -374,12 +377,28 @@ export function renderSkillForm(skill, container, context) {
   };
   const active = (record) => scope.records.get(skill.id) === record;
   const runSubmission = async (record) => {
-    if (!active(record) || record.inFlight) return;
+    // A surviving attempt is tied to the entry point that captured the
+    // person's consent. Never let a prepare-only form retry an auto-run.
+    if (
+      !active(record) ||
+      record.inFlight ||
+      record.avatarTaskMode !== avatarTaskMode
+    )
+      return;
     record.inFlight = true;
     publish(record, "creating", "Записвам точната заявка…");
     let saved = null;
     try {
-      const created = await personalRequest("", record.body);
+      const created = record.avatarTaskMode
+        ? await personalRequest("/assistant/prepare", {
+            workflow: record.body.skillId,
+            input: record.body.input,
+            permissions: record.body.permissions,
+            timezone: record.body.timezone,
+            idempotencyKey: record.body.idempotencyKey,
+            confirmed: true,
+          })
+        : await personalRequest("", record.body);
       if (!active(record)) return; // the account signed out or changed
       saved = created.job;
       if (
@@ -391,6 +410,17 @@ export function renderSkillForm(skill, container, context) {
         throw new Error(
           "Създаването на точната задача не е потвърдено. Провери „Моят ден“.",
         );
+      }
+      if (record.avatarTaskMode) {
+        publish(
+          record,
+          "done",
+          saved.status === "ready"
+            ? "Аватарът подготви задачата. Отвори „Моят ден“ и натисни „Изпълни“, когато си готов."
+            : "Задачата е записана. Провери състоянието в „Моят ден“.",
+        );
+        scope.records.delete(skill.id);
+        return;
       }
       if (record.body.schedule !== "manual") {
         const due = stamp(saved.nextRunAt)
@@ -453,7 +483,12 @@ export function renderSkillForm(skill, container, context) {
     }
   };
   retry.addEventListener("click", () => {
-    if (!form.isConnected || attached?.phase !== "unknown" || retry.disabled)
+    if (
+      !form.isConnected ||
+      attached?.phase !== "unknown" ||
+      attached.avatarTaskMode !== avatarTaskMode ||
+      retry.disabled
+    )
       return;
     if (
       !globalThis.confirm("Да повторя ли точно същата заявка, без нова задача?")
@@ -464,7 +499,18 @@ export function renderSkillForm(skill, container, context) {
   // A re-opened form shows the previous in-flight/ambiguous attempt, never a
   // fresh editable one with a different idempotency key.
   const previous = scope.records.get(skill.id);
-  if (previous) {
+  if (previous && previous.avatarTaskMode !== avatarTaskMode) {
+    // One pending record per skill/account prevents duplicate creation even
+    // across modes. Keep the original key, but recover only in its original
+    // UI; do not attach retry/update handlers to the opposite-mode form.
+    setFrozen(true);
+    retry.disabled = true;
+    next.hidden = false;
+    const original = previous.avatarTaskMode
+      ? "Възложи задача"
+      : "Избери асистент";
+    status.textContent = `Има започната заявка от „${original}“. Провери „Моят ден“ и се върни в същото меню, за да възстановиш точно тази заявка. Тук не може да бъде повторена.`;
+  } else if (previous) {
     attached = previous;
     previous.onUpdate = update;
     update(previous);
@@ -507,7 +553,12 @@ export function renderSkillForm(skill, container, context) {
       weekday: Number(weekday.value),
       idempotencyKey: key,
     });
-    attached = { body, inFlight: false, onUpdate: update };
+    attached = {
+      body,
+      avatarTaskMode,
+      inFlight: false,
+      onUpdate: update,
+    };
     scope.records.set(skill.id, attached);
     void runSubmission(attached);
   });

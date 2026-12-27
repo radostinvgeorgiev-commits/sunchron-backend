@@ -51,7 +51,7 @@ async function verifyViewport(page, origin, viewport) {
     await accountMenu.waitFor({ state: "hidden", timeout: 5000 });
 
     const composerIds = await page.locator(".composer-pickers > *").evaluateAll((els) => els.map((el) => el.id || el.className));
-    assert.deepEqual(composerIds, ["model-title", "composerPluginsBtn"]);
+    assert.deepEqual(composerIds, ["model-title", "composerPluginsBtn", "composerAvatarTaskBtn"]);
     for (const id of ["composerAvatarBtn", "composerNewChatBtn", "composerHistoryBtn", "composerServicesBtn"]) assert.equal(await page.locator(`#${id}`).count(), 0);
     await page.click("#modelPickerBtn");
     assert.equal(await page.locator("#modelPickerMenu #councilModeBtn").isVisible(), true);

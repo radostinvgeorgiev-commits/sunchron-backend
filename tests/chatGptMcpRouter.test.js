@@ -23,6 +23,7 @@ test("ChatGPT plugin exposes only its own tools and reserves credits for the ver
   app.use(
     "/mcp/chatgpt",
     createChatGptMcpRouter({
+      env: { ...process.env, AI_CORE_PROVIDER: "openai", OPENAI_API_KEY: "fixture-openai-not-a-secret", VERTEX_AI_ENABLED: "false" },
       verify(authorization, scopes, _env, options) {
         if (!authorization) return null;
         assert.deepEqual(scopes, [CHATGPT_MCP_SCOPE]);
@@ -129,6 +130,8 @@ test("ChatGPT plugin exposes only its own tools and reserves credits for the ver
                       answer: "Test reply.",
                       sessionId,
                       conversationPersisted: true,
+                      provider: "openai",
+                      model: "fixture-model",
                     },
                   };
           window.dispatchEvent(
@@ -156,6 +159,7 @@ test("ChatGPT plugin exposes only its own tools and reserves credits for the ver
       document.getElementById("messages").textContent,
       /Test reply/u,
     );
+    assert.match(document.getElementById("status").textContent, /openai · fixture-model/u);
     assert.equal(
       requests.find((item) => item.params?.name === "ask_novarium").params
         .arguments.question,

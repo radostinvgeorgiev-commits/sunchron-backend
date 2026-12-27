@@ -82,6 +82,7 @@ test("the ChatGPT app with the old tool list still opens, answers and shows the 
     .use(
       "/mcp/chatgpt",
       createChatGptMcpRouter({
+      env: { ...process.env, AI_CORE_PROVIDER: "openai", OPENAI_API_KEY: "fixture-openai-not-a-secret", VERTEX_AI_ENABLED: "false" },
         verify: (authorization) => (authorization ? member : null),
         assertGrant: async () => {},
         getUsage: async () => ({ remaining: 7 }),

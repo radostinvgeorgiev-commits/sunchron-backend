@@ -267,6 +267,7 @@ export async function requestGeminiResponse({
   signal,
   jsonMode = false,
   maxOutputTokens,
+  requireReportedModel = false,
 }) {
   if (!apiKey) {
     throw new NovariumError(
@@ -343,6 +344,7 @@ export async function requestGeminiResponse({
         ? { truncated: true }
         : {}),
       provider: "gemini",
+      ...(requireReportedModel ? { reportedModel: typeof data?.modelVersion === "string" ? data.modelVersion : null } : {}),
       model:
         typeof data?.modelVersion === "string" && data.modelVersion.trim()
           ? data.modelVersion.trim()
@@ -451,21 +453,8 @@ export function toClaudeMessages(normalized) {
   return merged;
 }
 
-// Anthropic error bodies carry a type and a short message and never echo the
-// API key, so they are safe to log and are what makes a 400 diagnosable.
-async function describeClaudeError(response) {
-  try {
-    const body = await response.json();
-    const type = String(body?.error?.type || "").slice(0, 60);
-    const message = String(body?.error?.message || "")
-      .replace(/sk-ant-[A-Za-z0-9_-]+/gu, "[key]")
-      .slice(0, 300);
-    return type || message ? ` ${type}: ${message}` : "";
-  } catch {
-    return "";
-  }
-}
-
+// Provider response bodies can contain arbitrary request/user text. Keep
+// only the HTTP status, as for the other model adapters; #900 recognizes it.
 export async function requestClaudeResponse({
   apiKey = process.env.ANTHROPIC_API_KEY,
   env = process.env,
@@ -512,9 +501,7 @@ export async function requestClaudeResponse({
     signal,
   });
   if (!response.ok) {
-    console.error(
-      `[Claude] Upstream request failed: ${response.status}${requireReportedModel ? "" : await describeClaudeError(response)}`,
-    );
+    console.error(`[Claude] Upstream request failed: ${response.status}`);
     throw new NovariumError(
       `Claude върна грешка ${response.status}.`,
       "CLAUDE_UPSTREAM_ERROR",

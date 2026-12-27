@@ -335,14 +335,18 @@
               );
             append("user", value);
             append("assistant", reply.answer);
-            sessionId = reply.sessionId;
+            if (reply.tool !== "read_runtime_logs") sessionId = reply.sessionId;
             if (question.value.trim() === value) question.value = "";
-            status.textContent = reply.conversationPersisted
-              ? ""
-              : t(
+            const attribution = [reply.provider, reply.model].filter(
+              (value) => typeof value === "string" && value,
+            ).join(" · ");
+            const persistence = reply.tool === "read_runtime_logs"
+              ? t("Verified metadata-only receipt; this turn is not saved.", "Проверена справка само с метаданни; този обмен не се запазва.")
+              : reply.conversationPersisted ? "" : t(
                   "This turn could not be saved to the website.",
                   "Този обмен не можа да се запази на сайта.",
                 );
+            status.textContent = [attribution, persistence].filter(Boolean).join(" · ");
           } catch (error) {
             status.textContent =
               error.message ||

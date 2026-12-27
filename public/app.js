@@ -5431,6 +5431,7 @@ async function sendMessage({
     transientRuntimeLogs = response.headers.get("X-Novarium-Transient-Reply") === "runtime-logs";
     const assistantTurn = createAssistantTurn("", false);
     if (!transientRuntimeLogs) assistantTurn.turn.classList.add("chat-answer");
+    else restrictPrivateRepositoryTurn(assistantTurn.turn);
     if (privateRepositoryTurn) restrictPrivateRepositoryTurn(assistantTurn.turn);
     responseBubble = assistantTurn.message;
     responseActions = assistantTurn.actions;
@@ -5466,6 +5467,9 @@ async function sendMessage({
         } else if (parsed.event === "transient" && parsed.data?.kind === "runtime-logs") {
           transientRuntimeLogs = true;
           assistantTurn.turn.classList.remove("chat-answer");
+          restrictPrivateRepositoryTurn(assistantTurn.turn);
+          renderPrivateRepositoryText(responseBubble, fullText);
+          responseBubble.style.whiteSpace = "pre-wrap";
         } else if (parsed.event === "error") {
           throw new Error(describeAiError(parsed.data));
         } else if (
@@ -5486,6 +5490,9 @@ async function sendMessage({
             transientRuntimeLogs = true;
             transientReceipt = typeof parsed.data?.transientReceipt === "string" ? parsed.data.transientReceipt : "";
             assistantTurn.turn.classList.remove("chat-answer");
+            restrictPrivateRepositoryTurn(assistantTurn.turn);
+            renderPrivateRepositoryText(responseBubble, fullText);
+            responseBubble.style.whiteSpace = "pre-wrap";
             // No todos, Next, memory, media, model context or durable actions
             // may be derived from an untrusted log result.
             for (const old of elements.chatMessages.querySelectorAll(".next-step-yes")) old.remove();

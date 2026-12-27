@@ -313,11 +313,16 @@ body {
 #workspacePanel > .community-dialog[data-workspace-mounted][hidden] {
   display: none !important;
 }
-#workspacePanel > .community-dialog[data-workspace-mounted] .community-sheet {
+/* The community is mounted inside an already-sized work area. Its actual
+   .community-shell must stretch to that area, not use a second 100dvh.
+   Otherwise the message composer falls below the bottom navigation. */
+#workspacePanel > .community-dialog[data-workspace-mounted] .community-shell {
   width: 100%;
   max-width: none;
-  height: 100%;
+  height: auto;
+  min-height: 0;
   max-height: none;
+  flex: 1 1 auto;
   border-radius: 0;
   border: 0;
 }

@@ -186,7 +186,10 @@
     if (viewport) {
       const syncKeyboard = () => {
         const keyboard =
-          document.activeElement?.id === "chatInput" &&
+          // A send/attachment button can take focus before the keyboard
+          // closes. Keep the composer in place until the viewport recovers.
+          (document.activeElement?.id === "chatInput" ||
+            document.activeElement?.closest?.(".dm-composer")) &&
           viewport.scale === 1 &&
           globalThis.innerHeight - viewport.height > 100 &&
           globalThis.innerWidth <= 900;

@@ -51,7 +51,9 @@ export function detectRuntimeLogRequest(message) {
   const assignment = /(?<![\p{L}\p{N}_-])(source|build[_\s-]*id|limit|minutes|severity|contains|includeText)\s*[:=]\s*/giu;
   const followingAssignment = /^(?:source|build[_\s-]*id|limit|minutes|severity|contains|includeText)\s*[:=]/iu;
   const suffix = /^(?:с\s+текст|без\s+текст|само\s+метаданни|with\s+text|no\s+text|metadata\s+only)(?:[.!?]|$)/iu;
-  for (const match of text.matchAll(assignment)) {
+  const literalSpans = [];
+  let match;
+  while ((match = assignment.exec(text)) !== null) {
     const key = match[1].toLowerCase().replace(/[_\s-]/gu, "");
     if (fields.has(key)) invalidFilter = true;
     const remainder = text.slice(match.index + match[0].length);
@@ -62,7 +64,13 @@ export function detectRuntimeLogRequest(message) {
     if (/^["']/u.test(remainder)) {
       const quoted = remainder.match(/^(?:"([^"\r\n]*)"|'([^'\r\n]*)')/u);
       if (!quoted) invalidFilter = true;
-      else { value = quoted[1] ?? quoted[2]; consumed = quoted[0].length; }
+      else {
+        value = quoted[1] ?? quoted[2]; consumed = quoted[0].length;
+        // The entire quoted value is data. Skip it before searching for the
+        // next field so e.g. contains="severity: ERROR" never sets severity.
+        const start = match.index + match[0].length;
+        literalSpans.push([start, start + consumed]);
+      }
     } else {
       const token = remainder.match(/^[^\s,;)]+/u);
       if (token) { value = token[0]; consumed = token[0].length; }
@@ -73,12 +81,19 @@ export function detectRuntimeLogRequest(message) {
       if (afterDelimiter === null || (afterDelimiter && !followingAssignment.test(afterDelimiter) && !suffix.test(afterDelimiter) && !/^[)]/u.test(afterDelimiter))) invalidFilter = true;
     }
     fields.set(key, value);
+    assignment.lastIndex = match.index + match[0].length + consumed;
+  }
+  // Likewise, don't interpret key-like text inside a consumed literal as an
+  // unsupported scope/filter. Separate the quoted spans from the syntax.
+  let outsideLiterals = text;
+  for (const [start, end] of literalSpans.reverse()) {
+    outsideLiterals = outsideLiterals.slice(0, start) + " ".repeat(end - start) + outsideLiterals.slice(end);
   }
   // Detect unsupported assigned parameters instead of silently ignoring them.
-  for (const match of text.matchAll(/(?<![\p{L}\p{N}_-])([A-Za-z][A-Za-z0-9_-]*|build\s+id)\s*=/giu)) {
+  for (const match of outsideLiterals.matchAll(/(?<![\p{L}\p{N}_-])([A-Za-z][A-Za-z0-9_-]*|build\s+id)\s*=/giu)) {
     if (!["source", "buildid", "limit", "minutes", "severity", "contains", "includetext"].includes(match[1].toLowerCase().replace(/[_\s-]/gu, ""))) invalidFilter = true;
   }
-  if (/(?:\bproject(?:Id)?|\bservice(?:Name)?|\brevision(?:Id)?|\bfilter|\bpageToken)\s*[:=]/iu.test(text)) invalidFilter = true;
+  if (/(?:\bproject(?:Id)?|\bservice(?:Name)?|\brevision(?:Id)?|\bfilter|\bpageToken)\s*[:=]/iu.test(outsideLiterals)) invalidFilter = true;
   const input = { source: fields.has("source") ? fields.get("source").toLowerCase() : (build ? "build" : "runtime") };
   if (fields.has("buildid")) input.buildId = fields.get("buildid");
   else {
@@ -89,7 +104,9 @@ export function detectRuntimeLogRequest(message) {
   const numberOf = (value) => /^\d+$/u.test(value) ? Number(value) : NaN;
   if (fields.has("limit")) input.limit = numberOf(fields.get("limit"));
   else {
-    const limit = intentText.match(/(?:последните|последни|last|latest|recent)\s+([+-]?\d+(?:[.,]\d+)?)/iu)?.[1];
+    // "last 2 hours" selects a time window, not two entries. Only a
+    // quantity immediately attached to log records can set the limit.
+    const limit = intentText.match(/(?:последните|последни|най-новите|last|latest|recent)\s+([+-]?\d+(?:[.,]\d+)?)\s+(?:(?:cloud\s*(?:build|run)|runtime|server|backend|сървърн(?:ите|и)|бекенд)\s+)?(?:лог(?:овете|ове|а|ът|и)?|logs?|log\s+entries|запис(?:ите|а|и)?|entries|records)(?![\p{L}\p{N}_])/iu)?.[1];
     if (limit !== undefined) input.limit = numberOf(limit);
   }
   const minutes = intentText.match(/([+-]?\d+(?:[.,]\d+)?)\s*(?:минути|minutes|mins)(?=\s|[.,;)]|$)/iu)?.[1];

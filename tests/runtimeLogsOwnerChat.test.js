@@ -147,8 +147,8 @@ test("a short yes to a previous log suggestion never invokes the capability or s
     return Response.json({ output: [{type: 'message', content: [{type: 'output_text', text: 'Напиши изрична заявка.'}]}] });
   });
   await post('owner', 'да', 'fixture-log-suggestion');
-  assert.equal(calls.includes('logging.googleapis.com'), false);
-  assert.ok(calls.every((host) => !host.endsWith("googleapis.com") || host === "generativelanguage.googleapis.com"), "no infrastructure diagnostic substitution");
+  const modelHosts = new Set(["api.openai.com", "generativelanguage.googleapis.com", "api.anthropic.com", "api.x.ai"]);
+  assert.ok(calls.every((host) => modelHosts.has(host)), "no Logging, metadata or infrastructure diagnostic substitution");
   const history = await listConversationMessages('fixture-log-suggestion', undefined, 'fixture-owner');
   assert.ok(history.every((item) => !item.content.includes('read_runtime_logs — Google Cloud Logging')));
 });
@@ -204,4 +204,34 @@ test("direct Bulgarian and English log objects remain executable and quoted filt
   }
   const parsed = detectCapabilityRequests('Read Cloud Build logs (contains="ERROR last 3 minutes")')[0];
   assert.deepEqual(parsed.input, { source: 'build', contains: 'ERROR last 3 minutes', includeText: false });
+});
+
+
+test("natural time window does not become an entry limit, but actual record count does", async (t) => {
+  const calls = syntheticLogging(t, {});
+  const timeOnly = detectCapabilityRequests('Show Cloud Run logs for the last 2 hours')[0];
+  assert.deepEqual(timeOnly.input, { source: 'runtime', minutes: 120, includeText: false });
+  await post('owner', 'Show Cloud Run logs for the last 2 hours', 'fixture-time-only').expect(200);
+  assert.equal(calls[1].body.pageSize, 50);
+  const both = detectCapabilityRequests('Show the last 3 Cloud Run logs for the last 2 hours')[0];
+  assert.deepEqual(both.input, { source: 'runtime', limit: 3, minutes: 120, includeText: false });
+  await post('owner', 'Show the last 3 Cloud Run logs for the last 2 hours', 'fixture-time-and-count').expect(200);
+  assert.equal(calls[3].body.pageSize, 3);
+});
+
+test("key-like text in a quoted contains value remains data and subsequent explicit fields still parse", async (t) => {
+  const calls = syntheticLogging(t, {});
+  const message = 'Read Cloud Build logs (contains="severity: ERROR", limit=3)';
+  assert.deepEqual(detectCapabilityRequests(message)[0].input, { source: 'build', contains: 'severity: ERROR', limit: 3, includeText: false });
+  await post('owner', message, 'fixture-contains-severity').expect(200);
+  const body = calls[1].body;
+  assert.ok(body.filter.includes('"severity: ERROR"'));
+  assert.match(body.filter, /severity>=DEFAULT/u);
+  assert.doesNotMatch(body.filter, /severity>=ERROR/u);
+  assert.equal(body.pageSize, 3);
+  const fieldLike = 'Read Cloud Build logs (contains="project: demo", severity=WARNING)';
+  assert.deepEqual(detectCapabilityRequests(fieldLike)[0].input, { source: 'build', contains: 'project: demo', severity: 'WARNING', includeText: false });
+  await post('owner', fieldLike, 'fixture-contains-project').expect(200);
+  assert.ok(calls[3].body.filter.includes('"project: demo"'));
+  assert.match(calls[3].body.filter, /severity>=WARNING/u);
 });

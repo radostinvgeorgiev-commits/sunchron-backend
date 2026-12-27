@@ -1,4 +1,9 @@
 import { randomUUID } from "node:crypto";
+import {
+  DOT_BRIDGE_TOOLS,
+  DotBridgeError,
+  createDotBridgeService,
+} from "../services/dotBridgeService.js";
 import { readFileSync } from "node:fs";
 import express from "express";
 import { renameLegacyMcpTools, validateMcpTransport } from "./mcpRouter.js";
@@ -140,6 +145,7 @@ export function createChatGptMcpRouter({
   // ChatGPT keeps what it is shown in its own conversation
   // (gmailExposureService.js).
   gmailExposure = () => getGmailExposureService(),
+  dotBridge = createDotBridgeService({ env }),
 } = {}) {
   const router = express.Router();
   const widgetHtml = readFileSync(
@@ -156,7 +162,10 @@ export function createChatGptMcpRouter({
   });
 
   async function authenticate(req, res, next) {
-    if (req.body?.method !== "tools/call") return next();
+    const method = req.body?.method;
+    const bridgeMethod =
+      typeof method === "string" && method.startsWith("events/");
+    if (method !== "tools/call" && !bridgeMethod) return next();
     try {
       const identity = verify(
         req.get("authorization"),
@@ -174,7 +183,10 @@ export function createChatGptMcpRouter({
         );
       await assertGrant(identity, { env });
       req.owner = identity;
-      return budget(req, res, next);
+      return bridgeMethod ||
+        DOT_BRIDGE_TOOLS.some((tool) => tool.name === req.body?.params?.name)
+        ? next()
+        : budget(req, res, next);
     } catch (error) {
       const status = error instanceof McpOAuthError ? error.status : 503;
       if (status !== 401 && status !== 403)
@@ -213,12 +225,54 @@ export function createChatGptMcpRouter({
       if (method === "initialize")
         return reply({
           protocolVersion: MCP_PROTOCOL_VERSION,
-          capabilities: { tools: { listChanged: false }, resources: {} },
+          capabilities: {
+            tools: { listChanged: false },
+            resources: {},
+            ...(dotBridge.enabled ? { events: {} } : {}),
+          },
           serverInfo: { name: "novarium", version: "0.2.0" },
         });
       if (method === "notifications/initialized") return res.status(202).end();
       if (method === "ping") return reply({});
-      if (method === "tools/list") return reply({ tools });
+      if (method === "tools/list")
+        return reply({
+          tools: dotBridge.enabled
+            ? [
+                ...tools,
+                ...DOT_BRIDGE_TOOLS.map((tool) => ({
+                  ...tool,
+                  securitySchemes,
+                  _meta: { securitySchemes },
+                })),
+              ]
+            : tools,
+        });
+      if (
+        dotBridge.enabled &&
+        ["events/list", "events/subscribe", "events/unsubscribe"].includes(
+          method,
+        )
+      ) {
+        try {
+          if (method === "events/list")
+            return reply(await dotBridge.listEvents(req.owner));
+          if (method === "events/subscribe")
+            return reply(await dotBridge.subscribe(req.owner, params));
+          return reply(await dotBridge.unsubscribe(req.owner, params));
+        } catch (error) {
+          if (error instanceof DotBridgeError)
+            return res.json({
+              jsonrpc: "2.0",
+              id,
+              error: {
+                code: error.rpc,
+                message: error.message,
+                ...(error.reason ? { data: { reason: error.reason } } : {}),
+              },
+            });
+          return failure(-32002, "Dot bridge temporarily unavailable.");
+        }
+      }
       if (method === "resources/list") return reply({ resources: [widget] });
       if (method === "resources/read") {
         if (!widgetUris.has(params?.uri))
@@ -243,6 +297,29 @@ export function createChatGptMcpRouter({
         const args = params?.arguments ?? {};
         if (typeof args !== "object" || Array.isArray(args))
           return failure(-32602, "Expected an argument object.");
+        if (
+          dotBridge.enabled &&
+          DOT_BRIDGE_TOOLS.some((tool) => tool.name === params?.name)
+        ) {
+          try {
+            const value = await (params.name === "read_dot_request"
+              ? dotBridge.read(req.owner, args)
+              : dotBridge.complete(req.owner, args));
+            return reply({
+              ...result(JSON.stringify(value)),
+              structuredContent: value,
+            });
+          } catch (error) {
+            return reply({
+              ...result(
+                error instanceof DotBridgeError
+                  ? error.message
+                  : "Dot bridge temporarily unavailable.",
+              ),
+              isError: true,
+            });
+          }
+        }
         if (params?.name === "open_novarium_workspace") {
           if (Object.keys(args).length)
             return failure(-32602, "This tool takes no arguments.");

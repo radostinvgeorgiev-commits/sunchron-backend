@@ -28,6 +28,7 @@ import {
 } from "./src/services/campaignAttribution.js";
 
 import chatRouter from "./src/routes/chat.js";
+import { createDotBridgeRouter } from "./src/routes/dotBridgeRouter.js";
 import healthRouter from "./src/routes/health.js";
 import { checkCoreTools } from "./src/services/toolLiveCheckService.js";
 import { summarizeRegisteredAccounts } from "./src/services/registeredAccountsService.js";
@@ -377,6 +378,7 @@ app.get("/.well-known/oauth-protected-resource/mcp/chatgpt", (_req, res) => {
   res.json(getChatGptMcpResourceMetadata());
 });
 app.use("/mcp", mcpJsonParseErrorHandler, privateApiRateLimiter, mcpRouter);
+app.use("/api/dot-bridge", requireOwnerSession, privateApiRateLimiter, createDotBridgeRouter());
 
 app.use(
   "/chat",

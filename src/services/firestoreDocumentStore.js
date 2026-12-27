@@ -318,8 +318,8 @@ export function createFirestoreDocumentStore({
     };
   }
 
-  async function commit(writes) {
-    if (!writes.length) return { writeResults: [] };
+  async function commit(writes, transaction) {
+    if (!writes.length && !transaction) return { writeResults: [] };
     if (writes.length > MAX_COMMIT_WRITES) {
       throw configurationError(
         "Firestore commit надвишава безопасния лимит.",
@@ -328,8 +328,39 @@ export function createFirestoreDocumentStore({
     }
     return request(`${documentsUrl}:commit`, {
       method: "POST",
-      body: { writes },
+      body: { writes, ...(transaction ? { transaction } : {}) },
     });
+  }
+
+  // Public Firestore REST Write has no documented verify operation. Use a
+  // read-write transaction: verify versions by batchGet within it and commit
+  // only the requested writes. Read dependencies participate in serializable
+  // isolation; the grant itself is never rewritten or included in writes.
+  async function commitWithVersionChecks(writes, checks) {
+    const expected = new Map();
+    for (const check of checks) {
+      const precondition=writePrecondition(check);
+      if(!precondition?.updateTime)throw configurationError("Firestore verify изисква updateTime.","FIRESTORE_INVALID_PRECONDITION");
+      const name=documentName(check.collection,check.id);
+      if(expected.has(name)&&expected.get(name)!==precondition.updateTime)throw configurationError("Несъвместими Firestore verify версии.","FIRESTORE_INVALID_PRECONDITION");
+      expected.set(name,precondition.updateTime);
+    }
+    let transaction;
+    try {
+      const begun=await request(`${documentsUrl}:beginTransaction`,{method:"POST",body:{options:{readWrite:{}}}});
+      transaction=begun?.transaction;
+      if(typeof transaction!=="string"||!transaction)throw configurationError("Firestore transaction не е налична.","FIRESTORE_UNAVAILABLE");
+      const rows=await request(`${documentsUrl}:batchGet`,{method:"POST",body:{documents:[...expected.keys()],transaction,mask:{fieldPaths:["grantId"]}}});
+      const found=new Map((Array.isArray(rows)?rows:[]).filter(row=>row?.found?.name).map(row=>[row.found.name,row.found.updateTime]));
+      if([...expected].some(([name,version])=>found.get(name)!==version)) {
+        const error=configurationError("Firestore verify версията е променена.","FIRESTORE_INVALID_PRECONDITION");
+        error.upstreamStatus=409;error.upstreamErrorStatus="FAILED_PRECONDITION";throw error;
+      }
+      return await commit(writes,transaction);
+    } catch(error) {
+      if(transaction)try {await request(`${documentsUrl}:rollback`,{method:"POST",body:{transaction}});}catch{/* Best effort; no retry of ambiguous commit. */}
+      throw error;
+    }
   }
 
   return Object.freeze({
@@ -338,7 +369,7 @@ export function createFirestoreDocumentStore({
     databaseId,
     async query(
       collection,
-      { filters = [], limit = 200, orderBy, includeMetadata = false, startAfterId } = {},
+      { filters = [], limit = 200, orderBy, includeMetadata = false, startAfterId, selectFields } = {},
     ) {
       const safeLimit = Math.min(Math.max(Number(limit) || 1, 1), 1_000);
       if (!Array.isArray(filters) || filters.length < 1) {
@@ -347,6 +378,7 @@ export function createFirestoreDocumentStore({
           "FIRESTORE_INVALID_QUERY",
         );
       }
+      if(selectFields!==undefined&&(!Array.isArray(selectFields)||!selectFields.length||selectFields.some(field=>typeof field!=="string"||!/^[A-Za-z0-9_]+$/u.test(field))))throw configurationError("Невалидна Firestore projection.","FIRESTORE_INVALID_QUERY");
       const fieldFilters = filters.map((filter) => {
         const operator = String(filter.op || "EQUAL").toUpperCase();
         if (!FIRESTORE_FILTER_OPERATORS.has(operator)) {
@@ -376,6 +408,7 @@ export function createFirestoreDocumentStore({
         body: {
           structuredQuery: {
             from: [{ collectionId: cleanCollection(collection) }],
+            ...(selectFields?{select:{fields:selectFields.map(fieldPath=>({fieldPath}))}}:{}),
             where:
               fieldFilters.length === 1
                 ? fieldFilters[0]
@@ -419,6 +452,7 @@ export function createFirestoreDocumentStore({
         orderBy: options.orderBy,
         includeMetadata: options.includeMetadata,
         startAfterId: options.startAfterId,
+        selectFields: options.selectFields,
       });
     },
     async get(collection, id, options = {}) {
@@ -449,8 +483,9 @@ export function createFirestoreDocumentStore({
       ]);
     },
     commitOperations(operations) {
-      return commit(
-        operations.map((operation) => {
+      if(operations.length>MAX_COMMIT_WRITES)throw configurationError("Firestore commit надвишава безопасния лимит.","FIRESTORE_WRITE_LIMIT_EXCEEDED");
+      const checks=operations.filter(operation=>operation.type==="verify");
+      const writes=operations.filter(operation=>operation.type!=="verify").map((operation) => {
           if (operation.type === "set") {
             return updateWrite(
               operation.collection,
@@ -470,8 +505,8 @@ export function createFirestoreDocumentStore({
             "Непозната Firestore write операция.",
             "FIRESTORE_INVALID_WRITE",
           );
-        }),
-      );
+      });
+      return checks.length?commitWithVersionChecks(writes,checks):commit(writes);
     },
   });
 }

@@ -1841,7 +1841,7 @@ async function toolSwitches(origin) {
       await page.waitForTimeout(1200);
       await open();
       const names = await page.locator("#dataDrawerBody .tool-status-card strong").allInnerTexts();
-      expect(!names.includes("Claude код"), "вижда „Claude код“ на собственика");
+      expect(!names.includes("GitHub кодов анализ"), "вижда „GitHub кодов анализ“ на собственика");
       expect(!names.includes("Системен контрол") && !names.includes("Снимки"), "вижда проверките на собственика");
       const services = await page.locator(".connection-control-card strong").allInnerTexts();
       expect(services.join(", ") === "Google", `картите горе: ${services.join(", ")}`);

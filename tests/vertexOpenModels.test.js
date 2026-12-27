@@ -196,3 +196,22 @@ test("a picked open model has the full two minutes, not one", async (t) => {
   assert.equal(aborted, false);
   assert.equal(result.text, "дълъг отговор");
 });
+
+test("strict scoped Vertex MaaS attribution exposes upstream-reported model rather than echoing the requested one", async () => {
+  const { requestAiResponse } = await import("../src/services/novariumService.js");
+  const requested = "deepseek-ai/deepseek-v4.1-flash-maas";
+  for (const reported of ["some-other-model", null, requested]) {
+    const result = await requestAiResponse({
+      provider: "vertex-open", model: requested, env: ENV, authClient,
+      input: [{ role: "user", content: "synthetic" }],
+      requireReportedModel: true, maxTokens: 2000,
+      fetchImpl: async (_url, options) => {
+        assert.equal(JSON.parse(options.body).model, requested);
+        assert.equal(JSON.parse(options.body).max_tokens, 2000);
+        return Response.json({ ...(reported ? { model: reported } : {}), choices: [{ message: { content: "ok" } }] });
+      },
+    });
+    assert.equal(result.reportedModel, reported);
+    assert.equal(result.model, reported || requested);
+  }
+});

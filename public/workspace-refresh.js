@@ -115,7 +115,8 @@
     ?.addEventListener("click", () => {
       if (options) options.open = false;
       options?.querySelector("summary")?.focus();
-      const content = turns().map((turn) => {
+      // Exclude transient owner analysis and runtime log contents from bulk history export.
+      const content = turns().filter(turn => !turn.classList.contains("context-excluded")).map((turn) => {
         const message = turn.querySelector(".message");
         const role = turn.classList.contains("user-turn") ? "Ти" : "NovariumAI";
         const text = message?.dataset.rawText || message?.textContent || "";

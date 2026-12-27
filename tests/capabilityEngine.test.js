@@ -160,11 +160,11 @@ test("runtime availability blocks configured-looking tools without credentials",
     ).code,
     "CODEX_AGENT_NOT_CONFIGURED",
   );
-  // The code agent requires Vertex configuration, not external provider keys.
+  // Scoped code analysis supports any of the existing configured model providers.
   assert.equal(
     getToolRuntimeAvailability("openai-codex", {}, { OPENAI_API_KEY: "key" })
       .available,
-    false,
+    true,
   );
   assert.equal(
     getToolRuntimeAvailability("openai-codex", {}, {
@@ -434,6 +434,7 @@ test("връща общ статус само след реални провер
   assert.match(report, /✅ Vertex Gemini — работи \(gemini-test\); основен за разговора/u);
   assert.doesNotMatch(report, /OpenAI|Claude|Grok/u);
   assert.doesNotMatch(report, /конфигуриран;/u);
+  assert.match(report, /GitHub кодов анализ.+реалният анализ не е проверен/u);
 });
 
 test("a stale GitHub sign-in fails the status check without stopping the server", async () => {

@@ -103,7 +103,7 @@ test("export requires consent, excludes welcome and never exports another conver
   };
   const messages = d.getElementById("chatMessages");
   messages.innerHTML =
-    '<div class="assistant-turn welcome-turn"><div class="message agent">Welcome</div></div><div class="user-turn"><div class="message user">Текущ разговор</div></div>';
+    '<div class="assistant-turn welcome-turn"><div class="message agent">Welcome</div></div><div class="user-turn"><div class="message user">Текущ разговор</div></div><div class="user-turn context-excluded"><div class="message user">Scoped private prompt</div></div><div class="assistant-turn context-excluded"><div class="message agent">Scoped private result</div></div><div class="user-turn"><div class="message user">Прочети логовете</div></div><div class="assistant-turn context-excluded"><div class="message agent" data-raw-text="Restricted runtime diagnostic">Runtime log content</div></div>';
   d.getElementById("conversationExportBtn").click();
   assert.equal(created, 0);
   w.confirm = () => true;
@@ -118,7 +118,8 @@ test("export requires consent, excludes welcome and never exports another conver
     reader.readAsText(blob);
   });
   assert.match(exported, /Текущ разговор/);
-  assert.doesNotMatch(exported, /Welcome/);
+  assert.match(exported, /Прочети логовете/);
+  assert.doesNotMatch(exported, /Welcome|Scoped private prompt|Scoped private result|Restricted runtime diagnostic|Runtime log content/);
   messages.replaceChildren();
   const next = d.createElement("div");
   next.className = "user-turn";

@@ -243,3 +243,12 @@ test("legacy GPT and Claude model choices migrate to Vertex Gemini", () => {
     "vertex-gemini-2.5-flash",
   );
 });
+
+test("current Grok, Claude, OpenAI and Vertex picker IDs survive workspace persistence", () => {
+  const models = ["grok", "claude", "claude-opus", "claude-haiku", "openai", "vertex-gemini-3.8-flash", "vertex-deepseek-v4.1-flash"];
+  const state = normalizeWorkspaceState({
+    version: 6,
+    agents: models.map((model, index) => ({ id: `test-model-${index}`, name: `Model ${index}`, model })),
+  });
+  assert.deepEqual(state.agents.slice(0, models.length).map(({ model }) => model), models);
+});

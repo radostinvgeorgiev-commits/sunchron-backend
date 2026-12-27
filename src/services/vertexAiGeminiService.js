@@ -663,6 +663,7 @@ export async function requestVertexAiGeminiResponse({
   signal,
   outputSchema,
   maxOutputTokens,
+  requireReportedModel = false,
   mediaParts,
   tools,
   responseModalities,
@@ -855,6 +856,11 @@ export async function requestVertexAiGeminiResponse({
     return {
       text,
       provider: "vertex-gemini",
+      ...(requireReportedModel ? {
+        reportedModel: typeof data?.modelVersion === "string" && data.modelVersion
+          ? data.modelVersion
+          : typeof data?.model === "string" ? data.model : null,
+      } : {}),
       model:
         typeof data?.modelVersion === "string" && data.modelVersion.trim()
           ? data.modelVersion.trim()

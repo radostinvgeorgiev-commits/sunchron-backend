@@ -23,7 +23,7 @@ import {
   getMcpOAuthRuntimeStatus,
   isMcpOAuthConfigured,
 } from "../services/mcpOAuthService.js";
-import { isCodexAgentConfigured } from "../services/codexAgentService.js";
+import { isOwnerRepositoryAnalysisConfigured } from "../services/ownerRepositoryAnalysisService.js";
 import {
   getCodeTaskProviderStatus,
   isCodeTaskConfigured,
@@ -521,7 +521,9 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
         Boolean(process.env.GEMINI_API_KEY) || isVertexAiConfigured(process.env),
     },
     "openai-codex": {
-      configured: isCodexAgentConfigured(),
+      configured: isOwnerRepositoryAnalysisConfigured(),
+      authenticated: githubAuthenticated,
+      liveVerified: false, // Selected model + exact repository file have not been tested by this status check.
       runtimeEnabled:
         String(process.env.CODEX_AGENT_ENABLED || "").toLowerCase() !== "false",
       availabilityCode:
@@ -530,7 +532,7 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
           : null,
       availabilityReason:
         String(process.env.CODEX_AGENT_ENABLED || "").toLowerCase() === "false"
-          ? "Кодовият агент (Claude) е изключен от конфигурацията."
+          ? "GitHub кодовият анализ е изключен от конфигурацията."
           : null,
     },
     "google-cloud-read": {

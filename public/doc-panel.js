@@ -105,7 +105,7 @@
 
   document.addEventListener("click", (event) => {
     const button = event.target.closest('button[data-action="open-panel"]');
-    if (!button) return;
+    if (!button || button.closest(".context-excluded")) return;
     const message = button.closest(".assistant-turn")?.querySelector(".message.agent");
     const value = message?.dataset.rawText || message?.innerText || "";
     if (value) open(value);

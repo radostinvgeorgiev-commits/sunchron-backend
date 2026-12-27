@@ -555,3 +555,31 @@ test("project actions link the current conversation, start a related chat and op
     dom.window.close();
   }
 });
+
+test("work picker keeps current explicit external provider IDs in the browser payload and local workspace", async (t) => {
+  const script = await readFile(new URL("../public/work-mode.js", import.meta.url), "utf8");
+  const dom = createWorkModeDom(script);
+  t.after(() => dom.window.close());
+  dom.window.SynchronWorkMode.init({ id: "owner-model-pick", role: "owner" });
+  dom.window.document.getElementById("workModeToolbarBtn").click();
+  for (const model of ["grok", "claude", "claude-haiku", "openai", "vertex-deepseek-v4.1-flash", "vertex-gemini-3.8-flash"]) {
+    assert.equal(dom.window.SynchronWorkMode.setAgentModel(model), true);
+    assert.equal(dom.window.SynchronWorkMode.getRequestPayload().workContext.agent.model, model);
+    const saved = JSON.parse(dom.window.localStorage.getItem("synchronWorkMode:owner-model-pick"));
+    assert.equal(saved.agents.find(({id}) => id === saved.activeAgentId).model, model);
+  }
+});
+
+test("refused transient repository analysis marks work blocked without storing run or conversation", async (t) => {
+  const script = await readFile(new URL("../public/work-mode.js", import.meta.url), "utf8");
+  const dom = createWorkModeDom(script);
+  t.after(() => dom.window.close());
+  dom.window.SynchronWorkMode.init({id: "transient-owner",role:"owner"});
+  dom.window.document.getElementById("workModeToolbarBtn").click();
+  dom.window.SynchronWorkMode.onDone({ok:false,contextExcluded:true,conversationPersisted:false}, {mode:"work",sessionId:"private-session"});
+  assert.equal(savedWorkStatus(dom, "transient-owner"), "blocked");
+  assert.doesNotMatch(dom.window.localStorage.getItem("synchronWorkMode:transient-owner"), /private-session/u);
+  dom.window.SynchronWorkMode.onDone({ok:true,contextExcluded:true,conversationPersisted:false}, {mode:"work",sessionId:"private-session"});
+  assert.equal(savedWorkStatus(dom, "transient-owner"), "ready");
+  assert.doesNotMatch(dom.window.localStorage.getItem("synchronWorkMode:transient-owner"), /private-session/u);
+});

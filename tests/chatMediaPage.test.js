@@ -447,7 +447,7 @@ test("the next message carries the latest answer's card: what it has queued, is 
   const send = slice("async function sendMessage(", "function rememberConversationMessage(");
   assert.match(
     send,
-    /const answeredCard = latestMediaCard\(\);\n  const sentTurn = appendMessage\("user", messageText, image, \{ remember: false \}\)\.closest\("\.user-turn"\);\n  const sentEntry = rememberConversationMessage\("user", messageText\);/u,
+    /const answeredCard = latestMediaCard\(\);\n  const sentTurn = appendMessage\("user", messageText, image, \{ remember: false \}\)\.closest\("\.user-turn"\);[\s\S]*?const sentEntry = privateRepositoryTurn \? null : rememberConversationMessage\("user", messageText\);/u,
   );
   assert.match(send, /\.\.\.\(answeredCard \? \{ mediaCard: \{ made: busyMediaKeys\(answeredCard\) \} \} : \{\}\),/u);
   assert.match(
@@ -675,7 +675,8 @@ function sendPage(t, respond) {
   };
   const sendMessage = new Function(
     ...Object.keys(helpers),
-    `${slice("function parseSseEvent(", "async function sendMessage(")}
+    `${slice("function restrictPrivateRepositoryTurn(", "function markAvatarChatTurn(")}
+    ${slice("function parseSseEvent(", "async function sendMessage(")}
     ${slice("async function sendMessage(", "// The history sent to the AI:")}
     return sendMessage;`,
   )(...Object.values(helpers));
@@ -1380,6 +1381,23 @@ test("transient runtime logs do not become conversation/model history or an acti
   assert.ok(!page.state.recentConversationMessages.some((entry) => entry.content.includes('Log data')));
   assert.ok(page.state.recentConversationMessages.some((entry) => entry.content.includes('1 запис')));
   assert.equal(page.chat.querySelectorAll('.assistant-turn.chat-answer').length, 0);
+  const logTurn = page.chat.querySelector('.assistant-turn.context-excluded');
+  assert.ok(logTurn?.textContent.includes('Log data'));
+  assert.equal(logTurn.querySelectorAll('button[data-action]:not([data-action=copy])').length, 0);
   await page.say('Следваща заявка');
   assert.doesNotMatch(JSON.stringify(page.sent[1].recentHistory), /Log data that looks like a todo/u);
+});
+
+
+test("runtime log header and done fallback also exclude transient contents from DOM export", async (t) => {
+  const marker = "Restricted runtime diagnostic";
+  const page = sendPage(t, count => {
+    const reply = stream(['token', {token: marker}], ['done', {ok: true, transientReply: 'runtime-logs', transientReceipt: 'read_runtime_logs | 1 запис'}]);
+    if (count === 1) reply.headers.get = name => name === "X-Novarium-Transient-Reply" ? "runtime-logs" : "text/event-stream";
+    return reply;
+  });
+  for (const command of ['Прочети логовете', 'Дай логовете отново']) await page.say(command);
+  assert.equal(page.chat.querySelectorAll('.assistant-turn.context-excluded').length, 2);
+  assert.ok([...page.chat.querySelectorAll('.assistant-turn.context-excluded')].every(turn => turn.textContent.includes(marker)));
+  assert.ok(!page.state.recentConversationMessages.some(entry => entry.content.includes(marker)));
 });

@@ -259,8 +259,8 @@ export function registerCoreTools() {
     },
     {
       id: "openai-codex",
-      provider: "anthropic",
-      name: "Claude код",
+      provider: "github",
+      name: "GitHub кодов анализ",
       version: "1.0.0",
       category: "code",
       capabilities: ["code.analyze"],

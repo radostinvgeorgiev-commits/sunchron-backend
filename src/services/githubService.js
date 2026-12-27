@@ -87,6 +87,7 @@ async function githubRequest(path, options = {}, readOptions = {}) {
     if (
       response.status === 401 &&
       method === "GET" &&
+      readOptions?.requireAuthenticated !== true &&
       (oauthToken || process.env.GITHUB_TOKEN)
     ) {
       const publicHeaders = {

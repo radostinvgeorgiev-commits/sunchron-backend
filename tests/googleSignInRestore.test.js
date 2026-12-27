@@ -373,8 +373,10 @@ test("partial consent fences every old matching grant and device cookie, but not
   assert.equal((await accountGoogleSession(old,owner)).id,current);
   assert.equal((await accountGoogleSession(old2,owner)).id,current);
   const data = await googleConnectionFor(current,owner);
-  assert.ok(!data.scopes.includes("https://www.googleapis.com/auth/calendar.events"));
-  assert.ok(data.scopes.includes("https://www.googleapis.com/auth/contacts"));
+  // Exact scope tokens, not a URL substring. The returned grant must match
+  // the partial consent in full: Calendar absent, Contacts still granted.
+  const expectedScopes = new Set(partial.split(/\s+/u).filter(Boolean));
+  assert.deepEqual(new Set(data.scopes), expectedScopes);
   await assert.rejects(getLatestGoogleSessionId(),{code:"GOOGLE_RESTORE_INCOMPLETE"});
   // Even if an unrelated authorized subject is used later, the stale
   // subject-A cookie follows subject A's narrow replacement, not subject B.

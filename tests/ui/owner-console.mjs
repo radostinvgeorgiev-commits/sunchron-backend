@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import express from "express";
 import { request as httpRequest } from "node:http";
-import { ownerPageGate, ownerToolIdentity, requireWorkCenterOwner } from "../../src/middleware/ownerWorkCenter.js";
+import { ownerPageGate, ownerToolIdentity, requireWorkCenterOwner, isOwnerPageRequest } from "../../src/middleware/ownerWorkCenter.js";
 import { redirectOldSiteName } from "../../src/middleware/redirectOldSiteName.js";
+import { createApiRateLimiter } from "../../src/middleware/rateLimits.js";
 import { createWorkspacesRouter } from "../../src/routes/workspacesRouter.js";
 import { createFirestoreWorkspaceStore } from "../../src/services/firestoreWorkspaceStore.js";
 import { createLocalDocumentStore } from "../../src/services/localDocumentStore.js";
@@ -17,7 +18,10 @@ export async function ownerConsole(browser, origin) {
     return { role: member ? "member" : "owner", displayName: "Тестов профил", id: member ? "member" : "owner", memoryOwnerId: member ? "member" : "owner" };
   };
   app.use(redirectOldSiteName());
-  app.use(ownerPageGate({ identify }));
+  const ownerPageRateLimiter = createApiRateLimiter({
+    limit: 300, code: "OWNER_PAGE_RATE_LIMIT_EXCEEDED", skip: (req) => !isOwnerPageRequest(req),
+  });
+  app.use(ownerPageRateLimiter, ownerPageGate({ identify }));
   app.get("/api/auth/session", (req, res) => res.json({ configured: true, authenticated: true, user: identify(req) }));
   app.get("/api/tools/switches", (req, res) => {
     req.owner = identify(req);

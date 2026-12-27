@@ -54,7 +54,7 @@ import userAuthRouter, { handleGoogleSignInCallback } from "./src/routes/userAut
 import { startOnCallbackOrigin } from "./src/middleware/startOnCallbackOrigin.js";
 import { signInFirst } from "./src/middleware/signInFirst.js";
 import { redirectOldSiteName } from "./src/middleware/redirectOldSiteName.js";
-import { ownerPageGate, ownerToolIdentity, requireWorkCenterOwner } from "./src/middleware/ownerWorkCenter.js";
+import { ownerPageGate, ownerToolIdentity, requireWorkCenterOwner, isOwnerPageRequest } from "./src/middleware/ownerWorkCenter.js";
 import { returnToConnectStart } from "./src/middleware/returnToConnectStart.js";
 import { isGoogleSignInCallback } from "./src/services/googleSignInService.js";
 import { getActivityService } from "./src/services/activityService.js";
@@ -204,7 +204,14 @@ app.use((req, res, next) => {
 // novariumai.com, except the owner's work center; the owner's pages opened on
 // novariumai.com move to cloudaicore.com (src/middleware/redirectOldSiteName.js).
 app.use(redirectOldSiteName());
-app.use(ownerPageGate());
+// Do not consume the OAuth, session-read or general API budget for owner
+// pages. Bound their own session verification and file reads separately.
+const ownerPageRateLimiter = createApiRateLimiter({
+  limit: 120,
+  code: "OWNER_PAGE_RATE_LIMIT_EXCEEDED",
+  skip: (req) => !isOwnerPageRequest(req),
+});
+app.use(ownerPageRateLimiter, ownerPageGate());
 app.post(
   "/api/product/webhook",
   express.raw({ type: "application/json", limit: "128kb" }),

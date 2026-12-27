@@ -2,18 +2,22 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
 import request from "supertest";
-import { ownerPageGate, ownerToolIdentity, ownerWorkAllowed, requireWorkCenterOwner, isWorkCenterRequest } from "../src/middleware/ownerWorkCenter.js";
+import { ownerPageGate, ownerToolIdentity, ownerWorkAllowed, requireWorkCenterOwner, isWorkCenterRequest, isOwnerPageRequest } from "../src/middleware/ownerWorkCenter.js";
 import { redirectOldSiteName } from "../src/middleware/redirectOldSiteName.js";
+import { createApiRateLimiter } from "../src/middleware/rateLimits.js";
 
 process.env.NODE_ENV = "test";
 
 const owner = { role: "owner", id: "owner", memoryOwnerId: "same-account" };
 const member = { role: "member", id: "member", memoryOwnerId: "member-account" };
 const identify = (req) => req.get("x-test-role") === "owner" ? owner : req.get("x-test-role") === "member" ? member : null;
-function harness() {
+function harness({ limit = 300, identifyPage = identify } = {}) {
   const app = express();
   app.use(redirectOldSiteName());
-  app.use(ownerPageGate({ identify }));
+  const ownerPageRateLimiter = createApiRateLimiter({
+    limit, code: "OWNER_PAGE_RATE_LIMIT_EXCEEDED", skip: (req) => !isOwnerPageRequest(req),
+  });
+  app.use(ownerPageRateLimiter, ownerPageGate({ identify: identifyPage }));
   app.use(express.static("public"));
   app.get("/api/infrastructure", (req, res, next) => { req.owner = identify(req); next(); }, requireWorkCenterOwner, (_req, res) => res.json({ ok: true }));
   app.get("/api/personal", (req, res) => { req.owner = identify(req); res.json({ actual: req.owner, tool: ownerToolIdentity(req), work: ownerWorkAllowed(req) }); });
@@ -42,14 +46,16 @@ test("owner infrastructure pages are role-gated before static including encoded 
 
 test("host is not authority: role and owner console required, personal identity unchanged", async () => {
   const app = harness();
-  for (const host of ["cloudaicore.com", "www.cloudaicore.com", "novariumai.com", "www.novariumai.com", "NovariumAI.com.", "spoofed.example", "cloudaicore.com.evil.example", "synchron-backend.run.app"]) {
+  const approvedHosts = new Set(["cloudaicore.com", "www.cloudaicore.com"]);
+  for (const host of ["cloudaicore.com", "www.cloudaicore.com", "novariumai.com", "www.novariumai.com", "NovariumAI.com.", "spoofed.example", "fakecloudaicore.com", "cloudaicore.com.evil.example", "synchron-backend.run.app"]) {
+    const approved = approvedHosts.has(host);
     await request(app).get("/api/infrastructure").set("Host", host).set("x-test-role", "member").expect(403);
-    await request(app).get("/api/infrastructure").set("Host", host).set("x-test-role", "owner").expect(host.endsWith("cloudaicore.com") ? 200 : 403);
+    await request(app).get("/api/infrastructure").set("Host", host).set("x-test-role", "owner").expect(approved ? 200 : 403);
     const personal = await request(app).get("/api/personal").set("Host", host).set("x-test-role", "owner").expect(200);
     assert.deepEqual(personal.body.actual, owner);
     assert.equal(personal.body.tool.memoryOwnerId, owner.memoryOwnerId);
-    assert.equal(personal.body.tool.role, host.endsWith("cloudaicore.com") ? "owner" : "member");
-    assert.equal(personal.body.work, host.endsWith("cloudaicore.com"));
+    assert.equal(personal.body.tool.role, approved ? "owner" : "member");
+    assert.equal(personal.body.work, approved);
   }
 });
 
@@ -63,6 +69,23 @@ test("exact positive production hosts; loopback is explicit development/test onl
   const app = harness();
   await request(app).get("/api/infrastructure").set("Host", "run.app").set("X-Forwarded-Host", "cloudaicore.com").set("x-test-role", "owner").expect(403);
   await request(app).get("/owner.html").set("Host", "run.app").set("x-test-role", "owner").expect(404);
+});
+
+test("owner-page limiter bounds identity and file access, including aliases and old root only", async () => {
+  let identities = 0;
+  const app = harness({ limit: 2, identifyPage: (req) => { identities++; return identify(req); } });
+  const api = request(app);
+  const auth = (call) => call.set("Host", "cloudaicore.com").set("x-test-role", "owner");
+  await auth(api.get("/owner")).expect(200);
+  await auth(api.head("/panel%2ehtml")).expect(200);
+  const limited = await auth(api.get("/%6fwner.html")).expect(429);
+  assert.equal(limited.body.code, "OWNER_PAGE_RATE_LIMIT_EXCEEDED");
+  await auth(api.get("/")).expect(429);
+  assert.equal(identities, 2, "exhaustion stops before account lookup and page file read");
+  await auth(api.get("/api/personal")).expect(200);
+  await auth(api.get("/api/google/callback?code=synthetic")).expect(404);
+  await api.get("/").set("Host", "novariumai.com").expect(200);
+  assert.equal(identities, 2);
 });
 
 test("production mounts deny consumer infrastructure even with a verified owner session", async () => {
@@ -89,7 +112,8 @@ test("production mounts deny consumer infrastructure even with a verified owner 
     const rejected = await request(app).post("/chat/chat").set("Host", host).set("Cookie", cookie).send({ mode: "work", message: "Тестова задача" }).expect(403);
     assert.equal(rejected.body.code, "OWNER_WORK_CENTER_REQUIRED");
   }
-  await request(app).get("/owner").set("Host", "cloudaicore.com").set("Cookie", cookie).expect(200);
+  const cockpit = await request(app).get("/owner").set("Host", "cloudaicore.com").set("Cookie", cookie).expect(200);
+  assert.match(cockpit.headers["ratelimit-policy"], /q=120; w=900/u);
   await request(app).get("/owner.html").set("Host", "cloudaicore.com").expect(302);
 });
 

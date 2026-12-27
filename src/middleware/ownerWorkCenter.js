@@ -39,16 +39,28 @@ const PAGE = /^\/(?:owner|panel|work)(?:\.html?)?\/?$/iu;
 const ROOT = /^\/(?:index\.html?)?$/iu;
 const DENIED = '<!doctype html><html lang="bg"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ограничен достъп</title><main><h1>Само за собственика</h1><p>Това е отделният работен център. Личният аватар е на потребителския сайт.</p><p><a href="https://novariumai.com/">Към NovariumAI</a></p><p><a href="/">Вход</a></p></main></html>';
 
+// Match once for both the bounded rate limiter and the page gate. Encoded
+// aliases and old-host root session checks consume the same page-only budget;
+// every unrelated API, consumer page and callback is excluded.
+function ownerPageMatch(req) {
+  if (!["GET", "HEAD"].includes(req.method)) return null;
+  let path;
+  try { path = pathUtil.normalize(decodeURIComponent(req.path)); } catch { return null; }
+  const ownerPage = PAGE.test(path);
+  const ownerRoot = ROOT.test(path) && OLD_SITE_HOSTS.has(requestHost(req));
+  return ownerPage || ownerRoot ? { path, ownerPage, ownerRoot } : null;
+}
+export function isOwnerPageRequest(req) {
+  return ownerPageMatch(req) !== null;
+}
+
 // Before express.static, so neither the .html URL nor an async fetch can
 // bypass the role check. The legacy document redirect runs first.
 export function ownerPageGate({ identify = resolveRequestIdentity } = {}) {
   return async (req, res, next) => {
-    if (!["GET", "HEAD"].includes(req.method)) return next();
-    let path;
-    try { path = pathUtil.normalize(decodeURIComponent(req.path)); } catch { return next(); }
-    const ownerPage = PAGE.test(path);
-    const ownerRoot = ROOT.test(path) && OLD_SITE_HOSTS.has(requestHost(req));
-    if (!ownerPage && !ownerRoot) return next();
+    const matched = ownerPageMatch(req);
+    if (!matched) return next();
+    const { path, ownerPage, ownerRoot } = matched;
     res.set("Cache-Control", "no-store, max-age=0");
     if (ownerPage && !isWorkCenterRequest(req)) return res.status(404).send("Страницата не е достъпна.");
     try {

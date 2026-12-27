@@ -688,3 +688,161 @@ test("avatar task form prepares once and leaves execution to My Day", async () =
     dom.window.close();
   }
 });
+
+for (const originalAvatarMode of [false, true]) {
+  test(`ambiguous ${originalAvatarMode ? "avatar prepare" : "direct run"} cannot be retried from opposite mode; original key and action preserved`, async () => {
+    const oldDoc = globalThis.document,
+      oldFetch = globalThis.fetch,
+      oldConfirm = globalThis.confirm;
+    const dom = new JSDOM("<div id='target'></div>", {
+      url: "https://novarium.test/",
+    });
+    globalThis.document = dom.window.document;
+    let confirmations = 0;
+    globalThis.confirm = () => {
+      confirmations++;
+      return true;
+    };
+    const calls = [];
+    globalThis.fetch = async (path, opts) => {
+      calls.push({ path, data: JSON.parse(opts.body) });
+      if (calls.length === 1) throw Error("synthetic response timeout");
+      return path.endsWith("/run")
+        ? ok({ job: completeJob() })
+        : ok({ job: createdJob() });
+    };
+    const target = document.getElementById("target");
+    const context = (avatarTaskMode) => ({
+      workerConfigured: false,
+      avatarTaskMode,
+      openSheet() {},
+    });
+    const retryButton = (form) =>
+      [...form.querySelectorAll("button")].find(
+        (x) => x.textContent === "Повтори същата заявка",
+      );
+    const submit = (form) =>
+      form.dispatchEvent(
+        new dom.window.Event("submit", { bubbles: true, cancelable: true }),
+      );
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 10));
+    try {
+      renderSkillForm(skill, target, context(originalAvatarMode));
+      let form = target.querySelector("form");
+      form.querySelector('input[type="checkbox"]').checked = true;
+      form.querySelector('[name="note"]').value = "immutable fixture";
+      submit(form);
+      await wait();
+      assert.equal(retryButton(form).hidden, false);
+      renderSkillForm(skill, target, context(!originalAvatarMode));
+      form = target.querySelector("form");
+      assert.equal(form.querySelector('button[type="submit"]').disabled, true);
+      assert.equal(retryButton(form).hidden, true);
+      assert.equal(retryButton(form).disabled, true);
+      assert.match(
+        form.querySelector('[role="status"]').textContent,
+        originalAvatarMode ? /Възложи задача/u : /Избери асистент/u,
+      );
+      // Even synthetic attempts to engage a disabled retry or submit are inert.
+      retryButton(form).dispatchEvent(
+        new dom.window.MouseEvent("click", { bubbles: true }),
+      );
+      submit(form);
+      await wait();
+      assert.equal(calls.length, 1);
+      assert.equal(confirmations, 0);
+      renderSkillForm(skill, target, context(originalAvatarMode));
+      form = target.querySelector("form");
+      assert.equal(retryButton(form).hidden, false);
+      retryButton(form).click();
+      await wait();
+      const path = originalAvatarMode
+        ? "/api/personal-skills/assistant/prepare"
+        : "/api/personal-skills";
+      assert.deepEqual(
+        calls.map((x) => x.path),
+        originalAvatarMode
+          ? [path, path]
+          : [path, path, `/api/personal-skills/${JOB_ID}/run`],
+      );
+      assert.deepEqual(calls[0].data, calls[1].data);
+      assert.equal(calls[1].data.input.note, "immutable fixture");
+      assert.equal(confirmations, 1);
+    } finally {
+      globalThis.document = oldDoc;
+      globalThis.fetch = oldFetch;
+      globalThis.confirm = oldConfirm;
+      dom.window.close();
+    }
+  });
+
+  test(`account switch fences ${originalAvatarMode ? "avatar" : "direct"} timeout and clears opposite-mode block without reusing key`, async () => {
+    const oldDoc = globalThis.document,
+      oldFetch = globalThis.fetch,
+      oldConfirm = globalThis.confirm;
+    const dom = new JSDOM("<div id='target'></div>", {
+      url: "https://novarium.test/",
+    });
+    globalThis.document = dom.window.document;
+    globalThis.confirm = () => true;
+    const calls = [];
+    let fail;
+    const pending = new Promise((_, reject) => (fail = reject));
+    globalThis.fetch = async (path, opts) => {
+      calls.push({ path, data: JSON.parse(opts.body) });
+      if (calls.length === 1) return pending;
+      return path.endsWith("/run")
+        ? ok({ job: completeJob() })
+        : ok({ job: createdJob() });
+    };
+    const target = document.getElementById("target");
+    const context = (avatarTaskMode) => ({
+      workerConfigured: false,
+      avatarTaskMode,
+      openSheet() {},
+    });
+    const submit = (form) =>
+      form.dispatchEvent(
+        new dom.window.Event("submit", { bubbles: true, cancelable: true }),
+      );
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 10));
+    try {
+      renderSkillForm(skill, target, context(originalAvatarMode));
+      let form = target.querySelector("form");
+      form.querySelector('input[type="checkbox"]').checked = true;
+      form.querySelector('[name="note"]').value = "first account";
+      submit(form);
+      renderSkillForm(skill, target, context(!originalAvatarMode));
+      form = target.querySelector("form");
+      assert.equal(form.querySelector('button[type="submit"]').disabled, true);
+      document.dispatchEvent(new dom.window.Event("novarium:signed-in"));
+      fail(Error("old account timeout"));
+      await wait();
+      assert.equal(calls.length, 1);
+      renderSkillForm(skill, target, context(!originalAvatarMode));
+      form = target.querySelector("form");
+      assert.equal(form.querySelector('button[type="submit"]').disabled, false);
+      form.querySelector('input[type="checkbox"]').checked = true;
+      form.querySelector('[name="note"]').value = "second account";
+      submit(form);
+      await wait();
+      assert.notEqual(
+        calls[0].data.idempotencyKey,
+        calls[1].data.idempotencyKey,
+      );
+      assert.equal(calls[1].data.input.note, "second account");
+      assert.equal(
+        calls[1].path,
+        originalAvatarMode
+          ? "/api/personal-skills"
+          : "/api/personal-skills/assistant/prepare",
+      );
+      assert.equal(calls.length, originalAvatarMode ? 3 : 2);
+    } finally {
+      globalThis.document = oldDoc;
+      globalThis.fetch = oldFetch;
+      globalThis.confirm = oldConfirm;
+      dom.window.close();
+    }
+  });
+}

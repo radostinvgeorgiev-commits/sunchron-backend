@@ -223,6 +223,7 @@ function submissionScope(doc) {
 
 export function renderSkillForm(skill, container, context) {
   if (!skillExecutable(skill)) return;
+  const avatarTaskMode = context.avatarTaskMode === true;
   const form = el("form", "", "v2-skill-card");
   const schema = skill.inputSchema;
   const fields = [];
@@ -376,7 +377,14 @@ export function renderSkillForm(skill, container, context) {
   };
   const active = (record) => scope.records.get(skill.id) === record;
   const runSubmission = async (record) => {
-    if (!active(record) || record.inFlight) return;
+    // A surviving attempt is tied to the entry point that captured the
+    // person's consent. Never let a prepare-only form retry an auto-run.
+    if (
+      !active(record) ||
+      record.inFlight ||
+      record.avatarTaskMode !== avatarTaskMode
+    )
+      return;
     record.inFlight = true;
     publish(record, "creating", "Записвам точната заявка…");
     let saved = null;
@@ -475,7 +483,12 @@ export function renderSkillForm(skill, container, context) {
     }
   };
   retry.addEventListener("click", () => {
-    if (!form.isConnected || attached?.phase !== "unknown" || retry.disabled)
+    if (
+      !form.isConnected ||
+      attached?.phase !== "unknown" ||
+      attached.avatarTaskMode !== avatarTaskMode ||
+      retry.disabled
+    )
       return;
     if (
       !globalThis.confirm("Да повторя ли точно същата заявка, без нова задача?")
@@ -486,7 +499,18 @@ export function renderSkillForm(skill, container, context) {
   // A re-opened form shows the previous in-flight/ambiguous attempt, never a
   // fresh editable one with a different idempotency key.
   const previous = scope.records.get(skill.id);
-  if (previous) {
+  if (previous && previous.avatarTaskMode !== avatarTaskMode) {
+    // One pending record per skill/account prevents duplicate creation even
+    // across modes. Keep the original key, but recover only in its original
+    // UI; do not attach retry/update handlers to the opposite-mode form.
+    setFrozen(true);
+    retry.disabled = true;
+    next.hidden = false;
+    const original = previous.avatarTaskMode
+      ? "Възложи задача"
+      : "Избери асистент";
+    status.textContent = `Има започната заявка от „${original}“. Провери „Моят ден“ и се върни в същото меню, за да възстановиш точно тази заявка. Тук не може да бъде повторена.`;
+  } else if (previous) {
     attached = previous;
     previous.onUpdate = update;
     update(previous);
@@ -531,7 +555,7 @@ export function renderSkillForm(skill, container, context) {
     });
     attached = {
       body,
-      avatarTaskMode: context.avatarTaskMode === true,
+      avatarTaskMode,
       inFlight: false,
       onUpdate: update,
     };

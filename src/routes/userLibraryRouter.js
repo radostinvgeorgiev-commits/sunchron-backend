@@ -18,6 +18,7 @@ export function createUserLibraryRouter({ service, librarian = null }) {
   });
   // The librarian's report on the person's own memories; read only.
   router.get("/review", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     if (!librarian) return res.status(404).json({ error: "Няма библиотекар.", code: "LIBRARIAN_UNAVAILABLE" });
     try {
       res.json(await librarian.review(req.owner?.memoryOwnerId));

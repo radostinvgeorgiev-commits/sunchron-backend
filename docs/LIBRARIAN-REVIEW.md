@@ -1,6 +1,6 @@
 # Librarian review
 
-“Провери библиотеката” and the authenticated library review route are unchanged.
+“Провери библиотеката” and the authenticated, no-store library review route remain available.
 They read one owner-scoped Firestore page per collection view (profile and
 automatic memory, up to 250 inspected records each, with one additional row
 per view to indicate truncation). The report discloses a limited sample and
@@ -13,7 +13,13 @@ memory records, safe source categories (no external reference IDs), dates and
 confidence. Candidate IDs are local to the report. Internal cache fingerprints
 are not returned. No candidate can itself write a memory, delete history,
 change permissions, or modify another memory. The manual review creates no
-persistent review records.
+persistent review records. The chat command persists only a count-based receipt.
+The current app declares the transient-reply protocol and keeps excerpts visible
+only in the current turn, excluding them from later chat context, actions and
+conversation export. Already-open legacy clients receive counts only; refresh
+the app to inspect excerpts. Original memory records are still available in
+the person's own memory and ordinary data export. Mixed Firestore owner fields
+fail closed, and review record identifiers are local to the current report.
 
 ## Follow-up: background reviews
 

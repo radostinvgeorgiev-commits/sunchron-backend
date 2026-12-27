@@ -1491,15 +1491,17 @@ export async function listLibrarianMemorySample(ownerId) {
     store.listAvatarTopicDocuments?.(ownerId, limit + 1) ?? null,
   ]);
   const records = new Map();
+  const hasConflictingOwner = (data) => ["ownerId", "avatarAutoOwnerId", "cognitiveHistoryOwnerId"]
+    .some((key) => data?.[key] != null && data[key] !== "" && data[key] !== ownerId);
   for (const hit of profile.slice(0, limit)) {
-    if (hit.data?.ownerId !== ownerId || !activeCognitiveMemory(hit.data)) continue;
+    if (hit.data?.ownerId !== ownerId || hasConflictingOwner(hit.data) || !activeCognitiveMemory(hit.data)) continue;
     const record = hydrateMemory({ _id: hit.id, _source: hit.data, _updateTime: hit.updateTime });
     if (record && !record.readOnly && record.id !== CANONICAL_PROJECT_MEMORY_ID) {
       records.set(record.id, { ...publicCognitiveMemoryRecord(record), updateTime: hit.updateTime || null });
     }
   }
   for (const hit of automatic?.slice(0, limit) || []) {
-    if (hit.data?.fact && ownedAutomaticMemory(hit, ownerId) && activeCognitiveMemory(hit.data)) {
+    if (hit.data?.fact && ownedAutomaticMemory(hit, ownerId) && !hasConflictingOwner(hit.data) && activeCognitiveMemory(hit.data)) {
       records.set(hit.id, { ...autoMemoryView(hit), updateTime: hit.updateTime || null });
     }
   }

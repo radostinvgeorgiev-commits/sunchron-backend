@@ -88,8 +88,8 @@ function publicSourceRefs(value) {
 }
 
 function evidence(book) {
-  return { id: book.id, fact: book.fact,
-    scope: book.scope, projectId: book.projectId || null,
+  return { id: book.displayId, fact: book.fact,
+    scope: book.scope,
     source: book.source, sourceRefs: book.sourceRefs, originalConfidence: book.originalConfidence,
     lastChangedAt: book.lastChangedAt };
 }
@@ -99,8 +99,9 @@ export function reviewLibrary(records, { now = Date.now(), staleDays = LIBRARIAN
     .filter((record) => record?.id && !record.readOnly && cleanFact(record.fact) && [undefined, "active"].includes(record.status));
   const books = active
     .slice(0, LIBRARIAN_MAX_RECORDS)
-    .map((record) => ({
+    .map((record, index) => ({
       id: String(record.id),
+      displayId: `record-${index + 1}`,
       fact: cleanFact(record.fact).slice(0, 300),
       projectId: String(record.projectId || ""),
       scope: String(record.scope || "personal"),

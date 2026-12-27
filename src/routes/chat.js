@@ -3333,10 +3333,10 @@ router.get("/work-models", (_req, res) => {
 });
 
 // The chat answers as an event stream (SSE): "token" events, then "done".
-function startEventStream(res) {
+function startEventStream(res, { noStore = false } = {}) {
   res.status(200);
   res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Cache-Control", noStore ? "no-store, no-transform" : "no-cache, no-transform");
   res.setHeader("Connection", "keep-alive");
   res.setHeader("X-Accel-Buffering", "no");
   if (typeof res.flushHeaders === "function") res.flushHeaders();
@@ -3765,24 +3765,40 @@ router.post("/chat", async (req, res) => {
     res.end();
     return;
   }
-  // "провери библиотеката": the librarian's report on the person's own
-  // memories. It only reads and reports; nothing is deleted or changed.
+  // The Librarian's report may quote the person's own stored facts. Display
+  // once, like runtime logs; never copy those excerpts to conversation history.
   if (interactionMode === "chat" && !image && !councilRequested && !councilIntentId && !rewrite &&
       isLibrarianCommand(cleanMessage)) {
     const english = useEnglishReplyFallback(language);
-    let reply;
+    let reply, receipt;
+    let ok = false;
     try {
-      reply = renderLibrarianReport(await getLibrarian().review(ownerId), { english });
+      const review = await getLibrarian().review(ownerId);
+      receipt = english
+        ? `Library review: ${review.total} checked; ${review.candidates.length} review suggestions shown. Private excerpts not saved.`
+        : `Преглед на Библиотеката: ${review.total} проверени; ${review.candidates.length} предложения за преглед. Личните откъси не са запазени.`;
+      // Already-open legacy clients do not know the transient protocol.
+      // Give them only safe counts rather than excerpt bytes they might save.
+      reply = req.body?.librarianTransientProtocol === 1
+        ? renderLibrarianReport(review, { english })
+        : `${receipt} ${english ? "Refresh the app to view the private review." : "Обнови приложението, за да видиш личния преглед."}`;
+      ok = true;
     } catch (error) {
       logSafeError("[Librarian] Review failed", error);
       reply = english ? "I couldn't look over your Library right now." : "Не успях да прегледам Библиотеката сега.";
     }
-    const librarianPersisted = await saveConversationTurnBestEffort(
-      cleanSessionId, cleanMessage, reply, ownerId, { replySource: "avatar-librarian" },
+    const persisted = ok && await saveConversationTurnBestEffort(
+      cleanSessionId, cleanMessage, receipt, ownerId, { replySource: "avatar-librarian" },
     );
-    startEventStream(res);
+    res.setHeader("X-Novarium-Transient-Reply", "librarian");
+    startEventStream(res, { noStore: true });
+    writeEvent(res, "transient", { kind: "librarian" });
     writeEvent(res, "token", { token: reply });
-    writeEvent(res, "done", { ok: true, mode: "avatar-librarian", ...getConversationPersistenceMetadata(librarianPersisted) });
+    writeEvent(res, "done", {
+      ok, mode: "avatar-librarian", transientReply: "librarian", contextExcluded: true,
+      ...(ok ? { transientReceipt: receipt } : { errorCode: "LIBRARIAN_UNAVAILABLE" }),
+      ...getConversationPersistenceMetadata(persisted),
+    });
     res.end();
     return;
   }

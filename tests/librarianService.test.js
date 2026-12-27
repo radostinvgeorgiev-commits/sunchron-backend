@@ -28,11 +28,11 @@ const records = [
 test("the librarian finds old, repeated and contradictory memories", () => {
   const review = reviewLibrary(records, { now: NOW });
   assert.equal(review.total, 8);
-  assert.deepEqual(review.stale.map(({ id, days }) => [id, days]), [["car", 400]]);
-  assert.deepEqual(review.duplicates.map((pair) => pair.map(({ id }) => id)), [["lang-1", "lang-2"]]);
+  assert.deepEqual(review.stale.map(({ id, days }) => [id, days]), [["record-7", 400]]);
+  assert.deepEqual(review.duplicates.map((pair) => pair.map(({ id }) => id)), [["record-3", "record-4"]]);
   assert.deepEqual(
     review.conflicts.map((pair) => pair.map(({ id }) => id)),
-    [["old-rule", "new-rule"], ["coffee", "no-coffee"]],
+    [["record-1", "record-2"], ["record-5", "record-6"]],
   );
 });
 
@@ -87,10 +87,11 @@ test("GET /review answers only with the signed-in person's own report", async ()
     librarian: { review: async (ownerId) => { seen.push(ownerId); return { total: 1 }; } },
   });
   const layer = router.stack.find((item) => item.route?.path === "/review");
-  const res = { body: null, statusCode: 200, json(value) { this.body = value; return this; }, status(code) { this.statusCode = code; return this; } };
+  const res = { body: null, statusCode: 200, headers: {}, setHeader(name, value) { this.headers[name] = value; }, json(value) { this.body = value; return this; }, status(code) { this.statusCode = code; return this; } };
   await layer.route.stack[0].handle({ owner: { memoryOwnerId: "alice" }, query: { ownerId: "bob" } }, res);
   assert.deepEqual(seen, ["alice"]);
   assert.deepEqual(res.body, { total: 1 });
+  assert.equal(res.headers["Cache-Control"], "no-store");
 });
 
 test("same-id edits and provenance updates invalidate a bounded account cache", async () => {
@@ -122,11 +123,16 @@ test("bounded source only reads the requested account and skips history, canonic
         { id: "p2", data: { ownerId: "alice", fact: "Стари факти за библиотеката" } },
         { id: "old", data: { ownerId: "alice", fact: "Архивирано", status: "archived" } },
         { id: "other", data: { ownerId: "bob", fact: "Друг профил" } },
+        { id: "mixed-profile", data: { ownerId: "alice", avatarAutoOwnerId: "bob", fact: "Mixed profile leak" } },
+        { id: "mixed-history", data: { ownerId: "alice", cognitiveHistoryOwnerId: "bob", fact: "Mixed history leak" } },
       ];
     },
     listAvatarTopicDocuments: async (owner, limit) => {
       queries.push(["automatic", owner, limit]);
-      return [{ id: "odd", data: { avatarAutoOwnerId: "bob", source: "avatar-automatic", scope: "personal", fact: "Друг профил" } }];
+      return [
+        { id: "odd", data: { avatarAutoOwnerId: "bob", source: "avatar-automatic", scope: "personal", fact: "Друг профил" } },
+        { id: "mixed-automatic", data: { ownerId: "bob", avatarAutoOwnerId: "alice", source: "avatar-automatic", scope: "personal", fact: "Mixed automatic leak" } },
+      ];
     },
   });
   try {
@@ -142,7 +148,7 @@ test("bounded source only reads the requested account and skips history, canonic
 
 test("review provenance is category-only, not identifiers, secrets or raw third-party data", async () => {
   const values = [{
-    id: "p1", fact: "Old memory to check", updatedAt: daysAgo(400),
+    id: "private-db-record", projectId: "private-project-id", fact: "Old memory to check", updatedAt: daysAgo(400),
     source: "raw-source-token",
     sourceRefs: [
       { type: "conversation", id: "owner-private-session" },
@@ -154,13 +160,14 @@ test("review provenance is category-only, not identifiers, secrets or raw third-
   const service = createLibrarian({ listMemories: async () => values, now: () => NOW });
   const router = createUserLibraryRouter({ service: {}, librarian: service });
   const layer = router.stack.find((item) => item.route?.path === "/review");
-  const res = { body: null, statusCode: 200, json(value) { this.body = value; return this; }, status(code) { this.statusCode = code; return this; } };
+  const res = { body: null, statusCode: 200, headers: {}, setHeader(name, value) { this.headers[name] = value; }, json(value) { this.body = value; return this; }, status(code) { this.statusCode = code; return this; } };
   await layer.route.stack[0].handle({ owner: { memoryOwnerId: "alice" } }, res);
   assert.equal(res.statusCode, 200);
   assert.deepEqual(res.body.stale[0].sourceRefs, [{ type: "conversation" }, { type: "gmail" }, { type: "other" }]);
   assert.equal(res.body.stale[0].source, "other");
   assert.equal(res.body.stale[0].originalConfidence, null);
   const output = JSON.stringify(res.body);
-  assert.doesNotMatch(output, /owner-private-session|raw-secret-ref|hidden-token|secret-typed-identifier|internal-owner-id|body data|raw-source-token|opaque-token|"revision"|[a-f0-9]{64}/u);
+  assert.doesNotMatch(output, /owner-private-session|raw-secret-ref|hidden-token|secret-typed-identifier|internal-owner-id|body data|raw-source-token|opaque-token|private-db-record|private-project-id|"revision"|[a-f0-9]{64}/u);
   assert.equal(res.body.candidates[0].id, "stale-1");
+  assert.equal(res.headers["Cache-Control"], "no-store");
 });

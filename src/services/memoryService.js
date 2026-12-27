@@ -1480,6 +1480,37 @@ export async function saveAutomaticAvatarMemory({
   return true;
 }
 
+// Bounded, unconsolidated evidence for the Librarian: consolidated memory
+// views hide duplicates, and full exports can scan an entire account.
+export async function listLibrarianMemorySample(ownerId) {
+  if (typeof ownerId !== "string" || !ownerId.trim()) throw new Error("LIBRARIAN_OWNER_REQUIRED");
+  const store = getFirestoreStoreOrThrow();
+  const limit = 250;
+  const [profile, automatic] = await Promise.all([
+    store.listProfileDocuments(ownerId, limit + 1),
+    store.listAvatarTopicDocuments?.(ownerId, limit + 1) ?? null,
+  ]);
+  const records = new Map();
+  const hasConflictingOwner = (data) => ["ownerId", "avatarAutoOwnerId", "cognitiveHistoryOwnerId"]
+    .some((key) => data?.[key] != null && data[key] !== "" && data[key] !== ownerId);
+  for (const hit of profile.slice(0, limit)) {
+    if (hit.data?.ownerId !== ownerId || hasConflictingOwner(hit.data) || !activeCognitiveMemory(hit.data)) continue;
+    const record = hydrateMemory({ _id: hit.id, _source: hit.data, _updateTime: hit.updateTime });
+    if (record && !record.readOnly && record.id !== CANONICAL_PROJECT_MEMORY_ID) {
+      records.set(record.id, { ...publicCognitiveMemoryRecord(record), updateTime: hit.updateTime || null });
+    }
+  }
+  for (const hit of automatic?.slice(0, limit) || []) {
+    if (hit.data?.fact && ownedAutomaticMemory(hit, ownerId) && !hasConflictingOwner(hit.data) && activeCognitiveMemory(hit.data)) {
+      records.set(hit.id, { ...autoMemoryView(hit), updateTime: hit.updateTime || null });
+    }
+  }
+  return {
+    records: [...records.values()],
+    limited: profile.length > limit || automatic === null || automatic.length > limit,
+  };
+}
+
 export async function listProfileMemories(options = {}) {
   const requestedScope = typeof options === "string" ? options : options?.scope;
   const ownerId = (typeof options === "object" && options?.ownerId) || OWNER_ID;

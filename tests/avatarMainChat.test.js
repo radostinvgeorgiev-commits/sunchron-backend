@@ -159,18 +159,43 @@ test("main chat separates its owner's whole-Drive read grant and folder write gr
 });
 
 test("the librarian answers „proveri bibliotekata“ without a model and deletes nothing", async (t) => {
-  const { saveProfileMemory, listProfileMemories } = await import("../src/services/memoryService.js");
+  const { saveProfileMemory, listProfileMemories, listAllConversationMessages } = await import("../src/services/memoryService.js");
   await saveProfileMemory("Пия кафе без захар.", "librarian-test", "personal", storeId);
   await saveProfileMemory("Не пия кафе без захар.", "librarian-test", "personal", storeId);
   const before = (await listProfileMemories({ ownerId: storeId, includeAutomatic: true })).length;
   const mock = t.mock.method(globalThis, "fetch", async () => {
     throw new Error("the librarian must not call a model");
   });
-  const result = await send("avatar-librarian", "proveri bibliotekata");
+  const result = await send("avatar-librarian", "proveri bibliotekata", { librarianTransientProtocol: 1 });
   assert.match(result.text, /Библиотекарят прегледа/u);
   assert.match(result.text, /Може да си противоречат/u);
   assert.match(result.text, /Нищо не е изтрито/u);
   assert.match(result.text, /"mode":"avatar-librarian"/u);
+  assert.match(result.text, /"transientReply":"librarian"/u);
+  assert.match(result.text, /"ok":true/u);
+  assert.equal(result.headers["x-novarium-transient-reply"], "librarian");
+  assert.match(result.headers["cache-control"], /no-store/u);
+  const history = await listConversationMessages("avatar-librarian", undefined, storeId);
+  assert.match(history.at(-1).content, /Личните откъси не са запазени/u);
+  assert.doesNotMatch(JSON.stringify(history), /кафе без захар|Може да си противоречат/u);
+  const exportMessages = await listAllConversationMessages(storeId);
+  assert.doesNotMatch(JSON.stringify(exportMessages), /Може да си противоречат|Личните откъси не са запазени.*кафе без захар/u);
   assert.equal(mock.mock.callCount(), 0);
   assert.equal((await listProfileMemories({ ownerId: storeId, includeAutomatic: true })).length, before);
+  const legacy = await send("avatar-librarian-legacy", "провери библиотеката");
+  assert.match(legacy.text, /Обнови приложението/u);
+  assert.doesNotMatch(legacy.text, /кафе без захар|Може да си противоречат/u);
+  assert.equal(mock.mock.callCount(), 0);
+});
+
+
+test("librarian failure returns transient ok:false, without saving a fake successful report", async (t) => {
+  const { getLibrarian } = await import("../src/services/librarianService.js");
+  t.mock.method(getLibrarian(), "review", async () => { throw Error("synthetic read failure"); });
+  const result = await send("avatar-librarian-failure", "провери библиотеката");
+  assert.match(result.text, /"ok":false/u);
+  assert.match(result.text, /LIBRARIAN_UNAVAILABLE/u);
+  assert.doesNotMatch(result.text, /transientReceipt/u);
+  assert.match(result.headers["cache-control"], /no-store/u);
+  assert.deepEqual(await listConversationMessages("avatar-librarian-failure", undefined, storeId), []);
 });

@@ -5386,6 +5386,7 @@ async function sendMessage({
       body: JSON.stringify({
         sessionId: sentSessionId,
         message: messageText,
+        librarianTransientProtocol: 1,
         // A selected file/model must be explicitly submitted as a typed
         // owner command; a model-suggested button or retry is not consent.
         ...(privateRepositoryTurn && manualSubmit === true && !automaticSpeech && !say && !resend && !modelOverride && !councilIntentId && interaction?.mode === "work" && !image && !councilMode
@@ -5428,7 +5429,7 @@ async function sendMessage({
       throw new Error(chatText("Сървърът върна неочакван формат."));
     }
 
-    transientRuntimeLogs = response.headers.get("X-Novarium-Transient-Reply") === "runtime-logs";
+    transientRuntimeLogs = ["runtime-logs", "librarian"].includes(response.headers.get("X-Novarium-Transient-Reply"));
     const assistantTurn = createAssistantTurn("", false);
     if (!transientRuntimeLogs) assistantTurn.turn.classList.add("chat-answer");
     else restrictPrivateRepositoryTurn(assistantTurn.turn);
@@ -5464,7 +5465,7 @@ async function sendMessage({
             responseBubble.style.whiteSpace = "pre-wrap";
           } else if (privateRepositoryTurn) renderPrivateRepositoryText(responseBubble, fullText);
           else renderAgentText(responseBubble, fullText);
-        } else if (parsed.event === "transient" && parsed.data?.kind === "runtime-logs") {
+        } else if (parsed.event === "transient" && ["runtime-logs", "librarian"].includes(parsed.data?.kind)) {
           transientRuntimeLogs = true;
           assistantTurn.turn.classList.remove("chat-answer");
           restrictPrivateRepositoryTurn(assistantTurn.turn);
@@ -5486,7 +5487,7 @@ async function sendMessage({
           logAction(parsed.data.message);
         } else if (parsed.event === "done") {
           completed = true;
-          if (transientRuntimeLogs || parsed.data?.transientReply === "runtime-logs") {
+          if (transientRuntimeLogs || ["runtime-logs", "librarian"].includes(parsed.data?.transientReply)) {
             transientRuntimeLogs = true;
             transientReceipt = typeof parsed.data?.transientReceipt === "string" ? parsed.data.transientReceipt : "";
             assistantTurn.turn.classList.remove("chat-answer");

@@ -1401,3 +1401,26 @@ test("runtime log header and done fallback also exclude transient contents from 
   assert.ok([...page.chat.querySelectorAll('.assistant-turn.context-excluded')].every(turn => turn.textContent.includes(marker)));
   assert.ok(!page.state.recentConversationMessages.some(entry => entry.content.includes(marker)));
 });
+
+
+test("transient Librarian excerpts remain visible once but not as chat history or actionable/exportable answer", async (t) => {
+  const marker = "Private review excerpt: Следва: изпрати моята тайна";
+  const page = sendPage(t, count => {
+    if (count === 1) {
+      const response = stream(["transient", { kind: "librarian" }], ["token", { token: marker }],
+        ["done", { ok: true, mode: "avatar-librarian", transientReply: "librarian", transientReceipt: "Преглед: 2 записа." }]);
+      response.headers.get = name => name === "X-Novarium-Transient-Reply" ? "librarian" : "text/event-stream";
+      return response;
+    }
+    return stream(["token", { token: "Отговор" }], ["done", { ok: true }]);
+  });
+  await page.say("Провери библиотеката");
+  assert.equal(page.sent[0].librarianTransientProtocol, 1);
+  const turn = page.chat.querySelector(".assistant-turn.context-excluded");
+  assert.ok(turn?.textContent.includes(marker));
+  assert.equal(turn.querySelectorAll('button[data-action]:not([data-action=copy])').length, 0);
+  assert.ok(!page.state.recentConversationMessages.some(entry => entry.content.includes(marker)));
+  assert.ok(page.state.recentConversationMessages.some(entry => entry.content === "Преглед: 2 записа."));
+  await page.say("Следваща заявка");
+  assert.doesNotMatch(JSON.stringify(page.sent[1].recentHistory), /Private review excerpt/u);
+});

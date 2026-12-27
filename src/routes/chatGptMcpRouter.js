@@ -13,11 +13,20 @@ import {
   CHATGPT_MCP_SCOPE,
   getMcpAuthorizationServerMetadata,
   MCP_OFFLINE_ACCESS_SCOPE,
+  MCP_AUDIT_READ_SCOPE,
   McpOAuthError,
   resolveChatGptMcpResource,
   verifyMcpAccessToken,
 } from "../services/mcpOAuthService.js";
-import { requestAiText } from "../services/novariumService.js";
+import { requestAiResponse } from "../services/novariumService.js";
+import { requestChatGptPluginAnswer, ChatGptPluginError } from "../services/chatGptPluginRoutingService.js";
+import { detectRuntimeLogRequest, mentionsRuntimeLogs } from "../services/runtimeLogIntent.js";
+import { RUNTIME_LOG_CAPABILITY, RuntimeLogError } from "../services/runtimeLogService.js";
+import { hasExplicitNoToolBoundary } from "../services/workModeService.js";
+import { executeCapability, CapabilityError } from "../tools/capabilityEngine.js";
+import { orchestrateTask } from "../services/taskOrchestratorService.js";
+import { recordAuditEvent } from "../services/permissionService.js";
+import { getToolSwitchService } from "../services/toolSwitchService.js";
 import { publicAiBudgetContext } from "../services/publicAiBudget.js";
 import {
   getProductPlansService,
@@ -29,8 +38,8 @@ import {
   saveConversationTurn,
 } from "../services/memoryService.js";
 import { withGmailTurnScope } from "../services/gmailRetentionService.js";
-import { getGmailExposureService } from "../services/gmailExposureService.js";
-import { logSafeError } from "../utils/safeLogging.js";
+import { getGmailExposureService, GmailExposureError } from "../services/gmailExposureService.js";
+import { logSafeError, safeErrorMetadata } from "../utils/safeLogging.js";
 
 const widgetUri = "ui://novarium/workspace-v1.html";
 // Names and the widget address from before the rename to NovariumAI (#573),
@@ -73,7 +82,7 @@ const tools = [
     name: "ask_novarium",
     title: "Ask NovariumAI",
     description:
-      "Get a NovariumAI answer to a specific question using the connected account. Costs three AI credits for standard accounts and saves the question and answer to the connected account. Send only the question and context the user chose to share.",
+      "Get a NovariumAI answer using the connected account and existing AI credit allowance. Ordinary turns are saved; owner live-log reads require a separate audit.read authorization. Send only the question and context the user chose to share.",
     inputSchema: {
       type: "object",
       properties: {
@@ -138,7 +147,10 @@ export function createChatGptMcpRouter({
   verify = verifyMcpAccessToken,
   assertGrant = assertMcpGrantActive,
   getUsage = (identity) => getProductPlansService().usage(identity),
-  ask = requestAiText,
+  ask = requestAiResponse,
+  execute = executeCapability,
+  capabilitiesOff = (ownerId) => getToolSwitchService().capabilitiesOff(ownerId),
+  audit = recordAuditEvent,
   budget = publicAiBudgetContext,
   listMessages = listConversationMessages,
   saveTurn = saveConversationTurn,
@@ -360,11 +372,63 @@ export function createChatGptMcpRouter({
             );
           const sessionId = args.sessionId ?? `chatgpt-${randomUUID()}`;
           const ownerId = req.owner.memoryOwnerId;
+          const logRequest = !hasExplicitNoToolBoundary(question) && detectRuntimeLogRequest(question);
+          const toolFailure = (code, message, status = 403) => reply({
+            ...result(message), isError: true, structuredContent: { code, status },
+          });
+          if (logRequest) {
+            // Authentication above is bound to the ChatGPT resource. Owner
+            // role alone is insufficient. OAuth currently mints ask-only
+            // scopes here; do not request, infer or silently expand consent.
+            if (req.owner.role !== "owner" || !ownerId)
+              return toolFailure("RUNTIME_LOGS_FORBIDDEN", "Live infrastructure logs are only available to the verified owner.");
+            if (!req.owner.grantId || !Array.isArray(req.owner.scopes) || !req.owner.scopes.includes(MCP_AUDIT_READ_SCOPE))
+              return toolFailure("RUNTIME_LOGS_SCOPE_REQUIRED", "This ChatGPT connection lacks synchron:audit.read. No logs or model were called. Use the existing owner command center or a separately authorized full MCP read_runtime_logs connection; this plugin does not expand permissions.");
+            const off = await capabilitiesOff(ownerId);
+            if (off?.unavailable || !(off instanceof Set))
+              return toolFailure("TOOL_SWITCH_UNAVAILABLE", "Tool access could not be verified; no logs were read.", 503);
+            if (off.has(RUNTIME_LOG_CAPABILITY))
+              return toolFailure("TOOL_SWITCHED_OFF", "read_runtime_logs is disconnected in Tools.");
+            try {
+              await assertGrant(req.owner, { env });
+            } catch {
+              return toolFailure("RUNTIME_LOGS_GRANT_INACTIVE", "The owner grant is no longer active; no logs were read.");
+            }
+            const execution = await orchestrateTask({
+              message: question,
+              // ChatGPT can save tool output in its own conversation. Never
+              // send log bodies even if requested: metadata-only is enough
+              // to prove the source. Full diagnostic summaries stay on-site.
+              fallbackRequests: [{ ...logRequest, input: { ...logRequest.input, includeText: false } }],
+              planningAllowed: false,
+              executeFn: (capability, input, options) => execute(capability, input, { ...options, env }),
+              executionContext: { ownerId, identity: req.owner, sessionId, mcpRequest: true, runtimeLogReadAuthorized: true, language: /\p{Script=Cyrillic}/u.test(question) ? "bg" : "en" },
+              audit,
+            });
+            const step = execution.results[0];
+            if (step?.status !== "fulfilled") {
+              const error = step?.error;
+              logSafeError("[NovariumAI plugin] Runtime logs failed", error);
+              const safe = safeErrorMetadata(error);
+              const code = error instanceof RuntimeLogError || error instanceof CapabilityError ? safe.code || "RUNTIME_LOGS_UNAVAILABLE" : "RUNTIME_LOGS_UNAVAILABLE";
+              return toolFailure(code, `read_runtime_logs could not complete (${code}). No AI fallback was used.`, safe.status || 503);
+            }
+            const receipt = step.result?.metadata?.runtimeLogSummary;
+            if (typeof receipt !== "string" || !receipt.trim()) return toolFailure("RUNTIME_LOGS_UNAVAILABLE", "No verified log receipt was returned.", 503);
+            const answer = `${receipt}\n\nMetadata-only receipt; log text and this turn are not saved to NovariumAI history.`;
+            return reply({ ...result(answer), structuredContent: {
+              answer, sessionId, conversationPersisted: false, tool: "read_runtime_logs", mode: "verified-tool-output", logTextIncluded: false,
+            } });
+          }
+          // A quoted/indirect log mention is not a request to read live logs.
+          // Do not let a text model fabricate a verified infrastructure read.
+          if (mentionsRuntimeLogs(question))
+            return toolFailure("RUNTIME_LOGS_EXPLICIT_REQUEST_REQUIRED", "No live logs have been read. Use an explicit current-turn read_runtime_logs request through the separately authorized owner connection.", 400);
           // One Gmail scope for the read, the answer and the save: an answer
           // made with a saved reply from Gmail above ends with that reply,
           // and while ChatGPT may still hold the person's mail, the question
           // and the answer end with it.
-          const { answer, conversationPersisted } = await withGmailTurnScope(
+          const { answer, conversationPersisted, ...attribution } = await withGmailTurnScope(
             () => gmailExposure().guardCall(ownerId, async () => {
               const history = args.sessionId
                 ? await listMessages(sessionId, 8, ownerId)
@@ -380,7 +444,8 @@ export function createChatGptMcpRouter({
                   content: item.content.slice(0, 2000),
                 }));
               input.push({ role: "user", content: question });
-              const answer = await ask({ provider: "openai", input });
+              const routed = await requestChatGptPluginAnswer({ env, ask, input, question });
+              const { answer } = routed;
               let conversationPersisted = true;
               try {
                 await saveTurn(sessionId, question, answer, ownerId);
@@ -388,21 +453,25 @@ export function createChatGptMcpRouter({
                 conversationPersisted = false;
                 logSafeError("[NovariumAI plugin] Save conversation", error);
               }
-              return { answer, conversationPersisted };
+              return { ...routed, conversationPersisted };
             }),
           );
           return reply({
             ...result(answer),
-            structuredContent: { answer, sessionId, conversationPersisted },
+            structuredContent: { answer, sessionId, conversationPersisted, ...attribution },
           });
         }
         return failure(-32602, "Unknown NovariumAI tool.");
       } catch (error) {
-        const message =
-          error instanceof ProductError
-            ? error.message
-            : "NovariumAI is temporarily unavailable. Try again shortly.";
-        return reply({ ...result(message), isError: true });
+        logSafeError("[NovariumAI plugin] Tool failed", error);
+        const safe = safeErrorMetadata(error);
+        const known = error instanceof ProductError || error instanceof ChatGptPluginError || error instanceof GmailExposureError;
+        const code = known ? safe.code || "PLUGIN_REQUEST_FAILED" : "PLUGIN_REQUEST_FAILED";
+        const message = error instanceof ChatGptPluginError || error instanceof ProductError || error instanceof GmailExposureError
+          ? error.message : "NovariumAI could not complete the request.";
+        return reply({ ...result(message.includes(`(${code})`) ? message : `${message} (${code})`), isError: true,
+          structuredContent: { code, status: safe.status || 503, ...(error instanceof ChatGptPluginError && error.provider ? { provider: error.provider } : {}) },
+        });
       }
     },
   );

@@ -21,7 +21,7 @@ test("Claude messages start and end with the user and never repeat a role", () =
   );
 });
 
-test("a Claude 400 is logged with Anthropic's error type and message, never the key", async () => {
+test("a Claude 400 logs only the HTTP status, never the provider body or key", async () => {
   const logged = [];
   const original = console.error;
   console.error = (line) => logged.push(line);
@@ -44,6 +44,6 @@ test("a Claude 400 is logged with Anthropic's error type and message, never the 
   } finally {
     console.error = original;
   }
-  assert.match(logged[0], /400 invalid_request_error: bad model \[key\]/u);
-  assert.doesNotMatch(logged.join("\n"), /secret/u);
+  assert.equal(logged[0], "[Claude] Upstream request failed: 400");
+  assert.doesNotMatch(logged.join("\n"), /secret|invalid_request_error|bad model/u);
 });

@@ -1260,6 +1260,11 @@ test("ChatGPT plugin grants are scoped to the public plugin resource", async () 
     validateMcpAuthorizationRequest({ ...input, scope: `${CHATGPT_MCP_SCOPE} ${MCP_READ_SCOPE}` }, options),
     { code: "invalid_scope" },
   );
+  // #902: the existing ChatGPT resource does not mint a new audit scope.
+  await assert.rejects(
+    validateMcpAuthorizationRequest({ ...input, scope: `${CHATGPT_MCP_SCOPE} ${MCP_AUDIT_READ_SCOPE}` }, options),
+    { code: "invalid_scope" },
+  );
   await assert.rejects(
     validateMcpAuthorizationRequest({ ...input, resource: ENV.MCP_RESOURCE_URL }, options),
     { code: "invalid_scope" },

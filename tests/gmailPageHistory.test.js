@@ -625,6 +625,7 @@ test("the ChatGPT connector's answer after a saved Gmail reply ends with that re
   app.use(
     "/mcp/chatgpt",
     createChatGptMcpRouter({
+      env: { ...process.env, AI_CORE_PROVIDER: "openai", OPENAI_API_KEY: "fixture-openai-not-a-secret", VERTEX_AI_ENABLED: "false" },
       verify: () => ({ id: "m", memoryOwnerId: owner.memoryOwnerId, role: "member" }),
       assertGrant: async () => {},
       budget: (_req, _res, next) => next(),

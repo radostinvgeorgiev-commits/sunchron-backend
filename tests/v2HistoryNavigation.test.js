@@ -15,7 +15,15 @@ test("history selection closes its modal, preserves list handler, and switches t
     const { createSheet, show } = await import("../public/v2/sheet.mjs");
     const list = document.getElementById("conversationList");
     let opened = null;
-    list.addEventListener("click", (event) => { opened = event.target.closest("button[data-session-id]")?.dataset.sessionId || opened; });
+    list.addEventListener("click", (event) => {
+      const choice = event.target.closest("button[data-session-id]");
+      if (choice) {
+        opened = choice.dataset.sessionId;
+        // Match app.js: it replaces every conversation button synchronously.
+        list.replaceChildren(...Array.from(list.children, (node) => node.cloneNode(true)));
+        assert.equal(choice.isConnected, false);
+      }
+    });
     const dialog = history.open();
     assert.equal(dialog.open, true);
     list.querySelector(".conversation-more").click();

@@ -41,8 +41,11 @@ async function verifyViewport(page, origin, viewport) {
     assert.equal(await accountMenu.locator("#profileStatusBtn").isVisible(), true);
     assert.equal(await accountMenu.locator("#profileToolsBtn").isVisible(), true);
     assert.equal(await accountMenu.locator("#profileConnectionsBtn").isVisible(), true);
-    assert.equal(await accountMenu.locator(".profile-menu-link[href='/plans']").isVisible(), true);
-    assert.equal(await accountMenu.locator(".profile-menu-link[href='/privacy']").isVisible(), true);
+    for (const [label, pathname] of [["Планове", "/plans"], ["Поверителност", "/privacy"]]) {
+      const link = accountMenu.getByRole("link", { name: label, exact: true });
+      assert.equal(await link.isVisible(), true, `${label}: visible profile link`);
+      assert.equal(await link.evaluate((node) => new URL(node.href).pathname), pathname);
+    }
     assert.equal(await accountMenu.locator("#sidebarLogoutBtn").isVisible(), true);
     await page.keyboard.press("Escape");
     await accountMenu.waitFor({ state: "hidden", timeout: 5000 });

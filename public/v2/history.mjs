@@ -13,7 +13,11 @@ function build() {
     // app.js renders button.conversation[data-session-id], not
     // .conversation-item. Its own delegated click handler remains intact.
     const choice = event.target.closest("button[data-session-id]");
-    if (choice && body.querySelector("#conversationList")?.contains(choice)) dialog.close();
+    // The existing list handler synchronously replaces its children when
+    // opening a conversation. The click's original dispatch path remains
+    // valid even after the clicked button is detached from the list.
+    const list = body.querySelector("#conversationList");
+    if (choice && list && event.composedPath().includes(list)) dialog.close();
   });
 
   dialog.append(heading("История на разговорите"), body);

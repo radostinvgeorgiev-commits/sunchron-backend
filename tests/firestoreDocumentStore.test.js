@@ -494,3 +494,22 @@ test("OAuth unlink actual REST write cannot resurrect concurrently deleted main 
   await assert.rejects(store.unlinkVersions("main",{version:1,data:"synthetic"},"2026-12-27T18:00:00Z","linked","2026-12-27T18:00:01Z"));
   assert.equal(calls.length,1);
 });
+
+test("real REST consent tombstone update is compare-and-swap protected", async () => {
+  const {createFirestoreOAuthSessionStore} = await import("../src/services/firestoreOAuthSessionStore.js");
+  let calls=0;
+  const fetchImpl=async(url,options={})=>{
+    if(String(url).includes("metadata.google.internal"))return jsonResponse({access_token:"runtime-test-token",expires_in:3600});
+    assert.match(String(url),/documents:commit$/u);
+    calls++;
+    const [write]=JSON.parse(options.body).writes;
+    assert.deepEqual(write.currentDocument,{updateTime:"2026-12-27T18:00:00Z"});
+    assert.match(write.update.name,/\/consent\.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa$/u);
+    assert.deepEqual(decodeFirestoreFields(write.update.fields).entries,{["b".repeat(64)]:"revoked-consent-fence"});
+    return jsonResponse({error:{status:"FAILED_PRECONDITION",message:"test concurrent grant"}},409);
+  };
+  const docStore=createFirestoreDocumentStore({env:{...ENV,PERSISTENCE_BACKEND:"firestore"},fetchImpl});
+  const store=createFirestoreOAuthSessionStore({provider:"google",documentStore:docStore});
+  await assert.rejects(store.updateConsentState("a".repeat(32),{["b".repeat(64)]:"revoked-consent-fence"},"2026-12-27T18:00:00Z"));
+  assert.equal(calls,1);
+});

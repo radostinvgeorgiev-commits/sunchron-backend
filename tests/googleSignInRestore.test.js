@@ -5,6 +5,7 @@ import {
   googleConnectionFor, restoreGoogleSignInConnection, resetGoogleSessionsForTests,
   setFirestoreGoogleSessionStoreForTests, googleAccountKey, hasSession, linkSaveSession, saveSessionFor,
   getLatestGoogleSessionId, GOOGLE_PENDING_SESSION_ID, forgetLinkedSession,
+  disconnectGoogleAccount, finishGoogleConnection, publishSessionFor,
 } from "../src/services/googleDriveService.js";
 import { resolveVerifiedUserIdentity } from "../src/services/userAuthService.js";
 import { createGoogleSignInCallbackHandler } from "../src/routes/userAuthRouter.js";
@@ -140,6 +141,10 @@ function indexedStore() {
     records,
     states,
     async getConsentState(key) { return states.get(key) || null; },
+    async updateConsentState(key,entries,version) {
+      if(states.get(key)?.updateTime!==version)throw new Error("conflict");
+      states.set(key,{entries,updateTime:String(++rev)});
+    },
     async createConsentSession(id, payload, {accountKey, entries, stateVersion, previousId, previousVersion} = {}) {
       if (records.has(id) || (previousVersion && records.get(previousId)?.updateTime !== previousVersion) ||
           (entries && states.get(accountKey)?.updateTime !== stateVersion)) throw new Error("conflict");
@@ -541,4 +546,156 @@ test("verified link write rejects different subject/client/tenant without replac
   assert.equal(await linkSaveSession(main,save),true);
   for (const other of [otherSubject,otherClient,otherTenant]) assert.equal(await linkSaveSession(main,other),false);
   assert.equal(await saveSessionFor(main),save);
+});
+
+test("pending marker denies all mounted Workspace fallback routes without calling provider", async () => {
+  const {default:express} = await import("express");
+  const {default:request} = await import("supertest");
+  const {default:router} = await import("../src/routes/googleDriveRouter.js");
+  await createSession(grant("old",scopes+" "+GOOGLE_EXTRA_SCOPES.tasks+" "+GOOGLE_EXTRA_SCOPES.photos),owner);
+  const app=express(); app.use(express.json());
+  app.use((req,_res,next)=>{req.owner=owner;next();}); app.use("/api/google",router);
+  const calls=[];
+  const oldFetch=globalThis.fetch;
+  globalThis.fetch=async (url,options)=>{
+    calls.push({url:String(url),auth:options?.headers?.Authorization});
+    return Response.json({items:[],tasks:[],id:"synthetic",spreadsheetId:"synthetic",documentId:"synthetic"});
+  };
+  try {
+    const cookie="synchron_google_session="+GOOGLE_PENDING_SESSION_ID;
+    assert.equal((await request(app).get("/api/google/status").set("Cookie",cookie)).body.connectionState,"pending");
+    const paths=[
+      ["get","/tasks"],["post","/tasks"],["post","/docs"],["post","/sheets"],
+      ["post","/slides"],["post","/photos/session"],["get","/photos/session/synthetic"],
+    ];
+    const results=[];
+    for(const [method,path] of paths){
+      let call=request(app)[method]("/api/google"+path).set("Cookie",cookie);
+      if(method==="post")call=call.send({title:"synthetic",text:"synthetic",rows:[["synthetic"]]});
+      results.push({path,status:(await call).status});
+    }
+    assert.deepEqual(calls,[],"pending must never send a previous token to a provider");
+    assert.ok(results.every(({status})=>status>=400),JSON.stringify(results));
+  } finally {globalThis.fetch=oldFetch;}
+});
+
+test("successful explicit disconnect tombstones A without blocking future unique verified B", async () => {
+  process.env.PERSISTENCE_BACKEND="firestore";
+  const store=indexedStore(); setFirestoreGoogleSessionStoreForTests(store);
+  const narrow=scopes.replace(GOOGLE_EXTRA_SCOPES.youtube,"");
+  const a=await restoreGoogleSignInConnection(grant("a",narrow,"sub-a"),owner,{fetchImpl:forbidden});
+  const old=globalThis.fetch;
+  globalThis.fetch=async(url)=>{assert.equal(url,"https://oauth2.googleapis.com/revoke");return new Response("",{status:200});};
+  try {await disconnectGoogleAccount(a,owner);} finally {globalThis.fetch=old;}
+  const b=await restoreGoogleSignInConnection(grant("b",scopes,"sub-b"),owner,{fetchImpl:forbidden});
+  assert.equal((await accountGoogleSession("",owner)).id,b);
+  assert.equal(await getLatestGoogleSessionId(),b);
+  assert.equal(await googleConnectionFor(a,owner),null);
+});
+
+test("explicit add=youtube after fenced grant preserves separately verified upload and save tokens", async () => {
+  process.env.PERSISTENCE_BACKEND="firestore";
+  const store=indexedStore(); setFirestoreGoogleSessionStoreForTests(store);
+  const narrow=scopes.replace(GOOGLE_EXTRA_SCOPES.youtube,"");
+  const old=await restoreGoogleSignInConnection(grant("narrow",narrow),owner,{fetchImpl:forbidden});
+  await finishGoogleConnection(grant("publish","openid email "+GOOGLE_EXTRA_SCOPES.publish),owner,{previousId:old,linked:"publish"});
+  await finishGoogleConnection(grant("save","openid email "+GOOGLE_EXTRA_SCOPES.save),owner,{previousId:old,linked:"save"});
+  const upload=await publishSessionFor(old);
+  const save=await saveSessionFor(old);
+  assert.ok(upload && save && save!==old);
+  const {id:current}=await finishGoogleConnection(grant("with-youtube",scopes),owner,{previousId:old});
+  assert.notEqual(current,old);
+  assert.equal(await googleConnectionFor(old,owner),null);
+  assert.equal(await publishSessionFor(current),upload);
+  assert.equal(await saveSessionFor(current),save);
+});
+
+test("successful session read followed by failed consent fence read normalizes to restore-incomplete", async () => {
+  process.env.PERSISTENCE_BACKEND="firestore";
+  const store=indexedStore(); setFirestoreGoogleSessionStoreForTests(store);
+  const id=await createSession(grant("current"),owner);
+  assert.ok(await store.getVersion(id));
+  store.getConsentState=async()=>{throw Object.assign(new Error("synthetic"),{code:"FIRESTORE_UNAVAILABLE"});};
+  await assert.rejects(googleConnectionFor(id,owner),{code:"GOOGLE_RESTORE_INCOMPLETE"});
+});
+
+test("revoked tombstone denies a stale old record yet does not make B ambiguous", async () => {
+  process.env.PERSISTENCE_BACKEND="firestore";
+  const store=indexedStore(); setFirestoreGoogleSessionStoreForTests(store);
+  const a=await restoreGoogleSignInConnection(grant("a",scopes.replace(GOOGLE_EXTRA_SCOPES.youtube,""),"sub-a"),owner,{fetchImpl:forbidden});
+  const stale=store.records.get(a);
+  const original=globalThis.fetch;
+  globalThis.fetch=async (url)=>{assert.equal(url,"https://oauth2.googleapis.com/revoke");return new Response("",{status:200});};
+  try {await disconnectGoogleAccount(a,owner);} finally {globalThis.fetch=original;}
+  // Simulate a stale stored copy discovered after completed disconnection.
+  store.records.set(a,stale);
+  const b=await restoreGoogleSignInConnection(grant("b",scopes,"sub-b"),owner,{fetchImpl:forbidden});
+  assert.equal(await googleConnectionFor(a,owner),null);
+  assert.equal(await accountGoogleSession(a,owner),null);
+  assert.equal((await accountGoogleSession("",owner)).id,b);
+});
+
+test("disconnect's consent tombstone CAS does not overwrite a concurrent explicit reauthorization", async () => {
+  process.env.PERSISTENCE_BACKEND="firestore";
+  const store=indexedStore(); setFirestoreGoogleSessionStoreForTests(store);
+  const a=await restoreGoogleSignInConnection(grant("a",scopes.replace(GOOGLE_EXTRA_SCOPES.youtube,"")),owner,{fetchImpl:forbidden});
+  const update=store.updateConsentState.bind(store);
+  let replacement;
+  store.updateConsentState=async (...args)=>{
+    replacement=await restoreGoogleSignInConnection(grant("fresh",scopes),owner,{fetchImpl:forbidden});
+    return update(...args);
+  };
+  const original=globalThis.fetch;
+  globalThis.fetch=async(url)=>{assert.equal(url,"https://oauth2.googleapis.com/revoke");return new Response("",{status:200});};
+  try {
+    await assert.rejects(disconnectGoogleAccount(a,owner),{code:"GOOGLE_RESTORE_INCOMPLETE"});
+  } finally {globalThis.fetch=original;}
+  assert.ok(replacement);
+  assert.equal(await googleConnectionFor(a,owner),null);
+  assert.ok(await googleConnectionFor(replacement,owner));
+});
+
+test("explicit fenced main replacement fails closed if prior main is revoked before atomic commit", async () => {
+  process.env.PERSISTENCE_BACKEND="firestore";
+  const store=indexedStore(); setFirestoreGoogleSessionStoreForTests(store);
+  const old=await restoreGoogleSignInConnection(grant("narrow",scopes.replace(GOOGLE_EXTRA_SCOPES.youtube,"")),owner,{fetchImpl:forbidden});
+  await finishGoogleConnection(grant("publish","openid email "+GOOGLE_EXTRA_SCOPES.publish),owner,{previousId:old,linked:"publish"});
+  const upload=await publishSessionFor(old);
+  const commit=store.createConsentSession.bind(store);
+  store.createConsentSession=async (...args)=>{store.records.delete(old);return commit(...args);};
+  await assert.rejects(finishGoogleConnection(grant("new",scopes),owner,{previousId:old}),{code:"GOOGLE_SESSION_PERSISTENCE_FAILED"});
+  assert.equal(await hasSession(old),false);
+  assert.equal(await hasSession(upload),true);
+  assert.equal(store.records.size,1);
+});
+
+test("fenced carry cannot reattach a concurrently revoked upload step", async () => {
+  process.env.PERSISTENCE_BACKEND="firestore";
+  const store=indexedStore(); setFirestoreGoogleSessionStoreForTests(store);
+  const old=await restoreGoogleSignInConnection(grant("narrow",scopes.replace(GOOGLE_EXTRA_SCOPES.youtube,"")),owner,{fetchImpl:forbidden});
+  await finishGoogleConnection(grant("publish","openid email "+GOOGLE_EXTRA_SCOPES.publish),owner,{previousId:old,linked:"publish"});
+  const upload=await publishSessionFor(old);
+  const link=store.linkVersions.bind(store);
+  store.linkVersions=async (...args)=>{store.records.delete(upload);return link(...args);};
+  const {id:current}=await finishGoogleConnection(grant("new",scopes),owner,{previousId:old});
+  assert.ok(await googleConnectionFor(current,owner));
+  assert.equal(await publishSessionFor(current),null);
+  assert.equal(await hasSession(upload),false);
+});
+
+test("repeat disconnect of a tombstoned account cannot report success over competing consent", async () => {
+  process.env.PERSISTENCE_BACKEND="firestore";
+  const store=indexedStore(); setFirestoreGoogleSessionStoreForTests(store);
+  const a=await restoreGoogleSignInConnection(grant("a",scopes.replace(GOOGLE_EXTRA_SCOPES.youtube,"")),owner,{fetchImpl:forbidden});
+  const old=globalThis.fetch;
+  globalThis.fetch=async(url)=>{assert.equal(url,"https://oauth2.googleapis.com/revoke");return new Response("",{status:200});};
+  try {await disconnectGoogleAccount(a,owner);} finally {globalThis.fetch=old;}
+  const update=store.updateConsentState.bind(store);
+  let replacement;
+  store.updateConsentState=async(...args)=>{
+    replacement=await restoreGoogleSignInConnection(grant("new",scopes),owner,{fetchImpl:forbidden});
+    return update(...args);
+  };
+  await assert.rejects(disconnectGoogleAccount(null,owner),{code:"GOOGLE_RESTORE_INCOMPLETE"});
+  assert.ok(await googleConnectionFor(replacement,owner));
 });

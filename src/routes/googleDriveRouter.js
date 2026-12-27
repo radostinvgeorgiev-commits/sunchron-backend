@@ -73,7 +73,10 @@ async function sessionId(req) {
 // This browser's connection, or else the account's newest one (a new
 // browser, or the cookie expired), so a connect keeps what the person has.
 async function accountSessionId(req) {
-  return (await sessionId(req)) || (await latestMainSessionFor(req.owner));
+  // sessionId already performs verified, owner-scoped restoration. A null
+  // result may be a pending or mismatched Google identity, not permission
+  // to bypass that decision with another account-wide lookup.
+  return sessionId(req);
 }
 
 function ownerOnly(req, res, next) {

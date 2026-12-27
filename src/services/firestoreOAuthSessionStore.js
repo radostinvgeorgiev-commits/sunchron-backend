@@ -90,6 +90,13 @@ export function createFirestoreOAuthSessionStore({
         throw configurationError("Invalid OAuth consent state.");
       return { entries: row.data.entries, updateTime: row.updateTime };
     },
+    updateConsentState(accountKey, entries, stateVersion) {
+      if (provider !== "google" || !/^[0-9a-f]{32}$/u.test(accountKey) || !stateVersion)
+        throw configurationError("Invalid OAuth consent account.");
+      return store.set(collection, `consent.${accountKey}`, {
+        firestoreProvider: "google-consent-fence", entries,
+      }, { updateTime: stateVersion });
+    },
     // The new encrypted main grant and its authoritative consent fence
     // become visible together. A concurrent change of an earlier grant or
     // the fence aborts the whole write rather than reviving a credential.

@@ -784,3 +784,45 @@ test("a long answer cut by the history limit never replays its own Next line", a
     assert.doesNotMatch(JSON.stringify(input), /ЛИПА-742/u);
   }
 });
+
+test("Google fence read failure with a valid cookie does not break unrelated chat", async(t)=>{
+  const {encryptGoogleSession,googleAccountKey,setFirestoreGoogleSessionStoreForTests,resetGoogleSessionsForTests}=await import("../src/services/googleDriveService.js");
+  const {resolveMemoryOwnerId}=await import("../src/middleware/ownerAuth.js");
+  const env={PERSISTENCE_BACKEND:"firestore",GOOGLE_CLIENT_ID:"test-google-client",GOOGLE_SESSION_ENCRYPTION_KEY:"test-google-encryption"};
+  const previous=Object.fromEntries(Object.keys(env).map(key=>[key,process.env[key]]));
+  Object.assign(process.env,env);
+  t.after(()=>{
+    resetGoogleSessionsForTests();
+    for(const [key,value] of Object.entries(previous)){
+      if(value===undefined)delete process.env[key];else process.env[key]=value;
+    }
+  });
+  const ownerId=resolveMemoryOwnerId("radostinvgeorgiev-commits");
+  const payload=encryptGoogleSession({
+    accountKey:googleAccountKey(ownerId),primaryOwner:true,access_token:"test-only",expiresAt:Date.now()+3600000,
+    scope:"https://www.googleapis.com/auth/calendar.events",
+    id_token:"h."+Buffer.from(JSON.stringify({iss:"accounts.google.com",aud:env.GOOGLE_CLIENT_ID,sub:"synthetic"})).toString("base64url")+".s",
+  });
+  let fenceReads=0;
+  setFirestoreGoogleSessionStoreForTests({
+    getVersion:async()=>({payload,updateTime:"2026-12-27T18:00:00Z"}),
+    getConsentState:async()=>{fenceReads++;throw Object.assign(new Error("synthetic"),{code:"FIRESTORE_UNAVAILABLE"});},
+  });
+  const calls=[];
+  t.mock.method(globalThis,"fetch",async(url)=>{
+    calls.push(String(url));
+    assert.equal(String(url),"https://api.openai.com/v1/responses");
+    return Response.json({output_text:"Добър ден!"});
+  });
+  const cookie=OWNER_COOKIE+"; synchron_google_session=synthetic-google";
+  const ordinary=await request(app).post("/chat/chat").set("Cookie",cookie)
+    .send({sessionId:"google-fence-chat",message:"Добър ден",mode:"work"}).expect(200);
+  assert.match(ordinary.text,/Добър ден!/u);
+  assert.equal(ordinary.headers["x-novarium-google-connection"],"unknown");
+  const count=calls.length;
+  const calendar=await request(app).post("/chat/chat").set("Cookie",cookie)
+    .send({sessionId:"google-fence-calendar",message:"Покажи ми календара",mode:"work"}).expect(503);
+  assert.equal(calendar.body.code,"GOOGLE_RESTORE_INCOMPLETE");
+  assert.equal(calls.length,count);
+  assert.ok(fenceReads>=2);
+});

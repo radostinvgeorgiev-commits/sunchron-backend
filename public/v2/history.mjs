@@ -1,30 +1,26 @@
 // "История" sheet: shows the existing conversation search and list in a clean
 // dialog so the person can switch or search chats without a sidebar drawer.
-import { createSheet, heading, sheetButton, show } from "./sheet.mjs";
+import { createSheet, heading, show } from "./sheet.mjs";
 
 let sheet = null;
 let body = null;
 
 function build() {
   const dialog = createSheet("История на разговорите");
-  const actions = document.createElement("div");
-  actions.className = "v2-sheet-list";
-  actions.append(
-    sheetButton("Нов разговор", "fa-pen-to-square", () => {
-      dialog.close();
-      document.getElementById("newChatBtn")?.click();
-    }),
-  );
-
   body = document.createElement("div");
   body.className = "v2-history-sheet-body";
   body.addEventListener("click", (event) => {
-    if (event.target.closest(".conversation-item") && !event.target.closest("button[data-action]")) {
-      dialog.close();
-    }
+    // app.js renders button.conversation[data-session-id], not
+    // .conversation-item. Its own delegated click handler remains intact.
+    const choice = event.target.closest("button[data-session-id]");
+    // The existing list handler synchronously replaces its children when
+    // opening a conversation. The click's original dispatch path remains
+    // valid even after the clicked button is detached from the list.
+    const list = body.querySelector("#conversationList");
+    if (choice && list && event.composedPath().includes(list)) dialog.close();
   });
 
-  dialog.append(heading("История на разговорите"), actions, body);
+  dialog.append(heading("История на разговорите"), body);
   return dialog;
 }
 

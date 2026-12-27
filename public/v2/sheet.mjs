@@ -102,6 +102,11 @@ export function createSheet(label) {
 }
 
 export function show(dialog) {
+  // Native modal sheets are exclusive. Close the prior navigation sheet
+  // before opening a different route, without touching unrelated dialogs.
+  for (const prior of document.querySelectorAll("dialog.v2-sheet[open]")) {
+    if (prior !== dialog) prior.close();
+  }
   if (dialog.localName !== "dialog") {
     // One thing at a time on the right: whatever shows there now (another
     // section, a classic window, the internal browser) closes first.

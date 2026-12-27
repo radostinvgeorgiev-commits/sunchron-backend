@@ -224,21 +224,20 @@ test("„Услуги“ only fires existing events and is a module of its own",
   }
 });
 
-test("„Още“ has no copy of a button the screen already shows", () => {
-  // Специалисти and История are on the composer, Аватар too; the account, the
-  // themes and Режим за възрастни are in the NovariumAI menu; Търсене,
-  // Библиотека (Моите файлове) and Връзки are in the left bar (RADKO 15.12).
-  assert.doesNotMatch(more, /sheet: "(?:specialists|history|search)"/u);
-  assert.doesNotMatch(more, /novarium:avatar-profile|profileStatusBtn|sidebarLogoutBtn|"\/plans"|"\/privacy"/u);
-  assert.doesNotMatch(more, /v2-theme|v2Senior/u);
-  assert.doesNotMatch(more, /clickId: "toolsBtn"|novarium:knowledge-files|label: "Услуги"|novarium:services/u);
+test("„Още“ has secondary destinations; chat history/search and connections stay canonical", () => {
+  assert.match(more, /sheet: "specialists"/u);
+  assert.match(more, /novarium:knowledge-files/u);
+  assert.match(more, /novarium:avatar-profile/u);
+  assert.match(more, /section: "channels"/u);
+  assert.doesNotMatch(more, /sheet: "(?:history|search|day)"/u);
+  assert.doesNotMatch(more, /profileStatusBtn|sidebarLogoutBtn|"\/plans"|"\/privacy"|clickId: "toolsBtn"|clickId: "connectionsBtn"/u);
   assert.match(more, /createSheet\("Още"\)/u);
-  // The tools screen (Календар, Gmail, Drive: Свържи / Разкачи) is the left
-  // bar's „Връзки“; the AI assistants keep their way in here.
-  assert.match(rail, /id: "nvRailConnections", label: "Връзки"[^\n]*getElementById\("toolsBtn"\)/u);
-  assert.match(more, /clickId: "connectionsBtn"/u);
+  assert.match(index, /id="profileToolsBtn"/u);
+  assert.match(index, /id="profileConnectionsBtn"/u);
   assert.match(index, /id="toolsBtn"/u);
   assert.match(index, /id="connectionsBtn"/u);
+  assert.match(more, /document.body.dataset.userRole !== "owner"/u);
+  assert.match(rail, /id: "nvRailMore"/u);
 });
 
 test("„Още“ opens Център за доверие as a screen of its own; Търсене is in the left bar", () => {

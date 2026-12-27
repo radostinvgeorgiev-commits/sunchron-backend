@@ -6,51 +6,38 @@ import { JSDOM } from "jsdom";
 const script = readFileSync(new URL("../public/nv-sidebar.js", import.meta.url), "utf8");
 const index = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
 
-function page(url, role = "owner") {
-  const dom = new JSDOM(
-    `<!doctype html><body data-user-role="${role}">
-      <div id="brandAccountBar"></div>
-      <button id="newChatBtn"></button>
-      <button id="projectsMenuBtn"></button>
-      <div id="conversationList">
-        <button data-session-id="a" class="conversation active">Първи</button>
-        <button data-session-id="b" class="conversation">Втори</button>
-      </div>
-    </body>`,
-    { runScripts: "dangerously", url },
-  );
+async function page(url, role = "owner") {
+  const dom = new JSDOM(`<!doctype html><body data-user-role="${role}">
+      <div id="brandAccountBar"></div><button id="newChatBtn"></button>
+    </body>`, { runScripts: "dangerously", url });
+  const opened = [];
+  dom.window.NovariumV2 = { openSheet: (name) => opened.push(name), showChat: () => opened.push("chat") };
   dom.window.eval(script);
-  return dom;
+  if (dom.window.document.readyState === "loading") await new Promise((resolve) => dom.window.document.addEventListener("DOMContentLoaded", resolve, { once: true }));
+  return { dom, opened };
 }
 
-test("the left bar has the main buttons and mirrors the recent chats", () => {
-  const dom = page("https://cloudaicore.com/");
+test("one rail has the four primary sections; New/History/Search are one header set", async () => {
+  const { dom, opened } = await page("https://cloudaicore.com/");
   const doc = dom.window.document;
   const ids = [...doc.querySelectorAll("#nvRail .nv-rail-main button")].map((node) => node.id);
-  assert.deepEqual(ids, ["nvRailNew", "nvRailSearch", "nvRailProjects", "nvRailLibrary", "nvRailConnections", "nvRailPlugins"]);
-  assert.equal(doc.getElementById("nvRailProjects").hidden, false);
-  const chats = [...doc.querySelectorAll("#nvRailRecent .nv-rail-chat")];
-  assert.deepEqual(chats.map((node) => node.textContent), ["Първи", "Втори"]);
-  assert.ok(chats[0].classList.contains("active"));
-  assert.ok(doc.getElementById("nvRailMenuBtn"), "☰ next to the logo");
-
-  // A chat in the bar presses the original, which app.js listens to.
-  let opened = null;
-  doc.getElementById("conversationList").addEventListener("click", (event) => {
-    opened = event.target.dataset.sessionId;
-  });
-  chats[1].click();
-  assert.equal(opened, "b");
-
+  assert.deepEqual(ids, ["nvRailChat", "nvRailDay", "nvRailPeople", "nvRailMore"]);
+  assert.deepEqual([...doc.querySelectorAll("#nvChatActions button")].map((node) => node.id), ["nvRailNew", "nvRailAll", "nvRailSearch"]);
+  assert.equal(doc.querySelectorAll("#nvRailNew, #nvRailAll, #nvRailSearch").length, 3);
   let newChat = 0;
   doc.getElementById("newChatBtn").addEventListener("click", () => newChat++);
-  doc.getElementById("nvRailNew").click();
+  for (const id of [...ids, "nvRailNew", "nvRailAll", "nvRailSearch"]) doc.getElementById(id).click();
+  await Promise.resolve();
+  assert.deepEqual(opened, ["chat", "day", "people", "more", "chat", "history", "search"]);
   assert.equal(newChat, 1);
+  for (const button of doc.querySelectorAll("#nvRail button, #nvChatActions button")) assert.ok(button.getAttribute("aria-label"));
 });
 
-test("Проекти is the owner's and stays off the customers' site", () => {
-  assert.equal(page("https://novariumai.com/").window.document.getElementById("nvRailProjects").hidden, true);
-  assert.equal(page("https://cloudaicore.com/", "member").window.document.getElementById("nvRailProjects").hidden, true);
+test("owner controls do not appear in the primary navigation", async () => {
+  for (const [site, role] of [["https://novariumai.com/", "owner"], ["https://cloudaicore.com/", "member"]]) {
+    const { dom } = await page(site, role);
+    assert.equal(dom.window.document.querySelectorAll("#nvRailProjects, #nvRailLibrary, #nvRailConnections, #nvRailPlugins").length, 0);
+  }
 });
 
 test("the page loads the bar after the logo bar", () => {
@@ -66,4 +53,11 @@ test("a folded bar keeps every button's name under its icon", () => {
   assert.match(folded, /\.nv-rail-btn span\s*\{[^}]*display:\s*block/u);
   // The bar itself narrows too: the opening rule wins on an id, so the folded rule names it the same way.
   assert.match(folded, /body\.nv-rail-folded:has\(#appShell:not\(\[hidden\]\)\) \.nv-rail/u);
+});
+
+test("conversation menu's header stacking context beats neon direct chat children", () => {
+  const css = readFileSync(new URL("../public/nv-sidebar.css", import.meta.url), "utf8");
+  const neon = readFileSync(new URL("../public/app-neon.css", import.meta.url), "utf8");
+  assert.match(neon, /#appShell #chat-container\.chatPanel > \*\s*\{[^}]*z-index: 1/u);
+  assert.match(css, /#appShell #chat-container\.chatPanel > #brandAccountBar\s*\{[^}]*z-index: 45/u);
 });

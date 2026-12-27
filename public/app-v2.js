@@ -9,7 +9,7 @@
 // sets up that three-column layout); "Хора" in turn
 // loads public/modules/{messages,calls,feed,channels}.js per section.
 (() => {
-  const VERSION = "20261208-models";
+  const VERSION = "20261227-assistants-r3";
   const MODULES = Object.freeze({
     day: () => import(`/v2/day.mjs?v=${VERSION}`),
     people: () => import(`/v2/people.mjs?v=${VERSION}`),
@@ -62,7 +62,7 @@
       '.mobile-pane-switch [data-mobile-pane="chat"]',
     );
     if (chatPane && chatPane.offsetParent !== null) chatPane.click();
-    for (const dialog of doc.querySelectorAll("dialog[open]")) dialog.close?.();
+    for (const dialog of doc.querySelectorAll("dialog[open], .v2-panel:not([hidden])")) dialog.close?.();
     doc.getElementById("chatInput")?.focus({ preventScroll: true });
   }
 
@@ -70,70 +70,11 @@
     dispatch,
     closeMobileMenu,
     showChat,
-    openSheet: (name) => load(name).then((module) => module.open(context)),
+    openSheet: (name, ...args) => load(name).then((module) => module.open(context, ...args)),
   };
 
-  // A sheet module loads on the first press of its tab and is reused after.
-  const openSheet = (name) => async (button) => {
-    closeMobileMenu();
-    button.setAttribute("aria-busy", "true");
-    try {
-      await context.openSheet(name);
-    } finally {
-      button.removeAttribute("aria-busy");
-    }
-  };
-
-  // The agent may ask to open a link or a section on the right; the person
-  // answers "Отвори" or "Не сега" (public/v2/workspace.mjs).
-  const propose = (request) =>
-    load("workspace").then((module) => module.propose(request, context));
-
-  const TABS = [
-    { id: "chat", label: "Чат", icon: "fa-comments", run: showChat },
-    { id: "day", label: "Моят ден", icon: "fa-sun", run: openSheet("day") },
-    {
-      id: "people",
-      label: "Хора",
-      icon: "fa-user-group",
-      run: openSheet("people"),
-    },
-    { id: "more", label: "Още", icon: "fa-ellipsis", run: openSheet("more") },
-  ];
-
-  function buildBar() {
-    const nav = doc.createElement("nav");
-    nav.className = "v2-tabbar";
-    nav.setAttribute("aria-label", "Основни раздели");
-    for (const tab of TABS) {
-      const button = doc.createElement("button");
-      button.type = "button";
-      button.className = "v2-tab";
-      button.dataset.v2Tab = tab.id;
-      const icon = doc.createElement("i");
-      icon.className = `fa-solid ${tab.icon}`;
-      icon.setAttribute("aria-hidden", "true");
-      const label = doc.createElement("span");
-      label.textContent = tab.label;
-      button.append(icon, label);
-      button.addEventListener("click", async () => {
-        for (const other of nav.querySelectorAll(".v2-tab")) {
-          if (other === button) other.setAttribute("aria-current", "page");
-          else other.removeAttribute("aria-current");
-        }
-        try {
-          await tab.run(button);
-        } catch (error) {
-          console.error("[v2]", tab.id, error);
-        }
-      });
-      nav.append(button);
-    }
-    nav
-      .querySelector('[data-v2-tab="chat"]')
-      .setAttribute("aria-current", "page");
-    doc.body.append(nav);
-  }
+  // The agent may propose a section, but user opens it explicitly.
+  const propose = (request) => load("workspace").then((module) => module.propose(request, context));
 
   function start() {
     load("workspace")
@@ -146,7 +87,8 @@
 
   globalThis.NovariumV2 = Object.freeze({
     load,
-    openSheet: (name) => context.openSheet(name),
+    openSheet: (name, ...args) => context.openSheet(name, ...args),
+    showChat,
     propose,
     modules: Object.keys(MODULES),
   });

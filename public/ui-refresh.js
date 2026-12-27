@@ -4,7 +4,7 @@
   const $ = (id) => document.getElementById(id);
   const text = (value) => globalThis.NovariumLocale?.text?.(value) ?? value;
 
-  // Keep the new-chat action in the sidebar; the composer is only for composing.
+  // Keep the new-chat action in navigation; the composer is only for composing.
   const newChatBtn = $("newChatBtn");
   if (newChatBtn) {
     newChatBtn.title = text("Нов разговор");
@@ -245,6 +245,7 @@
   const STORAGE_KEY = "novariumChatModel";
   const button = document.getElementById("modelPickerBtn");
   const label = document.getElementById("modelPickerLabel");
+  const council = document.getElementById("councilModeBtn");
   const menu = document.getElementById("modelPickerMenu");
   const text = (value) => globalThis.NovariumLocale?.text?.(value) ?? value;
   let choices = [];
@@ -272,9 +273,9 @@
     const chosen = choices.find((choice) => choice.id === current) || choices[0];
     label.textContent = chosen
       ? chosen.id === "auto"
-        ? text("Модели")
+        ? text("Автоматичен")
         : chosen.label
-      : text("Модели");
+      : text("Автоматичен");
     // On a phone the button is a circle: its name shows on hover.
     button.title = `${text("Модел")}: ${label.textContent}`;
     menu.replaceChildren(
@@ -301,7 +302,15 @@
         return item;
       }),
     );
+    appendStrategy();
   };
+  function appendStrategy() {
+    if (!council) return;
+    const strategy = document.createElement("p");
+    strategy.className = "model-picker-group";
+    strategy.textContent = text("Стратегия");
+    menu.append(strategy, council);
+  }
   function renderWork() {
     button.dataset.pickerMode = "work";
     const currentWork = work().agentModel();
@@ -331,6 +340,7 @@
         return item;
       }),
     );
+    appendStrategy();
   }
   document.addEventListener("novarium:mode-changed", () => render());
   const close = () => {
@@ -349,6 +359,8 @@
     if (event.key === "Escape") close();
   });
 
+  council?.addEventListener("click", close);
+  render();
   fetch("/chat/models", { credentials: "same-origin" })
     .then((response) => (response.ok ? response.json() : null))
     .then((data) => {
@@ -376,10 +388,6 @@
   const inputArea = document.querySelector(".chat-input-area");
   if (!header || !inputArea) return;
   const chatOptions = document.getElementById("chatOptions");
-  const conversationHeading = document.querySelector(".conversation-heading");
-  if (chatOptions && conversationHeading && !conversationHeading.contains(chatOptions)) {
-    conversationHeading.append(chatOptions);
-  }
   const slot = document.createElement("div");
   slot.className = "composer-pickers";
   inputArea.querySelector("#attachBtn")?.after(slot);
@@ -404,34 +412,13 @@
     return btn;
   };
 
-  const avatarBtn = makeComposerBtn("composerAvatarBtn", "Аватар", "fa-user-astronaut", () => {
-    document.dispatchEvent(new CustomEvent("novarium:avatar-profile"));
-  });
-  const newChatBarBtn = makeComposerBtn("composerNewChatBtn", "Нов чат", "fa-pen-to-square", () => {
-    document.getElementById("newChatBtn")?.click();
-  });
-  const historyBtn = makeComposerBtn("composerHistoryBtn", "История", "fa-clock-rotate-left", () => {
-    if (globalThis.NovariumV2?.openSheet) {
-      globalThis.NovariumV2.openSheet("history");
-    } else {
-      document.getElementById("mobileMenuBtn")?.click();
-    }
-  });
-  const pluginsBtn = makeComposerBtn("composerPluginsBtn", "Специалисти", "fa-user-tie", () => {
-    if (globalThis.NovariumV2?.openSheet) {
-      globalThis.NovariumV2.openSheet("specialists");
-    } else {
-      document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
-    }
-  });
-  const servicesBtn = makeComposerBtn("composerServicesBtn", "Още", "fa-ellipsis", () => {
-    if (globalThis.NovariumV2?.openSheet) {
-      globalThis.NovariumV2.openSheet("more");
-    } else {
-      document.dispatchEvent(new CustomEvent("novarium:services"));
-    }
+  const pluginsBtn = makeComposerBtn("composerPluginsBtn", "Избери асистент", "fa-user-tie", () => {
+    if (globalThis.NovariumV2?.openSheet) globalThis.NovariumV2.openSheet("specialists");
+    else document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
   });
 
+  document.getElementById("profileToolsBtn")?.addEventListener("click", () => document.getElementById("toolsBtn")?.click());
+  document.getElementById("profileConnectionsBtn")?.addEventListener("click", () => document.getElementById("connectionsBtn")?.click());
   // Top-left NovariumAI logo button that opens the account/settings menu
   // (Profile, Plans, Privacy, Theme, Senior mode, Logout + spend ring).
   const chatContainer = document.getElementById("chat-container");
@@ -444,6 +431,7 @@
     logoBtn.id = "brandAccountBtn";
     logoBtn.type = "button";
     logoBtn.className = "brand-account-btn";
+    logoBtn.setAttribute("aria-label", text("NovariumAI · Профил и настройки"));
     logoBtn.setAttribute("aria-haspopup", "menu");
     logoBtn.setAttribute("aria-expanded", "false");
     logoBtn.setAttribute("aria-controls", "brandAccountMenu");
@@ -504,6 +492,7 @@
     });
 
     bar.append(logoBtn);
+    if (chatOptions) bar.append(chatOptions);
     document.body.append(dropdown);
     chatContainer.prepend(bar);
   }
@@ -521,13 +510,8 @@
   };
   const place = () => {
     const pickers = [
-      avatarBtn,
-      newChatBarBtn,
-      historyBtn,
       document.querySelector(".model-title"),
-      document.getElementById("councilModeBtn"),
       pluginsBtn,
-      servicesBtn,
     ].filter(Boolean);
     for (const [index, picker] of pickers.entries()) {
       if (slot.children[index] !== picker) slot.insertBefore(picker, slot.children[index] || null);

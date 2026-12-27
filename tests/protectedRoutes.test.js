@@ -47,6 +47,7 @@ test("blocks personal data and paid AI routes without owner sign-in", async () =
     ["post", "/api/tasks/status/confirm"],
     ["get", "/api/personal-skills"],
     ["post", "/api/personal-skills"],
+    ["post", "/api/personal-skills/assistant/prepare"],
     ["post", "/api/personal-skills/missing/run"],
     ["get", "/api/personal-skills/missing/artifacts/plan"],
     ["get", "/api/task-runs"],
@@ -140,4 +141,33 @@ test("mounted personal workflow uses verified sign-in and HTTPS JSON mutation, d
   const file = await auth(api.get(`/api/personal-skills/${id}/artifacts/email`)).expect(200);
   assert.match(file.text, /synthetic-owner@example.invalid/u);
   await write(api.delete(`/api/personal-skills/${id}`)).expect(204);
+});
+
+test("mounted avatar personal workflow prepares only with authenticated HTTPS JSON; Run is distinct", async () => {
+  const session = await createGitHubSession(
+    { access_token: "synthetic-avatar-test" },
+    async () => new Response(JSON.stringify({ login: "radostinvgeorgiev-commits" }), { status: 200 }),
+  );
+  const cookie = `synchron_github_session=${session.id}`;
+  const api = request(app);
+  const auth = (req) => req.set("Cookie", cookie).set("Host", "cloudaicore.com").set("X-Forwarded-Proto", "https");
+  const write = (req, body = {}) => auth(req).set("Origin", "https://cloudaicore.com").send(body);
+  const path = "/api/personal-skills/assistant/prepare";
+  const payload = {
+    workflow: "secretary/draft-file",
+    input: { recipient: "synthetic-avatar@example.invalid", subject: "Fixture", purpose: "Draft only" },
+    permissions: [], timezone: "Europe/Sofia",
+    confirmed: true, idempotencyKey: "mounted-avatar-synthetic-001",
+  };
+  await auth(api.post(path)).send(payload).expect(403);
+  await write(api.post(path), { ...payload, role: "owner" }).expect(400);
+  const prepared = (await write(api.post(path), payload).expect(201)).body.job;
+  assert.equal(prepared.status, "ready");
+  assert.equal(prepared.result, null);
+  const run = (await write(api.post(`/api/personal-skills/${prepared.id}/run`)).expect(200)).body.job;
+  assert.equal(run.status, "completed");
+  const file = await auth(api.get(`/api/personal-skills/${prepared.id}/artifacts/email`)).expect(200);
+  assert.match(file.text, /synthetic-avatar@example.invalid/u);
+  assert.equal(file.headers["x-artifact-sha256"], run.result.artifacts[0].sha256);
+  await write(api.delete(`/api/personal-skills/${prepared.id}`)).expect(204);
 });

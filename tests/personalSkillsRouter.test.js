@@ -9,13 +9,14 @@ import {
   createPersonalSkillWorkerRouter,
 } from "../src/routes/personalSkillsRouter.js";
 
-function fixture() {
+function fixture(options = {}) {
   const secret = "synthetic-only-secret-1234567890123456";
   let clock = Date.parse("2026-12-27T06:00:00Z");
   const service = createPersonalSkillService({
     now: () => clock,
     store: createLocalDocumentStore(),
     env: { REMINDER_CRON_SECRET: secret },
+    ...options,
   });
   const app = express();
   app.set("trust proxy", 1);
@@ -251,4 +252,201 @@ test("worker refuses ordinary profile/invalid secret, ignores manual-ready, runs
     .set("X-Reminder-Cron-Secret", secret)
     .expect(200);
   assert.equal(again.body.claimed, 0);
+});
+
+test("avatar prepares closed personal workflows per authenticated account; no run or owner dispatch", async () => {
+  const { app, service } = fixture();
+  const api = request(app);
+  const path = "/api/personal-skills/assistant/prepare";
+  const payload = {
+    workflow: "secretary/draft-file",
+    input: draft.input,
+    permissions: [],
+    timezone: "Europe/Sofia",
+    confirmed: true,
+    idempotencyKey: "avatar-synthetic-001",
+  };
+  await api.post(path).send(payload).expect(401);
+  for (const extra of [
+    { ownerId: "bob" },
+    { role: "owner" },
+    { scope: "project" },
+    { tool: "code.write" },
+    { assistant: "custom:12345678" },
+    { workflow: "code.copilot-task" },
+    { workflow: "infrastructure.googlecloud.write" },
+    { permissions: ["mail.send"] },
+    { confirmed: false },
+    { schedule: "daily" },
+    { input: { ...payload.input, model: "owner" } },
+  ])
+    await write(api, "post", path, "alice", { ...payload, ...extra }).expect(
+      400,
+    );
+  const alice = (await write(api, "post", path, "alice", payload).expect(201))
+    .body.job;
+  const bob = (
+    await write(api, "post", path, "bob", {
+      ...payload,
+      input: { ...draft.input, purpose: "Bob's isolated fixture" },
+    }).expect(201)
+  ).body.job;
+  assert.notEqual(alice.id, bob.id);
+  assert.equal(alice.status, "ready");
+  assert.equal(alice.result, null);
+  assert.equal(alice.nextRunAt, null);
+  const repeat = (await write(api, "post", path, "alice", payload).expect(201))
+    .body.job;
+  assert.equal(repeat.id, alice.id);
+  await service.runDue({ maxBatch: 10 });
+  assert.equal((await service.list("alice"))[0].status, "ready");
+  await write(
+    api,
+    "post",
+    `/api/personal-skills/${alice.id}/run`,
+    "bob",
+  ).expect(404);
+  const ran = (
+    await write(
+      api,
+      "post",
+      `/api/personal-skills/${alice.id}/run`,
+      "alice",
+    ).expect(200)
+  ).body.job;
+  assert.equal(ran.status, "completed");
+  assert.ok(ran.result.evidence.length);
+  assert.equal((await service.list("bob"))[0].status, "ready");
+  await api
+    .get(`/api/personal-skills/${alice.id}/artifacts/email`)
+    .set("X-Test-Profile", "bob")
+    .expect(404);
+  const file = await api
+    .get(`/api/personal-skills/${alice.id}/artifacts/email`)
+    .set("X-Test-Profile", "alice")
+    .expect(200);
+  assert.equal(
+    file.headers["x-artifact-sha256"],
+    ran.result.artifacts[0].sha256,
+  );
+  assert.doesNotMatch(file.text, /Bob's isolated fixture/u);
+});
+
+test("avatar routes calendar, real XLSX and marketing to their existing own-account executors only after run", async () => {
+  const reads = [];
+  const { app } = fixture({
+    calendarSession: async (ownerId) => `fixture-${ownerId}`,
+    readCalendar: async (session) => {
+      reads.push(session);
+      return {
+        events: [
+          {
+            id: "fixture-1",
+            title: session,
+            start: "2026-12-27T09:00:00Z",
+            end: "2026-12-27T09:30:00Z",
+          },
+        ],
+        truncated: false,
+      };
+    },
+  });
+  const api = request(app);
+  const path = "/api/personal-skills/assistant/prepare";
+  const prepare = async (owner, workflow, input, permissions, suffix) =>
+    (
+      await write(api, "post", path, owner, {
+        workflow,
+        input,
+        permissions,
+        timezone: "Europe/Sofia",
+        confirmed: true,
+        idempotencyKey: `avatar-synthetic-${suffix}`,
+      }).expect(201)
+    ).body.job;
+  const calendar = await prepare(
+    "alice",
+    "secretary/calendar-plan",
+    {},
+    ["calendar.read"],
+    "002",
+  );
+  const otherCalendar = await prepare(
+    "bob",
+    "secretary/calendar-plan",
+    {},
+    ["calendar.read"],
+    "002",
+  );
+  const csv = await prepare(
+    "alice",
+    "accountant/reconcile-csv",
+    {
+      sourceName: "Synthetic cash report",
+      csv: "reference,expected,actual,currency\nTest,47.31,46.31,EUR\n",
+    },
+    [],
+    "003",
+  );
+  const marketing = await prepare(
+    "alice",
+    "marketing/campaign-file",
+    {
+      product: "Fixture",
+      audience: "Fixture audience",
+      benefit: "Provided fact",
+      goal: "Draft",
+      callToAction: "Read",
+    },
+    [],
+    "004",
+  );
+  assert.deepEqual(reads, []);
+  for (const [owner, job] of [
+    ["alice", calendar],
+    ["bob", otherCalendar],
+    ["alice", csv],
+    ["alice", marketing],
+  ]) {
+    assert.equal(job.status, "ready");
+    const result = (
+      await write(
+        api,
+        "post",
+        `/api/personal-skills/${job.id}/run`,
+        owner,
+      ).expect(200)
+    ).body.job;
+    assert.equal(result.status, "completed");
+    assert.equal(result.result.aiProviderCalled, false);
+    assert.ok(result.result.evidence.length);
+    assert.ok(
+      result.result.artifacts.every((item) => item.sha256 && item.bytes > 0),
+    );
+    if (job === calendar || job === otherCalendar) {
+      const file = await api
+        .get(
+          `/api/personal-skills/${job.id}/artifacts/${result.result.artifacts[0].id}`,
+        )
+        .set("X-Test-Profile", owner)
+        .expect(200);
+      assert.match(file.text, new RegExp(`fixture-${owner}`, "u"));
+      assert.doesNotMatch(
+        file.text,
+        new RegExp(owner === "alice" ? "fixture-bob" : "fixture-alice", "u"),
+      );
+    }
+    if (job === csv) {
+      const file = result.result.artifacts.find((x) =>
+        x.filename.endsWith(".xlsx"),
+      );
+      assert.ok(file);
+      const downloaded = await api
+        .get(`/api/personal-skills/${job.id}/artifacts/${file.id}`)
+        .set("X-Test-Profile", owner)
+        .expect(200);
+      assert.equal(downloaded.headers["x-artifact-sha256"], file.sha256);
+    }
+  }
+  assert.deepEqual(reads, ["fixture-alice", "fixture-bob"]);
 });

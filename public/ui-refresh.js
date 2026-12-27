@@ -417,6 +417,12 @@
     else document.dispatchEvent(new CustomEvent("novarium:pick-assistant"));
   });
 
+  // Personal task handoff from the avatar composer. This opens a chooser only;
+  // no model selection, chat draft, provider call or execution is changed.
+  const avatarTaskBtn = makeComposerBtn("composerAvatarTaskBtn", "Възложи задача", "fa-list-check", () => {
+    globalThis.NovariumV2?.openSheet("specialists", { avatarTaskMode: true });
+  });
+
   document.getElementById("profileToolsBtn")?.addEventListener("click", () => document.getElementById("toolsBtn")?.click());
   document.getElementById("profileConnectionsBtn")?.addEventListener("click", () => document.getElementById("connectionsBtn")?.click());
   // Top-left NovariumAI logo button that opens the account/settings menu
@@ -512,6 +518,7 @@
     const pickers = [
       document.querySelector(".model-title"),
       pluginsBtn,
+      avatarTaskBtn,
     ].filter(Boolean);
     for (const [index, picker] of pickers.entries()) {
       if (slot.children[index] !== picker) slot.insertBefore(picker, slot.children[index] || null);

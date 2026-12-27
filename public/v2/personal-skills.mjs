@@ -289,7 +289,7 @@ export function renderSkillForm(skill, container, context) {
   timeLabel.append(localTime);
   const weekLabel = el("label", "Ден от седмицата");
   weekLabel.append(weekday);
-  if (skill.recurring && context.workerConfigured) {
+  if (skill.recurring && context.workerConfigured && !context.avatarTaskMode) {
     const scheduleLabel = el("label", "Кога да изпълнявам");
     scheduleLabel.append(schedule);
     form.append(
@@ -301,7 +301,7 @@ export function renderSkillForm(skill, container, context) {
         "Графикът се запазва; фоновото изпълнение се доказва от резултата в „Моят ден“.",
       ),
     );
-  } else if (skill.recurring)
+  } else if (skill.recurring && !context.avatarTaskMode)
     form.append(
       el(
         "p",
@@ -321,7 +321,9 @@ export function renderSkillForm(skill, container, context) {
     weekday.disabled = weekLabel.hidden;
     submit.textContent =
       schedule.value === "manual"
-        ? "Започни сега · 0 единици"
+        ? context.avatarTaskMode
+          ? "Подготви задача · 0 единици"
+          : "Започни сега · 0 единици"
         : "Запази график · 0 единици";
   };
   schedule.addEventListener("change", syncSchedule);
@@ -379,7 +381,16 @@ export function renderSkillForm(skill, container, context) {
     publish(record, "creating", "Записвам точната заявка…");
     let saved = null;
     try {
-      const created = await personalRequest("", record.body);
+      const created = record.avatarTaskMode
+        ? await personalRequest("/assistant/prepare", {
+            workflow: record.body.skillId,
+            input: record.body.input,
+            permissions: record.body.permissions,
+            timezone: record.body.timezone,
+            idempotencyKey: record.body.idempotencyKey,
+            confirmed: true,
+          })
+        : await personalRequest("", record.body);
       if (!active(record)) return; // the account signed out or changed
       saved = created.job;
       if (
@@ -391,6 +402,17 @@ export function renderSkillForm(skill, container, context) {
         throw new Error(
           "Създаването на точната задача не е потвърдено. Провери „Моят ден“.",
         );
+      }
+      if (record.avatarTaskMode) {
+        publish(
+          record,
+          "done",
+          saved.status === "ready"
+            ? "Аватарът подготви задачата. Отвори „Моят ден“ и натисни „Изпълни“, когато си готов."
+            : "Задачата е записана. Провери състоянието в „Моят ден“.",
+        );
+        scope.records.delete(skill.id);
+        return;
       }
       if (record.body.schedule !== "manual") {
         const due = stamp(saved.nextRunAt)
@@ -507,7 +529,12 @@ export function renderSkillForm(skill, container, context) {
       weekday: Number(weekday.value),
       idempotencyKey: key,
     });
-    attached = { body, inFlight: false, onUpdate: update };
+    attached = {
+      body,
+      avatarTaskMode: context.avatarTaskMode === true,
+      inFlight: false,
+      onUpdate: update,
+    };
     scope.records.set(skill.id, attached);
     void runSubmission(attached);
   });

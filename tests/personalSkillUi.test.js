@@ -633,3 +633,58 @@ test("scheduled card distinguishes last occurrence evidence from next scheduled 
     dom.window.close();
   }
 });
+
+test("avatar task form prepares once and leaves execution to My Day", async () => {
+  const priorDoc = globalThis.document,
+    priorFetch = globalThis.fetch;
+  const dom = new JSDOM("<div id='target'></div>", {
+    url: "https://novarium.test/",
+  });
+  globalThis.document = dom.window.document;
+  const calls = [];
+  globalThis.fetch = async (path, opts) => {
+    calls.push({ path, data: JSON.parse(opts.body) });
+    return ok({ job: createdJob() });
+  };
+  try {
+    let opened = null;
+    const target = document.getElementById("target");
+    renderSkillForm(skill, target, {
+      avatarTaskMode: true,
+      workerConfigured: true,
+      openSheet: (name) => {
+        opened = name;
+      },
+    });
+    const form = target.querySelector("form");
+    assert.equal(form.querySelector("select"), null);
+    assert.equal(form.querySelector('input[type="checkbox"]').required, true);
+    assert.equal(form.checkValidity(), false);
+    form.querySelector('input[type="checkbox"]').checked = true;
+    form.querySelector('[name="note"]').value = "fixture";
+    form.dispatchEvent(
+      new dom.window.Event("submit", { bubbles: true, cancelable: true }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(
+      calls.map((x) => x.path),
+      ["/api/personal-skills/assistant/prepare"],
+    );
+    assert.equal(calls[0].data.workflow, skill.id);
+    assert.equal(calls[0].data.confirmed, true);
+    assert.equal(calls[0].data.schedule, undefined);
+    assert.deepEqual(calls[0].data.permissions, ["calendar.read"]);
+    assert.match(
+      form.querySelector('[role="status"]').textContent,
+      /Моят ден/u,
+    );
+    Array.from(form.querySelectorAll("button"))
+      .find((x) => x.textContent === "Виж задачите ми")
+      .click();
+    assert.equal(opened, "day");
+  } finally {
+    globalThis.document = priorDoc;
+    globalThis.fetch = priorFetch;
+    dom.window.close();
+  }
+});

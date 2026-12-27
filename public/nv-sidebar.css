@@ -280,6 +280,19 @@ html[data-ui="v2"]
       100dvh - var(--v2-bar-height) - env(safe-area-inset-bottom, 0px)
     ) !important;
   }
+  html[data-ui="v2"] body.nv-keyboard-open #appShell.workspace-open > #workspacePanel {
+    /* iOS may shrink visualViewport without updating dvh/svh. The panel
+       must use the same keyboard-safe height as the app and avatar chat. */
+    max-height: var(--nv-visual-height, 100dvh) !important;
+  }
+  html[data-ui="v2"] body.nv-keyboard-open .community-dialog .dm-composer {
+    /* The keyboard already covers the device's bottom safe area. */
+    padding-bottom: 8px;
+  }
+  html[data-ui="v2"] .community-dialog .dm-composer input[name="body"] {
+    /* Do not trigger Safari's automatic zoom when the composer gains focus. */
+    font-size: max(16px, 1em);
+  }
   html[data-ui="v2"] .community-overlay,
   html[data-ui="v2"] .community-drawer,
   html[data-ui="v2"] #communityModal {

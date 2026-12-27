@@ -4,6 +4,8 @@ import express from "express";
 import request from "supertest";
 
 process.env.NODE_ENV = "test";
+process.env.GOOGLE_CLIENT_ID ||= "test-google-client";
+const id_token = "h." + Buffer.from(JSON.stringify({sub:"maria-google",aud:process.env.GOOGLE_CLIENT_ID,iss:"accounts.google.com"})).toString("base64url") + ".s";
 
 const { createSession, resetGoogleSessionsForTests } = await import("../src/services/googleDriveService.js");
 const { default: googleDriveRouter } = await import("../src/routes/googleDriveRouter.js");
@@ -26,7 +28,7 @@ function appFor(owner) {
 // (review of #605: the bin had been the owner's only, through the connector).
 test("a member moves their own letter to the bin with their own Google", async () => {
   resetGoogleSessionsForTests();
-  const mine = await createSession({ access_token: "maria-token", expires_in: 3600 }, maria);
+  const mine = await createSession({ access_token: "maria-token", expires_in: 3600, scope: "https://www.googleapis.com/auth/gmail.modify", id_token }, maria);
   const calls = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, options = {}) => {
@@ -90,7 +92,7 @@ test("another person's Google connection never moves a letter", async () => {
 // plain sentence and the link that adds it, never raw link text.
 test("a missing Gmail permission answers with its own sentence and the link that adds it", async () => {
   resetGoogleSessionsForTests();
-  const mine = await createSession({ access_token: "maria-token", expires_in: 3600 }, maria);
+  const mine = await createSession({ access_token: "maria-token", expires_in: 3600, scope: "https://www.googleapis.com/auth/gmail.send", id_token }, maria);
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
     if (String(url).endsWith("/trash")) {

@@ -40,8 +40,9 @@ const SAVE =
 const LONG_AGO = "2000-01-01T00:00:00.000Z";
 
 const ana = { memoryOwnerId: "member:ana", role: "member" };
+process.env.GOOGLE_CLIENT_ID ||= "test-google-client";
 const idToken = (sub) =>
-  ["h", Buffer.from(JSON.stringify({ sub })).toString("base64url"), "s"].join(".");
+  ["h", Buffer.from(JSON.stringify({ sub, aud:process.env.GOOGLE_CLIENT_ID, iss:"accounts.google.com" })).toString("base64url"), "s"].join(".");
 // A connection as Google gives it; without `sub` its Google account is unknown.
 const tokens = (name, sub, scope = MAIN) => ({
   access_token: name,

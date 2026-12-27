@@ -434,3 +434,63 @@ test('transaction version mismatch rolls back without committing any task write;
     assert.deepEqual(calls,mode==='version-changed'?['beginTransaction','batchGet','rollback']:['beginTransaction','batchGet','commit','rollback']);
   }
 });
+
+test("real REST adapter uses create-only preconditions for atomic initial OAuth consent and main grant", async () => {
+  const {createFirestoreOAuthSessionStore} = await import("../src/services/firestoreOAuthSessionStore.js");
+  const docs = new Map();
+  const commits = [];
+  const fetchImpl = async (url, options = {}) => {
+    if (String(url).includes("metadata.google.internal"))
+      return jsonResponse({access_token:"runtime-test-token",expires_in:3600});
+    assert.match(String(url), /documents:commit$/u);
+    const body = JSON.parse(options.body);
+    commits.push(body);
+    // REST server evaluates every precondition before applying any write.
+    for (const write of body.writes) {
+      assert.deepEqual(write.currentDocument,{exists:false});
+      if (docs.has(write.update.name))
+        return jsonResponse({error:{status:"ALREADY_EXISTS",message:"test conflict"}},409);
+    }
+    for (const write of body.writes) docs.set(write.update.name,write.update.fields);
+    return jsonResponse({writeResults:body.writes.map(()=>({updateTime:"2026-12-27T18:00:00Z"}))});
+  };
+  const docStore = createFirestoreDocumentStore({
+    env:{...ENV,PERSISTENCE_BACKEND:"firestore"},fetchImpl,
+  });
+  const store = createFirestoreOAuthSessionStore({provider:"google",documentStore:docStore});
+  const accountKey = "a".repeat(32);
+  const subjectKey = "b".repeat(64);
+  const [first,second] = await Promise.allSettled([
+    store.createConsentSession("first-session",{version:1,data:"synthetic"},{accountKey,entries:{[subjectKey]:"first-session"}}),
+    store.createConsentSession("second-session",{version:1,data:"synthetic"},{accountKey,entries:{[subjectKey]:"second-session"}}),
+  ]);
+  assert.equal(first.status,"fulfilled");
+  assert.equal(second.status,"rejected");
+  assert.equal(commits.length,2);
+  assert.equal(docs.size,2);
+  assert.ok([...docs.keys()].some((name)=>name.endsWith("/first-session")));
+  assert.ok(![...docs.keys()].some((name)=>name.endsWith("/second-session")));
+  const fence = [...docs.entries()].find(([name])=>name.endsWith("/consent."+accountKey));
+  assert.equal(decodeFirestoreFields(fence[1]).entries[subjectKey],"first-session");
+});
+
+test("OAuth unlink actual REST write cannot resurrect concurrently deleted main or delete linked grant", async () => {
+  const {createFirestoreOAuthSessionStore} = await import("../src/services/firestoreOAuthSessionStore.js");
+  const calls=[];
+  const fetchImpl = async (url,options={})=>{
+    if(String(url).includes("metadata.google.internal"))return jsonResponse({access_token:"runtime-test-token",expires_in:3600});
+    assert.match(String(url),/documents:commit$/u);
+    const body=JSON.parse(options.body); calls.push(body);
+    assert.equal(body.writes.length,2);
+    assert.deepEqual(body.writes[0].currentDocument,{updateTime:"2026-12-27T18:00:00Z"});
+    assert.deepEqual(body.writes[1].currentDocument,{updateTime:"2026-12-27T18:00:01Z"});
+    assert.match(body.writes[0].update.name,/\/main$/u);
+    assert.match(body.writes[1].delete,/\/linked$/u);
+    // Main no longer exists at commit: neither write applies.
+    return jsonResponse({error:{status:"FAILED_PRECONDITION",message:"test deleted"}},409);
+  };
+  const docStore=createFirestoreDocumentStore({env:{...ENV,PERSISTENCE_BACKEND:"firestore"},fetchImpl});
+  const store=createFirestoreOAuthSessionStore({provider:"google",documentStore:docStore});
+  await assert.rejects(store.unlinkVersions("main",{version:1,data:"synthetic"},"2026-12-27T18:00:00Z","linked","2026-12-27T18:00:01Z"));
+  assert.equal(calls.length,1);
+});

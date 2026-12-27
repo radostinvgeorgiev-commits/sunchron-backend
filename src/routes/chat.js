@@ -3495,10 +3495,18 @@ router.post("/chat", async (req, res) => {
   // the account's newest one, which this browser then keeps (the person
   // connected on the other name of the site or in another browser). The same
   // one session read gives the scopes Google granted, for the tool list.
+  let googleLookupUnavailable = false;
   const ownGoogle = await accountGoogleSession(
     parseCookies(req.headers.cookie).synchron_google_session || "",
     req.owner,
-  );
+  ).catch((error) => {
+    if (error?.code !== "GOOGLE_RESTORE_INCOMPLETE") throw error;
+    // A Google storage outage must not take down unrelated AI chat, and
+    // must not be interpreted as permission or a new connection request.
+    googleLookupUnavailable = true;
+    res.setHeader("X-Novarium-Google-Connection", "unknown");
+    return null;
+  });
   if (ownGoogle?.restored) res.append("Set-Cookie", googleSessionCookie(ownGoogle.id));
   const googleConnection = ownGoogle?.connection || null;
   const googleSessionId = ownGoogle?.id || "";
@@ -3592,6 +3600,19 @@ router.post("/chat", async (req, res) => {
     return res.status(413).json({
       error: `Съобщението трябва да е до ${MAX_CHAT_MESSAGE_LENGTH} знака.`,
       code: "CHAT_MESSAGE_TOO_LONG",
+    });
+  }
+  if (googleLookupUnavailable && (
+    extractCalendarConfirmationId(cleanMessage) || asksForOwnMail(cleanMessage) ||
+    parseEmailSendRequest(cleanMessage) || parseContactCreateRequest(cleanMessage) ||
+    parseAvatarDriveCommand(cleanMessage) || myDayAlsoAsksCalendar(cleanMessage) ||
+    (hasActionWords(cleanMessage) && /\b(?:google|gmail|calendar|drive|contacts|youtube)\b|календар|контакт|пощата\s+ми/iu.test(cleanMessage))
+  )) {
+    return res.status(503).json({
+      error: useEnglishReplyFallback(language)
+        ? "The existing Google connection could not be checked. Try again; no new consent is needed yet."
+        : "Google връзката временно не може да бъде проверена. Опитай отново, без ново свързване.",
+      code: "GOOGLE_RESTORE_INCOMPLETE",
     });
   }
   if (isOwnerRepositoryAnalysisIntent(cleanMessage)) {

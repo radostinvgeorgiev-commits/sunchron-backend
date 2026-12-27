@@ -668,6 +668,8 @@ AI отговорът приключи неочаквано.|The AI response end
 Google временно не е достъпен.|Google is temporarily unavailable.
 Свържи своя Google профил. NovariumAI ще вижда календара и контактите ти. Нови събития и контакти и писма до теб или до адрес, който сам си написал, прави веднага по твоя команда; промени, изтривания и писма до други адреси чакат твоето „Потвърди“. Файловете ти в Drive не вижда, освен тези, които сам запазиш от NovariumAI.|Connect your Google account. NovariumAI will see your calendar and contacts. New events and contacts, and emails to you or to an address you typed yourself, are made at once when you ask; changes, deletions and emails to other addresses wait for you to press Confirm. It cannot see your Drive files, except the ones you save from NovariumAI.
 Възстанови старата Google връзка|Restore the previous Google connection
+Google връзката още не е потвърдена. Влез отново с Google, за да проверим правилния профил.|The Google connection is not confirmed yet. Sign in with Google again to verify the correct account.
+Влез отново с Google|Sign in with Google again
 Свързан е достъп само за четене. Поддържа PDF, Google Docs, Word, текст, Google Sheets, Excel и снимки.|Read-only access is connected. Supports PDF, Google Docs, Word, text, Google Sheets, Excel and images.
 Отвори текста|Open text
 Файл от Google Drive|File from Google Drive

@@ -1,6 +1,7 @@
 import express from "express";
 import {
   requestPasswordReset,
+  resolveVerifiedUserIdentity,
   clearUserSessionCookie,
   getUserAuthConfigurationStatus,
   getUserAuthProvider,
@@ -27,8 +28,11 @@ import {
   startGoogleSignIn,
 } from "../services/googleSignInService.js";
 import {
-  createSession as createGoogleWorkspaceSession,
+  restoreGoogleSignInConnection,
   googleSessionCookie,
+  GOOGLE_MEMBER_SCOPES,
+  GOOGLE_EXTRA_SCOPES,
+  GOOGLE_PENDING_SESSION_ID,
 } from "../services/googleDriveService.js";
 import {
   isGitHubSignInEnabled,
@@ -235,7 +239,8 @@ export function createGoogleSignInCallbackHandler({
   finish = finishGoogleSignIn,
   getSession = getGitHubSession,
   linkOwner = linkPrimaryOwnerAccount,
-  saveGoogleSession = createGoogleWorkspaceSession,
+  saveGoogleSession = restoreGoogleSignInConnection,
+  resolveGoogleOwner = resolveVerifiedUserIdentity,
   logError = logSafeError,
 } = {}) {
   return async function googleSignInCallback(req, res) {
@@ -262,14 +267,12 @@ export function createGoogleSignInCallbackHandler({
       // Auto-connect Google Workspace (Gmail send, Calendar, Contacts) on
       // sign-in itself so the user does not have to click "Connect" again.
       const googleCookies = [];
+      let googleProblem = "";
       if (result.googleTokens?.access_token && typeof saveGoogleSession === "function") {
         try {
-          const googleOwner = result.user?.id
-            ? {
-                memoryOwnerId: ownerLinked ? "owner" : result.user.id,
-                role: ownerLinked ? "owner" : "tester",
-              }
-            : null;
+          const googleOwner = await resolveGoogleOwner(result.user);
+          if (!googleOwner?.memoryOwnerId || (ownerLinked && googleOwner.role !== "owner"))
+            throw new Error("Google owner identity unavailable");
           const googleSessionId = await saveGoogleSession(
             result.googleTokens,
             googleOwner,
@@ -278,6 +281,11 @@ export function createGoogleSignInCallbackHandler({
             googleCookies.push(googleSessionCookie(googleSessionId));
           }
         } catch (googleSessionError) {
+          googleProblem = googleSessionError?.code === "GOOGLE_ACCOUNT_MISMATCH" ? "account" : "pending";
+          // Do not restore an unrelated/ambiguous old Google grant in this
+          // browser after the authenticated identity changed. The user can
+          // explicitly reconnect; no token or scope is granted by this marker.
+          googleCookies.push(googleSessionCookie(GOOGLE_PENDING_SESSION_ID));
           logError("[Google sign-in] auto-connect session", googleSessionError);
         }
       }
@@ -285,6 +293,18 @@ export function createGoogleSignInCallbackHandler({
       // (src/middleware/signInFirst.js).
       const next = afterSignInPath(req.headers.cookie);
       const clearNext = next ? [clearAfterSignInCookie()] : [];
+      // A protected Connect link may have sent a signed-out user to sign-in.
+      // Sign-in already obtained these approved scopes; don't immediately
+      // launch a second OAuth consent flow for the same grant.
+      const granted = new Set(String(result.googleTokens?.scope || "").split(/\s+/u));
+      const baseGranted = GOOGLE_MEMBER_SCOPES.filter((scope) => scope.startsWith("https://"))
+        .every((scope) => granted.has(scope));
+      const alreadyConnected = !googleProblem && googleCookies.length > 0 && baseGranted &&
+        (next === "/api/google/connect" ||
+          (next === "/api/google/connect?add=youtube" && granted.has(GOOGLE_EXTRA_SCOPES.youtube)));
+      const destination = googleProblem
+        ? (googleProblem === "account" ? "/?google=error&reason=account" : "/?google=pending")
+        : alreadyConnected ? "/?google=connected" : next;
       if (ownerLinked) {
         // Keep the owner GitHub session; the new Google session is not needed
         // in this browser, and the owner should land as the owner.
@@ -293,7 +313,7 @@ export function createGoogleSignInCallbackHandler({
           ...googleCookies,
           ...clearNext,
         ]);
-        return res.redirect(302, next || "/?owner_google_linked=1");
+        return res.redirect(302, destination || "/?owner_google_linked=1");
       }
       res.setHeader("Set-Cookie", [
         userSessionCookie(result.session),
@@ -301,7 +321,7 @@ export function createGoogleSignInCallbackHandler({
         ...googleCookies,
         ...clearNext,
       ]);
-      return res.redirect(302, next || "/");
+      return res.redirect(302, destination || "/");
     } catch (error) {
       logError("[Google sign-in] callback", error);
       res.setHeader("Set-Cookie", clearGoogleSignInStateCookie());

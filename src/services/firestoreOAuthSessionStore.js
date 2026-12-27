@@ -80,11 +80,61 @@ export function createFirestoreOAuthSessionStore({
         null
       );
     },
-    set(id, payload) {
+    async getConsentState(accountKey) {
+      if (provider !== "google" || !/^[0-9a-f]{32}$/u.test(accountKey))
+        throw configurationError("Invalid OAuth consent account.");
+      const row = await store.get(collection, `consent.${accountKey}`, { includeMetadata: true });
+      if (!row) return null;
+      if (row.data?.firestoreProvider !== "google-consent-fence" || !row.updateTime ||
+          !row.data.entries || typeof row.data.entries !== "object" || Array.isArray(row.data.entries))
+        throw configurationError("Invalid OAuth consent state.");
+      return { entries: row.data.entries, updateTime: row.updateTime };
+    },
+    // The new encrypted main grant and its authoritative consent fence
+    // become visible together. A concurrent change of an earlier grant or
+    // the fence aborts the whole write rather than reviving a credential.
+    createConsentSession(id, payload, { accountKey, entries, stateVersion, previousId, previousVersion } = {}) {
+      const operations = [{
+        type: "set", collection, id, data: { ...payload, firestoreProvider: provider }, createOnly: true,
+      }];
+      if (previousId && previousVersion) operations.push({
+        type: "verify", collection, id: previousId, updateTime: previousVersion,
+      });
+      if (entries) operations.push({
+        type: "set", collection, id: `consent.${accountKey}`,
+        data: { firestoreProvider: "google-consent-fence", entries },
+        ...(stateVersion ? { updateTime: stateVersion } : { createOnly: true }),
+      });
+      return store.commitOperations(operations);
+    },
+    linkVersions(id, payload, updateTime, linkedId, linkedVersion) {
+      return store.commitOperations([
+        { type: "set", collection, id, data: { ...payload, firestoreProvider: provider }, updateTime },
+        { type: "verify", collection, id: linkedId, updateTime: linkedVersion },
+      ]);
+    },
+    unlinkVersions(id, payload, updateTime, linkedId, linkedVersion) {
+      const operations = [{
+        type: "set", collection, id, data: { ...payload, firestoreProvider: provider }, updateTime,
+      }];
+      if (linkedId && linkedVersion) operations.push({
+        type: "delete", collection, id: linkedId, updateTime: linkedVersion,
+      });
+      return store.commitOperations(operations);
+    },
+    async getVersion(id) {
+      const row = await store.get(collection, id, { includeMetadata: true });
+      const decoded = unwrapSession(row, provider);
+      return decoded && row.updateTime ? { payload: decoded.payload, updateTime: row.updateTime } : null;
+    },
+    set(id, payload, options = {}) {
       return store.set(collection, id, {
         ...payload,
         firestoreProvider: provider,
-      });
+      }, options);
+    },
+    deleteVersion(id, updateTime) {
+      return store.delete(collection, id, { updateTime });
     },
     delete(id) {
       return store.delete(collection, id);
@@ -121,6 +171,24 @@ export function createFirestoreOAuthSessionStore({
           ),
         )
         .slice(0, safeLimit);
+    },
+    // Indexed, tenant-scoped discovery. Filtered documents still require
+    // decryption and owner validation; the index value is not authorization.
+    async listForAccount(accountKey, limit = 100) {
+      if (provider !== "google" || !/^[0-9a-f]{32}$/u.test(accountKey))
+        throw configurationError("Invalid OAuth session account.");
+      const safeLimit = Math.min(Math.max(Number(limit) || 1, 1), 1000);
+      // Equality plus document name uses the automatic single-field index.
+      const documents = await store.query(collection, {
+        filters: [{ field: "accountKey", value: accountKey }],
+        orderBy: { field: "__name__", direction: "ASCENDING" },
+        limit: safeLimit,
+      });
+      return {
+        rows: documents.map((document) => unwrapSession(document, provider)).filter(Boolean)
+          .sort((left, right) => String(right.payload.updatedAt || "").localeCompare(String(left.payload.updatedAt || ""))),
+        complete: documents.length < safeLimit,
+      };
     },
     // Every stored session of this provider, read a page at a time in id
     // order, for work that must see them all (a person's disconnect, never a

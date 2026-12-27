@@ -62,6 +62,9 @@ const { createPublicAiBudgetContext } = await import("../src/services/publicAiBu
 const { getProductPlansService } = await import("../src/services/productPlansService.js");
 const { setFirestoreTaskRunStoreForTests } = await import("../src/services/taskRunService.js");
 
+const fixtureGoogleId = (sub) => "h." + Buffer.from(JSON.stringify({
+  sub, aud: process.env.GOOGLE_CLIENT_ID, iss: "accounts.google.com",
+})).toString("base64url") + ".s";
 const owner = { id: "owner", login: "owner", displayName: "Радко", role: "owner", memoryOwnerId: "inventory-owner" };
 const member = {
   id: "inventory-member",
@@ -939,7 +942,7 @@ test("googleConnectionFor reads this account's own stored session and calls no o
   const fetch = t.mock.method(globalThis, "fetch", async () => {
     throw new Error("no network call");
   });
-  const tokens = { access_token: "stand-in", expires_in: 3600 };
+  const tokens = { access_token: "stand-in", expires_in: 3600, id_token:fixtureGoogleId("inventory-sub") };
   const own = await createSession({ ...tokens, scope: GOOGLE_MEMBER_SCOPES.join(" ") }, member);
   const connection = await googleConnectionFor(own, member);
   assert.deepEqual(connection, { scopes: [...GOOGLE_MEMBER_SCOPES] });
@@ -950,12 +953,12 @@ test("googleConnectionFor reads this account's own stored session and calls no o
   assert.equal(await googleConnectionFor("", member), null);
   assert.equal(await googleConnectionFor("no-such-session", member), null);
   assert.equal(await googleConnectionFor(own, null), null);
-  // A token stored without its scopes counts as the first „Свържи Google“.
+  // Never invent permissions for legacy credentials without actual scopes.
   const bare = await createSession(tokens, member);
-  assert.deepEqual(await googleConnectionFor(bare, member), { scopes: [...GOOGLE_MEMBER_SCOPES] });
-  // A connection made before accounts belongs to the owner only.
+  assert.equal(await googleConnectionFor(bare, member), null);
+  // An unbound legacy grant is not automatically restored into any tenant.
   const old = await createSession({ ...tokens, scope: GOOGLE_BASE_SCOPES.join(" ") });
-  assert.deepEqual(await googleConnectionFor(old, owner), { scopes: [...GOOGLE_BASE_SCOPES] });
+  assert.equal(await googleConnectionFor(old, owner), null);
   assert.equal(await googleConnectionFor(old, member), null);
   assert.equal(fetch.mock.callCount(), 0);
 });
@@ -1103,7 +1106,7 @@ test("the 22:21 question reaches the model with the tool list, for the owner and
 test("a member's own Google connection shows in the list; another account's does not", async (t) => {
   resetGoogleSessionsForTests();
   const claude = stubClaude(t);
-  const tokens = { access_token: "stand-in", expires_in: 3600, scope: GOOGLE_MEMBER_SCOPES.join(" ") };
+  const tokens = { access_token: "stand-in", expires_in: 3600, scope: GOOGLE_MEMBER_SCOPES.join(" "), id_token:fixtureGoogleId("inventory-sub") };
   const others = await createSession(tokens, { ...member, memoryOwnerId: "identity-platform:someone-else" });
   // Someone else's cookie, before and after the member's own connection:
   // only the member's own one is ever used, also without its cookie (it
@@ -1318,7 +1321,7 @@ test("a yes to the agent's exact email „до мен“ sends it to the person'
       return Response.json({ id: "sent-1", threadId: "thread-1" });
     },
   });
-  const claims = Buffer.from(JSON.stringify({ sub: "m-1", email: "ana@example.com", email_verified: true })).toString("base64url");
+  const claims = Buffer.from(JSON.stringify({ sub: "m-1", email: "ana@example.com", email_verified: true, aud:process.env.GOOGLE_CLIENT_ID, iss:"accounts.google.com" })).toString("base64url");
   const cookie = await createSession(
     { access_token: "stand-in", expires_in: 3600, scope: GOOGLE_MEMBER_SCOPES.join(" "), id_token: `e30.${claims}.signature` },
     member,
@@ -1428,7 +1431,7 @@ function mailServices(t, { intents = [], inbox = [], search = null, readStatus =
 }
 
 async function googleCookie(identity, scopes, email) {
-  const claims = Buffer.from(JSON.stringify({ sub: `${identity.id}-sub`, email, email_verified: true })).toString("base64url");
+  const claims = Buffer.from(JSON.stringify({ sub: `${identity.id}-sub`, email, email_verified: true, aud:process.env.GOOGLE_CLIENT_ID, iss:"accounts.google.com" })).toString("base64url");
   return createSession(
     { access_token: "stand-in", expires_in: 3600, scope: scopes.join(" "), id_token: `e30.${claims}.signature` },
     identity,

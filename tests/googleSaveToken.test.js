@@ -92,6 +92,8 @@ const consoleText = (output) =>
     .join("\n");
 
 const owner = { memoryOwnerId: "owner:radko", role: "owner" };
+process.env.MEMORY_OWNER_ID = owner.memoryOwnerId;
+process.env.GOOGLE_CLIENT_ID ||= "client";
 const MAIN =
   "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/contacts";
 const YOUTUBE = "https://www.googleapis.com/auth/youtube.readonly";
@@ -110,7 +112,7 @@ const FIRESTORE_ENV = {
 };
 
 const idToken = (sub) =>
-  ["h", Buffer.from(JSON.stringify({ sub })).toString("base64url"), "s"].join(".");
+  ["h", Buffer.from(JSON.stringify({ sub, iss: "accounts.google.com", aud: process.env.GOOGLE_CLIENT_ID })).toString("base64url"), "s"].join(".");
 const tokens = (name, scope, sub = "google-1") => ({
   access_token: name,
   expires_in: 3600,
@@ -180,8 +182,8 @@ test("a save token never becomes the connection owner tools use", async () => {
 
   // A save token linked before tokens were marked is skipped too.
   resetGoogleSessionsForTests();
-  const older = await createSession({ access_token: "main", expires_in: 3600 }, owner);
-  const unmarked = await createSession({ access_token: "save", expires_in: 3600 }, owner);
+  const older = await createSession(tokens("main", MAIN), owner);
+  const unmarked = await createSession(tokens("save", SAVE), owner);
   assert.equal(await linkSaveSession(older, unmarked), true);
   assert.equal(await getLatestGoogleSessionId(), older);
 
@@ -209,8 +211,8 @@ test("after a restart the stored save token is skipped, even when it was used la
     async () => {
       resetGoogleSessionsForTests();
       setFirestoreGoogleSessionStoreForTests(store);
-      const main = await createSession({ access_token: "main", expires_in: 3600 }, owner);
-      const save = await createSession({ access_token: "save", expires_in: 3600 }, owner);
+      const main = await createSession(tokens("main", MAIN), owner);
+      const save = await createSession(tokens("save", SAVE), owner);
       assert.equal(await linkSaveSession(main, save), true);
       // The save token was refreshed last, so it is the newest stored one.
       await store.set(save, await store.get(save));
@@ -866,7 +868,7 @@ test("a connection another server instance already removed does not stop the rev
     // The member disconnected on another instance: this instance still
     // has a copy in memory, but the stored copy is gone.
     store.documents.delete(memberMain);
-    assert.equal(await hasSession(memberMain), true);
+    assert.equal(await hasSession(memberMain), false);
 
     const response = await callGoogle("/disconnect", `synchron_google_session=${ownerMain}`);
     assert.equal(response.status, 200);
@@ -1156,8 +1158,10 @@ test("a save step finished where the connection was not known is linked by the s
   const main = await createSession(tokens("main", MAIN), owner);
   // „Разреши“ on the other name of the site: no cookie, so nothing to link to.
   const visitor = { memoryOwnerId: "visitor:x", role: "visitor" };
-  const { id: orphan } = await finishGoogleConnection(tokens("save", SAVE), visitor, { previousId: null, linked: "save" });
-  assert.notEqual(orphan, main);
+  const { id: foreign } = await finishGoogleConnection(tokens("save", SAVE), visitor, { previousId: null, linked: "save" });
+  assert.notEqual(foreign, main);
+  assert.equal(await fileSaveSessionFor(main), null);
+  const { id: orphan } = await finishGoogleConnection(tokens("save", SAVE), owner, { previousId: null, linked: "save" });
   assert.equal(await fileSaveSessionFor(main), orphan);
   // Now linked, so the next call finds it directly.
   assert.equal(await saveSessionFor(main), orphan);
@@ -1171,7 +1175,7 @@ test("a save step finished where the connection was not known is linked by the s
 
   // Without a known Google account on the connection nothing is guessed.
   resetGoogleSessionsForTests();
-  const unknown = await createSession({ access_token: "main", expires_in: 3600, scope: MAIN }, owner);
+  const unknown = await createSession({access_token:"main",expires_in:3600,scope:MAIN},owner);
   await finishGoogleConnection(tokens("save", SAVE), owner, { previousId: null, linked: "save" });
   assert.equal(await fileSaveSessionFor(unknown), null);
 });

@@ -384,12 +384,14 @@ test("calendar permission revocation/reconnection blocks future runs; explicit r
   const calls = [];
   try {
     const scope = "https://www.googleapis.com/auth/calendar.events";
+    process.env.GOOGLE_CLIENT_ID ||= "test-google-client";
+    const fixtureId = (sub) => "h." + Buffer.from(JSON.stringify({sub,aud:process.env.GOOGLE_CLIENT_ID,iss:"accounts.google.com"})).toString("base64url") + ".s";
     const aId = await createSession(
-      { access_token: "synthetic-a", scope },
+      { access_token: "synthetic-a", scope, id_token:fixtureId("alice-google") },
       alice,
     );
     const bId = await createSession(
-      { access_token: "synthetic-b", scope },
+      { access_token: "synthetic-b", scope, id_token:fixtureId("bob-google") },
       bob,
     );
     await createSession({ access_token: "legacy-owner", scope });
@@ -451,7 +453,7 @@ test("calendar permission revocation/reconnection blocks future runs; explicit r
     assert.deepEqual(calls, ["Bearer synthetic-b", "Bearer synthetic-a"]);
     const [active] = await service.list(alice.memoryOwnerId);
     await disconnectSession(aId);
-    await createSession({ access_token: "synthetic-a2", scope }, alice);
+    await createSession({ access_token: "synthetic-a2", scope, id_token:fixtureId("alice-google") }, alice);
     clock = Date.parse(active.nextRunAt);
     await service.runDue();
     const [blocked] = await service.list(alice.memoryOwnerId);

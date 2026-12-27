@@ -185,6 +185,7 @@ test("Google sign-in callback auto-connects and sets synchron_google_session coo
       },
     }),
     getSession: async () => null,
+    resolveGoogleOwner: async (user) => ({ memoryOwnerId: `identity-platform:${user.id}`, role: "member" }),
     saveGoogleSession: async (tokens, owner) => {
       savedTokens = tokens;
       savedOwner = owner;
@@ -211,7 +212,7 @@ test("Google sign-in callback auto-connects and sets synchron_google_session coo
 
     assert.equal(redirectedTo, "/");
     assert.equal(savedTokens?.access_token, "ya29.test-access");
-    assert.equal(savedOwner?.memoryOwnerId, "uid-123");
+    assert.equal(savedOwner?.memoryOwnerId, "identity-platform:uid-123");
     const cookies = Array.isArray(headers["set-cookie"])
       ? headers["set-cookie"]
       : [headers["set-cookie"]];

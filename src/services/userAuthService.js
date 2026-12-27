@@ -502,6 +502,20 @@ function publicUser(user, env = process.env, { linkedOwner = false } = {}) {
   };
 }
 
+// Only call with a user returned by the verified Identity Platform sign-in
+// or session resolver. Keep the tenant key identical on every auth surface.
+export async function resolveVerifiedUserIdentity(
+  user,
+  { env = process.env, isPrimaryOwner = isPrimaryOwnerAccount } = {},
+) {
+  const provider = user.authProvider || resolveAuthBackend(env) || "identity-platform";
+  const linkedOwner = await isPrimaryOwner(
+    { ...user, authProvider: provider },
+    { env },
+  );
+  return publicUser(user, env, { linkedOwner });
+}
+
 // The ID token lives an hour; then the session is renewed with the refresh
 // token. Identity Platform's own words for a session that is over: the person
 // signs in again. No answer, too many requests or a fault at Google is
@@ -633,13 +647,8 @@ export async function resolveUserSession(
     throw error;
   }
 
-  const provider = user.authProvider || resolveAuthBackend(env) || "identity-platform";
-  const linkedOwner = await isPrimaryOwner(
-    { ...user, authProvider: provider },
-    { env },
-  );
   return {
-    user: publicUser(user, env, { linkedOwner }),
+    user: await resolveVerifiedUserIdentity(user, { env, isPrimaryOwner }),
     session: currentSession,
     refreshed,
   };

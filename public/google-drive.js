@@ -56,6 +56,14 @@
     try {
       const status = await request("/api/google/status");
       connected = Boolean(status.connected);
+      if (status.connectionState === "pending") {
+        body.innerHTML = `
+          <section class="drawer-section">
+            <div class="drawer-state drawer-error">${text("Google връзката още не е потвърдена. Влез отново с Google, за да проверим правилния профил.")}</div>
+            <a class="new-chat" id="retryGoogleSignIn" href="/api/auth/google/start"><i class="fa-brands fa-google"></i><span>${text("Влез отново с Google")}</span></a>
+          </section>`;
+        return;
+      }
       if (!status.connected) {
         body.innerHTML = `
           <section class="drawer-section">
@@ -232,7 +240,9 @@
           ? text("Избери същия Google профил, с който е свързан NovariumAI.")
           : outcome === "error"
             ? text("Връзката с Google не стана. Опитай отново.")
-            : "";
+            : outcome === "pending"
+              ? text("Google връзката временно не може да бъде проверена. Опитай отново.")
+              : "";
     history.replaceState({}, "", window.location.pathname);
     renderDrive().then(() => {
       if (notice) {

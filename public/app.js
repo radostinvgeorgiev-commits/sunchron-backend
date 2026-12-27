@@ -52,6 +52,8 @@ const MAX_CHAT_INPUT_HEIGHT = 160;
 // How many of the latest conversations the history shows before "Още разговори".
 const RECENT_CONVERSATIONS = 5;
 let statusReturnFocus = null;
+// Keep following a reply only while the person is at its end.
+let chatFollowsTail = true;
 
 const elements = {
   authGate: document.getElementById("authGate"),
@@ -362,6 +364,8 @@ function startFreshSessionId() {
 }
 
 async function handleLogout() {
+  setCouncilMode(false);
+  globalThis.SynchronTaskJournal?.setIdentity(null);
   elements.logoutBtn.disabled = true;
   startFreshSessionId();
   try {
@@ -461,6 +465,7 @@ async function startApplication(user) {
   }
   state.applicationStarted = true;
   applyAuthenticatedUser(user);
+  globalThis.SynchronTaskJournal?.setIdentity(user);
   // Do not load/save the owner's work project from the consumer shell.
   // Its own chat continues normally without touching the console's state.
   if (isWorkCenterSite()) globalThis.SynchronWorkMode?.init(user, {
@@ -488,6 +493,7 @@ async function startApplication(user) {
   elements.councilModeBtn?.addEventListener("click", () => {
     setCouncilMode(!state.councilMode);
   });
+  globalThis.addEventListener("pagehide", () => setCouncilMode(false));
   elements.attachBtn.addEventListener("click", () =>
     elements.imageInput.click(),
   );
@@ -508,6 +514,16 @@ async function startApplication(user) {
   elements.sidebarLogoutBtn.addEventListener("click", handleLogout);
   elements.closeContextBtn.addEventListener("click", closeStatus);
   elements.chatMessages.addEventListener("click", handleMessageAction);
+  elements.chatMessages.addEventListener("scroll", () => {
+    const list = elements.chatMessages;
+    chatFollowsTail = list.scrollHeight - list.clientHeight - list.scrollTop <= 48;
+  }, { passive: true });
+  // A keyboard/composer resize changes the visible end, even without tokens.
+  // Never move someone who deliberately scrolled back into the answer.
+  if (typeof globalThis.ResizeObserver === "function") {
+    const followResize = new globalThis.ResizeObserver(() => scrollChatToBottom());
+    followResize.observe(elements.chatMessages);
+  }
   elements.conversationList.addEventListener("click", handleConversationClick);
   elements.conversationSearch.addEventListener("input", renderConversationList);
   elements.searchChatsBtn.addEventListener("click", toggleConversationSearch);
@@ -639,6 +655,7 @@ async function startNewChat({ withinProject = false } = {}) {
   // Queued pictures and clips belong to the conversation on screen; they
   // never start in the new one (review r2).
   cancelQueuedMedia();
+  setCouncilMode(false);
   closeSidebar();
   clearPendingImage();
   const sessionId = createSessionId();
@@ -649,6 +666,7 @@ async function startNewChat({ withinProject = false } = {}) {
   state.lastActions = [];
   state.recentConversationMessages = [];
   elements.chatMessages.replaceChildren();
+  scrollChatToBottom(true);
   updateSessionDisplay();
   renderActionsLog();
   await showWelcomeMessage();
@@ -758,11 +776,13 @@ async function handleConversationClick(event) {
 async function openConversation(sessionId, { withinProject = false } = {}) {
   if (state.chatBusy || !sessionId || sessionId === state.sessionId) return;
   cancelQueuedMedia();
+  setCouncilMode(false);
   state.sessionId = sessionId;
   if (!withinProject)
     globalThis.SynchronWorkMode?.selectConversation(sessionId);
   writeLocalStorage("synchronSessionId", sessionId);
   elements.chatMessages.replaceChildren();
+  scrollChatToBottom(true);
   state.recentConversationMessages = [];
   updateSessionDisplay();
   renderConversationList();
@@ -1371,7 +1391,7 @@ function toolState(tool, googleConnected, githubConnected) {
   // "Работи" only after a real call answers (see checkToolsLive). Until then
   // the badge says what is known: it is set up, and whether it is checked.
   if (liveCheckOf(tool)) {
-    return { label: "Проверявам…", className: "confirm" };
+    return { label: liveCheckOf(tool).startsWith("core:") ? "Настроен · без жива проверка" : "Проверявам…", className: "confirm" };
   }
   if (
     ["github-write", "github-confirmed-write"].includes(tool.id) &&
@@ -1427,19 +1447,25 @@ function reportBrokenTools(container) {
   }).catch(() => {});
 }
 
-async function checkToolsLive(container) {
-  const badges = [...container.querySelectorAll("[data-live-check]")];
+async function checkToolsLive(container, { runCore = false } = {}) {
+  // Opening Tools performs only read-only connection checks. An owner may
+  // explicitly authorize the existing core probe, which may call AI models.
+  if (runCore && !isOwnerWorkCenter()) return;
+  const badges = [...container.querySelectorAll("[data-live-check]")].filter(
+    badge => runCore === badge.dataset.liveCheck.startsWith("core:"),
+  );
   if (!badges.length) return;
   const [google, github, core] = await Promise.all([
-    fetch("/api/google/check", { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : null))
-      .catch(() => null),
+    badges.some(badge => badge.dataset.liveCheck.startsWith("google:"))
+      ? fetch("/api/google/check", { cache: "no-store" })
+          .then((response) => (response.ok ? response.json() : null)).catch(() => null)
+      : null,
     badges.some((badge) => badge.dataset.liveCheck === "github")
       ? fetch("/api/github/status", { cache: "no-store" })
           .then(async (response) => ({ ok: response.ok, data: await response.json().catch(() => ({})) }))
           .catch(() => ({ ok: false, data: {} }))
       : null,
-    badges.some((badge) => badge.dataset.liveCheck.startsWith("core:"))
+    runCore && badges.some((badge) => badge.dataset.liveCheck.startsWith("core:"))
       ? fetch("/api/tools/check", { cache: "no-store" })
           .then((response) => (response.ok ? response.json() : null))
           .catch(() => null)
@@ -1692,7 +1718,7 @@ async function openToolsDrawer() {
       "google-drive-read": "Чете разрешени файлове от Google Drive.",
       "google-calendar-read": "Показва събития от Google Calendar.",
       "gmail-read":
-        "Търси и чете имейли и създава чернови. Изпращане и кошче се изпълняват само след точно потвърждение.",
+        "Тази проверка е само за четене на имейли. Изпращането е отделно разрешение, не е проверено тук и изисква потвърждение.",
       "google-contacts":
         "Търси контакти; добавяне и промяна стават само след потвърждение.",
       "synchron-tasks":
@@ -1733,7 +1759,7 @@ async function openToolsDrawer() {
         </button>
         <article class="permission-card tool-status-card">
           <div><strong>${escapeHtml(chatText("Снимки"))}</strong><p>${escapeHtml(chatText("JPEG, PNG и WebP до 5 MB. Чете ги Claude."))}</p></div>
-          <span class="permission-badge confirm" data-live-check="core:images">${escapeHtml(chatText("Проверявам…"))}</span>
+          <span class="permission-badge confirm" data-live-check="core:images">${escapeHtml(chatText("Настроен · без жива проверка"))}</span>
         </article>` : ""}
         ${tools
           .map((tool) => {
@@ -1748,7 +1774,7 @@ async function openToolsDrawer() {
             return `
               <article class="permission-card tool-status-card" data-tool-card="${escapeHtml(tool.id)}">
                 <div>
-                  <strong>${escapeHtml(chatText(tool.name))}</strong>
+                  <strong>${escapeHtml(chatText(tool.id === "gmail-read" ? "Gmail · четене" : tool.name))}</strong>
                   <p>${escapeHtml(description)}</p>
                 </div>
                 ${toolStatusActions(
@@ -1762,6 +1788,25 @@ async function openToolsDrawer() {
           })
           .join("")}
       </section>`;
+    if (owner) {
+      const probe = document.createElement("button");
+      probe.type = "button";
+      probe.className = "permission-info-btn";
+      probe.dataset.confirmCoreProbe = "";
+      probe.textContent = chatText("Провери ядро и AI модели");
+      probe.addEventListener("click", async () => {
+        if (probe.disabled || !isOwnerWorkCenter() || !toolsDrawerOpen) return;
+        if (!globalThis.confirm(chatText("Проверката може да направи тестови AI заявки и разход. Точната цена не е известна предварително. Да продължа ли?"))) return;
+        probe.disabled = true;
+        try {
+          await checkToolsLive(elements.dataDrawerBody, { runCore: true });
+        } finally {
+          probe.disabled = false;
+          if (probe.isConnected && toolsDrawerOpen) reportBrokenTools(elements.dataDrawerBody);
+        }
+      });
+      elements.dataDrawerBody.prepend(probe);
+    }
     void checkToolsLive(elements.dataDrawerBody).finally(() => reportBrokenTools(elements.dataDrawerBody));
   } catch (error) {
     renderDrawerError(error.message);
@@ -2066,7 +2111,7 @@ async function refreshInboxCount() {
 }
 
 async function openInboxDrawer() {
-  openDataDrawer(chatText("Входящи"));
+  openDataDrawer(chatText("Предложения за памет"));
   renderDrawerLoading();
   try {
     const response = await fetch("/api/memory-inbox", { cache: "no-store" });
@@ -5362,7 +5407,7 @@ async function sendMessage({
     (image?.mimeType === "application/pdf"
       ? "Обобщи този документ."
       : "Какво виждаш на тази снимка?");
-  const councilMode = resend || say ? false : state.councilMode;
+  const councilMode = !resend && !say && manualSubmit && !automaticSpeech && state.councilMode;
   const councilProviders = Array.from(
     document.querySelectorAll('input[name="councilProvider"]:checked'),
     (input) => input.value,
@@ -5697,8 +5742,11 @@ async function sendMessage({
     if (state.chatAbort === abort) state.chatAbort = null;
     removeTypingIndicator();
     setChatBusy(false);
-    elements.chatInput.focus();
-    scrollChatToBottom();
+    // Mobile focus would reopen the keyboard and cover the answer after a
+    // response. Keep desktop typing convenient without relocating history.
+    const followsTail = scrollChatToBottom();
+    if (followsTail && !globalThis.matchMedia?.("(max-width: 900px)").matches)
+      elements.chatInput.focus({ preventScroll: true });
   }
   if (talkReply && state.talkMode) talkSpeak(talkReply);
 }
@@ -5806,12 +5854,15 @@ function appendMessage(role, text, image = null, options = {}) {
   else turn.__request = { text, image };
   turn.append(div, actions);
   elements.chatMessages.appendChild(turn);
-  scrollChatToBottom();
+  scrollChatToBottom(true); // the person explicitly submitted a new turn
   return div;
 }
 
-function scrollChatToBottom() {
-  elements.chatMessages.scrollTop = elements.chatMessages.scrollHeight;
+function scrollChatToBottom(force = false) {
+  if (force) chatFollowsTail = true;
+  if (chatFollowsTail)
+    elements.chatMessages.scrollTop = elements.chatMessages.scrollHeight;
+  return chatFollowsTail;
 }
 
 async function checkHealth() {

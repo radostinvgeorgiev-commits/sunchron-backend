@@ -26,7 +26,7 @@ async function verifyViewport(page, origin, viewport) {
     );
     assert.equal(await page.locator(".v2-tabbar").count(), 0); // no duplicate rail
     assert.equal(await page.locator("#sidebar").isVisible(), false);
-    assert.deepEqual(await page.locator("#nvRail .nv-rail-main button").evaluateAll((buttons) => buttons.map((button) => button.textContent.trim())), ["Чат", "Моят ден", "Хора", "Още"]);
+    assert.deepEqual(await page.locator("#nvRail .nv-rail-main button").evaluateAll((buttons) => buttons.map((button) => button.textContent.trim())), ["Чат", "Моят ден", "Общност", "Още"]);
     for (const id of ["#nvRailChat", "#nvRailDay", "#nvRailPeople", "#nvRailMore", "#nvRailNew", "#nvRailAll", "#nvRailSearch"]) assert.equal(await page.locator(id).isVisible(), true);
     const rail = await page.locator("#nvRail").boundingBox();
     const compose = await page.locator("#chatInput").boundingBox();
@@ -51,11 +51,43 @@ async function verifyViewport(page, origin, viewport) {
     await accountMenu.waitFor({ state: "hidden", timeout: 5000 });
 
     const composerIds = await page.locator(".composer-pickers > *").evaluateAll((els) => els.map((el) => el.id || el.className));
-    assert.deepEqual(composerIds, ["model-title", "composerPluginsBtn", "composerAvatarTaskBtn"]);
+    assert.deepEqual(composerIds, ["model-title", "composerPluginsBtn", "composerAvatarTaskBtn", "councilModeBtn"]);
     for (const id of ["composerAvatarBtn", "composerNewChatBtn", "composerHistoryBtn", "composerServicesBtn"]) assert.equal(await page.locator(`#${id}`).count(), 0);
-    await page.click("#modelPickerBtn");
-    assert.equal(await page.locator("#modelPickerMenu #councilModeBtn").isVisible(), true);
-    await page.keyboard.press("Escape");
+    const orchestra = page.locator("#councilModeBtn");
+    await page.locator("#modelPickerBtn").click();
+    await page.locator("#modelPickerMenu").getByRole("menuitemradio",{name:"Claude Haiku 5.5",exact:true}).click();
+    const model = await page.locator("#modelPickerLabel").innerText();
+    assert.match(model,/Claude Haiku/u);
+    assert.equal(await orchestra.isVisible(), true);
+    assert.equal(await orchestra.locator("span").isVisible(), false);
+    assert.equal(await orchestra.getAttribute("aria-label"), "Оркестър: избери AI двигатели");
+    assert.equal(await page.locator("#dotBridgePanel").isVisible(),false);
+    assert.equal(await page.locator(".composer-wrap #dotBridgePanel").count(),0);
+    assert.equal(await orchestra.getAttribute("aria-pressed"), "false");
+    let paidRequests = 0;
+    const watchRequest = (req) => { if (req.method() === "POST" && new URL(req.url()).pathname === "/chat/chat") paidRequests++; };
+    page.on("request", watchRequest);
+    await orchestra.click();
+    assert.equal(await orchestra.getAttribute("aria-pressed"), "true");
+    assert.equal(await page.locator("#councilProviderPicker").isVisible(), true);
+    assert.match(await page.locator("#councilProviderPicker").innerText(), /до 6 единици/u);
+    assert.equal(await page.locator("#modelPickerLabel").innerText(), model);
+    await page.locator("#nvRailDay").click();
+    assert.equal(await orchestra.getAttribute("aria-pressed"), "false");
+    await page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first().locator(".v2-sheet-close").click();
+    assert.equal(paidRequests, 0);
+    await orchestra.click();
+    await page.locator('input[name="councilProvider"][value="vertex-open"]').check();
+    await page.locator("#chatInput").fill("Въпрос за Съвета");
+    const outgoing = page.waitForRequest(req => req.method()==="POST" && new URL(req.url()).pathname==="/chat/chat");
+    await page.locator("#sendBtn").click();
+    const body = (await outgoing).postDataJSON();
+    assert.equal(body.council,true);
+    assert.ok(body.councilProviders.includes("vertex-open"));
+    assert.equal(body.model,"claude-haiku-4-5-20251001");
+    assert.equal(paidRequests,1);
+    await page.waitForFunction(()=>document.querySelector("#councilModeBtn").getAttribute("aria-pressed")==="false" && document.querySelector("#sendBtn").getAttribute("aria-label")!=="Спри",null,{timeout:10000});
+    page.off("request", watchRequest);
 
     // Advice presets stay searchable and execution is not assumed.
     const sheet = page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
@@ -87,21 +119,72 @@ async function verifyViewport(page, origin, viewport) {
     await sheet.waitFor({ timeout: 5000 });
     assert.ok(moreRequests.length <= 1);
     assert.equal(await sheet.locator('[data-v2-sheet="search"]').count(), 0);
-    assert.equal(await sheet.locator('[data-v2-sheet="trust"]').count(), 1);
-    assert.equal(await sheet.locator('[data-v2-sheet="specialists"]').count(), 1);
+    assert.equal(await sheet.locator('[data-v2-sheet="trust"]').count(), 0);
+    assert.equal(await sheet.locator('[data-v2-sheet="memory"]').count(), 1);
+    assert.equal(await sheet.locator('[data-v2-sheet="memory"]').isVisible(), viewport.width < 901);
+    assert.equal(await sheet.locator('[data-v2-sheet="specialists"]').count(), 0);
     assert.equal(await sheet.locator('[data-v2-sheet="history"]').count(), 0);
-    assert.equal(await sheet.getByRole("button", { name: "Библиотека", exact: true }).count(), 1);
-    assert.equal(await sheet.getByRole("button", { name: "Пазар и услуги", exact: true }).count(), 1);
-    assert.equal(await sheet.getByRole("button", { name: "Канали", exact: true }).count(), 1);
-    assert.equal(await sheet.getByRole("button", { name: "Моят аватар", exact: true }).count(), 1);
+    assert.equal(await sheet.getByRole("button", { name: "Библиотека", exact: true }).count(), 0);
+    assert.equal(await sheet.getByRole("button", { name: "Търси в интернет", exact: true }).count(), 0);
+    assert.equal(await sheet.getByRole("button", { name: "Пазар и услуги", exact: true }).count(), 0);
+    assert.equal(await sheet.getByRole("button", { name: "Телевизия и Радио", exact: true }).count(), 0);
+    assert.equal(await sheet.getByRole("button", { name: "Канали", exact: true }).count(), 0);
+    assert.equal(await sheet.getByRole("button", { name: "Аватар", exact: true }).count(), 1);
+    assert.equal(await sheet.getByRole("button", { name: "Сравни модели", exact: true }).count(), 0);
+    assert.equal(await sheet.getByRole("button", { name: "Генерирай снимка", exact: true }).count(), 0);
+    assert.equal(await sheet.getByRole("button", { name: "Запис от среща", exact: true }).count(), 0);
+    assert.equal(await sheet.getByRole("button", { name: "Каузи (80%)", exact: true }).count(), 0);
+    assert.equal(await sheet.getByRole("button", { name: "Дневна викторина", exact: true }).count(), 0);
+    assert.equal(await sheet.getByRole("button", { name: "Добавки", exact: true }).count(), 0);
+    const grid = sheet.locator(".v2-more-grid").filter({has: page.getByRole("button",{name:"Аватар",exact:true})});
+    assert.equal(await grid.count(), 1);
+    const gridLayout = () => grid.evaluate(node => ({columns:getComputedStyle(node).gridTemplateColumns.split(" ").length, buttons:[...node.querySelectorAll("button")].filter(b=>b.getClientRects().length).map(b=>({width:b.getBoundingClientRect().width,height:b.getBoundingClientRect().height,scroll:b.scrollWidth-b.clientWidth}))}));
+    const gridLayoutNormal = await gridLayout();
+    assert.ok(gridLayoutNormal.columns >= 2, JSON.stringify(gridLayoutNormal));
+    assert.ok(gridLayoutNormal.buttons.every(b=>b.height>=48 && b.width>=48 && b.scroll<=1),JSON.stringify(gridLayoutNormal));
+    await page.evaluate(() => NovariumTheme.setSeniorMode(true));
+    const gridLayoutSenior = await gridLayout();
+    assert.ok(gridLayoutSenior.columns>=2 && gridLayoutSenior.buttons.every(b=>b.height>=56 && b.width>=56 && b.scroll<=1), JSON.stringify(gridLayoutSenior));
+    await page.evaluate(() => NovariumTheme.setSeniorMode(false));
     assert.equal(await sheet.locator(".v2-theme, [data-v2-senior]").count(), 0);
     for (const label of ["Профил", "Планове", "Поверителност", "Изход", "Услуги", "Моите файлове"]) {
       assert.equal(await sheet.getByRole("button", { name: label, exact: true }).count(), 0, label);
     }
+    await sheet.getByRole("button",{name:"Аватар",exact:true}).click();
+    for(const label of ["Асистенти","Специалисти","Добавки и плъгини","Настройки на аватара","Каузи (80%)","Дневна викторина"]) await sheet.getByRole("button",{name:label,exact:true}).waitFor({state:"visible"});
+    await sheet.getByRole("button",{name:"Специалисти",exact:true}).click();
+    await sheet.locator("[data-v2-specialist]").first().waitFor();
+    assert.equal(await sheet.locator("[data-v2-personal-skill]").count(),0);
     await sheet.locator(".v2-sheet-close").click();
+    await page.locator("#chatInput").clear();
+    await page.locator("#nvRailMore").click();
+    if (viewport.width >=901) await page.locator("#nvRailMemory").click();
+    else await sheet.getByRole("button",{name:"Памет",exact:true}).click();
+    for(const label of ["Запомнени факти","Библиотека","Предложения за памет","Моите данни и доверие"]) await sheet.getByRole("button",{name:label,exact:true}).waitFor({state:"visible"});
+    await sheet.getByRole("button",{name:"Моите данни и доверие",exact:true}).click();
+    await sheet.getByRole("button",{name:"Моите данни и управление на профила",exact:true}).click();
+    await page.locator("#dataDrawer").waitFor({state:"visible"});
+    assert.equal(await page.locator('#dataDrawer a[href="/api/account/export"]').isVisible(),true);
+    assert.equal(await page.locator("#accountDeleteConfirm").isVisible(),true);
+    await page.locator("#closeDataDrawerBtn").click();
     await page.locator("#brandAccountBtn").click();
+    let probes = 0;
+    const observeProbe = req => { if(new URL(req.url()).pathname==="/api/tools/check") probes++; };
+    page.on("request",observeProbe);
     await page.locator("#profileToolsBtn").click();
     await page.waitForFunction(() => document.querySelector("[data-tool-card]"), null, { timeout: 8000 });
+    assert.equal(probes,0);
+    if(await page.locator("[data-confirm-core-probe]").isVisible()){
+      page.once("dialog", dialog=>dialog.dismiss());
+      await page.locator("[data-confirm-core-probe]").click();
+      assert.equal(probes,0);
+      page.once("dialog", dialog=>dialog.accept());
+      const checked=page.waitForRequest(req=>new URL(req.url()).pathname==="/api/tools/check");
+      await page.locator("[data-confirm-core-probe]").click();
+      await checked;
+      assert.equal(probes,1);
+    }
+    page.off("request",observeProbe);
     await page.keyboard.press("Escape");
     await page.evaluate(() => document.getElementById("closeDataDrawerBtn")?.click());
 
@@ -132,27 +215,31 @@ async function verifyViewport(page, origin, viewport) {
     await page.keyboard.press("Enter");
     await sheet.getByRole("button", { name: "Покажи деня ми" }).waitFor();
     await sheet.locator(".v2-sheet-close").click();
-    const failPreview = (route) => route.fulfill({ status: 503, body: "offline" });
-    const previewUrl = /\/api\/(?:dm(?:\/ice-servers)?|community|media)$/u;
-    await page.route(previewUrl, failPreview);
+    // People now opens the real DM pane, never an intermediate preview.
+    const unavailablePreview = (route) => route.fulfill({ status: 503, body: "offline" });
+    await page.route(/\/api\/(?:dm(?:\/ice-servers)?|community|media)$/u, unavailablePreview);
     await page.locator("#nvRailPeople").click();
-    const direct = sheet.locator("[data-v2-people-direct]");
-    await direct.waitFor();
-    assert.equal(await direct.locator("button").count(), 4);
-    await sheet.getByRole("tab", { name: "Стена" }).click();
-    await sheet.getByText("Не можах да заредя това сега.", { exact: false }).waitFor();
-    assert.equal(await direct.getByRole("button", { name: "Отвори стената" }).isVisible(), true);
-    await sheet.getByRole("tab", { name: "Канали" }).click();
-    await sheet.getByText("Не можах да заредя това сега.", { exact: false }).waitFor();
-    assert.equal(await direct.getByRole("button", { name: "Отвори каналите" }).isVisible(), true);
-    await page.unroute(previewUrl, failPreview);
-    await direct.getByRole("button", { name: "Всички разговори и обаждания" }).click();
-    await page.locator(".community-dialog").waitFor({ state: "visible" });
-    await page.locator(".community-dialog .share-close").click();
+    const community = page.locator(".community-dialog");
+    await community.locator('[data-pane="chat"]').waitFor({state:"visible"});
+    assert.equal(await page.locator("[data-v2-people-direct]").count(),0);
+    assert.deepEqual(await community.locator(".community-tab:visible").evaluateAll(nodes=>nodes.map(n=>n.dataset.tab)),["feed","chat","media","market","services"]);
+    await community.locator('[data-tab="feed"]').click();
+    await community.locator('[data-pane="feed"]').waitFor({state:"visible"});
+    await community.locator('[data-tab="chat"]').click();
+    await community.locator('[data-pane="chat"]').waitFor({state:"visible"});
+    await page.unroute(/\/api\/(?:dm(?:\/ice-servers)?|community|media)$/u, unavailablePreview);
+    for(const tab of ["media","market","services"]) {
+      await community.locator(`[data-tab="${tab}"]`).click();
+      await community.locator(`[data-pane="${tab}"]`).waitFor({state:"visible"});
+    }
+    await community.locator(".share-close").click();
     await page.locator("#composerPluginsBtn").click();
     await sheet.getByRole("searchbox").fill("lawyer");
     await sheet.locator('[data-v2-specialist-market="lawyer"]').click();
     await page.locator('.community-dialog [data-pane="services"]').waitFor({ state: "visible" });
+    assert.deepEqual(await page.locator(".community-dialog .community-tab:visible").evaluateAll(nodes=>nodes.map(n=>n.dataset.tab)),["feed","chat","media","market","services"]);
+    await page.locator('.community-dialog [data-tab="market"]').click();
+    await page.locator('.community-dialog [data-pane="market"]').waitFor({state:"visible"});
     await page.locator(".community-dialog .share-close").click();
 
     // The internal browser is launched from the same Services sheet users see,
@@ -162,20 +249,33 @@ async function verifyViewport(page, origin, viewport) {
     await sheet.getByRole("button", { name: "Браузър", exact: true }).click();
     const browserPanel = page.locator("#nvWebPanel");
     await browserPanel.waitFor({ state: "visible", timeout: 5000 });
+    assert.equal(await browserPanel.locator('input[name="address"]').isVisible(), true);
+    assert.equal(await browserPanel.locator('[data-web="browser"]').isVisible(), false);
+    assert.equal(await browserPanel.locator(".nv-web-tabs .nv-web-tab").count(), 1);
+    assert.equal(await browserPanel.locator(".nv-web-browser iframe").count(), 0);
+    await browserPanel.locator('[data-web="home"]').click();
+    assert.equal(await browserPanel.getByRole("button",{name:"Отвори NovariumAI",exact:true}).isVisible(),true);
+    assert.equal(await browserPanel.getByRole("button",{name:"Разрешения на инструментите",exact:true}).isVisible(),true);
+    assert.equal(await browserPanel.getByRole("button",{name:"Плъгини",exact:true}).count(),0);
     await browserPanel.locator('[data-web="close"]').click();
     await browserPanel.waitFor({ state: "hidden", timeout: 5000 });
 
     await page.evaluate(() => { document.getElementById("projectsMenuBtn").hidden = true; });
     await page.locator("#nvRailMore").click();
     await sheet.waitFor({ timeout: 5000 });
-    const controlPanel = sheet.getByRole("button", { name: "Контролен панел", exact: true });
-    assert.equal(await controlPanel.isVisible(), false);
+    assert.equal(await sheet.getByRole("button", { name: "Работа", exact: true }).isVisible(), false);
+    assert.equal(await page.locator("#nvRailControl").isVisible(), false);
     await sheet.locator(".v2-sheet-close").click();
 
     await page.evaluate(() => { document.getElementById("projectsMenuBtn").hidden = false; });
-    await page.locator("#nvRailMore").click();
-    await sheet.waitFor({ timeout: 5000 });
-    assert.equal(await controlPanel.isVisible(), true);
+    if (viewport.width >= 901) {
+      await page.locator("#nvRailControl").click();
+    } else {
+      await page.locator("#nvRailMore").click();
+      await sheet.getByRole("button", { name: "Работа", exact: true }).click();
+    }
+    const controlPanel = sheet.getByRole("button", { name: "Разширен контролен панел", exact: true });
+    await controlPanel.waitFor({state: "visible"});
     await controlPanel.click();
     await page.waitForURL(new URL("/panel", origin).href);
   } finally {
@@ -209,12 +309,17 @@ async function customerSiteHidesOwnerTools(browser, origin) {
     await page.locator("#nvRailMore").click();
     const sheet = page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
     await sheet.waitFor({ timeout: 5000 });
-    await sheet.locator('[data-v2-sheet="trust"]').waitFor({ timeout: 5000 });
+    await sheet.locator('[data-v2-sheet="memory"]').waitFor({ timeout: 5000 });
     for (const name of ["Контролен панел", "Проекти", "Код", "Работен център", "Активност"]) {
       assert.equal(await sheet.getByRole("button", { name, exact: true }).count(), 0, name);
     }
     // The customer's own services are all there.
     assert.equal(await sheet.locator('[data-v2-sheet="search"]').count(), 0);
+    assert.equal(await page.locator(".nv-rail-owner").isVisible(), false);
+    await sheet.getByRole("button",{name:"Браузър",exact:true}).click();
+    await page.locator("#nvWebPanel").waitFor({state:"visible"});
+    await page.locator('#nvWebPanel [data-web="home"]').click();
+    assert.equal(await page.locator("#nvWebPanel [data-web-terminal]").isVisible(), false);
     assert.deepEqual(errors, []);
   } finally {
     await customerBrowser.close();
@@ -230,8 +335,46 @@ async function personalSkillFlow(browser, origin) {
   try {
     await ownerPage.goto(origin);
     const firstIdentity = (await (await ownerPage.request.get(`${origin}/api/auth/session`)).json()).user;
-    await ownerPage.locator("#composerPluginsBtn").click();
+    await ownerPage.locator("#nvRailMore").click();
     const sheet = ownerPage.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
+    await sheet.getByRole("button",{name:"Аватар",exact:true}).click();
+    await sheet.getByRole("button",{name:"Асистенти",exact:true}).click();
+    await sheet.locator("[data-v2-dot-slot] #dotBridgePanel").waitFor({state:"visible"});
+    assert.equal(await ownerPage.locator(".composer-wrap #dotBridgePanel").count(),0);
+    // Catalog starts as catalog. Special Claude work is available from the
+    // real skills chooser after explicit consent, never as the default tab.
+    await sheet.locator(".v2-sheet-close").click();
+    await ownerPage.locator("#nvRailMore").click();
+    await sheet.getByRole("button",{name:"Аватар",exact:true}).click();
+    await sheet.getByRole("button",{name:"Добавки и плъгини",exact:true}).click();
+    const addon = ownerPage.locator(".addon-dialog");
+    await addon.locator('[data-pane="store"]').waitFor({state:"visible"});
+    assert.equal(await addon.locator('[data-tab="claude"]').isVisible(),false);
+    assert.equal(await addon.locator('[data-pane="claude"]').isVisible(),false);
+    await addon.locator(".share-close").click();
+    await ownerPage.locator("#composerAvatarTaskBtn").click();
+    await sheet.getByRole("button",{name:"Специална задача с Claude · 10 единици",exact:true}).click();
+    const special = addon.locator('[data-pane="claude"]');
+    await special.waitFor({state:"visible"});
+    await special.locator('[name="task"]').fill("Тестова задача без плащане");
+    let paid = 0;
+    const track = req=>{if(req.method()==="POST" && new URL(req.url()).pathname==="/api/claude-work") paid++;};
+    ownerPage.on("request",track);
+    ownerPage.once("dialog",dialog=>dialog.dismiss());
+    await special.locator(".claude-work-run").click();
+    assert.equal(paid,0);
+    assert.equal(await special.locator('[name="task"]').inputValue(),"Тестова задача без плащане");
+    ownerPage.once("dialog",dialog=>dialog.accept());
+    const posted = ownerPage.waitForRequest(req=>req.method()==="POST" && new URL(req.url()).pathname==="/api/claude-work");
+    await special.locator(".claude-work-run").click();
+    assert.equal((await posted).postDataJSON().task,"Тестова задача без плащане");
+    await special.locator(".claude-work-output").waitFor({state:"visible"});
+    assert.equal(paid,1);
+    ownerPage.off("request",track);
+    await addon.locator(".share-close").click();
+    await ownerPage.locator("#nvRailMore").click();
+    await sheet.getByRole("button",{name:"Аватар",exact:true}).click();
+    await sheet.getByRole("button",{name:"Асистенти",exact:true}).click();
     const skill = sheet.locator('[data-v2-personal-skill="secretary/draft-file"]');
     await skill.getByRole("button", { name: "Започни задача" }).click();
     await skill.locator('[name="recipient"]').fill("robot@example.test");
@@ -255,6 +398,13 @@ async function personalSkillFlow(browser, origin) {
     const secondIdentity = (await (await other.request.get(`${origin}/api/auth/session`)).json()).user;
     assert.notEqual(firstIdentity.id, secondIdentity.id);
     assert.equal(secondIdentity.role, "member");
+    await other.locator("#nvRailMore").click();
+    const memberSheet=other.locator(".v2-sheet[open],.v2-panel:not([hidden])").first();
+    await memberSheet.getByRole("button",{name:"Аватар",exact:true}).click();
+    await memberSheet.getByRole("button",{name:"Асистенти",exact:true}).click();
+    await memberSheet.locator("[data-v2-personal-skill]").first().waitFor();
+    assert.equal(await other.locator("#dotBridgePanel").isVisible(),false);
+    await memberSheet.locator(".v2-sheet-close").click();
     await other.locator("#nvRailDay").click();
     await other.getByText("Няма задачи в този списък.").last().waitFor();
     assert.equal(await other.locator('[data-v2-day-run]').filter({ hasText: "Чернова на имейл" }).count(), 0);
@@ -277,7 +427,7 @@ async function verifyEnglishNavigation(browser, origin) {
     await page.evaluate(() => window.NovariumLocale.ready);
     await page.locator("#nvRailChat").waitFor({ state: "visible" });
     const labels = await page.locator("#nvRail .nv-rail-main button").evaluateAll((buttons) => buttons.map((button) => ({ text: button.textContent.trim(), aria: button.getAttribute("aria-label") })));
-    assert.deepEqual(labels, ["Chat", "My day", "People", "More"].map((label) => ({ text: label, aria: label })));
+    assert.deepEqual(labels, ["Chat", "My day", "Community", "More"].map((label) => ({ text: label, aria: label })));
   } finally { await page.close(); }
 }
 

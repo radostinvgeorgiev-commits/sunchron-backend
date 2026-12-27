@@ -741,7 +741,7 @@ for (const originalAvatarMode of [false, true]) {
       assert.equal(retryButton(form).disabled, true);
       assert.match(
         form.querySelector('[role="status"]').textContent,
-        originalAvatarMode ? /Възложи задача/u : /Избери асистент/u,
+        originalAvatarMode ? /Възложи задача/u : /Аватар → Асистенти/u,
       );
       // Even synthetic attempts to engage a disabled retry or submit are inert.
       retryButton(form).dispatchEvent(

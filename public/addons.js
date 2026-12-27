@@ -74,6 +74,7 @@
   document.body.appendChild(dialog);
   const $ = (selector) => dialog.querySelector(selector);
   const form = $(".addon-editor");
+  let identityGeneration = 0;
   $("h2").textContent = text("Добавки");
   $(".share-close").textContent = "✕";
   $(".share-close").setAttribute("aria-label", text("Затвори"));
@@ -117,6 +118,7 @@
   const status = (message) => ($(".share-status").textContent = message || "");
 
   const call = async (method, path, body) => {
+    const generation = identityGeneration;
     const response = await fetch(`/api/addons${path}`, {
       method,
       credentials: "same-origin",
@@ -124,16 +126,18 @@
       body: body ? JSON.stringify(body) : undefined,
     });
     const data = await response.json().catch(() => ({}));
+    if (generation !== identityGeneration) throw new Error("STALE_SESSION");
     if (!response.ok) throw new Error(data.error || text("Нещо се обърка. Опитай отново."));
     return data;
   };
   const run = async (work, busy) => {
+    const generation = identityGeneration;
     status(busy);
     try {
       await work();
-      status("");
+      if (generation === identityGeneration) status("");
     } catch (error) {
-      status(error.message);
+      if (generation === identityGeneration) status(error.message);
     }
   };
   const element = (tag, className, content) => {
@@ -260,6 +264,7 @@
       }),
     );
   const claudeCall = async (method, body) => {
+    const generation = identityGeneration;
     const response = await fetch("/api/claude-work", {
       method,
       credentials: "same-origin",
@@ -267,6 +272,7 @@
       body: body ? JSON.stringify(body) : undefined,
     });
     const data = await response.json().catch(() => ({}));
+    if (generation !== identityGeneration) throw new Error("STALE_SESSION");
     if (!response.ok) throw new Error(data.error || text("Нещо се обърка. Опитай отново."));
     return data;
   };
@@ -310,28 +316,57 @@
     $(".claude-work-recent").hidden = !files.length;
     fileLinks($(".claude-work-recent .claude-work-files"), files);
   };
+  let claudeBusy = false;
   claudeForm.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (claudeBusy || dialog.hidden || $('[data-pane="claude"]').hidden) return;
+    const request = {
+      task: claudeForm.elements.task.value.trim(),
+      skills: [...claudeForm.querySelectorAll('input[name="skill"]:checked')].map(input => input.value),
+      webSearch: claudeForm.elements.webSearch.checked,
+      addons: [...claudeForm.querySelectorAll('input[name="addon"]:checked')].map(input => input.value),
+    };
+    if (!request.task) { claudeForm.elements.task.focus(); return; }
+    const addonNames = [...claudeForm.querySelectorAll('input[name="addon"]:checked')].map(input => input.closest("label")?.textContent.trim() || input.value);
+    const message = `${text("Специална задача с Claude · 10 единици за потребител")}
+${text("Отделна среда; избраните файлови умения и конектори ще бъдат използвани.")}
+${text("Файлови умения")}: ${request.skills.join(", ") || "—"}
+${text("Умения и конектори")}: ${addonNames.join(", ") || "—"}
+${text("Интернет")}: ${text(request.webSearch ? "Да" : "Не")}
+
+${request.task}`;
+    if (!globalThis.confirm(message)) return;
     const box = $(".claude-work-output");
+    const submit = $(".claude-work-run");
+    const generation = identityGeneration;
+    claudeBusy = true;
+    submit.disabled = true;
     void run(async () => {
-      const result = await claudeCall("POST", {
-        task: claudeForm.elements.task.value,
-        skills: [...claudeForm.querySelectorAll('input[name="skill"]:checked')].map((input) => input.value),
-        webSearch: claudeForm.elements.webSearch.checked,
-        addons: [...claudeForm.querySelectorAll('input[name="addon"]:checked')].map((input) => input.value),
-      });
+      const result = await claudeCall("POST", request);
+      if (generation !== identityGeneration) return;
       box.hidden = false;
-      box.textContent = result.unfinished ? `${result.text}\n\n⚠ ${text("Задачата не е довършена докрай. Опитай с по-малка част.")}` : result.text;
+      box.textContent = result.unfinished ? `${result.text}
+
+⚠ ${text("Задачата не е довършена докрай. Опитай с по-малка част.")}` : result.text;
       box.dataset.output = result.text || "";
       fileLinks($('[data-pane="claude"] > .claude-work-files'), result.files || []);
       $(".claude-work-after").hidden = !result.text;
       await loadClaude();
-    }, text("Claude работи по задачата. Може да отнеме до 3–4 минути…"));
-    return false;
+    }, text("Claude работи по задачата. Може да отнеме до 3–4 минути…")).finally(() => {
+      if (generation === identityGeneration) {
+        claudeBusy = false;
+        submit.disabled = false;
+      }
+    });
   });
   $(".claude-work-chat").addEventListener("click", () => toChat($(".claude-work-output").dataset.output));
 
   const showTab = (name) => {
+    const advanced = name === "claude";
+    // Catalog and special execution are different tasks, not competing tabs.
+    $('[data-tab="claude"]').hidden = true;
+    $(".addon-tabs").hidden = advanced;
+    $("h2").textContent = text(advanced ? "Специална задача с Claude" : "Добавки и плъгини");
     for (const tab of dialog.querySelectorAll("[data-tab]")) tab.setAttribute("aria-selected", String(tab.dataset.tab === name));
     for (const pane of dialog.querySelectorAll("[data-pane]")) pane.hidden = pane.dataset.pane !== name;
     if (name === "claude") void run(loadClaude, text("Зареждане…"));
@@ -341,7 +376,7 @@
   };
   $(".addon-tabs").addEventListener("click", (event) => {
     const tab = event.target.closest("[data-tab]");
-    if (tab) showTab(tab.dataset.tab);
+    if (tab && !tab.hidden) showTab(tab.dataset.tab);
   });
 
   const FIELDS = ["id", "name", "description", "dataUrl", "code", "instructions", "mcpUrl"];
@@ -436,6 +471,32 @@
   function close() {
     dialog.hidden = true;
   }
+  function resetAccountView() {
+    identityGeneration++;
+    close();
+    mine = [];
+    form.reset();
+    claudeForm.reset();
+    claudeLoaded = false;
+    wantedAddon = "";
+    claudeBusy = false;
+    $(".claude-work-run").disabled = false;
+    dialog.querySelectorAll(".addon-list, .claude-work-files").forEach(node => node.replaceChildren());
+    dialog.querySelectorAll(".claude-work-skills label").forEach(node => node.remove());
+    dialog.querySelectorAll(".addon-output").forEach(node => {
+      node.hidden = true;
+      node.textContent = "";
+      delete node.dataset.output;
+    });
+    $(".claude-work-recent").hidden = true;
+    $(".claude-work-after").hidden = true;
+    status("");
+  }
+  document.addEventListener("novarium:signed-in", resetAccountView);
+  const appShell = document.getElementById("appShell");
+  if (appShell) new MutationObserver(() => {
+    if (appShell.hidden) resetAccountView();
+  }).observe(appShell,{attributes:true,attributeFilter:["hidden"]});
   $(".share-close").addEventListener("click", close);
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !dialog.hidden) close();
@@ -443,6 +504,13 @@
   document.addEventListener("novarium:addons", () => {
     $('[data-tab="review"]').hidden = !isOwner();
     if (!form.elements.code.value && !form.elements.instructions.value && !form.elements.mcpUrl.value) fill(EXAMPLE);
+    dialog.hidden = false;
+    showTab("store");
+  });
+  document.addEventListener("novarium:claude-work", () => {
+    if (!claudeForm.elements.task.value.trim()) {
+      claudeForm.elements.task.value = document.getElementById("chatInput")?.value.trim() || "";
+    }
     dialog.hidden = false;
     showTab("claude");
   });

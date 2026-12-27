@@ -302,6 +302,10 @@ function build() {
     heading("Център за доверие"),
     note("Какво пази NovariumAI за теб. Видимо само за теб."),
     overview,
+    sheetButton("Моите данни и управление на профила", "fa-shield-halved", () => {
+      dialog.close();
+      document.getElementById("myDataBtn")?.click();
+    }),
     heading("Последни действия"),
     actions,
     sheetButton("Обнови", "fa-rotate", () => void refresh(dialog), {

@@ -214,9 +214,9 @@ test("each additional language offered has a bundled catalog", async () => {
 test("all four rail labels and their accessible names use the selected language", async () => {
   const sidebar = await readPublic("nv-sidebar.js");
   for (const [language, labels] of [
-    ["bg", ["Чат", "Моят ден", "Хора", "Още"]],
-    ["en", ["Chat", "My day", "People", "More"]],
-    ["de", ["Chat", "Mein Tag", "Personen", "Mehr"]],
+    ["bg", ["Чат", "Моят ден", "Общност", "Още"]],
+    ["en", ["Chat", "My day", "Community", "More"]],
+    ["de", ["Chat", "Mein Tag", "Gemeinschaft", "Mehr"]],
   ]) {
     const { window } = await render('<!doctype html><body><div id="brandAccountBar"></div></body>', { path: `/?lang=${language}` });
     try {

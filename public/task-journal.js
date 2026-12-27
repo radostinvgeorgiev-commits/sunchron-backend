@@ -1,6 +1,10 @@
 (() => {
-  const STORAGE_KEY = "synchronTaskJournalV1";
-  const ROADMAP_VERSION_KEY = "synchronTaskJournalRoadmapVersion";
+  // v1 was device-wide. Never read or migrate those unassigned records into
+  // a signed-in account; they remain intact for explicit recovery later.
+  const STORAGE_PREFIX = "synchronTaskJournalV2:";
+  let storageKey = "";
+  let roadmapVersionKey = "";
+  let identityRevision = 0;
   const ROADMAP_VERSION = 4;
   const CURRENT_NEXT_TASK_ID = "novarium-current-next-step";
   const STATUS_ORDER = ["now", "waiting", "done"];
@@ -113,8 +117,7 @@
   const sidebar = document.getElementById("sidebar");
   if (!button || !drawer || !backdrop || !title || !body || !sidebar) return;
 
-  let tasks = loadTasks();
-  let taskRuns = [];
+  let tasks = [];
   let reminders = [];
   let remoteError = "";
   let pendingReminderFingerprint = "";
@@ -125,22 +128,24 @@
   }
 
   function persistTasks(nextTasks) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(nextTasks));
-    localStorage.setItem(ROADMAP_VERSION_KEY, String(ROADMAP_VERSION));
+    if (!storageKey) return;
+    localStorage.setItem(storageKey, JSON.stringify(nextTasks));
+    localStorage.setItem(roadmapVersionKey, String(ROADMAP_VERSION));
   }
 
   function migrateRoadmapTasks(storedTasks) {
     const personalTasks = storedTasks.filter(
       (task) => !MANAGED_TASK_IDS.has(task.id),
     );
-    return [...personalTasks, ...cloneDefaults()];
+    return ownerRoadmapVisible() ? [...personalTasks, ...cloneDefaults()] : storedTasks;
   }
 
   function loadTasks() {
     try {
-      const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY));
+      if (!storageKey) return [];
+      const parsed = JSON.parse(localStorage.getItem(storageKey));
       if (!Array.isArray(parsed)) {
-        const defaults = cloneDefaults();
+        const defaults = ownerRoadmapVisible() ? cloneDefaults() : [];
         persistTasks(defaults);
         return defaults;
       }
@@ -152,17 +157,38 @@
           STATUS_ORDER.includes(task.status),
       );
       const storedVersion = Number(
-        localStorage.getItem(ROADMAP_VERSION_KEY) || 0,
+        localStorage.getItem(roadmapVersionKey) || 0,
       );
       if (storedVersion < ROADMAP_VERSION) {
         const migrated = migrateRoadmapTasks(valid);
         persistTasks(migrated);
         return migrated;
       }
-      return valid.length ? valid : cloneDefaults();
+      return valid;
     } catch {
-      return cloneDefaults();
+      return ownerRoadmapVisible() ? cloneDefaults() : [];
     }
+  }
+
+  function setIdentity(user) {
+    const id = typeof user?.memoryOwnerId === "string" && user.memoryOwnerId
+      ? user.memoryOwnerId : typeof user?.id === "string" ? user.id : "";
+    const next = id ? `${STORAGE_PREFIX}${encodeURIComponent(id)}` : "";
+    if (next === storageKey) return;
+    identityRevision++;
+    storageKey = next;
+    roadmapVersionKey = next ? `${next}:roadmapVersion` : "";
+    tasks = [];
+    reminders = [];
+    remoteError = "";
+    pendingReminderFingerprint = "";
+    pendingReminderKey = "";
+    if (body.querySelector(".task-journal-summary")) {
+      body.replaceChildren();
+      drawer.hidden = true;
+      backdrop.hidden = true;
+    }
+    if (storageKey) tasks = loadTasks();
   }
 
   function saveTasks() {
@@ -176,6 +202,7 @@
   }
 
   function setNextStep(value, options = {}) {
+    if (!storageKey) return null;
     const nextStep = cleanNextStep(value);
     if (!nextStep) return null;
 
@@ -202,8 +229,15 @@
     return element;
   }
 
+  function ownerRoadmapVisible() {
+    return document.body.dataset.userRole === "owner" &&
+      /^(?:(?:www\.)?cloudaicore\.com|localhost|127\.0\.0\.1|\[::1\])\.?$/iu.test(location.hostname);
+  }
+  function visibleTasks() {
+    return ownerRoadmapVisible() ? tasks : tasks.filter(task => !MANAGED_TASK_IDS.has(task.id));
+  }
   function taskCount(status) {
-    return tasks.filter((task) => task.status === status).length;
+    return visibleTasks().filter((task) => task.status === status).length;
   }
 
   function nextStatus(status) {
@@ -286,7 +320,7 @@
     section.appendChild(header);
 
     const list = createElement("div", "task-list");
-    const statusTasks = tasks.filter((task) => task.status === status);
+    const statusTasks = visibleTasks().filter((task) => task.status === status);
     if (!statusTasks.length) {
       list.appendChild(
         createElement("p", "task-empty", "В тази група няма задачи."),
@@ -310,7 +344,7 @@
       createElement(
         "p",
         "",
-        "Първо стабилен разговор и памет. После личен аватар и реални интеграции.",
+        ownerRoadmapVisible() ? "Първо стабилен разговор и памет. После личен аватар и реални интеграции." : "Ръчните ти задачи се пазят на това устройство.",
       ),
     );
     const progress = createElement("div", "task-progress");
@@ -360,6 +394,7 @@
   function openJournal(event) {
     event?.preventDefault();
     event?.stopImmediatePropagation();
+    if (!storageKey) return;
     drawer.hidden = false;
     backdrop.hidden = false;
     sidebar.classList.remove("mobile-visible");
@@ -388,6 +423,7 @@
   }
 
   function addTask(form) {
+    if (!storageKey) return;
     const input = form.elements.task;
     const taskTitle = input.value.trim();
     if (!taskTitle) {
@@ -406,77 +442,38 @@
   }
 
   async function refreshRemoteWork() {
+    if (!storageKey) return;
+    const revision = identityRevision;
     try {
-      const [taskResponse, reminderResponse] = await Promise.all([
-        fetch("/api/task-runs", { cache: "no-store" }),
-        fetch("/api/reminders", { cache: "no-store" }),
-      ]);
-      if (!taskResponse.ok || !reminderResponse.ok) {
-        throw new Error("Устойчивите задачи и напомняния временно не са достъпни.");
-      }
-      const [taskData, reminderData] = await Promise.all([
-        taskResponse.json(),
-        reminderResponse.json(),
-      ]);
-      taskRuns = Array.isArray(taskData.items) ? taskData.items : [];
+      const reminderResponse = await fetch("/api/reminders", { cache: "no-store" });
+      if (!reminderResponse.ok) throw new Error("Напомнянията временно не са достъпни.");
+      const reminderData = await reminderResponse.json();
+      if (revision !== identityRevision) return;
       reminders = Array.isArray(reminderData.items) ? reminderData.items : [];
       remoteError = "";
     } catch (error) {
+      if (revision !== identityRevision) return;
       remoteError = error.message || "Устойчивите задачи не са достъпни.";
     }
-    if (!drawer.hidden) renderJournal();
+    if (revision === identityRevision && !drawer.hidden && body.querySelector(".task-journal-summary")) renderJournal();
   }
 
   function renderPersistentWork() {
     const section = createElement("section", "task-persistent-work");
-    section.appendChild(createElement("h3", "", "Задачи на аватара"));
-    if (remoteError) {
-      section.appendChild(createElement("p", "task-remote-error", remoteError));
-    }
-    const labels = {
-      done: ["completed"],
-      waiting: ["waiting_input", "waiting_confirmation", "paused", "partial"],
-      now: ["queued", "planning", "running"],
-    };
-    const board = createElement("div", "task-persistent-board");
-    for (const [status, statuses] of Object.entries(labels)) {
-      const column = createElement("section", `task-persistent-column task-${status}`);
-      column.appendChild(createElement("h4", "", STATUS_META[status].label));
-      const runs = taskRuns.filter((run) => statuses.includes(run.status));
-      if (!runs.length) {
-        column.appendChild(createElement("p", "task-empty", "Няма задачи."));
-      }
-      for (const run of runs) {
-        const card = createElement("article", "task-persistent-card");
-        card.appendChild(createElement("strong", "", run.title));
-        const detail =
-          run.missingInputs?.join(" · ") ||
-          run.nextAction ||
-          run.verificationEvidence?.map((evidence) => evidence.source).join(", ") ||
-          run.checkpoints?.at(-1)?.message ||
-          "Запазена задача.";
-        card.appendChild(createElement("p", "", detail));
-        if (run.dueAt) {
-          card.appendChild(
-            createElement("small", "", `Срок: ${new Date(run.dueAt).toLocaleString()}`),
-          );
-        }
-        column.appendChild(card);
-      }
-      if (status === "waiting") {
-        for (const run of taskRuns.filter((item) => item.status === "failed")) {
-          const card = createElement("article", "task-persistent-card");
-          card.append(
-            createElement("strong", "", run.title),
-            createElement("p", "", run.nextAction || run.checkpoints?.at(-1)?.message || "Изпълнението е неуспешно."),
-          );
-          column.appendChild(card);
-        }
-      }
-      board.appendChild(column);
-    }
-    section.appendChild(board);
-
+    if (remoteError) section.appendChild(createElement("p", "task-remote-error", remoteError));
+    // The full AI runs and result evidence live in My Day, not a second
+    // incomplete read-only board. Preserve the journal's real reminders and
+    // local tasks; this is a navigation-only change.
+    const results = createElement("button", "task-reminder-delivered", "AI задачи и резултати в „Моят ден“");
+    results.type = "button";
+    results.addEventListener("click", () => {
+      document.getElementById("closeDataDrawerBtn")?.click();
+      drawer.hidden = true;
+      backdrop.hidden = true;
+      if (globalThis.NovariumV2?.openSheet) void globalThis.NovariumV2.openSheet("day");
+      else document.dispatchEvent(new CustomEvent("novarium:daily-plan"));
+    });
+    section.appendChild(results);
     section.appendChild(createElement("h3", "", "Устойчиви напомняния"));
     const form = createElement("form", "task-reminder-form");
     form.dataset.reminderForm = "";
@@ -526,6 +523,8 @@
   }
 
   async function saveReminder(form) {
+    if (!storageKey) return;
+    const revision = identityRevision;
     const title = form.elements.title.value.trim();
     const date = new Date(form.elements.dueAt.value);
     if (!title || Number.isNaN(date.getTime())) return;
@@ -548,16 +547,20 @@
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Напомнянето не беше записано.");
+      if (revision !== identityRevision) return;
       pendingReminderFingerprint = "";
       pendingReminderKey = "";
       await refreshRemoteWork();
     } catch (error) {
+      if (revision !== identityRevision) return;
       remoteError = error.message;
-      renderJournal();
+      if (!drawer.hidden && body.querySelector(".task-journal-summary")) renderJournal();
     }
   }
 
   async function markReminderDelivered(reminderId) {
+    if (!storageKey) return;
+    const revision = identityRevision;
     try {
       const response = await fetch(
         `/api/reminders/${encodeURIComponent(reminderId)}/delivered`,
@@ -565,10 +568,12 @@
       );
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Напомнянето не беше отбелязано.");
+      if (revision !== identityRevision) return;
       await refreshRemoteWork();
     } catch (error) {
+      if (revision !== identityRevision) return;
       remoteError = error.message;
-      renderJournal();
+      if (!drawer.hidden && body.querySelector(".task-journal-summary")) renderJournal();
     }
   }
 
@@ -595,7 +600,7 @@
       const task = tasks.find(
         (item) => item.id === moveButton.dataset.taskMove,
       );
-      if (!task) return;
+      if (!task || !visibleTasks().includes(task)) return;
       task.status = nextStatus(task.status);
       task.priority = STATUS_META[task.status].label;
       saveTasks();
@@ -619,7 +624,8 @@
     openCurrentNext,
     setNextStep,
     statuses: STATUS_ORDER,
-    storageKey: STORAGE_KEY,
+    setIdentity,
+    get storageKey() { return storageKey; },
     roadmapVersion: ROADMAP_VERSION,
     currentNextTaskId: CURRENT_NEXT_TASK_ID,
   });

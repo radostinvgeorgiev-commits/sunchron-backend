@@ -375,14 +375,14 @@ function fill(dialog, context, counts) {
   };
   lists.replaceChildren(
     sheetRow(
-      "Задачи",
+      "Лични отметки",
       countText(counts?.todos ?? null, "отворена", "отворени"),
       "fa-list-check",
       go(() => context.dispatch("novarium:todos")),
       { v2Day: "todos" },
     ),
     sheetRow(
-      "Напомняния",
+      "Работни задачи и напомняния",
       countText(counts?.reminders ?? null, "предстоящо", "предстоящи"),
       "fa-bell",
       go(() => document.getElementById("focusBtn")?.click()),
@@ -413,7 +413,7 @@ export function open(context) {
   ]).then(([counts, runs, personal]) => {
     if (request !== revision) return sheet;
     fill(sheet, context, counts);
-    target.replaceChildren(heading("Задачи на аватара"));
+    target.replaceChildren(heading("AI задачи на аватара"));
     renderRuns(target, runs, false, () => open(context));
     target.append(heading("Лични умения и резултати"));
     if (personal) {

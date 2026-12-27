@@ -606,6 +606,17 @@ textarea:focus-visible {
     pointer-events: none;
   }
 
+  /* The v2 composer occupies its own flex row, not an overlay. No phantom
+     viewport-sized footer or extra scroll-padding inside the message list. */
+  html[data-ui="v2"] #appShell #chatMessages {
+    scroll-padding-bottom: 12px;
+  }
+  html[data-ui="v2"] #appShell #chatMessages::after {
+    content: none;
+    min-height: 0;
+    flex: none;
+  }
+
   .composer-wrap {
     position: fixed;
     right: 0;

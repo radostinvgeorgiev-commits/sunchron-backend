@@ -5,7 +5,8 @@ export async function television(page, label) {
   const panel = page.locator(".community-dialog");
   const origin = new URL(page.url()).origin;
   try {
-    await page.evaluate(() => document.getElementById("televisionBtn")?.click());
+    await page.locator("#nvRailPeople").click();
+    await panel.locator('[data-tab="media"]').click();
     await panel.locator(".tv-channel").first().waitFor({ timeout: 15000 });
     const total = Number(await panel.locator(".tv-total").innerText());
     assert(total > 2_000, `TV catalog incomplete: ${total}`);

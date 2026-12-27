@@ -246,14 +246,14 @@
     return Array.from(refs.values()).slice(0, 8);
   }
 
-  async function loadHealthCard() {
+  async function loadHealthCard({ probeModels = false } = {}) {
     setCardStatus(els.healthStatus, "Зареждане…", "neutral");
     clearNode(els.healthContent);
 
     const [health, ready, status, backups] = await Promise.all([
       fetchJson("/health"),
       fetchJson("/health/ready"),
-      fetchJson("/health/status"),
+      fetchJson(probeModels ? "/health/status" : "/health/status?cached=1"),
       fetchJson("/health/backups"),
     ]);
 
@@ -297,7 +297,7 @@
     const models = Array.isArray(status.data?.models) ? status.data.models : [];
     appendMiniList(
       els.healthContent,
-      "AI модели (working/error/disabled):",
+      "AI модели · последна проверка или конфигурация:",
       models.map(
         (model) =>
           `${model.name || "model"}: ${
@@ -306,6 +306,18 @@
       ),
     );
 
+    const probe = document.createElement("button");
+    probe.type = "button";
+    probe.className = "ghost-link";
+    probe.dataset.ownerProbe = "";
+    probe.textContent = "Провери AI моделите";
+    probe.addEventListener("click", async () => {
+      if (probe.disabled || state.refreshing) return;
+      if (!window.confirm("Проверката може да направи тестова AI заявка и разход. Точната цена не е известна предварително. Да продължа ли?")) return;
+      probe.disabled = true;
+      state.cards.health = await loadHealthCard({ probeModels: true });
+    });
+    els.healthContent.append(probe);
     const okCount = [health, ready, status, backups].filter((item) => item.ok)
       .length;
     const tone = okCount === 4 ? "ok" : okCount >= 2 ? "warn" : "danger";

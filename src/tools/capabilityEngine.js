@@ -1,3 +1,4 @@
+import { readRuntimeLogs, formatRuntimeLogs, RuntimeLogError } from "../services/runtimeLogService.js";
 import {
   evaluatePermission,
   listAuditEvents,
@@ -315,6 +316,7 @@ export function getToolRuntimeAvailability(
         "Google Cloud Memory не е конфигурирана.",
       );
     case "google-cloud-read":
+    case "google-cloud-runtime-logs":
     case "google-cloud-diagnostics":
       return configured(
         Boolean(
@@ -1382,6 +1384,23 @@ const executors = Object.freeze({
     formatGoogleCloudRuntimeStatus(getGoogleCloudRuntimeStatus()),
   "google-cloud-diagnostics": async () =>
     formatProjectDiagnostics(await getProjectDiagnostics()),
+  "google-cloud-runtime-logs": async ({ input, runtimeEnvironment }) => {
+    // The site supplies the authenticated req.owner; an MCP conversation must
+    // additionally possess the same audit.read scope as the direct MCP tool.
+    if (input.runtimeLogReadAuthorized !== true || !input.ownerId || input.identity?.role !== "owner" ||
+        (input.mcpRequest === true && input.identity.mode !== "legacy-static-bearer" && !(Array.isArray(input.identity.scopes) && input.identity.scopes.includes("synchron:audit.read")))) {
+      throw new RuntimeLogError("Само провереният собственик с разрешение audit.read може да чете тези логове.", 403, "RUNTIME_LOGS_FORBIDDEN");
+    }
+    const args = input.input || {};
+    const logs = await readRuntimeLogs(args, { env: runtimeEnvironment });
+    const english = useEnglishReplyFallback(input.language);
+    return {
+      output: formatRuntimeLogs(logs, english),
+      metadata: { runtimeLogSummary: formatRuntimeLogs({
+        ...logs, entries: logs.entries.map(({ text, ...entry }) => entry),
+      }, english) },
+    };
+  },
   "google-cloud-write": async ({ input, confirmed }) => {
     const operationInput = input.input || input;
     if (confirmed) {
@@ -1692,6 +1711,7 @@ export async function executeCapability(capability, input = {}, options = {}) {
     capability: resolved.capability,
     input,
     confirmed: options.confirmed === true,
+    runtimeEnvironment,
   });
   const output = typeof execution === "string" ? execution : execution?.output;
   if (typeof output !== "string" || !output.trim()) {

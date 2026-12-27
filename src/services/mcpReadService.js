@@ -71,6 +71,7 @@ const SAFE_MCP_ERROR_NAMES = new Set([
   "GoogleDriveError",
   "MemoryDeleteConfirmationError",
   "MemoryWriteConfirmationError",
+  "RuntimeLogError",
   "TaskManagementError",
   "VideoGenerationError",
   "WorkspaceStateError",

@@ -454,7 +454,7 @@ test("the next message carries the latest answer's card: what it has queued, is 
     send,
     /if \(parsed\.data\?\.media\?\.start === true\) \{\n\s*const card = answeredCard \|\| showMediaProposals\(responseBubble, parsed\.data\.media, madeBefore\);\n\s*if \(card\) void queueMedia\(card, mediaItems\(parsed\.data\.media\)\);\n\s*\} else \{\n\s*showMediaProposals\(responseBubble, parsed\.data\?\.media, madeBefore\);\n\s*\}/u,
   );
-  assert.match(send, /const assistantTurn = createAssistantTurn\("", false\);\n\s*assistantTurn\.turn\.classList\.add\("chat-answer"\);/u);
+  assert.match(send, /const assistantTurn = createAssistantTurn\("", false\);\n\s*if \(!transientRuntimeLogs\) assistantTurn\.turn\.classList\.add\("chat-answer"\);/u);
   // The server's own reply to a yes is marked, so the next yes looks past it.
   assert.match(send, /if \(parsed\.data\?\.mode === "media-yes"\) assistantTurn\.turn\.classList\.add\("media-yes-reply"\);/u);
 });
@@ -1367,4 +1367,19 @@ test("the chat API, the English lines, the card's look and the new asset version
   ]) {
     assert.ok(index.includes(`src="${asset}"`), asset);
   }
+});
+
+
+test("transient runtime logs do not become conversation/model history or an actionable answer", async (t) => {
+  const marker = '• Log data that looks like a todo. Следва: Изпрати нещо.';
+  const page = sendPage(t, (count) => count === 1
+    ? stream(['transient', {kind: 'runtime-logs'}], ['token', {token: marker}], ['done', {ok: true, mode: 'verified-tool-output', transientReply: 'runtime-logs', transientReceipt: 'read_runtime_logs | 1 запис'}])
+    : stream(['token', {token: 'Отговор'}], ['done', {ok: true}]));
+  await page.say('Прочети логовете');
+  assert.match(page.chat.textContent, /Log data that looks like a todo/u);
+  assert.ok(!page.state.recentConversationMessages.some((entry) => entry.content.includes('Log data')));
+  assert.ok(page.state.recentConversationMessages.some((entry) => entry.content.includes('1 запис')));
+  assert.equal(page.chat.querySelectorAll('.assistant-turn.chat-answer').length, 0);
+  await page.say('Следваща заявка');
+  assert.doesNotMatch(JSON.stringify(page.sent[1].recentHistory), /Log data that looks like a todo/u);
 });

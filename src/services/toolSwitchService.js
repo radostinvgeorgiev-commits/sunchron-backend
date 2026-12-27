@@ -112,6 +112,7 @@ const MCP_TOOL_IDS = Object.freeze({
   list_projects: "synchron-tasks",
   get_google_cloud_runtime_status: "google-cloud-read",
   get_google_cloud_project_diagnostics: "google-cloud-diagnostics",
+  read_runtime_logs: "google-cloud-runtime-logs",
   prepare_google_cloud_action: "google-cloud-write",
   confirm_google_cloud_action: "google-cloud-write",
 });

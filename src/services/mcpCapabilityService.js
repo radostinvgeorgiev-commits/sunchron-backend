@@ -386,6 +386,8 @@ export const MCP_CAPABILITY_TOOLS = Object.freeze([
         },
         limit: { type: "integer", minimum: 1, maximum: 100, default: 50 },
         contains: { type: "string", minLength: 1, maxLength: 80 },
+        buildId: { type: "string", minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]*$" },
+        includeText: { type: "boolean", default: true },
       },
       additionalProperties: false,
     },
@@ -1180,7 +1182,7 @@ export function createMcpCapabilityHandler({
         `Записани полета: ${AVATAR_PROFILE_FIELDS.filter(({ id }) => id in changes).map(({ label }) => label).join(", ")}.`,
       );
     } else if (name === "read_runtime_logs") {
-      if (context.identity?.role && context.identity.role !== "owner") {
+      if (context.identity?.role !== "owner") {
         throw Object.assign(new Error("Само за собственика."), { code: -32602 });
       }
       const logs = await (dependencies.readRuntimeLogs || readRuntimeLogs)({
@@ -1189,6 +1191,8 @@ export function createMcpCapabilityHandler({
         severity: args.severity,
         limit: args.limit,
         contains: args.contains,
+        buildId: args.buildId,
+        includeText: args.includeText,
       });
       result = textResult(
         logs,

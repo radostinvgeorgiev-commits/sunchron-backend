@@ -563,6 +563,14 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
           ? "Google Cloud project е конфигуриран, но процесът не е потвърден като Cloud Run runtime."
           : null,
     },
+    "google-cloud-runtime-logs": {
+      configured: googleCloud.configured,
+      authenticated: true,
+      // A general runtime check never proves permission to read Logging.
+      liveVerified: false,
+      availabilityCode: googleCloud.configured ? "RUNTIME_LOGS_NOT_VERIFIED" : "GOOGLE_CLOUD_NOT_CONFIGURED",
+      availabilityReason: "Четенето на логовете се доказва само с реална owner заявка.",
+    },
     "google-cloud-write": {
       configured: googleCloud.configured,
       authenticated: true,

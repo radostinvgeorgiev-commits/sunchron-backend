@@ -495,6 +495,21 @@ export function registerCoreTools() {
       healthStatus: "unavailable",
     },
     {
+      id: "google-cloud-runtime-logs",
+      provider: "google",
+      name: "read_runtime_logs (Google Cloud Logging)",
+      version: "1.0.0",
+      category: "infrastructure",
+      capabilities: ["infrastructure.googlecloud.logs.read"],
+      permissions: ["infrastructure.read"],
+      capabilityPermissions: {
+        "infrastructure.googlecloud.logs.read": "infrastructure.read",
+      },
+      enabled: true,
+      requiresConfirmation: false,
+      healthStatus: "unavailable",
+    },
+    {
       id: "google-cloud-write",
       provider: "google",
       name: "Google Cloud Confirmed Write",

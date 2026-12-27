@@ -1,3 +1,5 @@
+import { RUNTIME_LOG_CAPABILITY, RuntimeLogError } from "../services/runtimeLogService.js";
+import { detectRuntimeLogRequest, mentionsRuntimeLogs } from "../services/runtimeLogIntent.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   AVATAR_FINAL,
@@ -394,6 +396,7 @@ const DIRECT_CAPABILITY_REPLIES = new Set([
   "github.pull-request.merge",
   "infrastructure.googlecloud.read",
   "infrastructure.googlecloud.diagnostics.read",
+  RUNTIME_LOG_CAPABILITY,
 ]);
 const COUNCIL_SELECTION_PATTERN =
   /^изпълни\s+(?:препоръката|варианта)(?:[.!?]+)?$/iu;
@@ -1427,6 +1430,8 @@ export function specialistAsks(assistant, message) {
 }
 
 export function detectCapabilityRequests(message, { toolInventory = false, offer = false } = {}) {
+  const runtimeLogRequest = detectRuntimeLogRequest(message);
+  if (runtimeLogRequest && !hasExplicitNoToolBoundary(message)) return [runtimeLogRequest];
   // The whole message is the email (its text may hold several sentences).
   const emailSend = parseEmailSendRequest(message);
   if (emailSend) {
@@ -1849,7 +1854,11 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
       message,
     });
   }
-  return withoutRepeatedDayParts(requests);
+  // A quoted, negative or otherwise non-executable log mention must not
+  // silently become a broad status/diagnostics request either.
+  const broadLogSubstitutes = new Set(["system.integrations.status", "infrastructure.googlecloud.read", "infrastructure.googlecloud.diagnostics.read"]);
+  return withoutRepeatedDayParts(mentionsRuntimeLogs(message)
+    ? requests.filter(({ capability }) => !broadLogSubstitutes.has(capability)) : requests);
 }
 
 // One read of the day: one day's events, the coming events, the tasks or
@@ -2212,7 +2221,7 @@ export async function readPlainWordsPlan({
 // stands in for.
 export function withPlainWordsRequests(plan, detected = []) {
   const list = Array.isArray(detected) ? detected : [];
-  if (plan?.type !== "requests") return list;
+  if (plan?.type !== "requests" || list.some(({ capability }) => capability === RUNTIME_LOG_CAPABILITY)) return list;
   const searchesToo = plan.requests.some((request) => TAKEN_FOR_SEARCH.has(request?.capability));
   // The day's reads keep the mail the person asked for in their own words
   // („какво ми е деня днес. покажи пощата ми“) in place of the day's mail.
@@ -2527,6 +2536,7 @@ export function isOwnYoutubeChannelRequest(message) {
 }
 
 function capabilityLabel(capability) {
+  if (capability === RUNTIME_LOG_CAPABILITY) return "read_runtime_logs (Google Cloud Logging)";
   if (capability === "system.integrations.status")
     return "статус на инструментите";
   if (capability === "system.configuration.read")
@@ -2640,6 +2650,7 @@ export function englishGoogleFailure(error) {
 }
 
 function formatCapabilityFailureMessage(error, english = false) {
+  if (error instanceof RuntimeLogError) return `${error.message} (${error.code}; HTTP ${error.status})`;
   if (error instanceof GoogleDriveError) {
     return english ? englishGoogleFailure(error) : error.message;
   }
@@ -3573,6 +3584,64 @@ router.post("/chat", async (req, res) => {
       error: `Съобщението трябва да е до ${MAX_CHAT_MESSAGE_LENGTH} знака.`,
       code: "CHAT_MESSAGE_TOO_LONG",
     });
+  }
+  // Explicit read-only infrastructure requests use the real adapter without
+  // sending the query or the returned log text to a model. This also keeps
+  // the primary avatar's clarification, Council and generic status paths
+  // from replacing a log read with an unrelated probe.
+  const logRequest = !image && !councilIntentId && !hasExplicitNoToolBoundary(cleanMessage)
+    ? detectRuntimeLogRequest(cleanMessage) : null;
+  if (logRequest) {
+    if (!ownerToolsAllowed) {
+      return res.status(403).json({ error: "Логовете са достъпни само за собственика.", code: "RUNTIME_LOGS_FORBIDDEN" });
+    }
+    let result;
+    try {
+      const off = await getToolSwitchService().capabilitiesOff(ownerId);
+      if (off.unavailable) return res.status(503).json({ error: "Няма достъп до настройките на инструментите.", code: "TOOL_SWITCH_UNAVAILABLE" });
+      if (off.has(RUNTIME_LOG_CAPABILITY)) {
+        return res.status(403).json({ error: "read_runtime_logs е разкачен в „Инструменти“.", code: "TOOL_SWITCHED_OFF" });
+      }
+      result = await orchestrateTask({
+        message: cleanMessage,
+        fallbackRequests: [logRequest],
+        planningAllowed: false,
+        executeFn: executeCapability,
+        executionContext: { ownerId, identity: req.owner, sessionId: cleanSessionId, language, runtimeLogReadAuthorized: true },
+        audit: auditAction,
+      });
+    } catch (error) {
+      logSafeError("[Runtime logs] Request failed", error);
+      return res.status(503).json({ error: "read_runtime_logs временно не е достъпен.", code: "RUNTIME_LOGS_UNAVAILABLE" });
+    }
+    const invalidLogInput = result.results[0]?.error;
+    if (invalidLogInput instanceof RuntimeLogError && invalidLogInput.status === 400) {
+      return res.status(400).json({ error: invalidLogInput.message, code: invalidLogInput.code });
+    }
+    const reply = buildCapabilityReplies(result.results, { language }).join("\n\n");
+    // Redacted text is shown once to the authenticated owner. Persist the
+    // metadata-only receipt, not log contents accessible through chat history.
+    const receipt = result.results[0]?.result?.metadata?.runtimeLogSummary;
+    const persisted = await saveConversationTurnBestEffort(
+      cleanSessionId, cleanMessage, receipt
+        ? `${receipt}\n\nТекстът на логовете не се пази в историята.` : reply, ownerId,
+    );
+    res.setHeader("X-Novarium-Transient-Reply", "runtime-logs");
+    startEventStream(res);
+    writeEvent(res, "transient", { kind: "runtime-logs" });
+    writeEvent(res, "token", { token: reply });
+    writeEvent(res, "done", {
+      transientReply: "runtime-logs",
+      // Metadata only: client history may retain this receipt, never the text.
+      ...(receipt ? { transientReceipt: receipt } : {}),
+      ok: result.task.status !== "failed",
+      mode: "verified-tool-output",
+      capabilities: [RUNTIME_LOG_CAPABILITY],
+      task: result.task,
+      ...getConversationPersistenceMetadata(persisted),
+    });
+    res.end();
+    return;
   }
   // „zapomni che …“ in Latin letters is the same command (memoryCommandWords).
   const memoryWords = memoryCommandWords(cleanMessage);
@@ -5157,8 +5226,13 @@ router.post("/chat", async (req, res) => {
     cleanMessage,
     ...personTextsOf(effectiveHistory),
   ]);
+  // Runtime logs are executed exclusively by the explicit-current-turn
+  // branch above. Never let a short yes, Council selection or planner read
+  // them and pass log text into ordinary model evidence/history.
   const normalizeCapabilityRequests = (requests) =>
-    filterCapabilityRequestsForIdentity(requests, req.owner, memberToolOptions);
+    filterCapabilityRequestsForIdentity(requests, req.owner, memberToolOptions)
+      .filter(({ capability }) => capability !== RUNTIME_LOG_CAPABILITY &&
+        (!mentionsRuntimeLogs(taskMessage) || !["system.integrations.status", "infrastructure.googlecloud.read", "infrastructure.googlecloud.diagnostics.read"].includes(capability)));
   let durableTaskRunId = null;
   const pendingTaskRunWrites = [];
   let taskRunWriteChain = Promise.resolve();

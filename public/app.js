@@ -5339,6 +5339,8 @@ async function sendMessage({
 
   let responseBubble = null;
   let responseActions = null;
+  let transientRuntimeLogs = false;
+  let transientReceipt = "";
 
   try {
     if (interaction?.workContext?.project.id) {
@@ -5389,8 +5391,9 @@ async function sendMessage({
       throw new Error(chatText("Сървърът върна неочакван формат."));
     }
 
+    transientRuntimeLogs = response.headers.get("X-Novarium-Transient-Reply") === "runtime-logs";
     const assistantTurn = createAssistantTurn("", false);
-    assistantTurn.turn.classList.add("chat-answer");
+    if (!transientRuntimeLogs) assistantTurn.turn.classList.add("chat-answer");
     responseBubble = assistantTurn.message;
     responseActions = assistantTurn.actions;
 
@@ -5416,7 +5419,14 @@ async function sendMessage({
         ) {
           removeTypingIndicator();
           fullText += parsed.data.token;
-          renderAgentText(responseBubble, fullText);
+          if (transientRuntimeLogs) {
+            responseBubble.textContent = fullText;
+            responseBubble.dataset.rawText = fullText;
+            responseBubble.style.whiteSpace = "pre-wrap";
+          } else renderAgentText(responseBubble, fullText);
+        } else if (parsed.event === "transient" && parsed.data?.kind === "runtime-logs") {
+          transientRuntimeLogs = true;
+          assistantTurn.turn.classList.remove("chat-answer");
         } else if (parsed.event === "error") {
           throw new Error(describeAiError(parsed.data));
         } else if (
@@ -5433,6 +5443,15 @@ async function sendMessage({
           logAction(parsed.data.message);
         } else if (parsed.event === "done") {
           completed = true;
+          if (transientRuntimeLogs || parsed.data?.transientReply === "runtime-logs") {
+            transientRuntimeLogs = true;
+            transientReceipt = typeof parsed.data?.transientReceipt === "string" ? parsed.data.transientReceipt : "";
+            assistantTurn.turn.classList.remove("chat-answer");
+            // No todos, Next, memory, media, model context or durable actions
+            // may be derived from an untrusted log result.
+            for (const old of elements.chatMessages.querySelectorAll(".next-step-yes")) old.remove();
+            continue;
+          }
           avatarClarification = parsed.data?.mode === "avatar-clarification";
           // A yes answers the latest answer only, so older buttons go.
           for (const old of elements.chatMessages.querySelectorAll(".next-step-yes")) old.remove();
@@ -5545,10 +5564,12 @@ async function sendMessage({
       throw new Error(chatText("AI отговорът приключи неочаквано."));
     }
 
-    rememberConversationMessage("assistant", fullText);
-    responseActions.hidden = avatarClarification;
+    if (transientRuntimeLogs) {
+      if (transientReceipt) rememberConversationMessage("assistant", transientReceipt);
+    } else rememberConversationMessage("assistant", fullText);
+    responseActions.hidden = avatarClarification || transientRuntimeLogs;
     logAction(avatarClarification ? "Получено уточнение от аватара" : "Получен AI отговор");
-    talkReply = fullText;
+    talkReply = transientRuntimeLogs ? "" : fullText;
     await loadConversations();
   } catch (error) {
     stopTalkMode();
@@ -5556,8 +5577,8 @@ async function sendMessage({
       // Stopped by the person: keep what arrived and let them retry.
       const partial = responseBubble?.dataset.rawText || responseBubble?.innerText || "";
       if (responseBubble && partial.trim()) {
-        rememberConversationMessage("assistant", partial);
-        if (responseActions) responseActions.hidden = false;
+        if (!transientRuntimeLogs) rememberConversationMessage("assistant", partial);
+        if (responseActions) responseActions.hidden = transientRuntimeLogs;
         responseBubble.closest(".assistant-turn")?.classList.add("is-stopped");
       } else {
         responseBubble?.closest(".assistant-turn")?.remove();

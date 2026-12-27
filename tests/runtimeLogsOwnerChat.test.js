@@ -160,3 +160,48 @@ test("even an owner capability call without the current-turn route authorization
   }), {code: 'RUNTIME_LOGS_FORBIDDEN'});
   assert.deepEqual(calls, []);
 });
+
+
+test("read verbs targeting tool explanation, email title or a file never call Cloud Logging", async (t) => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    calls.push(new URL(url).hostname);
+    return Response.json({ output: [{type: 'message', content: [{type: 'output_text', text: 'Обикновен отговор.'}]}] });
+  });
+  for (const [index, text] of [
+    'Покажи ми какво означава read_runtime_logs',
+    'Покажи имейла, озаглавен Cloud Build logs',
+    'Прочети файла с логовете от Cloud Build',
+    'Read the file with Cloud Build logs',
+    'Show me the email titled Cloud Build logs',
+    'Read Cloud Build logs from the document',
+    'read_runtime_logs е име на инструмент, обясни го',
+  ].entries()) {
+    assert.equal(detectCapabilityRequests(text).some(({ capability }) => capability === RUNTIME_LOG_CAPABILITY), false, text);
+    const response = await post('owner', text, `fixture-nondirect-${index}`);
+    assert.doesNotMatch(response.text, /read_runtime_logs — Google Cloud Logging/u, text);
+  }
+  assert.ok(calls.every((host) => host !== 'logging.googleapis.com' && host !== 'metadata.google.internal'));
+});
+
+test("properly quoted multiword contains is exact; unquoted or trailing words reject before network", async (t) => {
+  const calls = syntheticLogging(t, {});
+  const valid = await post('owner', 'Show me the latest 3 Cloud Build logs (contains="failed step")', 'fixture-quoted-contains').expect(200);
+  assert.match(valid.text, /"mode":"verified-tool-output"/u);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1].body.filter.includes('"failed step"'));
+  assert.ok(!calls[1].body.filter.includes('"failed"'));
+  for (const [index, filter] of ['contains=failed step', 'contains=failed file', 'contains="failed step', 'contains="failed step" extra', 'contains=" failed step "', 'contains=failed, step', 'limit=3 extra'].entries()) {
+    const response = await post('owner', `Прочети логове от Cloud Build (${filter})`, `fixture-bad-tail-${index}`).expect(400);
+    assert.equal(response.body.code, 'RUNTIME_LOGS_INVALID_FILTER');
+  }
+  assert.equal(calls.length, 2);
+});
+
+test("direct Bulgarian and English log objects remain executable and quoted filter words are not selectors", () => {
+  for (const text of ['Прочети последните 3 записа от Cloud Build', 'Покажи ми логовете от Cloud Run', 'Провери сървърните логове', 'Show me the last 2 Cloud Run logs', 'Read the Cloud Build logs', 'Call read_runtime_logs(source=build, limit=3)', 'read_runtime_logs(source=build, limit=3)']) {
+    assert.equal(detectCapabilityRequests(text)[0]?.capability, RUNTIME_LOG_CAPABILITY, text);
+  }
+  const parsed = detectCapabilityRequests('Read Cloud Build logs (contains="ERROR last 3 minutes")')[0];
+  assert.deepEqual(parsed.input, { source: 'build', contains: 'ERROR last 3 minutes', includeText: false });
+});

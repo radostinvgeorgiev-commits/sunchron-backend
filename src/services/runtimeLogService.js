@@ -113,7 +113,7 @@ export async function readRuntimeLogs(
       (minutes !== undefined && (!Number.isSafeInteger(minutes) || minutes < 1)) ||
       (!Number.isSafeInteger(limit) || limit < 1) ||
       (severity !== undefined && !SEVERITIES.includes(severity)) ||
-      (contains !== undefined && (typeof contains !== "string" || !contains.trim() || contains.length > 80))) {
+      (contains !== undefined && (typeof contains !== "string" || !contains.trim() || contains !== contains.trim() || contains.length > 80))) {
     throw new RuntimeLogError("Невалиден филтър, период, лимит или severity за логовете.", 400, "RUNTIME_LOGS_INVALID_FILTER");
   }
   // Build step output is logged as INFO/DEFAULT and a failed build may be days old.

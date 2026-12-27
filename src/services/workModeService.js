@@ -352,6 +352,7 @@ export function routeSelectedWorkAgentCapabilities(requests, value, message, { t
 // Models offered in the chat header picker: the economical ones, so a reply
 // keeps the same credit price for everyone. "auto" uses the site default.
 export const CHAT_MODEL_CHOICES = Object.freeze([
+  { id: "auto", label: "Автоматичен", hint: "Основен модел на сайта · резервен при нужда" },
   { id: "vertex-gemini-3.8-flash", label: "Gemini 3.8 Flash", hint: "Google Cloud · препоръчан" },
   { id: "claude", label: "Claude Sonnet 5.5", hint: "Anthropic · силен" },
   { id: "claude-opus", label: "Claude Opus 5.5", hint: "Anthropic · макс" },
@@ -361,6 +362,14 @@ export const CHAT_MODEL_CHOICES = Object.freeze([
   { id: "vertex-gemma-4-26b", label: "Vertex Gemma", hint: "Google Cloud · икономичен" },
   { id: "vertex-deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", hint: "Google Cloud · силен" },
 ]);
+
+// Blind comparison uses real configured providers only; the ordering of
+// the picker (including Auto) must not exclude Gemini or another engine.
+export function configuredComparisonCandidates(isConfigured) {
+  return CHAT_MODEL_CHOICES.filter(({ id }) => id !== "auto")
+    .map(choice => ({ ...choice, provider: resolveWorkAgentProvider(choice.id) }))
+    .filter(({ provider }) => provider && isConfigured(provider));
+}
 
 // Models offered in the header picker while in "Работа" (the work agent's
 // model). Same ids as the agent editor in public/work-mode.js.

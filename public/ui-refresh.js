@@ -274,17 +274,59 @@ ${draft}`)) return;
   const text = (value) => globalThis.NovariumLocale?.text?.(value) ?? value;
   let choices = [];
   let current = "auto";
+  let catalogGeneration = 0;
   try {
     current = localStorage.getItem(STORAGE_KEY) || "auto";
   } catch {
     // storage can be unavailable (private mode); the default is fine
   }
+  let preferred = current;
   globalThis.SynchronUi = {
     ...(globalThis.SynchronUi || {}),
     chatModel: () => current,
     chatModels: () => choices.slice(),
   };
   if (!button || !label || !menu) return;
+
+  // A fixed menu inside the composer inherits its containing block/stacking
+  // context on mobile Safari. Portal only this popover, keeping its ARIA link.
+  document.body.append(menu);
+  menu.classList.add("model-picker-floating");
+  button.setAttribute("aria-controls", menu.id);
+  const placeMenu = () => {
+    if (menu.hidden) return;
+    const viewport = globalThis.visualViewport;
+    const width = viewport?.width || globalThis.innerWidth;
+    const height = viewport?.height || globalThis.innerHeight;
+    const x = viewport?.offsetLeft || 0;
+    const y = viewport?.offsetTop || 0;
+    const safe = getComputedStyle(menu);
+    const inset = (side) => Number.parseFloat(safe.getPropertyValue(`--model-safe-${side}`)) || 0;
+    const leftBound = x + inset("left") + 8;
+    const rightBound = x + width - inset("right") - 8;
+    const anchor = button.getBoundingClientRect();
+    const headerBottom = Math.max(y, ...["brandAccountBar", "nvChatActions"].map(id => {
+      const el = document.getElementById(id);
+      if (!el || !el.getClientRects().length) return y;
+      const rect = el.getBoundingClientRect();
+      return rect.top < anchor.top && rect.bottom < anchor.top ? rect.bottom : y;
+    }));
+    const topBound = Math.max(y + inset("top"), headerBottom) + 8;
+    const bottomBound = y + height - inset("bottom") - 8;
+    const above = Math.max(0, Math.min(bottomBound, anchor.top - 8) - topBound);
+    const below = Math.max(0, bottomBound - Math.max(topBound, anchor.bottom + 8));
+    const opensAbove = above >= below;
+    const available = opensAbove ? above : below;
+    const menuWidth = Math.max(0, Math.min(320, rightBound - leftBound));
+    menu.style.width = `${menuWidth}px`;
+    menu.style.maxHeight = `${available}px`;
+    menu.style.left = `${Math.max(leftBound, Math.min(anchor.left, rightBound - menuWidth))}px`;
+    const menuHeight = Math.min(menu.getBoundingClientRect().height, available);
+    menu.style.top = `${opensAbove ? Math.max(topBound, Math.min(bottomBound, anchor.top - 8) - menuHeight) : Math.max(topBound, anchor.bottom + 8)}px`;
+  };
+  globalThis.visualViewport?.addEventListener("resize", placeMenu);
+  globalThis.visualViewport?.addEventListener("scroll", placeMenu);
+  globalThis.addEventListener("resize", placeMenu);
 
   // "Работа" has its own models: the active work agent's. The same button
   // shows them while the mode is "Работа", so each mode lists only its own.
@@ -302,6 +344,7 @@ ${draft}`)) return;
       : text("Автоматичен");
     // On a phone the button is a circle: its name shows on hover.
     button.title = `${text("Модел")}: ${label.textContent}`;
+    button.setAttribute("aria-label", button.title);
     menu.replaceChildren(
       ...choices.map((choice) => {
         const item = document.createElement("button");
@@ -314,7 +357,7 @@ ${draft}`)) return;
         item.querySelector("small").textContent =
           choice.available === false ? text("Не е свързан") : text(choice.hint || "");
         item.addEventListener("click", () => {
-          current = choice.id;
+          preferred = current = choice.id;
           try {
             localStorage.setItem(STORAGE_KEY, current);
           } catch {
@@ -322,6 +365,7 @@ ${draft}`)) return;
           }
           close();
           render();
+          button.focus({ preventScroll: true });
         });
         return item;
       }),
@@ -333,6 +377,7 @@ ${draft}`)) return;
     const chosen = workChoices.find((choice) => choice.id === currentWork) || workChoices[0];
     label.textContent = chosen ? (chosen.id === "auto" ? text("Автоматичен") : chosen.label) : "NovariumAI";
     button.title = `${text("Модел")}: ${label.textContent}`;
+    button.setAttribute("aria-label", button.title);
     const title = document.createElement("p");
     title.className = "model-picker-group";
     title.textContent = `${text("Модели за работа")}${work().agentName() ? ` · ${work().agentName()}` : ""}`;
@@ -352,48 +397,94 @@ ${draft}`)) return;
           work().setAgentModel(choice.id);
           close();
           render();
+          button.focus({ preventScroll: true });
         });
         return item;
       }),
     );
   }
-  document.addEventListener("novarium:mode-changed", () => render());
   const close = () => {
     menu.hidden = true;
     button.setAttribute("aria-expanded", "false");
+  };
+  document.addEventListener("novarium:mode-changed", () => { close(); render(); });
+  document.addEventListener("novarium:signed-in", () => {
+    close();
+    // Password sign-in does not reload the page; the initial anonymous GET
+    // may have returned 401. Never let a late anonymous response win.
+    if (!choices.length || !workChoices.length) refreshCatalogs();
+  });
+  const shell = document.getElementById("appShell");
+  if (shell) new MutationObserver(() => {
+    if (!shell.hidden) return;
+    catalogGeneration += 1;
+    choices = [];
+    workChoices = [];
+    close();
+    render();
+  }).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
+  const menuItems = () => [...menu.querySelectorAll('button[role="menuitemradio"]:not([disabled])')];
+  const focusItem = (item) => {
+    if (!item) return;
+    item.focus({ preventScroll: true });
+    const itemRect = item.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    if (itemRect.top < menuRect.top) menu.scrollTop -= menuRect.top - itemRect.top;
+    else if (itemRect.bottom > menuRect.bottom) menu.scrollTop += itemRect.bottom - menuRect.bottom;
   };
   button.addEventListener("click", (event) => {
     event.stopPropagation();
     menu.hidden = !menu.hidden;
     button.setAttribute("aria-expanded", String(!menu.hidden));
+    if (!menu.hidden) {
+      menu.scrollTop = 0;
+      placeMenu();
+      focusItem(menuItems().find(item => item.getAttribute("aria-checked") === "true") || menuItems()[0]);
+    }
   });
   document.addEventListener("click", (event) => {
     if (!menu.contains(event.target)) close();
   });
+  document.addEventListener("focusin", (event) => {
+    if (!menu.hidden && event.target !== button && !menu.contains(event.target)) close();
+  });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") close();
+    if (event.key === "Escape" && !menu.hidden) {
+      close();
+      button.focus({ preventScroll: true });
+    }
+  });
+  menu.addEventListener("keydown", (event) => {
+    const items = menuItems();
+    const currentIndex = items.indexOf(document.activeElement);
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || !items.length) return;
+    event.preventDefault();
+    const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 :
+      (currentIndex + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+    focusItem(items[next]);
   });
 
   council?.addEventListener("click", close);
   render();
-  fetch("/chat/models", { credentials: "same-origin" })
-    .then((response) => (response.ok ? response.json() : null))
-    .then((data) => {
-      choices = Array.isArray(data?.items) ? data.items : [];
-      if (!choices.some((choice) => choice.id === current && choice.available !== false)) {
-        const firstAvailable = choices.find((choice) => choice.available !== false);
-        current = firstAvailable ? firstAvailable.id : "vertex-gemini-2.5-flash";
-      }
-      render();
-    })
-    .catch(() => render());
-  fetch("/chat/work-models", { credentials: "same-origin" })
-    .then((response) => (response.ok ? response.json() : null))
-    .then((data) => {
-      workChoices = Array.isArray(data?.items) ? data.items : [];
-      render();
-    })
-    .catch(() => {});
+  function refreshCatalogs() {
+    const generation = ++catalogGeneration;
+    const load = (path, apply) => fetch(path, { credentials: "same-origin" })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => {
+        if (generation !== catalogGeneration || !Array.isArray(data?.items)) return;
+        apply(data.items);
+        render();
+        placeMenu();
+      }).catch(() => {});
+    load("/chat/models", items => {
+      choices = items;
+      // Do not silently select another explicit provider or overwrite the
+      // saved choice. Try it again if a later catalog makes it available.
+      current = preferred === "auto" || choices.some(choice => choice.id === preferred && choice.available !== false) ? preferred : "auto";
+    });
+    load("/chat/work-models", items => { workChoices = items; });
+  }
+  refreshCatalogs();
 })();
 
 (() => {

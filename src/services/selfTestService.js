@@ -327,9 +327,10 @@ export async function runSelfTest({
   });
 
   const lists = check("Избор на модел и асистенти", async () => {
-    const missing = CHAT_MODEL_CHOICES.slice(1).filter(({ id }) => !resolveWorkAgentProvider(id));
+    const realModels = CHAT_MODEL_CHOICES.filter(({ id }) => id !== "auto");
+    const missing = realModels.filter(({ id }) => !resolveWorkAgentProvider(id));
     if (missing.length || ASSISTANT_PRESETS.length < 5) throw new Error("непълен списък");
-    return `${CHAT_MODEL_CHOICES.length - 1} модела, ${ASSISTANT_PRESETS.length} асистенти`;
+    return `${realModels.length} модела, ${ASSISTANT_PRESETS.length} асистенти`;
   });
 
   // Reports which Model Garden open models answer through the owner's Google

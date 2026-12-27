@@ -1361,7 +1361,7 @@ test("the chat API, the English lines, the card's look and the new asset version
   assert.match(styles, /\.media-proposals-buttons \{\n  display: flex;\n  flex-wrap: wrap;/u);
   // The changed scripts are loaded under a new version.
   for (const asset of [
-    "/locale-en.js?v=20261227-navigation-r5",
+    "/locale-en.js?v=20261228-model-menu",
     "/work-mode.js?v=20261201-compact-header",
     "/assets/20261127-media-v4/app.js",
     "/daily-plan.js?v=20261224-scenes",

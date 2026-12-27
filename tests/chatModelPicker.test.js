@@ -3,14 +3,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   CHAT_MODEL_CHOICES,
+  configuredComparisonCandidates,
   resolveChatModelChoice,
   resolveWorkAgentModel,
   resolveWorkAgentProvider,
 } from "../src/services/workModeService.js";
 
-test("chat model picker offers direct engine/model choices without auto", () => {
-  assert.equal(CHAT_MODEL_CHOICES.some((choice) => choice.id === "auto"), false);
-  for (const choice of CHAT_MODEL_CHOICES) {
+test("chat model picker offers Auto plus direct engine/model choices", () => {
+  assert.equal(CHAT_MODEL_CHOICES.filter(({ id }) => id === "auto").length, 1);
+  for (const choice of CHAT_MODEL_CHOICES.filter(({ id }) => id !== "auto")) {
     assert.ok(resolveWorkAgentProvider(choice.id), choice.id);
     assert.ok(
       ["vertex-gemini", "claude", "grok", "openai", "vertex-open"].includes(
@@ -19,6 +20,15 @@ test("chat model picker offers direct engine/model choices without auto", () => 
       choice.id,
     );
   }
+});
+
+test("blind comparison includes all configured real candidates, including the first Gemini model but never Auto", () => {
+  const all = configuredComparisonCandidates(() => true);
+  assert.deepEqual(all.map(({ id }) => id), CHAT_MODEL_CHOICES.filter(({ id }) => id !== "auto").map(({ id }) => id));
+  const configured = configuredComparisonCandidates(provider => ["vertex-gemini", "claude"].includes(provider));
+  assert.ok(configured.some(({ id }) => id === "vertex-gemini-3.8-flash"));
+  assert.deepEqual([...new Set(configured.map(({ provider }) => provider))], ["vertex-gemini", "claude"]);
+  assert.equal(configuredComparisonCandidates(() => false).length, 0);
 });
 
 test("only known, non-auto model ids are accepted from the chat body", () => {
@@ -48,7 +58,8 @@ test("the header has a model picker and each message sends the choice", () => {
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
   assert.match(html, /id="modelPickerBtn"/);
   assert.match(html, /id="modelPickerMenu"/);
-  assert.match(ui, /fetch\("\/chat\/models"/);
+  assert.match(ui, /load\("\/chat\/models"/);
+  assert.match(ui, /fetch\(path, \{ credentials: "same-origin" \}\)/);
   assert.match(ui, /novariumChatModel/);
   assert.match(app, /model: modelOverride \|\| globalThis\.SynchronUi\?\.chatModel\?\.\(\) \|\| "auto"/);
 });

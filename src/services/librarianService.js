@@ -1,4 +1,5 @@
-import { listProfileMemories } from "./memoryService.js";
+import { createHash } from "node:crypto";
+import { listLibrarianMemorySample } from "./memoryService.js";
 
 // The Avatar's librarian: looks over the person's own memories ("books" of
 // the Library) and reports which look old, repeated or contradictory. It only
@@ -56,47 +57,106 @@ function sameIds(a, b) {
   return a.size === b.size && [...a].every((id) => b.has(id));
 }
 
-export function reviewLibrary(records, { now = Date.now(), staleDays = LIBRARIAN_STALE_DAYS } = {}) {
-  const books = (Array.isArray(records) ? records : [])
-    .filter((record) => record?.id && cleanFact(record.fact) && [undefined, "active"].includes(record.status))
+function revision(record) {
+  return createHash("sha256").update(JSON.stringify([
+    record.id, cleanFact(record.fact), record.scope, record.projectId,
+    record.status, record.readOnly, record.updatedAt, record.validFrom, record.createdAt,
+    record.updateTime, record.source, record.confidence, record.sourceRefs,
+  ])).digest("hex");
+}
+
+// Source references may contain account/session IDs, URLs or third-party
+// record text. A review only needs origin categories, never their identifiers.
+const SOURCE_REF_CATEGORIES = new Set([
+  "conversation", "avatar-profile", "task-run", "task-outcome", "profile-memory",
+  "memory", "email", "gmail", "file", "document", "web", "tool", "mcp",
+  "drive", "google-drive", "calendar", "external", "chatgpt", "claude",
+]);
+const MEMORY_SOURCE_CATEGORIES = new Set([
+  "explicit-chat-command", "confirmed-memory-update", "avatar-automatic",
+  "conversation", "system-canonical", "novarium", "chatgpt", "claude",
+  "gemini", "other",
+]);
+const CONFIDENCE_CATEGORIES = new Set([
+  "user-confirmed", "user-stated", "inferred", "observed", "system",
+]);
+
+function publicSourceRefs(value) {
+  return [...new Set((Array.isArray(value) ? value.slice(0, 8) : []).map((reference) =>
+    SOURCE_REF_CATEGORIES.has(reference?.type) ? reference.type : "other"
+  ))].map((type) => ({ type }));
+}
+
+function evidence(book) {
+  return { id: book.id, fact: book.fact,
+    scope: book.scope, projectId: book.projectId || null,
+    source: book.source, sourceRefs: book.sourceRefs, originalConfidence: book.originalConfidence,
+    lastChangedAt: book.lastChangedAt };
+}
+
+export function reviewLibrary(records, { now = Date.now(), staleDays = LIBRARIAN_STALE_DAYS, limited = false } = {}) {
+  const active = (Array.isArray(records) ? records : [])
+    .filter((record) => record?.id && !record.readOnly && cleanFact(record.fact) && [undefined, "active"].includes(record.status));
+  const books = active
     .slice(0, LIBRARIAN_MAX_RECORDS)
     .map((record) => ({
       id: String(record.id),
       fact: cleanFact(record.fact).slice(0, 300),
       projectId: String(record.projectId || ""),
+      scope: String(record.scope || "personal"),
       time: recordTime(record),
+      exact: cleanFact(record.fact).toLowerCase(),
+      source: MEMORY_SOURCE_CATEGORIES.has(record.source) ? record.source : (record.source ? "other" : null),
+      sourceRefs: publicSourceRefs(record.sourceRefs),
+      originalConfidence: CONFIDENCE_CATEGORIES.has(record.confidence) ? record.confidence : null,
+      lastChangedAt: recordTime(record) === null ? null : new Date(recordTime(record)).toISOString(),
       tokens: librarianTokens(record.fact),
     }));
   const stale = books
     .filter((book) => book.time !== null && now - book.time > staleDays * DAY_MS)
     .sort((a, b) => a.time - b.time)
-    .map(({ id, fact, time }) => ({ id, fact, days: Math.floor((now - time) / DAY_MS) }));
+    .map((book) => ({ ...evidence(book), days: Math.floor((now - book.time) / DAY_MS) }));
   const duplicates = [];
   const conflicts = [];
+  let duplicateCount = 0;
+  let conflictCount = 0;
   for (let i = 0; i < books.length; i += 1) {
     for (let j = i + 1; j < books.length; j += 1) {
       const a = books[i];
       const b = books[j];
-      if (a.projectId !== b.projectId) continue;
+      if (a.id === b.id || a.scope !== b.scope || a.projectId !== b.projectId) continue;
       const words = overlap(a.tokens.words, b.tokens.words);
-      const pair = [{ id: a.id, fact: a.fact }, { id: b.id, fact: b.fact }];
-      if (a.tokens.negated === b.tokens.negated && sameIds(a.tokens.ids, b.tokens.ids) && words >= 0.8) {
-        duplicates.push(pair);
+      if (a.tokens.negated === b.tokens.negated && sameIds(a.tokens.ids, b.tokens.ids) && (a.exact === b.exact || words >= 0.8)) {
+        duplicateCount++;
+        if (duplicates.length < MAX_ITEMS_PER_KIND) duplicates.push([evidence(a), evidence(b)]);
       } else if (
         words >= 0.6 &&
         (a.tokens.negated !== b.tokens.negated ||
           (a.tokens.ids.size > 0 && b.tokens.ids.size > 0 && !sameIds(a.tokens.ids, b.tokens.ids)))
       ) {
-        conflicts.push(pair);
+        conflictCount++;
+        if (conflicts.length < MAX_ITEMS_PER_KIND) conflicts.push([evidence(a), evidence(b)]);
       }
     }
   }
+  // These IDs are display-local, not approval tokens or content fingerprints.
+  const candidate = (kind, sources, confidence, index) => ({
+    id: `${kind}-${index + 1}`,
+    kind, status: "needs_review", confidence, actionAuthority: "none", sources,
+  });
   return {
     total: books.length,
+    coverage: { limited: limited || active.length > books.length, unknownDates: books.filter(({ time }) => time === null).length, maxRecords: LIBRARIAN_MAX_RECORDS },
+    staleDays,
+    candidates: [
+      ...conflicts.slice(0, MAX_ITEMS_PER_KIND).map((pair, index) => candidate("conflict", pair, "low", index)),
+      ...duplicates.slice(0, MAX_ITEMS_PER_KIND).map((pair, index) => candidate("duplicate", pair, "low", index)),
+      ...stale.slice(0, MAX_ITEMS_PER_KIND).map((book, index) => candidate("stale", [book], "dated", index)),
+    ],
     stale: stale.slice(0, MAX_ITEMS_PER_KIND),
     duplicates: duplicates.slice(0, MAX_ITEMS_PER_KIND),
     conflicts: conflicts.slice(0, MAX_ITEMS_PER_KIND),
-    counts: { stale: stale.length, duplicates: duplicates.length, conflicts: conflicts.length },
+    counts: { stale: stale.length, duplicates: duplicateCount, conflicts: conflictCount },
     checkedAt: new Date(now).toISOString(),
   };
 }
@@ -108,36 +168,44 @@ export function renderLibrarianReport(review, { english = false } = {}) {
   const lines = [];
   if (english) {
     lines.push(`Librarian: I looked over ${review.total} memories in your Library.`);
-    if (!counts.stale && !counts.duplicates && !counts.conflicts) lines.push("Nothing looks old, repeated or contradictory.");
+    if (!counts.stale && !counts.duplicates && !counts.conflicts) lines.push("No candidates were found among the records checked.");
     if (counts.conflicts) {
       lines.push(`\nMay contradict each other (${counts.conflicts}):`);
       for (const [a, b] of review.conflicts) lines.push(`- ${quote(a.fact)} ↔ ${quote(b.fact)}`);
     }
     if (counts.duplicates) {
-      lines.push(`\nSay the same thing (${counts.duplicates}):`);
+      lines.push(`\nMay be duplicates (${counts.duplicates}):`);
       for (const [a, b] of review.duplicates) lines.push(`- ${quote(a.fact)} = ${quote(b.fact)}`);
     }
     if (counts.stale) {
-      lines.push(`\nNot updated for over ${LIBRARIAN_STALE_DAYS} days (${counts.stale}):`);
+      lines.push(`\nNot updated for over ${review.staleDays} days (${counts.stale}):`);
       for (const book of review.stale) lines.push(`- ${quote(book.fact)} (${book.days} days)`);
     }
+    if (review.coverage.limited) lines.push("Only a bounded sample was checked.");
+    if (review.coverage.unknownDates) lines.push(`No usable date for ${review.coverage.unknownDates} records.`);
+    lines.push(`Last checked: ${review.checkedAt}.`);
+    lines.push("Age does not imply a memory is false. These are review suggestions only.");
     lines.push("\nNothing was deleted. To remove one, write “forget …”.");
     return lines.join("\n");
   }
   lines.push(`Библиотекарят прегледа ${review.total} спомена в Библиотеката ти.`);
-  if (!counts.stale && !counts.duplicates && !counts.conflicts) lines.push("Няма стари, повтарящи се или противоречиви.");
+  if (!counts.stale && !counts.duplicates && !counts.conflicts) lines.push("Сред прегледаните записи няма сигнали за преглед.");
   if (counts.conflicts) {
     lines.push(`\nМоже да си противоречат (${counts.conflicts}):`);
     for (const [a, b] of review.conflicts) lines.push(`- ${quote(a.fact)} ↔ ${quote(b.fact)}`);
   }
   if (counts.duplicates) {
-    lines.push(`\nКазват едно и също (${counts.duplicates}):`);
+    lines.push(`\nМоже да се повтарят (${counts.duplicates}):`);
     for (const [a, b] of review.duplicates) lines.push(`- ${quote(a.fact)} = ${quote(b.fact)}`);
   }
   if (counts.stale) {
-    lines.push(`\nНе са обновявани над ${LIBRARIAN_STALE_DAYS} дни (${counts.stale}):`);
+    lines.push(`\nНе са обновявани над ${review.staleDays} дни (${counts.stale}):`);
     for (const book of review.stale) lines.push(`- ${quote(book.fact)} (${book.days} дни)`);
   }
+  if (review.coverage.limited) lines.push("Прегледът обхваща ограничена извадка.");
+  if (review.coverage.unknownDates) lines.push(`За ${review.coverage.unknownDates} записа няма установена дата.`);
+  lines.push(`Последен преглед: ${review.checkedAt}.`);
+  lines.push("Стар запис не означава грешен запис. Това са само предложения за преглед.");
   lines.push("\nНищо не е изтрито. Ако искаш да махнеш някой, напиши „забрави …“.");
   return lines.join("\n");
 }
@@ -150,18 +218,21 @@ export function isLibrarianCommand(message) {
   return LIBRARIAN_COMMAND.test(cleanFact(message));
 }
 
-// One review per person a day: a second ask the same day reuses it unless a
-// memory was added or removed in between.
+// Cache computation, not the owner-scoped Firestore read. Edits and changed evidence invalidate it.
 export function createLibrarian({ listMemories, now = () => Date.now(), ttlMs = DAY_MS } = {}) {
   const cache = new Map();
   return {
     async review(ownerId) {
       if (typeof ownerId !== "string" || !ownerId) throw new Error("LIBRARIAN_OWNER_REQUIRED");
-      const records = await listMemories(ownerId);
-      const key = records.map((record) => record?.id).join("|");
+      const value = await listMemories(ownerId);
+      const records = Array.isArray(value) ? value : value?.records;
+      if (!Array.isArray(records)) throw new Error("LIBRARIAN_SAMPLE_UNAVAILABLE");
+      const limited = value?.limited === true || records.length > LIBRARIAN_MAX_RECORDS;
+      const sample = records.slice(0, LIBRARIAN_MAX_RECORDS);
+      const key = JSON.stringify([limited, sample.map((record) => revision(record || {}))]);
       const cached = cache.get(ownerId);
       if (cached && cached.key === key && now() - cached.at < ttlMs) return cached.review;
-      const review = reviewLibrary(records, { now: now() });
+      const review = reviewLibrary(sample, { now: now(), limited });
       cache.set(ownerId, { key, at: now(), review });
       if (cache.size > 1000) cache.delete(cache.keys().next().value);
       return review;
@@ -172,7 +243,7 @@ export function createLibrarian({ listMemories, now = () => Date.now(), ttlMs = 
 let librarian = null;
 export function getLibrarian() {
   librarian ||= createLibrarian({
-    listMemories: (ownerId) => listProfileMemories({ ownerId, includeAutomatic: true }),
+    listMemories: listLibrarianMemorySample,
   });
   return librarian;
 }

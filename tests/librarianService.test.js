@@ -7,6 +7,7 @@ import {
   renderLibrarianReport,
   reviewLibrary,
 } from "../src/services/librarianService.js";
+import { listLibrarianMemorySample, setFirestoreMemoryStoreForTests } from "../src/services/memoryService.js";
 import { createUserLibraryRouter } from "../src/routes/userLibraryRouter.js";
 
 const NOW = Date.parse("2026-12-14T12:00:00Z");
@@ -41,7 +42,7 @@ test("unrelated memories are left alone", () => {
     { id: "b", fact: "Обичам риболов с червена примамка", updatedAt: daysAgo(1) },
   ], { now: NOW });
   assert.deepEqual(review.counts, { stale: 0, duplicates: 0, conflicts: 0 });
-  assert.match(renderLibrarianReport(review), /Няма стари, повтарящи се или противоречиви/u);
+  assert.match(renderLibrarianReport(review), /Сред прегледаните записи няма сигнали/u);
 });
 
 test("the report only reports and tells how to forget", () => {
@@ -90,4 +91,76 @@ test("GET /review answers only with the signed-in person's own report", async ()
   await layer.route.stack[0].handle({ owner: { memoryOwnerId: "alice" }, query: { ownerId: "bob" } }, res);
   assert.deepEqual(seen, ["alice"]);
   assert.deepEqual(res.body, { total: 1 });
+});
+
+test("same-id edits and provenance updates invalidate a bounded account cache", async () => {
+  const values = { alice: [records[5], records[6]], bob: [records[5]] };
+  const librarian = createLibrarian({
+    listMemories: async (ownerId) => ({ records: values[ownerId], limited: true }), now: () => NOW,
+  });
+  const a = await librarian.review("alice");
+  const b = await librarian.review("bob");
+  assert.equal(a.candidates[0].kind, "stale");
+  assert.equal(b.candidates.length, 0);
+  assert.match(renderLibrarianReport(a), /ограничена извадка/u);
+  values.alice[1] = { ...values.alice[1], fact: "Новият факт е проверен днес", updatedAt: daysAgo(1) };
+  const edited = await librarian.review("alice");
+  assert.notEqual(edited, a);
+  assert.equal(edited.candidates.length, 0);
+  values.alice[1] = { ...values.alice[1], sourceRefs: [{ type: "conversation", id: "c2" }] };
+  assert.notEqual(await librarian.review("alice"), edited);
+  assert.equal(await librarian.review("bob"), b);
+});
+
+test("bounded source only reads the requested account and skips history, canonical and mismatched records", async () => {
+  const queries = [];
+  setFirestoreMemoryStoreForTests({
+    listProfileDocuments: async (owner, limit) => {
+      queries.push(["profile", owner, limit]);
+      return [
+        { id: "p1", data: { ownerId: "alice", fact: "Стари факти за библиотеката" } },
+        { id: "p2", data: { ownerId: "alice", fact: "Стари факти за библиотеката" } },
+        { id: "old", data: { ownerId: "alice", fact: "Архивирано", status: "archived" } },
+        { id: "other", data: { ownerId: "bob", fact: "Друг профил" } },
+      ];
+    },
+    listAvatarTopicDocuments: async (owner, limit) => {
+      queries.push(["automatic", owner, limit]);
+      return [{ id: "odd", data: { avatarAutoOwnerId: "bob", source: "avatar-automatic", scope: "personal", fact: "Друг профил" } }];
+    },
+  });
+  try {
+    const sample = await listLibrarianMemorySample("alice");
+    assert.deepEqual(queries, [["profile", "alice", 251], ["automatic", "alice", 251]]);
+    assert.deepEqual(sample.records.map(({ id }) => id), ["p1", "p2"]);
+    const report = reviewLibrary(sample.records, { now: NOW });
+    assert.equal(report.candidates[0].kind, "duplicate");
+    assert.equal(report.candidates[0].actionAuthority, "none");
+    assert.equal(report.coverage.unknownDates, 2);
+  } finally { setFirestoreMemoryStoreForTests(null); }
+});
+
+test("review provenance is category-only, not identifiers, secrets or raw third-party data", async () => {
+  const values = [{
+    id: "p1", fact: "Old memory to check", updatedAt: daysAgo(400),
+    source: "raw-source-token",
+    sourceRefs: [
+      { type: "conversation", id: "owner-private-session" },
+      { type: "gmail", id: "raw-secret-ref", token: "hidden-token" },
+      { type: "secret-typed-identifier", id: "internal-owner-id", raw: "body data" },
+    ],
+    confidence: "opaque-token",
+  }];
+  const service = createLibrarian({ listMemories: async () => values, now: () => NOW });
+  const router = createUserLibraryRouter({ service: {}, librarian: service });
+  const layer = router.stack.find((item) => item.route?.path === "/review");
+  const res = { body: null, statusCode: 200, json(value) { this.body = value; return this; }, status(code) { this.statusCode = code; return this; } };
+  await layer.route.stack[0].handle({ owner: { memoryOwnerId: "alice" } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.stale[0].sourceRefs, [{ type: "conversation" }, { type: "gmail" }, { type: "other" }]);
+  assert.equal(res.body.stale[0].source, "other");
+  assert.equal(res.body.stale[0].originalConfidence, null);
+  const output = JSON.stringify(res.body);
+  assert.doesNotMatch(output, /owner-private-session|raw-secret-ref|hidden-token|secret-typed-identifier|internal-owner-id|body data|raw-source-token|opaque-token|"revision"|[a-f0-9]{64}/u);
+  assert.equal(res.body.candidates[0].id, "stale-1");
 });

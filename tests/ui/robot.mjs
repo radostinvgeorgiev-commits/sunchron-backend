@@ -7,7 +7,7 @@ import { communityCalls } from "./community-calls.mjs";
 import { webPanel } from "./web-panel.mjs";
 import { television } from "./television.mjs";
 import { makeZip } from "./make-zip.mjs";
-import { FULL_DESCRIPTIONS, MEDIA_DESCRIPTIONS, startStubServer } from "./stub-server.mjs";
+import { FULL_DESCRIPTIONS, MEDIA_DESCRIPTIONS, WEB_SEARCH_FIXTURE_QUERY, startStubServer } from "./stub-server.mjs";
 import { appV2 } from "./app-v2.mjs";
 import { ownerConsole } from "./owner-console.mjs";
 import { dmComposer } from "./dm-composer.mjs";
@@ -1133,12 +1133,19 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
   });
   await step(`${label}: търсене в интернет с източници`, async () => {
     await pickSpecialist("secretary");
-    await page.fill("#chatInput", "Какво ново днес?");
-    await page.locator('.assistant-tools [data-tool="web"]').click();
-    await page.waitForTimeout(600);
-    const reply = await last().innerText();
-    expect(reply.includes("Намерен отговор.") && reply.includes("Източник едно"), "няма отговор с източник");
-    expect(!(await page.locator("#chatInput").isDisabled()), "полето остана заключено");
+    expect(!(await page.locator('.assistant-tools [data-tool="web"]').isVisible()), "има отделен дублиращ бутон за търсене");
+    await page.locator("#nvRailMore").click();
+    const more = assistantSheet();
+    expect((await more.getByRole("button", { name: "Търси в интернет", exact: true }).count()) === 0, "има повторно търсене в Още");
+    await more.locator(".v2-sheet-close").click();
+    const before = requests.length;
+    await send(WEB_SEARCH_FIXTURE_QUERY);
+    const source = last().getByRole("link", { name: "Източник едно", exact: true });
+    await source.waitFor({ state: "visible" });
+    await page.waitForFunction(() => !document.getElementById("chatInput").disabled);
+    expect(requests.length === before + 1 && requests.at(-1).message === WEB_SEARCH_FIXTURE_QUERY, "точната заявка не е изпратена веднъж през чата");
+    expect((await last().innerText()).includes("Намерен отговор."), "няма отговор от търсенето");
+    expect((await source.getAttribute("href")) === "https://example.com/a", "липсва точният линк към източника");
   });
   await step(`${label}: „Потвърди“ изпълнява подготвеното събитие`, async () => {
     await send("Създай събитие в календара: Демо | 2026-11-28 10:00 | 30");

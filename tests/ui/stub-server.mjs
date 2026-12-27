@@ -26,6 +26,9 @@ import {
 } from "../../src/services/chatMediaProposals.js";
 import { useEnglishReplyFallback } from "../../src/config/replyLanguage.js";
 import { reviewAvatarTurn } from "../../src/services/avatarChatConversation.js";
+import { formatWebSearchResult, isWebSearchRequest } from "../../src/services/webSearchService.js";
+
+export const WEB_SEARCH_FIXTURE_QUERY = "Потърси в интернет днешните новини.";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "public");
 const json = (res, body, status = 200) => {
@@ -729,6 +732,15 @@ export function startStubServer(port = 0) {
             { provider: "claude", model: "m1", text: "Отговор А." },
             { provider: "gemini", model: "m2", text: "Отговор Б." },
           ] } });
+          return res.end();
+        }
+        // A plain chat request uses the real search-intent predicate and
+        // source formatter. Only the outbound provider result is synthetic.
+        if (b.message === WEB_SEARCH_FIXTURE_QUERY && isWebSearchRequest(b.message)) {
+          const text = formatWebSearchResult({ text: "Намерен отговор.", sources: [{ title: "Източник едно", url: "https://example.com/a" }] });
+          remember(b, text);
+          send("token", { token: text });
+          send("done", { ok: true, capabilities: ["web.search"], provider: "gemini", model: "fixture" });
           return res.end();
         }
         // A prepared write waits for the exact command; the command runs it.

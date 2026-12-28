@@ -26,21 +26,41 @@ function event(response, name) {
   assert.ok(match, response.text);
   return JSON.parse(match[1]);
 }
+// The synthetic fixture deliberately uses the global Vertex location. A
+// parsed exact HTTPS origin and exact fixture paths are required; a hostname
+// in another URL's userinfo, path, query or suffix is never a match.
+const VERTEX_FIXTURE_PATH = "/v1/projects/fixture-auto-project/locations/global";
+const OPEN_FIXTURE_PATH = `${VERTEX_FIXTURE_PATH}/endpoints/openapi/chat/completions`;
+const GEMINI_FIXTURE_PATH = `${VERTEX_FIXTURE_PATH}/publishers/google/models/gemini-3.8-flash:generateContent`;
+function fixtureVertexEndpoint(url) {
+  const parsed = new URL(String(url));
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.hostname !== "aiplatform.googleapis.com" ||
+    parsed.origin !== "https://aiplatform.googleapis.com" ||
+    parsed.username || parsed.password || parsed.port || parsed.search || parsed.hash
+  ) {
+    throw new Error("Blocked non-fixture Vertex origin");
+  }
+  if (parsed.pathname === OPEN_FIXTURE_PATH) return "vertex-open";
+  if (parsed.pathname === GEMINI_FIXTURE_PATH) return "vertex-gemini";
+  throw new Error("Blocked non-fixture Vertex endpoint");
+}
+
 function mockProviders(t, { rejectOpen = null } = {}) {
   const calls = [];
   t.mock.method(GoogleAuth.prototype, "getClient", async () => ({ getRequestHeaders: async () => ({ Authorization: "Bearer fixture" }) }));
   t.mock.method(getProductPlansService(), "usage", async () => ({ remaining: 100 }));
   t.mock.method(getProductPlansService(), "useFreeChat", async () => false);
   t.mock.method(globalThis, "fetch", async (url, opts = {}) => {
-    const link = String(url);
+    const provider = fixtureVertexEndpoint(url);
     const body = JSON.parse(opts.body || "{}");
-    assert.ok(link.includes("aiplatform.googleapis.com"), link);
-    if (link.includes("chat/completions")) {
+    if (provider === "vertex-open") {
       calls.push({ provider: "vertex-open", model: body.model });
       if (rejectOpen) return Response.json({ error: { status: "fixture", message: "fixture" } }, { status: rejectOpen });
       return Response.json({ model: body.model, choices: [{ message: { content: "Synthetic answer" }, finish_reason: "stop" }] });
     }
-    const model = link.match(/models\/([^:/]+):/)?.[1];
+    const model = "gemini-3.8-flash";
     // Internal intent/planning classifiers are separate, not final replies.
     if (body.generationConfig?.responseMimeType === "application/json") {
       return Response.json({ candidates: [{ content: { parts: [{ text: '{"action":"none","calls":[]}' }] } }] });
@@ -50,6 +70,36 @@ function mockProviders(t, { rejectOpen = null } = {}) {
   });
   return calls;
 }
+test("synthetic fetch admits only exact configured Vertex HTTPS endpoints and blocks deceptive URLs", async (t) => {
+  const calls = mockProviders(t);
+  const request = { body: JSON.stringify({ model: "fixture-model" }) };
+  const expected = "https://aiplatform.googleapis.com";
+  for (const deceptive of [
+    `https://aiplatform.googleapis.com.evil.example${OPEN_FIXTURE_PATH}`,
+    `https://evil.example/aiplatform.googleapis.com${OPEN_FIXTURE_PATH}`,
+    `https://evil.example/?next=${expected}${OPEN_FIXTURE_PATH}`,
+    `https://aiplatform.googleapis.com@evil.example${OPEN_FIXTURE_PATH}`,
+    `https://user:password@aiplatform.googleapis.com${OPEN_FIXTURE_PATH}`,
+    `http://aiplatform.googleapis.com${OPEN_FIXTURE_PATH}`,
+    `https://aiplatform.googleapis.com:444${OPEN_FIXTURE_PATH}`,
+    `https://aiplatform.googleapis.com.${OPEN_FIXTURE_PATH}`,
+    `https://europe-west1-aiplatform.googleapis.com${OPEN_FIXTURE_PATH}`,
+    `${expected}/wrong${OPEN_FIXTURE_PATH}`,
+    `${expected}/wrong?endpoint=${OPEN_FIXTURE_PATH}`,
+    `${expected}${OPEN_FIXTURE_PATH}?redirect=https://evil.example`,
+    "not-an-absolute-url",
+  ]) {
+    await assert.rejects(globalThis.fetch(deceptive, request));
+  }
+  assert.deepEqual(calls, [], "blocked URLs never reach synthetic provider handling");
+  assert.equal((await globalThis.fetch(expected + OPEN_FIXTURE_PATH, request)).ok, true);
+  assert.equal((await globalThis.fetch(expected + GEMINI_FIXTURE_PATH, request)).ok, true);
+  assert.deepEqual(calls, [
+    { provider: "vertex-open", model: "fixture-model" },
+    { provider: "vertex-gemini", model: "gemini-3.8-flash" },
+  ]);
+});
+
 const code = "Explain this snippet, without tools:\n```js\nconst n = 1;\n```";
 
 test("actual member and owner chat Auto selects one configured text model, manual Gemini stays manual", async (t) => {

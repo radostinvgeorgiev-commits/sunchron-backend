@@ -38,7 +38,7 @@ test("a 15-minute call between two accounts on one address is not rate limited",
   await client
     .post(room)
     .set("test-user", "first")
-    .send({ type: "offer", payload: { type: "offer" }, peer: userHandleFor(users.second.email) })
+    .send({ type: "offer", payload: { type: "offer", sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" }, peer: userHandleFor(users.second.email) })
     .expect(200);
   const pollsPerSide = Math.ceil((15 * 60) / 1.1);
   for (let poll = 0; poll < pollsPerSide; poll += 1) {

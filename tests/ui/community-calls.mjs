@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import express from "express";
 import { createDirectMessageRouter } from "../../src/routes/directMessageRouter.js";
-import { DirectMessageService, userHandleFor } from "../../src/services/directMessageService.js";
+import { DirectMessageService, directMessageHandleForOwner, userHandleFor } from "../../src/services/directMessageService.js";
 import { createLocalDocumentStore } from "../../src/services/localDocumentStore.js";
 
 export async function communityCalls(browser, origin) {
@@ -45,6 +45,15 @@ export async function communityCalls(browser, origin) {
           dictate(transcript) { this.onresult?.({ resultIndex: 0, results: [[{ transcript }]] }); }
         };
       }
+    });
+    // The real authentication response now binds global DM alerts to the
+    // verified shell identity. Match that identity to this synthetic router,
+    // not the unrelated generic robot profile.
+    await page.route("**/api/auth/session", async (route) => {
+      const response = await route.fetch();
+      const session = await response.json();
+      const identity = id === "alice" ? alice : bob;
+      await route.fulfill({ json: { ...session, user: { ...session.user, dmHandle: directMessageHandleForOwner(identity) } } });
     });
     await page.route("**/api/dm**", async (route) => {
       const request = route.request();

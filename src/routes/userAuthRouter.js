@@ -20,6 +20,7 @@ import {
 } from "../services/githubOAuthService.js";
 import { linkPrimaryOwnerAccount } from "../services/testerAccessService.js";
 import { resolveRequestIdentity } from "../middleware/ownerAuth.js";
+import { directMessageHandleForOwner } from "../services/directMessageService.js";
 import {
   clearGoogleSignInStateCookie,
   finishGoogleSignIn,
@@ -96,6 +97,9 @@ router.get("/session", async (req, res) => {
             displayName: identity.displayName,
             role: identity.role,
             authProvider: identity.authProvider,
+            // Opaque current DM handle from the same verified owner mapping.
+            // Used only to fence the shell against a later cookie/account change.
+            dmHandle: directMessageHandleForOwner(identity),
           }
         : null,
     });

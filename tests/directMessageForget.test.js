@@ -337,12 +337,12 @@ test("hang-up deletes offers, answers, network candidates and captions at once; 
   const { send, read } = callApi(store, clock);
   const room = "nv2_room-alice-bob";
   const otherRoom = "nv2_room-carol-dave";
-  await send("alice", room, { type: "offer", payload: { type: "offer", sdp: "o=alice 198.51.100.4" }, peer: handle(bob) }).expect(200);
+  await send("alice", room, { type: "offer", payload: { type: "offer", sdp: "v=0\r\no=alice 198.51.100.4\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" }, peer: handle(bob) }).expect(200);
   await send("bob", room, { type: "answer", payload: { type: "answer", sdp: "o=bob 198.51.100.9" } }).expect(200);
   await send("alice", room, { type: "ice", payload: { candidate: "candidate:1 1 udp 1 203.0.113.7 54400 typ srflx" } }).expect(200);
   await send("alice", room, { type: "caption", payload: "Лична реплика" }).expect(200);
   // Another call, between other people, at the same time.
-  await send("carol", otherRoom, { type: "offer", payload: { type: "offer", sdp: "o=carol" }, peer: handle(dave) }).expect(200);
+  await send("carol", otherRoom, { type: "offer", payload: { type: "offer", sdp: "v=0\r\no=carol\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" }, peer: handle(dave) }).expect(200);
 
   clock.now += 30_000;
   const hangup = await send("bob", room, {
@@ -385,7 +385,7 @@ test("hang-up deletes offers, answers, network candidates and captions at once; 
   // The other call is untouched.
   const untouched = (await store.get(RTC, otherRoom)).data;
   assert.equal(untouched.ended, false);
-  assert.equal(untouched.offerEvent.payload.sdp, "o=carol");
+  assert.equal(untouched.offerEvent.payload.sdp, "v=0\r\no=carol\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n");
 });
 
 test("a late caption or network candidate does not remove the room before the other person reads how the call ended", async () => {
@@ -395,7 +395,7 @@ test("a late caption or network candidate does not remove the room before the ot
 
   // Bob hangs up while Alice's last caption ("Чао") is still on its way.
   const room = "nv2_late-caption";
-  await send("alice", room, { type: "offer", payload: { type: "offer", sdp: "o=alice" }, peer: handle(bob) }).expect(200);
+  await send("alice", room, { type: "offer", payload: { type: "offer", sdp: "v=0\r\no=alice\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" }, peer: handle(bob) }).expect(200);
   await send("bob", room, { type: "answer", payload: { type: "answer", sdp: "o=bob" } }).expect(200);
   const hangup = await send("bob", room, { type: "hangup", payload: {} }).expect(200);
   await send("alice", room, { type: "caption", payload: "Чао" }).expect(410);
@@ -403,7 +403,7 @@ test("a late caption or network candidate does not remove the room before the ot
   // Any other late signal from Alice is refused the same way and kept out.
   await send("alice", room, { type: "ice", payload: { candidate: "candidate:2 1 udp 1 203.0.113.8 54401 typ srflx" } }).expect(410);
   await send("alice", room, { type: "answer", payload: { type: "answer", sdp: "o=late" } }).expect(410);
-  await send("alice", room, { type: "offer", payload: { type: "offer", sdp: "o=again" } }).expect(410);
+  await send("alice", room, { type: "offer", payload: { type: "offer", sdp: "v=0\r\no=again\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" } }).expect(410);
   const marker = (await store.get(RTC, room))?.data;
   assert.ok(marker, "the end marker must wait for Alice's read");
   const kept = JSON.stringify(marker);
@@ -417,7 +417,7 @@ test("a late caption or network candidate does not remove the room before the ot
   // A decline crosses the caller's trickled network candidate: the caller
   // still learns that the call was declined.
   const declinedRoom = "nv2_declined";
-  await send("alice", declinedRoom, { type: "offer", payload: { type: "offer" }, peer: handle(bob) }).expect(200);
+  await send("alice", declinedRoom, { type: "offer", payload: { type: "offer", sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" }, peer: handle(bob) }).expect(200);
   const decline = await send("bob", declinedRoom, { type: "hangup", payload: { declined: true } }).expect(200);
   await send("alice", declinedRoom, { type: "ice", payload: { candidate: "candidate:3 1 udp 1 203.0.113.9 54402 typ srflx" } }).expect(410);
   assert.ok(await store.get(RTC, declinedRoom));
@@ -431,7 +431,7 @@ test("a second hang-up removes the room; a late signal from the one who hung up 
   const store = createLocalDocumentStore();
   const clock = { now: Date.UTC(2026, 11, 3, 12) };
   const { send } = callApi(store, clock);
-  await send("alice", "nv2_both", { type: "offer", payload: { type: "offer" }, peer: handle(bob) }).expect(200);
+  await send("alice", "nv2_both", { type: "offer", payload: { type: "offer", sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n" }, peer: handle(bob) }).expect(200);
   await send("alice", "nv2_both", { type: "hangup", payload: {} }).expect(200);
   await send("alice", "nv2_both", { type: "caption", payload: "късно" }).expect(410);
   assert.ok(await store.get(RTC, "nv2_both"));

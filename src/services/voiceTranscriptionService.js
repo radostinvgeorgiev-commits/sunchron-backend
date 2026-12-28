@@ -1,6 +1,7 @@
 import { requestAiResponse } from "./novariumService.js";
 import { isVertexAiConfigured, resolveVertexAiModel } from "./vertexAiGeminiService.js";
-import { reservePublicAiVoice } from "./publicAiBudget.js";
+import { runPublicAiMediaAdapter } from "./publicAiBudget.js";
+import { decodeCanonicalBase64, declaredMediaSignature } from "../utils/mediaPayload.js";
 import { ProductError } from "./productPlansService.js";
 
 // Speech to text on the server, for phones where the browser's own speech
@@ -36,10 +37,12 @@ export function parseAudioPayload({ audio, mimeType } = {}) {
   if (typeof audio !== "string" || !audio || audio.length > Math.ceil((MAX_AUDIO_BYTES * 4) / 3) + 8) {
     throw new VoiceError("Записът е празен или твърде дълъг (до около 2 минути).", 413, "VOICE_SIZE");
   }
-  const bytes = Buffer.from(audio, "base64");
+  const bytes = decodeCanonicalBase64(audio);
+  if (!bytes) throw new VoiceError("Записът не е във валиден base64 формат.", 400, "VOICE_INVALID_AUDIO");
   if (bytes.length < 200 || bytes.length > MAX_AUDIO_BYTES) {
     throw new VoiceError("Записът е празен или твърде дълъг (до около 2 минути).", 413, "VOICE_SIZE");
   }
+  if (!declaredMediaSignature(bytes, type)) throw new VoiceError("Записът не отговаря на посочения аудио формат.", 415, "VOICE_FORMAT");
   return { bytes, type, extension: AUDIO_TYPES.get(type) };
 }
 
@@ -49,22 +52,22 @@ function languageCode(language) {
 }
 
 async function transcribeWithVertex({ bytes, type, language, env, fetchImpl, signal, authClient }) {
-  const model = env.GEMINI_TRANSCRIBE_MODEL || resolveVertexAiModel(env);
-  await reservePublicAiVoice("vertex-gemini", model);
-  const response = await requestAiResponse({
+  const model = String(env.GEMINI_TRANSCRIBE_MODEL || "").trim() || resolveVertexAiModel(env);
+  const input = [{
+    role: "user",
+    content: `Запиши точно казаното в аудиото като текст (език: ${languageCode(language)}). Върни само текста, без обяснения. Ако няма реч, върни празен отговор.`,
+  }];
+  const response = await runPublicAiMediaAdapter("voice", "vertex-gemini", model, input, () => requestAiResponse({
     provider: "vertex-gemini",
     env,
     model,
-    input: [{
-      role: "user",
-      content: `Запиши точно казаното в аудиото като текст (език: ${languageCode(language)}). Върни само текста, без обяснения. Ако няма реч, върни празен отговор.`,
-    }],
+    input,
     fetchImpl,
     signal,
     authClient,
     mediaParts: [{ inlineData: { mimeType: type, data: bytes.toString("base64") } }],
     maxOutputTokens: 1024,
-  });
+  }));
   return { text: String(response?.text || "").trim(), provider: "vertex-gemini", model: response?.model || model };
 }
 
@@ -84,6 +87,8 @@ export async function transcribeVoice(payload, { env = process.env, fetchImpl = 
     });
   } catch (error) {
     if (error instanceof ProductError) throw error;
+    if (error?.code === "VERTEX_GEMINI_EMPTY_RESPONSE")
+      throw new VoiceError("Не получих текст от записа. Опитай отново с ясен говор.", 422, "VOICE_NO_TEXT");
     console.error(`[Voice] Vertex failed: ${error?.code || error?.name || "error"}`);
     throw error instanceof VoiceError
       ? error

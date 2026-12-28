@@ -7,11 +7,14 @@ import {
   transcribeVoice,
 } from "../src/services/voiceTranscriptionService.js";
 
-const audio = Buffer.alloc(2000, 7).toString("base64");
+const audioBytes = Buffer.alloc(2000, 7);
+audioBytes.writeUInt32BE(24, 0); audioBytes.write("ftyp", 4);
+const audio = audioBytes.toString("base64");
+const webm = Buffer.concat([Buffer.from([0x1a,0x45,0xdf,0xa3]), Buffer.alloc(1996, 7)]).toString("base64");
 
 test("only known audio formats and sizes are accepted", () => {
   assert.equal(parseAudioPayload({ audio, mimeType: "audio/mp4" }).extension, "mp4");
-  assert.equal(parseAudioPayload({ audio, mimeType: "audio/webm;codecs=opus" }).type, "audio/webm");
+  assert.equal(parseAudioPayload({ audio: webm, mimeType: "audio/webm;codecs=opus" }).type, "audio/webm");
   assert.throws(() => parseAudioPayload({ audio, mimeType: "video/mp4" }), { code: "VOICE_FORMAT" });
   assert.throws(() => parseAudioPayload({ audio: "", mimeType: "audio/mp4" }), { code: "VOICE_SIZE" });
   assert.throws(

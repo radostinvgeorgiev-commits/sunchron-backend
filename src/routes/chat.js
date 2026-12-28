@@ -3819,10 +3819,6 @@ async function answerShortYesToMedia(
 }
 
 router.post("/chat", async (req, res) => {
-  if (typeof req.body?.message === "string" && req.body.message.trim()) {
-    recordActivity({ messages: 1 });
-    recordActiveUser(req.owner?.id || req.owner?.memoryOwnerId);
-  }
   const openAiApiKey = process.env.OPENAI_API_KEY;
   const geminiApiKey = process.env.GEMINI_API_KEY;
   const {
@@ -3845,6 +3841,21 @@ router.post("/chat", async (req, res) => {
     workspaceContext,
     ownerRepositoryAnalysisConsent,
   } = req.body || {};
+  // Reject malformed attachments before any activity count, restoration,
+  // memory confirmation/prepare, tool execution or billed provider work.
+  // The actual vision adapter validates the same bytes again at execution.
+  if (image) {
+    try {
+      validateImageInput(image);
+    } catch (error) {
+      const status = error instanceof ImageServiceError ? error.status : 400;
+      return res.status(status).json({ error: error.message });
+    }
+  }
+  if (typeof message === "string" && message.trim()) {
+    recordActivity({ messages: 1 });
+    recordActiveUser(req.owner?.id || req.owner?.memoryOwnerId);
+  }
   // Only this account's own Google connection is used: this browser's, or
   // the account's newest one, which this browser then keeps (the person
   // connected on the other name of the site or in another browser). The same
@@ -5196,14 +5207,6 @@ router.post("/chat", async (req, res) => {
     knowledge,
   );
 
-  if (image) {
-    try {
-      validateImageInput(image);
-    } catch (error) {
-      const status = error instanceof ImageServiceError ? error.status : 400;
-      return res.status(status).json({ error: error.message });
-    }
-  }
 
   const codeTaskConfirmationId = extractCodeTaskConfirmationId(cleanMessage);
   const taskConfirmationId = extractTaskConfirmationId(cleanMessage);
@@ -5423,9 +5426,9 @@ router.post("/chat", async (req, res) => {
     } catch (error) {
       logSafeError("[Vision] Chat request failure", error);
       sendEvent("error", {
-        status: error instanceof ImageServiceError ? error.status : 502,
+        status: error instanceof ImageServiceError || error instanceof ProductError ? error.status : 502,
         message:
-          error instanceof ImageServiceError
+          error instanceof ImageServiceError || error instanceof ProductError
             ? error.message
             : "Снимката не можа да бъде разпозната. Опитай отново.",
       });

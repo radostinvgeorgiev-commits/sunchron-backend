@@ -25,6 +25,10 @@ const schema = (properties, required) => ({
   required,
   additionalProperties: false,
 });
+// This local calculation supports only this reviewed set of currencies with
+// two-decimal minor units. No generic ISO-code inference or conversion.
+const UNIT_ECONOMICS_CURRENCIES = Object.freeze(["EUR", "BGN", "USD", "GBP"]);
+const unitEconomicsCurrenciesLabel = UNIT_ECONOMICS_CURRENCIES.join(", ");
 const inputSchemas = {
   "secretary/calendar-plan": schema(
     { note: field("Допълнителен приоритет", 500) },
@@ -60,7 +64,7 @@ const inputSchemas = {
   ),
   "business/unit-economics-report": schema(
     {
-      currency: field("Валута (EUR, BGN и др.)", 3),
+      currency: field(`Валута (само ${unitEconomicsCurrenciesLabel})`, 3),
       price: field("Нетна продажна цена за брой", 13),
       variableCost: field("Променлив разход за брой", 13),
       fixedCosts: field("Месечни постоянни разходи", 13),
@@ -131,7 +135,7 @@ const definitions = [
     avatarIntake: "verified-preview",
     specialist: "business",
     title: "Сметка на цена, марж и рентабилност",
-    description: "Изчислява месечен резултат и минимален брой продажби по въведени цена, разходи и количество. Без данъчна или инвестиционна оценка.",
+    description: "Изчислява месечен резултат и минимален брой продажби по въведени цена, разходи и количество. Само EUR, BGN, USD, GBP; без превалутиране, данъчна или инвестиционна оценка.",
     capabilities: [],
     artifactType: "text/plain",
     tools: ["personal-unit-economics"],
@@ -651,8 +655,10 @@ function marketingOutput(input, date, at) {
 // future sales or conversions. A nonpositive contribution has no finite
 // positive break-even volume (zero fixed cost is a separate edge case).
 function unitEconomics(input) {
-  if (!/^[A-Z]{3}$/u.test(input.currency) || !/^\d{1,9}$/u.test(input.quantity))
-    throw invalid("Посочи трибуквен код на валута и цял брой продажби.");
+  if (!UNIT_ECONOMICS_CURRENCIES.includes(input.currency))
+    throw invalid(`Поддържани валути с два десетични знака: ${unitEconomicsCurrenciesLabel}. Без превалутиране.`);
+  if (!/^\d{1,9}$/u.test(input.quantity))
+    throw invalid("Посочи цял брой продажби.");
   const price = cents(input.price), variable = cents(input.variableCost),
     fixed = cents(input.fixedCosts), quantity = BigInt(input.quantity);
   if (price <= 0n || variable < 0n || fixed < 0n)
@@ -674,7 +680,7 @@ function unitEconomics(input) {
 function unitEconomicsOutput(input, at) {
   const result = unitEconomics(input);
   const proof = { ...result, inputSha256: sha(JSON.stringify(input)), checkedAt: at,
-    assumption: "Една валута; планови количества; цена и разходи на еднаква нетна база; без данъци, финансиране, други приходи или прогноза." };
+    assumption: "Една валута от EUR, BGN, USD, GBP с два десетични знака; без превалутиране; планови количества; цена и разходи на еднаква нетна база; без данъци, финансиране, други приходи или прогноза." };
   const labels = [
     ["Месечни продажби (брой)", result.quantity],
     ["Приходи", result.revenue], ["Променливи разходи общо", result.variableTotal],

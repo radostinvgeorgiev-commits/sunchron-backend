@@ -553,6 +553,7 @@ test("owner and member prepare exact business and meeting workflow previews, run
   }
   for(const [workflow,input] of [
     ["business/unit-economics-report",{currency:"EUR",price:"0",variableCost:"0",fixedCosts:"0",quantity:"0"}],
+    ...["JPY","KWD","ZZZ"].map(currency=>["business/unit-economics-report",{currency,price:"5.00",variableCost:"2.00",fixedCosts:"3.00",quantity:"1"}]),
     ["business/meeting-action-register",{title:"Bad date",actions:"Fixture | Test | 2027-02-29"}],
   ]) await write(api,"post","/api/personal-skills/assistant/preview","alice",{workflow,input,permissions:[],timezone:"Europe/Sofia",idempotencyKey:"invalid-fixture-key-12345"}).expect(400);
 });

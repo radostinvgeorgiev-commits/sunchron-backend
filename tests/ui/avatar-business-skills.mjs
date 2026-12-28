@@ -42,10 +42,11 @@ try{
       }
       await page.locator("#composerAvatarTaskBtn").click();
       const spec=role==="owner"
-        ? {id:"business/unit-economics-report", title:"Сметка на цена, марж и рентабилност", fields:{currency:"EUR",price:"12.30",variableCost:"5.10",fixedCosts:"100.01",quantity:"20"}, report:"unit-economics.txt",expected:"Месечен оперативен резултат: 43.99",tool:"personal-unit-economics"}
+        ? {id:"business/unit-economics-report", title:"Сметка на цена, марж и рентабилност", fields:{currency:"BGN",price:"12.30",variableCost:"5.10",fixedCosts:"100.01",quantity:"20"}, report:"unit-economics.txt",expected:"Месечен оперативен резултат: 43.99",tool:"personal-unit-economics"}
         : {id:"business/meeting-action-register",title:"Регистър на задачи от среща",fields:{title:"Synthetic meeting",decisions:"Test decision",actions:"Check fixture | Tester | 2027-01-31\nReview totals | |"},report:"meeting-register.txt",expected:"Check fixture | Tester | 2027-01-31",tool:"personal-meeting-register"};
       const skill=page.locator(`[data-v2-personal-skill="${spec.id}"]`);
       await skill.getByRole("button",{name:"Подготви лична задача"}).click();
+      if(role==="owner") assert.match(await skill.innerText(), /Валута \(само EUR, BGN, USD, GBP\)/u);
       for(const [name,value] of Object.entries(spec.fields)) await skill.locator(`[name="${name}"]`).fill(value);
       await skill.getByRole("button",{name:/Прегледай предложение/}).click();
       await skill.getByRole("button",{name:/Потвърди и подготви/}).waitFor();

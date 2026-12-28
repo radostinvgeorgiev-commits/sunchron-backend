@@ -795,3 +795,25 @@ test("unit economics uses bounded integer minor units, rounded margin and honest
     assert.deepEqual([proof.operatingResult,proof.breakEvenUnits,proof.contributionMarginPercent],expected);
   }
 });
+
+test("unit economics accepts only explicit supported two-decimal currencies; unsupported codes never create jobs", async () => {
+  const service = make();
+  const input = { currency: "EUR", price: "1.01", variableCost: "0.01", fixedCosts: "0.01", quantity: "1" };
+  const makeRequest = currency => ({
+    ...base, skillId: "business/unit-economics-report", input: { ...input, currency },
+    idempotencyKey: "unit-currency-regression-" + currency,
+  });
+  for (const currency of ["EUR", "BGN", "USD", "GBP"]) {
+    const job = await service.create("alice", makeRequest(currency));
+    const completed = await service.run("alice", job.id);
+    assert.equal(completed.status, "completed");
+    const proof = JSON.parse(await artifactText(service, "alice", completed, "evidence"));
+    assert.deepEqual([proof.currency, proof.operatingResult, proof.breakEvenUnits], [currency, "0.99", "1"]);
+    assert.equal(completed.result.costUnits, 0);
+    assert.equal(completed.result.aiProviderCalled, false);
+  }
+  for (const currency of ["JPY", "KWD", "ZZZ", "eur"]) {
+    await assert.rejects(() => service.create("bob", makeRequest(currency)), { code: "PERSONAL_SKILL_INVALID" });
+  }
+  assert.deepEqual(await service.list("bob"), []);
+});

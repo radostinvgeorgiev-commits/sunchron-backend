@@ -1441,14 +1441,17 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
   // subject/body may contain contact instructions or conditional prose.
   const emailSend = parseEmailSendRequest(message);
   if (emailSend) return [{ capability: "mail.send", action: "mail.send", message, input: emailSend }];
+  if (toolIntentTextOnly(message, { trustedContinuation, offer })) return [];
+  const trustedStep = trustedContinuation ? shortYesStepText(message) : "";
+  const scopedWebCommand = (trustedStep && (quotedCommandFromTrustedStep(trustedStep) || trustedStep)) || message;
+  if (standaloneOuterWebQuery(scopedWebCommand)) return [{ capability: "web.search", action: "web.read", message: scopedWebCommand }];
   // A quoted/contact instruction discussed as text is not consent for a
   // private read. A real user's short yes to the authenticated preceding
   // next-step may run that one quoted contact command; a magic text prefix
   // typed by the client is not a trusted continuation.
-  if (isNonExecutableContactText(message)) {
-    const query = trustedContinuation ? contactQueryFromTrustedStep(shortYesStepText(message)) : "";
-    return query ? [{ capability: "contacts.read", action: "contacts.read", message: query }] : [];
-  }
+  const trustedContact = trustedContinuation ? contactQueryFromTrustedStep(shortYesStepText(message)) : "";
+  if (trustedContact) return [{ capability: "contacts.read", action: "contacts.read", message: trustedContact }];
+  if (isNonExecutableContactText(message)) return [];
   const runtimeLogRequest = detectRuntimeLogRequest(message);
   if (runtimeLogRequest && !hasExplicitNoToolBoundary(message)) return [runtimeLogRequest];
   // An authenticated short yes runs the saved offered step, whose actual
@@ -1891,8 +1894,9 @@ export function detectExplicitPersonalToolReads(message) {
   const clean = typeof message === "string" ? message.trim() : "";
   const framed = clean.match(PERSONAL_TOOL_PREFIX);
   const command = framed ? clean.slice(framed[0].length) : clean;
-  if (!PERSONAL_READ_COMMAND.test(command) || PERSONAL_READ_MIXED.test(command) ||
-      splitCapabilitySubtasks(command).length !== 1 ||
+  const outerCommand = maskIntentQuotes(command);
+  if (toolIntentTextOnly(clean) || !PERSONAL_READ_COMMAND.test(command) || PERSONAL_READ_MIXED.test(outerCommand) ||
+      splitCapabilitySubtasks(outerCommand).length !== 1 ||
       hasExplicitNoToolBoundary(clean) || /(?:without\s+(?:using\s+)?tools|do\s+not\s+use\s+tools)/iu.test(clean) ||
       isMultiEngineCouncilRequest(clean) || /```/u.test(clean) ||
       isToolInventoryMessage(splitCapabilitySubtasks(clean))) return [];
@@ -2431,7 +2435,7 @@ export async function readPlainWordsPlan({
   vertexReady = isVertexAiConfigured(),
 } = {}) {
   const text = typeof message === "string" ? message.trim() : "";
-  if (!text || isNonExecutableContactText(text) || (!apiKey && !geminiApiKey && !vertexReady)) return NO_PLAIN_WORDS;
+  if (!text || toolIntentTextOnly(text) || isNonExecutableContactText(text) || (!apiKey && !geminiApiKey && !vertexReady)) return NO_PLAIN_WORDS;
   // An exact command keeps its own path: the tool detector reads it.
   if (parseEmailSendRequest(task) || parseContactCreateRequest(task)) return NO_PLAIN_WORDS;
   const conversation = Array.isArray(turns) ? turns : [];
@@ -2715,16 +2719,82 @@ const CONTACT_AFTER_HEAD = /^(?:(?:ми|ме|me)\s+)?(?:(?:в|във|от|сре
 const CONTACT_BEFORE_TAIL = /\s+(?:в|във|от|сред|между|in|from|among)\s+(?:(?:моите|мои|my)\s+)?(?:google\s+)?(?:контакт(?:а|ът|и|ите)?|contacts?)(?:\s+(?:ми|my))?[\s„“”«»"'‘’?.!,;:]*$/iu;
 const CAPABILITY_META_ACTION = /^(?:(?:моля|please)[,\s]+)?(?:преведи|цитирай|обясни|анализирай|резюмирай|translate|quote|explain|analy[sz]e|summari[sz]e)(?=[:\s])/iu;
 const CONTACT_QUERY_EMBEDDED_COMMAND = /(?<![\p{L}\p{N}])(?:намери|потърси|търси|покажи|прочети|изпрати|създай|изтрий|преведи|цитирай|find|search|show|read|send|create|delete|translate|quote)(?![\p{L}\p{N}])/iu;
-const CAPABILITY_META_TEXT = /^(?:(?:моля|please)[,\s]+)?(?:(?:покажи|дай|прочети|напиши|преведи|цитирай|обясни|анализирай|резюмирай|show|give|read|write|translate|quote|explain|analy[sz]e|summari[sz]e)\s+(?:(?:ми|ме|me|the|an?|another)\s+)*(?:текст(?:а|ът)?|думите|израз(?:а|ът)?|следното|пример(?:а|ен|на|но|и)?|фраз(?:а|ата)|цитат(?:а|ът)?|команд(?:а|ата)|инструкци(?:я|ята)|example|text|words|phrase|quote|command|instruction)|(?:какво\s+означава|как\s+да\s+напиша|what\s+does|how\s+would\s+I\s+write|what\s+is\s+an\s+example))(?!\p{L})/iu;
+const CAPABILITY_META_TEXT = /^(?:(?:моля|please)[,\s]+)?(?:(?:покажи|дай|прочети|напиши|преведи|цитирай|обясни|анализирай|резюмирай|show|give|read|write|translate|quote|explain|analy[sz]e|summari[sz]e)\s+(?:(?:ми|ме|me|the|an?|another)\s+)*(?:текст(?:а|ът)?|думите|израз(?:а|ът)?|следното|пример(?:а|ен|на|но|и)?|фраз(?:а|ата)|цитат(?:а|ът)?|команд(?:а|ата)|инструкци(?:я|ята)|example|text|words|phrase|quote|command|instruction))(?!\p{L})/iu;
+const CAPABILITY_META_QUESTION = /^(?:(?:моля|please)[,\s]+)?(?:какво\s+означава|как\s+да\s+напиша|what\s+does|how\s+would\s+I\s+write|what\s+is\s+an\s+example)(?!\p{L})/iu;
 const CAPABILITY_QUOTED_TEXT = /„([^“”]*)[“”]|“([^”]*)”|«([^»]*)»|"([^"]*)"|‘([^’]*)’|'([^']*)'|`([^`]*)`/gu;
 const CONTACT_CONDITIONAL = /(?<![\p{L}\p{N}])(?:ако|if|unless|когато)(?![\p{L}\p{N}])/iu;
+
+// A tool request is an instruction for this turn, not a quoted example or
+// text copied from the server's continuation wrapper. The same boundary is
+// applied before both the deterministic detector and model-planned tools.
+// Structured email is opaque: its literal subject/body is not a command.
+function maskIntentQuotes(message) {
+  return String(message || "").replace(CAPABILITY_QUOTED_TEXT, match => " ".repeat(match.length));
+}
+
+function quotedIntentCommand(text) {
+  for (const match of text.matchAll(CAPABILITY_QUOTED_TEXT)) {
+    const quoted = match.slice(1).find(part => part !== undefined)?.trim() || "";
+    if (PERSONAL_READ_COMMAND.test(quoted)) return true;
+  }
+  return false;
+}
+
+function standaloneOuterWebQuery(message) {
+  const text = typeof message === "string" ? message.trim() : "";
+  const framed = text.match(PERSONAL_TOOL_PREFIX);
+  if (framed && !/(?:интернет|web)/iu.test(framed.groups.tool)) return false;
+  const command = framed ? text.slice(framed[0].length) : text;
+  if (!WEB_QUERY_HEAD.test(command)) return false;
+  const outer = maskIntentQuotes(command);
+  return isWebSearchRequest(outer) &&
+    !PERSONAL_READ_MIXED.test(outer) && splitCapabilitySubtasks(outer).length === 1 &&
+    !asksForWeather(outer) && !isMultiEngineCouncilRequest(outer) &&
+    !/(?:ако\s+(?:можеш|имаш\s+достъп)|if\s+you\s+can)/iu.test(outer);
+}
+
+function toolIntentTextOnly(message, { trustedContinuation = false, offer = false } = {}) {
+  const text = typeof message === "string" ? message.trim() : "";
+  if (!text || parseEmailSendRequest(text)) return false;
+  if (text.includes(SHORT_YES_CONTEXT)) {
+    const step = trustedContinuation ? shortYesStepText(text) : "";
+    if (!step) return true;
+    const actualCommand = quotedCommandFromTrustedStep(step) || step;
+    return toolIntentTextOnly(actualCommand);
+  }
+  const outer = maskIntentQuotes(text);
+  if (hasExplicitNoToolBoundary(outer) || /(?:without\s+(?:using\s+)?(?:any\s+)?tools|do\s+not\s+use\s+(?:any\s+)?tools|без\s+инструменти)/iu.test(outer)) return true;
+  const display = text.match(CAPABILITY_META_TEXT);
+  const meta = text.match(CAPABILITY_META_ACTION) || text.match(CAPABILITY_META_QUESTION);
+  const prefix = display || meta;
+  const quotedCommand = quotedIntentCommand(text);
+  if (prefix) {
+    const operand = text.slice(prefix[0].length).replace(/^[:\s]+/u, "");
+    // Displaying an example/phrase/command is text. A request to analyze,
+    // summarize or translate an actual resource is not: only a nested
+    // imperative (literal quoted or introduced after the text marker) is.
+    if (display && !/(?:текст(?:а|ът)?|text)$/iu.test(display[0])) return true;
+    const afterColon = operand.includes(":") ? operand.slice(operand.indexOf(":") + 1).trim() : "";
+    if (quotedCommand || PERSONAL_READ_COMMAND.test(operand) || PERSONAL_READ_COMMAND.test(afterColon)) return true;
+  }
+  if (quotedCommand && !offer) {
+    // A public search's quoted terms are data, even when they happen to
+    // spell a private tool command. A bare “show” with only such a quoted
+    // operand is not consent to execute it.
+    if (standaloneOuterWebQuery(text)) return false;
+    // Other command-like quoted operands are ambiguous; never let the
+    // generic planner turn them into a second private tool request.
+    return true;
+  }
+  return false;
+}
 
 // Quoting the entire instruction (not just quoting a name) and examples,
 // translation, or conditional contact commands are text, not tool consent.
 export function isNonExecutableContactText(message) {
   const text = typeof message === "string" ? message.trim() : "";
   if (!CONTACT_WORD.test(text) || parseEmailSendRequest(text)) return false;
-  if (CAPABILITY_META_ACTION.test(text) || CAPABILITY_META_TEXT.test(text) || CONTACT_CONDITIONAL.test(text) ||
+  if (CAPABILITY_META_ACTION.test(text) || CAPABILITY_META_TEXT.test(text) || CAPABILITY_META_QUESTION.test(text) || CONTACT_CONDITIONAL.test(text) ||
       hasExplicitNoToolBoundary(text) || /(?:without\s+(?:using\s+)?tools|do\s+not\s+use\s+tools)/iu.test(text)) return true;
   for (const match of text.matchAll(CAPABILITY_QUOTED_TEXT)) {
     const quoted = match.slice(1).find(part => part !== undefined)?.trim() || "";
@@ -2739,7 +2809,7 @@ const WEB_QUERY_HEAD = /^(?:(?:моля|please)[,\s]+)?(?:(?:може\s+ли\s+�
 export function isNonExecutableWebText(message) {
   const text = typeof message === "string" ? message.trim() : "";
   if (!isWebSearchRequest(text) || parseEmailSendRequest(text)) return false;
-  if (CAPABILITY_META_ACTION.test(text) || CAPABILITY_META_TEXT.test(text) ||
+  if (CAPABILITY_META_ACTION.test(text) || CAPABILITY_META_TEXT.test(text) || CAPABILITY_META_QUESTION.test(text) ||
       hasExplicitNoToolBoundary(text) || /(?:without\s+(?:using\s+)?tools|do\s+not\s+use\s+tools)/iu.test(text)) return true;
   if (WEB_QUERY_HEAD.test(text)) return false;
   for (const match of text.matchAll(CAPABILITY_QUOTED_TEXT)) {
@@ -2753,8 +2823,10 @@ function quotedCommandFromTrustedStep(step) {
   const clean = typeof step === "string" ? step.trim() : "";
   // Existing Next-line syntax: the user answered the offered step, not an
   // illustrative command pasted in a new message.
-  const offered = clean.match(/^(?:напиши\s+[„"“]да[“"”]\s+и\s+(?:пускам|изпълнявам)|reply\s+["“]yes["”]\s+and\s+(?:I\s+will\s+run|I.ll\s+run))\s+[„"“]([^"“”]+)[“"”][.!?\s]*$/iu);
-  return offered?.[1] || "";
+  const offered = clean.match(/^(?:напиши\s+[„"“]да[“"”]\s+и\s+(?:пускам|изпълнявам|търся)|(?:reply|say)\s+["“]yes["”]\s+and\s+(?:I\s+will\s+run|I.ll\s+run))\s+[„"“]([^"“”]+)[“"”][.!?\s]*$/iu);
+  if (offered) return offered[1];
+  const wholeQuote = [...clean.matchAll(CAPABILITY_QUOTED_TEXT)].find(match => match[0] === clean);
+  return wholeQuote?.slice(1).find(part => part !== undefined)?.trim() || "";
 }
 
 function contactQueryFromTrustedStep(step) {
@@ -2779,7 +2851,7 @@ function cleanContactQuery(value, { stem = false } = {}) {
     .replace(/\s+/gu, " ")
     .trim();
   if (query.length < 2 || query.length > 100 || CONTACT_CONDITIONAL.test(query) ||
-      CONTACT_ASK_PREFIX.test(query) || CONTACT_QUERY_EMBEDDED_COMMAND.test(query) || CAPABILITY_META_TEXT.test(query) ||
+      CONTACT_ASK_PREFIX.test(query) || CONTACT_QUERY_EMBEDDED_COMMAND.test(query) || CAPABILITY_META_TEXT.test(query) || CAPABILITY_META_QUESTION.test(query) ||
       PERSONAL_READ_MIXED.test(query) || /[;\n]/u.test(query)) return "";
   return stem ? query.split(" ").map(contactNameStem).join(" ") : query;
 }
@@ -3804,7 +3876,9 @@ router.post("/chat", async (req, res) => {
   const mediaAvailable = mediaAvailability(process.env, { member: !isOwnerAccount });
   const cleanSessionId = typeof sessionId === "string" ? sessionId.trim() : "";
   const cleanMessage = typeof message === "string" ? message.trim() : "";
-  const contactTextOnly = isNonExecutableContactText(cleanMessage);
+  const toolTextOnly = toolIntentTextOnly(cleanMessage);
+  const explicitWebScope = !toolTextOnly && standaloneOuterWebQuery(cleanMessage);
+  const contactTextOnly = !explicitWebScope && isNonExecutableContactText(cleanMessage);
   const webTextOnly = isNonExecutableWebText(cleanMessage);
   const contactMentionWithoutCommand = CONTACT_WORD.test(cleanMessage) &&
     !splitCapabilitySubtasks(cleanMessage).some(part => Boolean(parseContactSearchQuery(part)));
@@ -4078,15 +4152,30 @@ router.post("/chat", async (req, res) => {
   // sending their query or returned data to a planner or model on this turn. This also keeps
   // the primary avatar's clarification, Council and generic status paths
   // from replacing a log read with an unrelated probe.
+  let trustedPersonalRead = "";
+  if (isShortYes(cleanMessage) && !image && !rewrite && !councilIntentId && !toolTextOnly) {
+    try {
+      // Only server-stored turns for this authenticated account/session can
+      // authorize a next step. Do not trust the client history or a pasted
+      // wrapper. Avoid carrying Gmail data just to inspect the offered step.
+      const saved = await listConversationMessages(cleanSessionId, undefined, ownerId, { carryGmail: false });
+      const { step } = shortContinuation(cleanMessage, saved);
+      const command = quotedCommandFromTrustedStep(step) || step;
+      const [personal] = command && !toolIntentTextOnly(command) ? detectExplicitPersonalToolReads(command) : [];
+      if (personal?.capability === "contacts.read") trustedPersonalRead = command;
+    } catch (error) {
+      logSafeError("[Chat] Trusted read history", error);
+    }
+  }
   const directRead = resolveDirectReadIntent({
     message: cleanMessage, image, rewrite, councilIntentId,
     detectFramedLog: framedOwnerLogRead,
     detectProjectReads: detectExplicitOwnerReadRequests,
     detectLog: detectRuntimeLogRequest,
-    noToolBoundary: hasExplicitNoToolBoundary,
+    noToolBoundary: message => hasExplicitNoToolBoundary(message) || toolIntentTextOnly(message),
     declinedLocalRead: declinedPersonalLocalRead,
     detectLocalRead: detectExplicitPersonalLocalRead,
-    detectPersonalToolReads: detectExplicitPersonalToolReads,
+    detectPersonalToolReads: message => toolTextOnly ? [] : detectExplicitPersonalToolReads(trustedPersonalRead || message),
   });
   const directReadAuthorization = {
     ownerId, toolIdentity, ownerToolsAllowed, isOwnerAccount, workCenter: isWorkCenterRequest(req),
@@ -4352,7 +4441,7 @@ router.post("/chat", async (req, res) => {
   // „zapomni che …“ in Latin letters is the same command (memoryCommandWords).
   const memoryWords = memoryCommandWords(cleanMessage);
   const avatarIsPrimary = primaryAvatar === true && interactionMode === "chat";
-  const driveCommand = avatarIsPrimary && !image && !councilRequested && !councilIntentId && !rewrite
+  const driveCommand = avatarIsPrimary && !toolTextOnly && !image && !councilRequested && !councilIntentId && !rewrite
     ? parseAvatarDriveCommand(cleanMessage) : null;
   const explicitAvatarBypass =
     extractPersistentMemoryCommands(memoryWords).length ||
@@ -5734,7 +5823,11 @@ router.post("/chat", async (req, res) => {
   // gets this chat's turns, and neither does the reader then.
   const councilMedia = councilRequested && !image ? mediaAsked(cleanMessage) : "";
   const readingPlainWords = !councilRequested || Boolean(councilMedia);
-  const plainWordsPlan = readingPlainWords && !contactTextOnly && !avatarTurn.resolved && !memoryAction && capabilityPlanningAllowed
+  const scopedContinuation = quotedCommandFromTrustedStep(continuation.step) || continuation.step;
+  const continuationTextOnly = Boolean(scopedContinuation) && toolIntentTextOnly(scopedContinuation);
+  const blockToolExecution = toolTextOnly || contactTextOnly || continuationTextOnly;
+  const publicWebScope = explicitWebScope || (!blockToolExecution && Boolean(scopedContinuation) && standaloneOuterWebQuery(scopedContinuation));
+  const plainWordsPlan = readingPlainWords && !blockToolExecution && !publicWebScope && !avatarTurn.resolved && !memoryAction && capabilityPlanningAllowed
     ? await readPlainWordsPlan({
         message: yesMessage,
         task: taskMessage,
@@ -5907,7 +6000,7 @@ router.post("/chat", async (req, res) => {
     return;
   }
 
-  const fallbackCapabilityRequests = !contactTextOnly && !avatarTurn.resolved && !memoryAction
+  const fallbackCapabilityRequests = !blockToolExecution && !avatarTurn.resolved && !memoryAction
     ? filterCapabilityRequestsForIdentity(
         withPlainWordsRequests(
           plainWordsPlan,
@@ -5929,8 +6022,9 @@ router.post("/chat", async (req, res) => {
   const suppressWebRequest = webTextOnly || (Boolean(continuation.step) &&
     isNonExecutableWebText(continuation.step) && !webCommandFromTrustedStep(continuation.step));
   const normalizeCapabilityRequests = (requests) =>
-    filterCapabilityRequestsForIdentity(contactTextOnly ? [] : requests, toolIdentity, memberToolOptions)
-      .filter(({ capability }) => (!contactMentionWithoutCommand || capability !== "contacts.read") &&
+    filterCapabilityRequestsForIdentity(blockToolExecution ? [] : requests, toolIdentity, memberToolOptions)
+      .filter(({ capability }) => (!publicWebScope || capability === "web.search") &&
+        (!contactMentionWithoutCommand || capability !== "contacts.read") &&
         (!suppressWebRequest || capability !== "web.search") &&
         capability !== RUNTIME_LOG_CAPABILITY &&
         (!mentionsRuntimeLogs(taskMessage) || !["system.integrations.status", "infrastructure.googlecloud.read", "infrastructure.googlecloud.diagnostics.read"].includes(capability)));
@@ -5939,7 +6033,8 @@ router.post("/chat", async (req, res) => {
     message: taskMessage,
     fallbackRequests: fallbackCapabilityRequests,
     planningAllowed:
-      !contactTextOnly &&
+      !blockToolExecution &&
+      !publicWebScope &&
       !avatarTurn.resolved &&
       capabilityPlanningAllowed &&
       !memoryAction &&

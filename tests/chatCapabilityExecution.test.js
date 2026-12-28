@@ -405,7 +405,7 @@ test("a short yes continues the immediately preceding proposal without bypassing
   assert.match(message, /Текущ отговор на потребителя: Да\./u);
   assert.match(message, /confirmation процес остава задължителен/u);
   assert.deepEqual(
-    detectCapabilityRequests(message).map(({ capability }) => capability),
+    detectCapabilityRequests(message, { trustedContinuation: true }).map(({ capability }) => capability),
     ["code.read"],
   );
 });

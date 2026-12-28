@@ -401,7 +401,7 @@ async function yesReads(answer, yes = "да") {
     { role: "assistant", content: answer },
   ];
   const continuation = shortContinuation(yes, turns);
-  const detected = detectCapabilityRequests(continuation.task, { toolInventory: true });
+  const detected = detectCapabilityRequests(continuation.task, { toolInventory: true, trustedContinuation: Boolean(continuation.step) });
   const out = [];
   for (const name of ["none", "null", "cal"]) {
     const plan = await readPlainWordsPlan({

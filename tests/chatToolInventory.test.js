@@ -913,7 +913,7 @@ test("a step that names a tool by its name starts no status check", () => {
     { role: "assistant", content: "Календарът работи.\n\nСледва: напиши „да“ и използвам инструмента Календар за утре." },
   ]);
   assert.deepEqual(
-    detectCapabilityRequests(taskMessage, { toolInventory: true }).map(({ capability }) => capability),
+    detectCapabilityRequests(taskMessage, { toolInventory: true, trustedContinuation: true }).map(({ capability }) => capability),
     ["calendar.read"],
   );
 });
@@ -930,7 +930,7 @@ test("a tool the answer proposed as its Next step runs on a short yes", () => {
     ]);
     // The question before it starts no status check of its own.
     assert.deepEqual(
-      detectCapabilityRequests(taskMessage, { toolInventory: true }).map(({ capability }) => capability),
+      detectCapabilityRequests(taskMessage, { toolInventory: true, trustedContinuation: true }).map(({ capability }) => capability),
       [expected],
       taskMessage,
     );
@@ -1248,7 +1248,21 @@ test("a yes to the step runs that step's tool alone, not the request before it",
 });
 
 test("a member's yes to a search step after a maps request pays for the search only", async (t) => {
-  const claude = stubClaude(t);
+  // Observe the actual budgeted search, not an incidental planner request
+  // to a different model when the fixture has no Vertex ADC credentials.
+  const savedEnv = Object.fromEntries(["VERTEX_AI_LOCATION", "VERTEX_AI_MODEL", "WEB_SEARCH_MODEL"].map(key => [key, process.env[key]]));
+  Object.assign(process.env, { VERTEX_AI_LOCATION: "global", VERTEX_AI_MODEL: "gemini-3.8-flash", WEB_SEARCH_MODEL: "gemini-3.8-flash" });
+  t.after(() => { for (const [key, value] of Object.entries(savedEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } });
+  const { GoogleAuth } = await import("google-auth-library");
+  t.mock.method(GoogleAuth.prototype, "getClient", async () => ({ getRequestHeaders: async () => ({ Authorization: "Bearer fixture" }) }));
+  const vertexUrl = "https://aiplatform.googleapis.com/v1/projects/project-123/locations/global/publishers/google/models/gemini-3.8-flash:generateContent";
+  const claude = stubClaude(t, { answer(url, options) {
+    if (url !== vertexUrl) return undefined;
+    const body = JSON.parse(options.body || "{}");
+    assert.ok(body.tools?.some(tool => tool.googleSearch));
+    assert.match(JSON.stringify(body), /Потърси в интернет новини за Пловдив/u);
+    return Response.json({ modelVersion: "gemini-3.8-flash", candidates: [{ content: { parts: [{ text: "Synthetic search result" }] }, finishReason: "STOP" }] });
+  } });
   const reserved = [];
   const sessionId = "member-yes-web";
   await request(watchedChatApp(member, reserved))
@@ -1263,12 +1277,8 @@ test("a member's yes to a search step after a maps request pays for the search o
     })
     .expect(200);
   assert.equal(detectedLine(claude, sessionId), `[Chat] Detected 1 capability subtasks for ${sessionId}: #1:web.search`);
-  assert.ok(
-    claude.others.some((url) => url.includes("/models/")) ||
-      claude.others.some((url) => url.includes("api.openai.com")),
-    claude.others.join("\n"),
-  );
-  assert.ok(reserved.length >= 1, JSON.stringify(reserved));
+  assert.deepEqual(claude.others, [vertexUrl]);
+  assert.equal(reserved.filter(({ provider }) => provider === "vertex-gemini").length, 1, JSON.stringify(reserved));
 });
 
 test("a yes to a step with tool words that the detector cannot read goes to the planner; a step without any does not", async (t) => {

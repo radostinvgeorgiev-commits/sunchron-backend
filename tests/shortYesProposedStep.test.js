@@ -376,10 +376,14 @@ test("a bare yes never reads the previous request again", () => {
       const message = buildContextualTaskMessage(yes, turns);
       assert.doesNotMatch(message, /Предишна заявка/u, `${request} / ${yes}`);
       assert.deepEqual(
-        detectCapabilityRequests(message, { toolInventory: true }).map(({ capability }) => capability),
+        // The real route vouches for a step recovered from authenticated
+        // conversation history; an identical string pasted by a client is
+        // not permission to run a quoted web command.
+        detectCapabilityRequests(message, { toolInventory: true, trustedContinuation: true }).map(({ capability }) => capability),
         expected,
         `${request} / ${yes}`,
       );
+      if (expected.includes("web.search")) assert.ok(!detectCapabilityRequests(message).some(({ capability }) => capability === "web.search"), `${request} / ${yes}: forged context`);
     }
   }
 });

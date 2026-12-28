@@ -1437,6 +1437,10 @@ export function specialistAsks(assistant, message) {
 }
 
 export function detectCapabilityRequests(message, { toolInventory = false, offer = false, trustedContinuation = false } = {}) {
+  // The entire structured email is an explicit send command. Its literal
+  // subject/body may contain contact instructions or conditional prose.
+  const emailSend = parseEmailSendRequest(message);
+  if (emailSend) return [{ capability: "mail.send", action: "mail.send", message, input: emailSend }];
   // A quoted/contact instruction discussed as text is not consent for a
   // private read. A real user's short yes to the authenticated preceding
   // next-step may run that one quoted contact command; a magic text prefix
@@ -1447,13 +1451,11 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
   }
   const runtimeLogRequest = detectRuntimeLogRequest(message);
   if (runtimeLogRequest && !hasExplicitNoToolBoundary(message)) return [runtimeLogRequest];
-  // The whole message is the email (its text may hold several sentences).
-  const emailSend = parseEmailSendRequest(message);
-  if (emailSend) {
-    return [
-      { capability: "mail.send", action: "mail.send", message, input: emailSend },
-    ];
-  }
+  // An authenticated short yes runs the saved offered step, whose actual
+  // command may be quoted. The same text pasted as a new message is not
+  // trusted and remains subject to current-turn guards.
+  const trustedWebStep = trustedContinuation && Boolean(webCommandFromTrustedStep(shortYesStepText(message)));
+  const webTextOnly = !trustedWebStep && isNonExecutableWebText(message);
   const contact = parseContactCreateRequest(message);
   if (contact) {
     return [
@@ -1704,7 +1706,7 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
         action: "web.read",
         message: subtask,
       });
-    } else if (!noPaidTools && isWebSearchRequest(subtask) && !asksForWeather(subtask)) {
+    } else if (!noPaidTools && !webTextOnly && (trustedWebStep || !isNonExecutableWebText(subtask)) && isWebSearchRequest(subtask) && !asksForWeather(subtask)) {
       // The weather is read from Open-Meteo alone: a web search next to it
       // gave other numbers for the same day (live 15.12, „потърси времето в
       // София утре“: Open-Meteo -5…1.4 °C, the search -9…4 °C).
@@ -2711,34 +2713,57 @@ const CONTACT_WORD = /(?:контакт(?:а|ът|и|ите)?|contacts?)(?=[\s:,
 const CONTACT_QUOTES = /^[\s„“”«»"'‘’]+|[\s„“”«»"'‘’?.!,;:]+$/gu;
 const CONTACT_AFTER_HEAD = /^(?:(?:ми|ме|me)\s+)?(?:(?:в|във|от|сред|между|in|from|among)\s+)?(?:(?:моите|мои|my)\s+)?(?:google\s+)?(?:контакт(?:а|ът|и|ите)?|contacts?)(?=[\s:,.!?-]|$)/iu;
 const CONTACT_BEFORE_TAIL = /\s+(?:в|във|от|сред|между|in|from|among)\s+(?:(?:моите|мои|my)\s+)?(?:google\s+)?(?:контакт(?:а|ът|и|ите)?|contacts?)(?:\s+(?:ми|my))?[\s„“”«»"'‘’?.!,;:]*$/iu;
-const CONTACT_META_ACTION = /^(?:(?:моля|please)[,\s]+)?(?:преведи|цитирай|обясни|анализирай|резюмирай|translate|quote|explain|analy[sz]e|summari[sz]e)(?=[:\s])/iu;
+const CAPABILITY_META_ACTION = /^(?:(?:моля|please)[,\s]+)?(?:преведи|цитирай|обясни|анализирай|резюмирай|translate|quote|explain|analy[sz]e|summari[sz]e)(?=[:\s])/iu;
 const CONTACT_QUERY_EMBEDDED_COMMAND = /(?<![\p{L}\p{N}])(?:намери|потърси|търси|покажи|прочети|изпрати|създай|изтрий|преведи|цитирай|find|search|show|read|send|create|delete|translate|quote)(?![\p{L}\p{N}])/iu;
-const CONTACT_META_TEXT = /^(?:(?:моля|please)[,\s]+)?(?:(?:покажи|дай|прочети|напиши|преведи|цитирай|обясни|анализирай|резюмирай|show|give|read|write|translate|quote|explain|analy[sz]e|summari[sz]e)\s+(?:(?:ми|ме|me|the|an?|another)\s+)*(?:текст(?:а|ът)?|думите|израз(?:а|ът)?|следното|пример(?:а|ен|на|но|и)?|фраз(?:а|ата)|цитат(?:а|ът)?|команд(?:а|ата)|инструкци(?:я|ята)|example|text|words|phrase|quote|command|instruction)|(?:какво\s+означава|как\s+да\s+напиша|what\s+does|how\s+would\s+I\s+write|what\s+is\s+an\s+example))(?!\p{L})/iu;
+const CAPABILITY_META_TEXT = /^(?:(?:моля|please)[,\s]+)?(?:(?:покажи|дай|прочети|напиши|преведи|цитирай|обясни|анализирай|резюмирай|show|give|read|write|translate|quote|explain|analy[sz]e|summari[sz]e)\s+(?:(?:ми|ме|me|the|an?|another)\s+)*(?:текст(?:а|ът)?|думите|израз(?:а|ът)?|следното|пример(?:а|ен|на|но|и)?|фраз(?:а|ата)|цитат(?:а|ът)?|команд(?:а|ата)|инструкци(?:я|ята)|example|text|words|phrase|quote|command|instruction)|(?:какво\s+означава|как\s+да\s+напиша|what\s+does|how\s+would\s+I\s+write|what\s+is\s+an\s+example))(?!\p{L})/iu;
+const CAPABILITY_QUOTED_TEXT = /„([^“”]*)[“”]|“([^”]*)”|«([^»]*)»|"([^"]*)"|‘([^’]*)’|'([^']*)'|`([^`]*)`/gu;
 const CONTACT_CONDITIONAL = /(?<![\p{L}\p{N}])(?:ако|if|unless|когато)(?![\p{L}\p{N}])/iu;
 
 // Quoting the entire instruction (not just quoting a name) and examples,
 // translation, or conditional contact commands are text, not tool consent.
 export function isNonExecutableContactText(message) {
   const text = typeof message === "string" ? message.trim() : "";
-  if (!CONTACT_WORD.test(text)) return false;
-  if (CONTACT_META_ACTION.test(text) || CONTACT_META_TEXT.test(text) || CONTACT_CONDITIONAL.test(text) ||
+  if (!CONTACT_WORD.test(text) || parseEmailSendRequest(text)) return false;
+  if (CAPABILITY_META_ACTION.test(text) || CAPABILITY_META_TEXT.test(text) || CONTACT_CONDITIONAL.test(text) ||
       hasExplicitNoToolBoundary(text) || /(?:without\s+(?:using\s+)?tools|do\s+not\s+use\s+tools)/iu.test(text)) return true;
-  const quotes = /„([^“”]*)[“”]|“([^”]*)”|«([^»]*)»|"([^"]*)"|‘([^’]*)’|'([^']*)'|`([^`]*)`/gu;
-  for (const match of text.matchAll(quotes)) {
+  for (const match of text.matchAll(CAPABILITY_QUOTED_TEXT)) {
     const quoted = match.slice(1).find(part => part !== undefined)?.trim() || "";
     if (CONTACT_ASK_PREFIX.test(quoted) && CONTACT_WORD.test(quoted)) return true;
   }
   return false;
 }
 
-function contactQueryFromTrustedStep(step) {
+// Only a web command discussed as text is suppressed. A real search may
+// research “why/how” or use quoted query terms, including tool names.
+const WEB_QUERY_HEAD = /^(?:(?:моля|please)[,\s]+)?(?:(?:може\s+ли\s+да|можеш\s+ли\s+да|can\s+you|could\s+you)\s+)?(?:пот[ъа]рси|провери|намери|покажи)\s+(?:в\s+интернет|в\s+мрежата|онлайн)(?=[\s:,.!?]|$)|^(?:(?:please)[,\s]+)?(?:(?:can|could)\s+you\s+)?(?:search|look\s+up)\s+(?:the\s+)?(?:web|internet)(?=[\s:,.!?]|$)/iu;
+export function isNonExecutableWebText(message) {
+  const text = typeof message === "string" ? message.trim() : "";
+  if (!isWebSearchRequest(text) || parseEmailSendRequest(text)) return false;
+  if (CAPABILITY_META_ACTION.test(text) || CAPABILITY_META_TEXT.test(text) ||
+      hasExplicitNoToolBoundary(text) || /(?:without\s+(?:using\s+)?tools|do\s+not\s+use\s+tools)/iu.test(text)) return true;
+  if (WEB_QUERY_HEAD.test(text)) return false;
+  for (const match of text.matchAll(CAPABILITY_QUOTED_TEXT)) {
+    const quoted = match.slice(1).find(part => part !== undefined)?.trim() || "";
+    if (PERSONAL_READ_COMMAND.test(quoted) && isWebSearchRequest(quoted)) return true;
+  }
+  return false;
+}
+
+function quotedCommandFromTrustedStep(step) {
   const clean = typeof step === "string" ? step.trim() : "";
-  const direct = parseContactSearchQuery(clean);
-  if (direct) return direct;
   // Existing Next-line syntax: the user answered the offered step, not an
   // illustrative command pasted in a new message.
   const offered = clean.match(/^(?:напиши\s+[„"“]да[“"”]\s+и\s+(?:пускам|изпълнявам)|reply\s+["“]yes["”]\s+and\s+(?:I\s+will\s+run|I.ll\s+run))\s+[„"“]([^"“”]+)[“"”][.!?\s]*$/iu);
-  return offered ? parseContactSearchQuery(offered[1]) : "";
+  return offered?.[1] || "";
+}
+
+function contactQueryFromTrustedStep(step) {
+  return parseContactSearchQuery(step) || parseContactSearchQuery(quotedCommandFromTrustedStep(step));
+}
+
+function webCommandFromTrustedStep(step) {
+  const command = quotedCommandFromTrustedStep(step) || step;
+  return WEB_QUERY_HEAD.test(command) && isWebSearchRequest(command) && !isNonExecutableWebText(command) ? command : "";
 }
 
 // Google finds a contact by the start of a word, so the Bulgarian article
@@ -2754,7 +2779,7 @@ function cleanContactQuery(value, { stem = false } = {}) {
     .replace(/\s+/gu, " ")
     .trim();
   if (query.length < 2 || query.length > 100 || CONTACT_CONDITIONAL.test(query) ||
-      CONTACT_ASK_PREFIX.test(query) || CONTACT_QUERY_EMBEDDED_COMMAND.test(query) || CONTACT_META_TEXT.test(query) ||
+      CONTACT_ASK_PREFIX.test(query) || CONTACT_QUERY_EMBEDDED_COMMAND.test(query) || CAPABILITY_META_TEXT.test(query) ||
       PERSONAL_READ_MIXED.test(query) || /[;\n]/u.test(query)) return "";
   return stem ? query.split(" ").map(contactNameStem).join(" ") : query;
 }
@@ -3780,6 +3805,7 @@ router.post("/chat", async (req, res) => {
   const cleanSessionId = typeof sessionId === "string" ? sessionId.trim() : "";
   const cleanMessage = typeof message === "string" ? message.trim() : "";
   const contactTextOnly = isNonExecutableContactText(cleanMessage);
+  const webTextOnly = isNonExecutableWebText(cleanMessage);
   const contactMentionWithoutCommand = CONTACT_WORD.test(cleanMessage) &&
     !splitCapabilitySubtasks(cleanMessage).some(part => Boolean(parseContactSearchQuery(part)));
   const councilRequested =
@@ -5900,9 +5926,12 @@ router.post("/chat", async (req, res) => {
   // Runtime logs are executed exclusively by the explicit-current-turn
   // branch above. Never let a short yes, Council selection or planner read
   // them and pass log text into ordinary model evidence/history.
+  const suppressWebRequest = webTextOnly || (Boolean(continuation.step) &&
+    isNonExecutableWebText(continuation.step) && !webCommandFromTrustedStep(continuation.step));
   const normalizeCapabilityRequests = (requests) =>
     filterCapabilityRequestsForIdentity(contactTextOnly ? [] : requests, toolIdentity, memberToolOptions)
       .filter(({ capability }) => (!contactMentionWithoutCommand || capability !== "contacts.read") &&
+        (!suppressWebRequest || capability !== "web.search") &&
         capability !== RUNTIME_LOG_CAPABILITY &&
         (!mentionsRuntimeLogs(taskMessage) || !["system.integrations.status", "infrastructure.googlecloud.read", "infrastructure.googlecloud.diagnostics.read"].includes(capability)));
   emitTaskRunEvent = sendEvent;

@@ -15,7 +15,7 @@ const { default: router, detectExplicitPersonalToolReads, detectCapabilityReques
 const { createSession, GOOGLE_MEMBER_SCOPES, resetGoogleSessionsForTests, encryptGoogleSession, googleAccountKey, setFirestoreGoogleSessionStoreForTests } = await import("../src/services/googleDriveService.js");
 const { getProductPlansService, ProductError } = await import("../src/services/productPlansService.js");
 const { createPublicAiBudgetContext } = await import("../src/services/publicAiBudget.js");
-const { listConversationMessages } = await import("../src/services/memoryService.js");
+const { listConversationMessages, saveConversationTurn } = await import("../src/services/memoryService.js");
 const { setFirestoreTaskRunStoreForTests } = await import("../src/services/taskRunService.js");
 const { setToolSwitchServiceForTests } = await import("../src/services/toolSwitchService.js");
 
@@ -28,7 +28,7 @@ async function cookieFor(user, scopes = GOOGLE_MEMBER_SCOPES) {
   const claims=Buffer.from(JSON.stringify({sub:user.id+"-sub",email:user.id+"@example.test",email_verified:true,aud:process.env.GOOGLE_CLIENT_ID,iss:"accounts.google.com"})).toString("base64url");
   return createSession({access_token:"fixture-"+user.id,expires_in:3600,scope:scopes.join(" "),id_token:`e30.${claims}.signature`}, user);
 }
-function fixture(t, { blockBudget = false, switched = false } = {}) {
+function fixture(t, { blockBudget = false, switched = false, plannerCalls = [] } = {}) {
   const calls=[], reserves=[], prechecks=[];
   t.mock.method(GoogleAuth.prototype,"getClient",async()=>({getRequestHeaders:async()=>({Authorization:"Bearer fixture"})}));
   t.mock.method(getProductPlansService(),"usage",async()=>{prechecks.push("usage");return{remaining:100}});
@@ -58,11 +58,16 @@ function fixture(t, { blockBudget = false, switched = false } = {}) {
       calls.push({type:"contacts",marker,query});
       return Response.json({results:query?[{person:{resourceName:"people/fixture",names:[{displayName:"Private contact "+marker}],emailAddresses:[{value:marker+"@example.test"}]}}]:[]});
     }
+    if(url.origin==="https://gmail.googleapis.com" && url.pathname==="/gmail/v1/users/me/messages/send" && !url.search){
+      calls.push({type:"mail",body:JSON.parse(opts.body||"{}")});
+      return Response.json({id:"fixture-sent",threadId:"fixture-thread"});
+    }
     if(url.origin==="https://aiplatform.googleapis.com"&&url.pathname===vertexPath&&!url.search){
       const body=JSON.parse(opts.body||"{}");
       const type=body.tools?.some(x=>x.googleSearch)?"web":"model";
       calls.push({type,body});
-      if(body.generationConfig?.responseMimeType==="application/json") return Response.json({candidates:[{content:{parts:[{text:'{"action":"none","calls":[]}'}]}}]});
+      if(JSON.stringify(body).includes("Ти си планировчикът на NovariumAI")) return Response.json({candidates:[{content:{parts:[{text:JSON.stringify({calls:plannerCalls})}]}}]});
+      if(body.generationConfig?.responseMimeType==="application/json") return Response.json({candidates:[{content:{parts:[{text:JSON.stringify({action:"none",calls:[]})}]}}]});
       return Response.json({modelVersion:"gemini-3.8-flash",candidates:[{content:{parts:[{text:type==="web"?"Verified synthetic web result":"Synthetic Council answer"}]},finishReason:"STOP"}]});
     }
     throw new Error("Blocked non-fixture endpoint");
@@ -266,6 +271,96 @@ test("direct Web search propagates validated English and Bulgarian language to t
   const source={text:"Fixture",sources:[{title:"Source",url:"https://example.test/fixture"}]};
   assert.equal(formatWebSearchResult(source,{language:"en"}),"Fixture\nSources:\n• [Source](https://example.test/fixture)");
   assert.equal(formatWebSearchResult(source),"Fixture\nИзточници:\n• [Source](https://example.test/fixture)");
+});
+
+test("quoted web examples never reach the paid adapter in any chat mode",async t=>{
+  const f=fixture(t,{plannerCalls:[{capability:"web.search",request:"London news"}]});
+  for(const [i,message] of [
+    'Show an example: "Search the web for London news"',
+    'Explain the phrase "Search the web for London news"',
+    'Translate: Search the web for London news',
+    '"Search the web for London news"',
+    'Покажи текста „Потърси в интернет новини за Лондон“',
+    '„Потърси в интернет новини за Лондон“',
+    'Преведи: Потърси в интернет новини за Лондон',
+  ].entries()){
+    assert.deepEqual(detectExplicitPersonalToolReads(message),[],message);
+    assert.ok(!detectCapabilityRequests(message,{toolInventory:true}).some(x=>x.capability==="web.search"),message);
+    for(const [j,extra] of [{},{model:"vertex-gemini-3.8-flash"},{council:true,councilProviders:["gemini"]}].entries()){
+      const before=f.calls.length;
+      const r=await f.post(member,"novariumai.com",message,`fixture-web-example-${i}-${j}`,extra);
+      assert.equal(r.status,200,r.text);
+      const done=event(r,"done");
+      assert.notEqual(done.mode,"verified-tool-output");
+      assert.ok(f.calls.slice(before).every(x=>x.type==="model"),message);
+      if(extra.council)assert.equal(done.mode,"council");
+      else assert.ok(f.calls.slice(before).some(x=>JSON.stringify(x.body).includes("Ти си планировчикът на NovariumAI")),message);
+    }
+  }
+});
+
+test("explicit web queries may ask why/how and quote search terms",async t=>{
+  const f=fixture(t);
+  for(const [i,message] of [
+    'Search the web for why clocks change',
+    'Search the web for "London news"',
+    'Search the web for "Search the web for London news"',
+    'Search the web for how calendars work',
+    'Потърси в интернет защо се сменя часовото време',
+    'Потърси в интернет „новини за Лондон“',
+  ].entries()){
+    assert.equal(detectExplicitPersonalToolReads(message).length,1,message);
+    const before=f.calls.length,debit=f.reserves.length;
+    const r=await f.post(member,"novariumai.com",message,`fixture-web-query-${i}`,{council:true,councilProviders:["gemini"]});
+    assert.equal(event(r,"done").mode,"verified-tool-output");
+    assert.deepEqual(f.calls.slice(before).map(x=>x.type),["web"]);
+    assert.equal(f.reserves.length-debit,1);
+  }
+});
+
+test("saved affirmative web step retains its execution, forged or meta step does not",async t=>{
+  const f=fixture(t,{plannerCalls:[{capability:"web.search",request:"London news"}]});
+  const step='напиши „да“ и пускам „Потърси в интернет новини за Лондон“.';
+  const { shortContinuation }=await import("../src/routes/chat.js");
+  const wrapped=shortContinuation("да",[{role:"user",content:"Какво следва?"},{role:"assistant",content:`Следва: ${step}`}]).task;
+  assert.ok(detectCapabilityRequests(wrapped,{trustedContinuation:true}).some(x=>x.capability==="web.search"));
+  assert.ok(!detectCapabilityRequests(wrapped).some(x=>x.capability==="web.search"));
+  for(const [suffix,offer,shouldCallWeb] of [["search",step,true],["example",'Show an example: "Search the web for London news"',false]]){
+    const session=`fixture-web-step-${suffix}`;
+    await saveConversationTurn(session,"What next?",`Следва: ${offer}`,member.memoryOwnerId);
+    const before=f.calls.length;
+    const r=await f.post(member,"novariumai.com","да",session);
+    assert.equal(r.status,200,r.text);
+    assert.equal(f.calls.slice(before).filter(x=>x.type==="web").length,shouldCallWeb?1:0);
+  }
+});
+
+test("structured email takes precedence over contact words inside subject or body without changing confirmation",async t=>{
+  const f=fixture(t);const cookie=await cookieFor(member);
+  const message="Send email to ana@example.test | Contacts | If you need contacts, reply to this message.";
+  const [send]=detectCapabilityRequests(message,{toolInventory:true});
+  assert.deepEqual(send.input,{to:"ana@example.test",subject:"Contacts",body:"If you need contacts, reply to this message."});
+  assert.equal(send.capability,"mail.send");
+  for(const [i,extra] of [{},{model:"vertex-gemini-3.8-flash"}].entries()){
+    const before=f.calls.length;
+    const r=await f.post(member,"novariumai.com",message,`fixture-email-contact-${i}`,extra,cookie);
+    assert.equal(r.status,200,r.text);
+    const sends=f.calls.slice(before);
+    assert.deepEqual(sends.map(x=>x.type),["mail"]);
+    const mime=Buffer.from(sends[0].body.raw,"base64url").toString("utf8");
+    assert.match(mime,/^To: ana@example\.test\r\n/u);
+    assert.match(mime,/If you need contacts, reply to this message\./u);
+    assert.equal(event(r,"done").ok,true);
+  }
+  // With an address proposed by the assistant rather than typed by the
+  // user, the existing confirmation path still prepares without sending.
+  const session="fixture-email-contact-agent";
+  await saveConversationTurn(session,"Send my friend a message",`Следва: ${message}`,member.memoryOwnerId);
+  const before=f.calls.length;
+  const prepared=await f.post(member,"novariumai.com","да",session,{},cookie);
+  assert.equal(prepared.status,200,prepared.text);
+  assert.match(prepared.text,/Потвърждавам NovariumAI задача: [0-9a-f-]{36}/u);
+  assert.ok(f.calls.slice(before).every(x=>x.type!=="mail"));
 });
 
 test("pure Orchestra deliberation remains Council; no personal-tool evidence sent", async t=>{

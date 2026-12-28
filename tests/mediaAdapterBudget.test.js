@@ -251,6 +251,39 @@ test("one-shot media receipt preserves public cap and rejects duplicate or subst
   });
   assert.deepEqual(reserves, [1, 2, 1]);
 });
+// Only the exact global Vertex fixture host is expected in these tests.
+// Parse the URL; lookalike domains, query strings and user info are not hosts.
+function isGlobalVertexFixtureUrl(value) {
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" &&
+      url.hostname === "aiplatform.googleapis.com" &&
+      !url.username &&
+      !url.password &&
+      !url.port
+    );
+  } catch {
+    return false;
+  }
+}
+test("Vertex fixture URL distinguishes exact HTTPS host from lookalikes", () => {
+  assert.equal(
+    isGlobalVertexFixtureUrl(
+      "https://aiplatform.googleapis.com/v1/projects/synthetic",
+    ),
+    true,
+  );
+  for (const value of [
+    "https://aiplatform.googleapis.com.evil.invalid/x",
+    "https://evil.invalid/?host=aiplatform.googleapis.com",
+    "https://aiplatform.googleapis.com@evil.invalid/x",
+    "http://aiplatform.googleapis.com/x",
+    "https://evil.invalid/aiplatform.googleapis.com",
+  ])
+    assert.equal(isGlobalVertexFixtureUrl(value), false);
+});
+
 test("no automatic paid provider fallback after ambiguous Vertex result or member known rejection", async () => {
   for (const [identity, status] of [
     [member, 429],
@@ -261,7 +294,7 @@ test("no automatic paid provider fallback after ambiguous Vertex result or membe
       calls = [];
     const fetchImpl = async (url) => {
       calls.push(url);
-      if (!url.includes("aiplatform.googleapis.com"))
+      if (!isGlobalVertexFixtureUrl(url))
         assert.fail("unexpected second provider");
       return new Response(JSON.stringify({ error: { status: "FIXTURE" } }), {
         status,

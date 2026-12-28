@@ -1,13 +1,33 @@
 import assert from "node:assert/strict";
 import express from "express";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { createDirectMessageRouter } from "../../src/routes/directMessageRouter.js";
 import { DirectMessageService, directMessageHandleForOwner, userHandleFor } from "../../src/services/directMessageService.js";
 import { createLocalDocumentStore } from "../../src/services/localDocumentStore.js";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+// Exact trusted repo fixtures, loaded once before the local HTTP server
+// starts. The request handlers serve only these bounded memory buffers and
+// cannot perform filesystem IO or select a path based on the request.
+function preloadFixtureAsset(url) {
+  const maxBytes = 512 * 1024;
+  const fd = openSync(url, "r");
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size < 1 || stat.size > maxBytes) throw Error("Unexpected static fixture size");
+    const bytes = Buffer.alloc(maxBytes + 1);
+    let used = 0;
+    while (used < bytes.length) {
+      const count = readSync(fd, bytes, used, bytes.length - used, null);
+      if (count === 0) break;
+      used += count;
+    }
+    if (used !== stat.size || used > maxBytes) throw Error("Static fixture changed during preload");
+    return bytes.subarray(0, used);
+  } finally { closeSync(fd); }
+}
+const communityJs = preloadFixtureAsset(new URL("../../public/community.js", import.meta.url));
+const communityCss = preloadFixtureAsset(new URL("../../public/community.css", import.meta.url));
 const store = createLocalDocumentStore();
 const service = new DirectMessageService({ store });
 const users = {
@@ -26,8 +46,8 @@ app.use("/api/dm", (req,res,next) => req.owner ? next() : res.sendStatus(req.get
     pushService: { notifyUser: async () => { pushCalls++; return { status:"synthetic_not_sent" }; } },
     fetchImpl: async () => { providerCalls++; throw Error("external provider prohibited"); },
   }));
-app.get("/community.js", (_req,res) => res.sendFile(root + "/public/community.js"));
-app.get("/community.css", (_req,res) => res.sendFile(root + "/public/community.css"));
+app.get("/community.js", (_req,res) => res.type("application/javascript").send(communityJs));
+app.get("/community.css", (_req,res) => res.type("text/css").send(communityCss));
 app.get("/", (req,res) => res.type("html").send(`<!doctype html><html lang="bg"><link rel="stylesheet" href="/community.css">
   <main id="appShell" data-dm-handle="${directMessageHandleForOwner(req.owner)}"><button id="activate">Synthetic allowed interaction</button><button id="panel" onclick="document.querySelector('dialog').showModal()">Other screen</button><button id="chat" onclick="document.dispatchEvent(new CustomEvent('novarium:dm'))">Chat</button><button id="signout" onclick="document.dispatchEvent(new CustomEvent('novarium:signed-out'))">Sign out fixture</button></main>
   <dialog><p>Other app screen fixture</p><button id="modal-close" onclick="this.parentNode.close()">Close</button></dialog>

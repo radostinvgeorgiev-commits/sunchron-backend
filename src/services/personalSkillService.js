@@ -10,6 +10,7 @@ import {
   googleFetch,
 } from "./googleDriveService.js";
 import { getToolSwitchService } from "./toolSwitchService.js";
+import { personalSkillWorkerOidcConfig } from "./personalSkillWorkerAuth.js";
 import {
   PersonalSkillError,
   listPersonalSkills,
@@ -810,7 +811,8 @@ export function createPersonalSkillService({
     exportAll,
     clear,
     catalog: listPersonalSkills,
-    workerConfigured: Buffer.byteLength(env.REMINDER_CRON_SECRET || "") >= 32,
+    workerConfigured: Buffer.byteLength(env.REMINDER_CRON_SECRET || "") >= 32 ||
+      personalSkillWorkerOidcConfig(env) !== null,
   };
 }
 let singleton;

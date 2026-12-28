@@ -4,14 +4,70 @@
 
 - Личният изпълнител вече пази `result.executionPath` и същото поле в последната `history` запис, заедно с occurrence ID, времето и хешовете на артефактите в съществуващия атомарен commit. Стойностите са само `interactive` (ръчно извикване) или `due_worker` (сървърен път за настъпили задачи); не идват от клиента, модела или body. Стар резултат без поле остава четим, без ретроактивно приписване.
 - До личния резултат в „Моят ден“ се вижда начинът на последното успешно изпълнение. Непълно/несъвпадащо доказателство не получава етикет за успех. Това не добавя документ, заявка, runner или платен AI инструмент.
-- `due_worker` доказва пътя на изпълнение, **не** дали Cloud Scheduler е извикал worker автоматично, нито че устройството на потребителя е било затворено. `workerConfigured` продължава да означава само наличен подходящ secret; `workerStatus: trigger_not_verified` не се заменя с optimistic success.
+- `due_worker` доказва пътя на изпълнение, **не** дали Cloud Scheduler е извикал worker автоматично, нито че устройството на потребителя е било затворено. `workerConfigured` означава само наличен подходящ secret или изрично пълна OIDC конфигурация; `workerStatus: trigger_not_verified` не се заменя с optimistic success.
 - Единствено вече разрешените лични workflow-и участват. Стара рутина, която записва `lastRunAt` и отваря чат, не е извършена задача; напомняне, известие, моделна заявка и изпълнен артефакт са различни събития.
 
 ## След одобрение: реален тест за устойчивост
 
 1. Read-only проверка на наличния Scheduler, route, service identity, права и режим на Cloud Run; не променяме IAM, тайни или production. Проверяваме съществуващите Firestore правила и разходи. Не записваме secret в командата, webhook, лог или потребителски документ.
-2. Ако липсва trigger, отделно одобрение за един общ Cloud Scheduler през 5 минути към съществуващия `/api/internal/personal-skills/run-due`, защитен с вече съществуващия secret и ограничение на партидата; не вътрешен setInterval и не Scheduler за всеки профил. До 8640 HTTP извиквания за 30 дни, минимум 8640 Firestore document reads за празните проверки; плюс реални задачи и квоти на съществуващата инфраструктура. Цена на този patch: без допълнителни DB заявки, нови ресурси или доставчици; преди активиране проверяваме действителния billing и свободните квоти.
+2. Ако липсва trigger, отделно одобрение за един общ Cloud Scheduler през 5 минути към съществуващия `/api/internal/personal-skills/run-due`, защитен с вече съществуващия secret или изрично одобрена OIDC identity и ограничение на партидата; не вътрешен setInterval и не Scheduler за всеки профил. До 8640 HTTP извиквания за 30 дни, минимум 8640 Firestore document reads за празните проверки; плюс реални задачи и квоти на съществуващата инфраструктура. Цена на този patch: без допълнителни DB заявки, нови ресурси или доставчици; преди активиране проверяваме действителния billing и свободните квоти.
 3. Тестова ежедневна маркетинг задача с безобидни факти и 0 AI units през собствен тестов профил; клиентът е затворен преди часа. Съпоставяме действителния timestamp на автоматичния trigger в Google Cloud logs, агрегираното `checked/claimed/committed/completed` и запазения occurrence ID, `due_worker`, checksum на изтегления файл и следващ час след повторно отваряне. Повторно извикване не създава втори артефакт; пропуснат trigger/грешка и възстановяване не се отчитат като успешен резултат. Втори профил няма достъп, revoke/cancel не допуска остарял commit. Синтетичните тестове не заместват тази проверка.
+
+## Task 9 — изрична OIDC готовност, не активиран Scheduler
+
+Кодовата промяна е само за съществуващия server-to-server POST
+`/api/internal/personal-skills/run-due`. Няма нов route, scheduler, queue,
+Cloud Run service, IAM права, secret, billing или автоматичен production job.
+Съществуващият валиден `X-Reminder-Cron-Secret` (минимум 32 bytes, timing-safe)
+остава съвместим. OIDC е изключен по подразбиране; при липса/невалидност на
+дори една настройка няма OIDC проверка и няма достъп през bearer.
+
+- `PERSONAL_SKILL_WORKER_OIDC_AUDIENCE`: точен, предварително проверен HTTPS
+  audience, без userinfo/query/fragment. Не се извлича от Host или body.
+- `PERSONAL_SKILL_WORKER_OIDC_SUBJECT`: точният стабилен цифров uniqueId/Sub
+  на предварително одобрения Scheduler service account, не email/име или
+  user identity. Не се предполагат стойности и не се създава нов account.
+- Съществуващият google-auth-library проверява подписа на Google ID token от
+  `Authorization: Bearer`; приложението отделно проверява точен issuer
+  (accounts.google.com или https://accounts.google.com), audience, подадения
+  стабилен subject, `email_verified === true`, service-account email и
+  строго неизтекъл integer exp. Отказът е фиксиран 401 преди due service,
+  без raw claim/token/exception. Scheduler headers не удостоверяват заявка.
+  OIDC token не действа като потребителска сесия и не дава други права.
+- `workerConfigured` не означава, че trigger е активен или работещ:
+  дори при пълна конфигурация `workerStatus: trigger_not_verified`.
+  Локалните тестове използват синтетични claims и offline RSA key/certs с
+  действителната library signature проверка, без заявки към Google,
+  Firestore production, AI модели или потребителски акаунти.
+
+Преди отделно одобрена активация: read-only проверка на наличния Scheduler,
+enabled/paused/configured job, точния target, service account uniqueId,
+ефективните IAM права и квоти/текущи разходи. Не записваме shared secret
+като Scheduler header и не създаваме нови права автоматически. Един общ
+job, първоначално през 5 или 15 минути; JSON `maxBatch: 3`; без ownerId,
+recipient или лични данни. Не променяме публичния Cloud Run auth режим.
+Google Scheduler OIDC и приложението трябва реално да получат непроменен,
+валиден подписан Authorization token; не ползваме signature-stripped
+X-Serverless-Authorization и не минаваме на unsigned claims при отказ.
+[OIDC HTTP target](https://docs.cloud.google.com/scheduler/docs/http-target-auth),
+[Cloud Run auth headers](https://docs.cloud.google.com/run/docs/authenticating/service-to-service).
+При невъзможност за проверка остава изключено.
+
+Ориентировъчни публични квоти: [Scheduler](https://cloud.google.com/scheduler/pricing)
+3 jobs/month за billing account; 5-min интервал е 288/day, 8640/30 дни HTTP
+извиквания и минимум толкова Firestore reads дори при празни due queries;
+15-min е 96/day, 2880/30 дни. [Cloud Run/Firestore Free Tier](https://docs.cloud.google.com/free/docs/free-cloud-features)
+е споделен с наличното приложение, а реалните jobs добавят reads/writes,
+CPU, RAM и мрежови разходи. [Firestore minimum query charge](https://firebase.google.com/docs/firestore/pricing).
+Няма гаранция за нулеви разходи без проверка на текущото потребление.
+Cloud Tasks/Workflows не са нужни за този кратък bounded due scan.
+
+Истинското приемане изисква автоматичен Scheduler tick (не ръчен Run Now),
+затворен клиент, timestamp на trigger и съответстващ Cloud Run receipt,
+същия occurrenceId/checksum след ново отваряне, no duplicate при retry и
+изтекъл lease, спрян преди работа job и втори профил без достъп. Проверяват
+се реални metrics/разходи и rollback (pause на job). До тогава не се
+твърди, че задачите се изпълняват автоматично на живия сайт.
 
 ## Виртуален компютър, а не iframe: граница и следваща реализация
 

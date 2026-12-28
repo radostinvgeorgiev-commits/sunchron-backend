@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { Router } from "express";
 import { PersonalSkillError } from "../services/personalSkillRegistry.js";
 import { getPersonalSkillService } from "../services/personalSkillService.js";
+import { createPersonalSkillWorkerOidcVerifier } from "../services/personalSkillWorkerAuth.js";
 import { prepareConsumerAssistantTask, previewConsumerAssistantTask } from "../services/consumerAssistantOrchestrator.js";
 
 function sendError(res, error) {
@@ -150,23 +151,23 @@ export function createPersonalSkillsRouter({
 }
 
 // A server-to-server trigger, separate from authenticated person routes. No
-// connection is created here; the existing cron secret must be strong and a
-// scheduler must later be approved/configured. Caller can trigger only due,
+// connection is created here; a strong existing cron secret or explicitly
+// configured Google OIDC service-account identity is required. Caller can trigger only due,
 // explicitly opted-in jobs and receives aggregate counts, never user data.
 export function createPersonalSkillWorkerRouter({
   service = getPersonalSkillService(),
   cronSecret = process.env.REMINDER_CRON_SECRET || "",
+  oidc = {},
 } = {}) {
   const router = Router();
+  const verifyOidc = createPersonalSkillWorkerOidcVerifier(oidc);
   router.post("/run-due", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const sent = Buffer.from(req.get("X-Reminder-Cron-Secret") || "");
     const expected = Buffer.from(cronSecret);
-    if (
-      expected.length < 32 ||
-      sent.length !== expected.length ||
-      !timingSafeEqual(sent, expected)
-    )
+    const secretValid = expected.length >= 32 &&
+      sent.length === expected.length && timingSafeEqual(sent, expected);
+    if (!secretValid && !(await verifyOidc(req.get("Authorization"))))
       return res.status(401).json({
         error: "Unauthorized",
         code: "PERSONAL_SKILL_WORKER_AUTH_REQUIRED",

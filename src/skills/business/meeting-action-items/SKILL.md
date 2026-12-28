@@ -1,10 +1,12 @@
 ---
-name: meeting-action-items
-specialist: business
-title: Задачи, решения и срокове от среща
-keywords: среща, протокол, бележки, задачи от среща, решения, отговорник, срок, action items, резюме
-summary: Изважда кратко резюме, взети решения и таблица със задачи, отговорник и срок от бележки или запис.
-tools: web.search, fx.read, calendar.read, places.search, files.read, mail.read, todos.read
+name: "meeting-action-items"
+description: "Изважда кратко резюме, взети решения и таблица със задачи, отговорник и срок от бележки или запис. Подходящо при: среща, протокол, бележки, задачи от среща, решения, отговорник, срок, action items, резюме."
+metadata:
+  novarium-specialist: "business"
+  novarium-title: "Задачи, решения и срокове от среща"
+  novarium-keywords: "среща, протокол, бележки, задачи от среща, решения, отговорник, срок, action items, резюме"
+  novarium-summary: "Изважда кратко резюме, взети решения и таблица със задачи, отговорник и срок от бележки или запис."
+  novarium-tools: "web.search, fx.read, calendar.read, places.search, files.read, mail.read, todos.read"
 ---
 1. Дай резюме на срещата в 3–5 кратки изречения без излишна вода.
 2. Изброи ясно взетите решения и отворените въпроси, които още чакат решение.

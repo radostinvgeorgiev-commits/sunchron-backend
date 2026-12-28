@@ -9,13 +9,15 @@ import {
 // Model-independent consumer boundary. A role, an instruction from a custom
 // assistant, a model/tool name or chat text never confers execution authority.
 // The only executable choices are existing closed, account-scoped workflows.
-// Mapping is not a second catalog: only these four existing executors are
+// Mapping is not a second catalog: only these reviewed executors are
 // approved for this new entry point; new registry entries require review.
 const consumerWorkflows = new Set([
   "secretary/calendar-plan",
   "secretary/draft-file",
   "accountant/reconcile-csv",
   "marketing/campaign-file",
+  "business/unit-economics-report",
+  "business/meeting-action-register",
 ]);
 const allowedFields = new Set([
   "workflow",

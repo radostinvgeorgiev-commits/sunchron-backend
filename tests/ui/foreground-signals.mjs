@@ -76,7 +76,7 @@ async function open(profile, width, blockAudio = false, firstDmAs = null) {
   const page = await ctx.newPage();
   page.on("pageerror",error=>errors.push(error.message));
   await page.addInitScript(blockAudio => {
-    window.audioEvidence = { contexts:0, played:0, state:"unavailable" };
+    window.audioEvidence = { contexts:0, played:0, state:"unavailable", gains:[] };
     if (blockAudio) { window.AudioContext = undefined; window.webkitAudioContext = undefined; return; }
     const Real = window.AudioContext || window.webkitAudioContext;
     if (!Real) return;
@@ -90,6 +90,17 @@ async function open(profile, width, blockAudio = false, firstDmAs = null) {
         const osc = super.createOscillator(), start = osc.start.bind(osc);
         osc.start = (...args) => { window.audioEvidence.played++; return start(...args); };
         return osc;
+      }
+      createGain() {
+        // Record the actual AudioParam envelope applied by the page while
+        // still exercising the real browser gain node (no external audio).
+        const node = super.createGain(), schedule = [];
+        window.audioEvidence.gains.push(schedule);
+        for (const method of ["setValueAtTime", "exponentialRampToValueAtTime"]) {
+          const real = node.gain[method].bind(node.gain);
+          node.gain[method] = (value, at) => { schedule.push({method,value,at}); return real(value,at); };
+        }
+        return node;
       }
     };
     window.AudioContext = wrapped;
@@ -113,9 +124,18 @@ try {
   assert.equal((await post(receiver,"/api/dm",{to:h("sender"),body:"Later synthetic outgoing"})).status,201);
   await banner.getByText("Fresh synthetic message",{exact:true}).waitFor({timeout:12000});
   assert.equal((await receiver.evaluate(()=>window.audioEvidence)).played,0);
+  assert.deepEqual((await receiver.evaluate(()=>window.audioEvidence)).gains,[]);
   await banner.locator(".dm-alert-sound").click();
   await receiver.waitForFunction(()=>window.audioEvidence.played===1);
   assert.equal((await receiver.evaluate(()=>window.audioEvidence)).contexts,1);
+  const pingEnvelope = (await receiver.evaluate(()=>window.audioEvidence)).gains[0];
+  const checkEnvelope = (schedule, peak, duration) => {
+    assert.deepEqual(schedule.map(v=>v.method), ["setValueAtTime","exponentialRampToValueAtTime","setValueAtTime","exponentialRampToValueAtTime"]);
+    assert.deepEqual(schedule.map(v=>v.value), [0.001,peak,peak,0.001]);
+    const timings=schedule.map(v=>v.at-schedule[0].at);
+    for(const [index,expected] of [0,0.015,0.085,duration].entries()) assert.ok(Math.abs(timings[index]-expected)<0.00001);
+  };
+  checkEnvelope(pingEnvelope,0.12,0.22);
   await banner.locator(".dm-dismiss-msg").click();
   console.log("PASS masked inbound visible without autoplay; explicit sound gesture starts real shared AudioContext");
   await receiver.locator("#panel").click();
@@ -130,6 +150,9 @@ try {
   await banner.locator(".dm-accept-call").waitFor({timeout:12000});
   assert.equal(await banner.locator(".dm-banner-title").innerText(),"Входящо видеообаждане от Sender fixture");
   await receiver.waitForFunction(()=>window.audioEvidence.played>1);
+  const ringEnvelope = (await receiver.evaluate(()=>window.audioEvidence)).gains.find(schedule=>schedule.some(v=>v.value===0.18));
+  assert.ok(ringEnvelope);
+  checkEnvelope(ringEnvelope,0.18,0.45);
   assert.equal(await banner.evaluate(node=>document.elementFromPoint(node.getBoundingClientRect().x+20,node.getBoundingClientRect().y+20)?.closest(".dm-incoming-banner")===node),true);
   // Click is deliberately real; native modal must not trap the banner.
   await banner.locator(".dm-decline-call").click({timeout:5000});
@@ -172,6 +195,12 @@ try {
   await receiver.locator("#signout").click();
   assert.equal(await banner.isVisible(),false);
   await receiver.waitForFunction(()=>window.audioEvidence.state==="closed");
+  const stoppedAudio=await receiver.evaluate(()=>window.audioEvidence);
+  assert.ok(stoppedAudio.gains.length>1);
+  assert.ok(stoppedAudio.gains.flat().every(v=>v.value<=0.18 && v.value>=0.001));
+  await receiver.waitForTimeout(1600); // exceeds the unchanged 1400ms ring period
+  assert.equal(await receiver.evaluate(()=>window.audioEvidence.played),stoppedAudio.played);
+  console.log("PASS modest bounded actual gain envelopes for ring/ping; no pre-gesture tone and no tone after shutdown");
   const swapped = await open("recipient",1280);
   await swapped.waitForTimeout(1000);
   await swapped.locator("#activate").click();

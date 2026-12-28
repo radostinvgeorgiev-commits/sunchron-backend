@@ -1924,9 +1924,45 @@ function splitOwnerReadCommands(text) {
   return { commands: commands.filter(Boolean), malformed: malformed || !!quote || depth !== 0 };
 }
 
+// A bounded, explicit metadata-only log request may include human-readable
+// framing. Strip only complete recognized sentences, never arbitrary prose,
+// quoted prompts, or a conditional tool call. All filter fields still use
+// the existing parser and validator; projection is not a build ID selector.
+function framedOwnerLogRead(message) {
+  const text = String(message || "").trim();
+  const preamble = /^(?:не\s+искам\s+диагностика\s+или\s+статус|без\s+диагностика\s+и\s+статус|no\s+diagnostics\s+or\s+status)[.!]\s+/iu;
+  if (!preamble.test(text) || !/\bread_runtime_logs\b/iu.test(text)) return null;
+  const core = text.replace(preamble, "");
+  const output = /[.!]\s+(?:върни|покажи|return|show)\s+(?:само|only)\s+buildId,\s*timestamp\s+(?:и|and)\s+severity\s+(?:за\s+всеки(?:\s+запис)?|for\s+each(?:\s+entry)?)[.!]?\s*/iu;
+  const projection = core.match(output);
+  if (!projection || hasExplicitNoToolBoundary(text)) return { invalid: true };
+  const suffix = core.slice(projection.index + projection[0].length).trim();
+  const unavailable = /^(?:ако\s+този\s+инструмент\s+не\s+е\s+достъпен\s+в\s+чата,\s+кажи\s+[„"“]read_runtime_logs\s+не\s+е\s+достъпен[“”"]|if\s+this\s+tool\s+is\s+not\s+available\s+in\s+chat,\s+say\s+"read_runtime_logs\s+is\s+unavailable")[.!]?$/iu;
+  if (suffix && !unavailable.test(suffix)) return { invalid: true };
+  const query = core.slice(0, projection.index).trim();
+  // No additional command, regardless of what the log parser might ignore.
+  // The explicitly named tool must be the object of this single read clause.
+  const allowedQuery = /^(?:прочети|покажи|изброй|read|show|list)\s+(?:(?:ми|ме|the)\s+)?(?:последните|последни|latest|last)\s+(\d+)\s+(?:записа|записи|логове|entries|logs)\s+(?:от|from)\s+Cloud\s+Build\s+(?:с\s+инструмента|using\s+(?:the\s+)?tool)\s+read_runtime_logs(?:\s*\(([^\r\n]*)\))?$/iu;
+  const matched = query.match(allowedQuery);
+  if (!matched) return { invalid: true };
+  // Only parameter assignments, not arbitrary parenthesized instructions.
+  const assignment = String.raw`(?:source|build[_ -]*id|limit|minutes|severity|contains|includeText)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;()"'=]+)`;
+  if (matched[2] !== undefined && !new RegExp(`^\\s*${assignment}(?:\\s*[,;]\\s*${assignment})*\\s*$`, "iu").test(matched[2])) return { invalid: true };
+  const split = splitOwnerReadCommands(query);
+  if (split.malformed || split.commands.length !== 1) return { invalid: true };
+  const log = detectRuntimeLogRequest(query);
+  if (!log) return { invalid: true };
+  // Explicit text=true contradicts metadata-only projection, not permission
+  // to downgrade or widen the request silently.
+  const invalidFilter = log.input.invalidFilter || log.input.source !== "build" || log.input.includeText || log.input.limit !== Number(matched[1]);
+  return { request: { ...log, input: { ...log.input, includeText: false, ...(invalidFilter ? { invalidFilter: true } : {}) } } };
+}
+
 export function detectExplicitOwnerReadRequests(message) {
   const clean = typeof message === "string" ? message.trim() : "";
   if (!clean || hasExplicitNoToolBoundary(clean)) return [];
+  const framedLog = framedOwnerLogRead(clean);
+  if (framedLog) return framedLog.request ? [framedLog.request] : [];
   const { commands, malformed } = splitOwnerReadCommands(clean);
   const fullLog = detectRuntimeLogRequest(clean);
   // A standalone exact log always retains the original full parser semantics,
@@ -3779,6 +3815,11 @@ router.post("/chat", async (req, res) => {
   // sending their query or returned data to a planner or model on this turn. This also keeps
   // the primary avatar's clarification, Council and generic status paths
   // from replacing a log read with an unrelated probe.
+  const framedLog = !image && !councilIntentId && !rewrite ? framedOwnerLogRead(cleanMessage) : null;
+  if (framedLog?.invalid) {
+    // Invalid framed requests are not sent to Council or a paid fallback.
+    return res.status(400).json({ code: "RUNTIME_LOGS_INVALID_FILTER", error: "Невалидна или смесена заявка за логове. Въведи отделно: read_runtime_logs source=build, limit=3, includeText=false." });
+  }
   const logRequest = !image && !councilIntentId && !hasExplicitNoToolBoundary(cleanMessage)
     ? detectRuntimeLogRequest(cleanMessage) : null;
   const directProjectReads = !image && !councilIntentId && !rewrite
@@ -3829,7 +3870,10 @@ router.post("/chat", async (req, res) => {
     if (readRequests.length === 1 && invalidLogInput instanceof RuntimeLogError && invalidLogInput.status === 400) {
       return res.status(400).json({ error: invalidLogInput.message, code: invalidLogInput.code });
     }
-    const reply = buildCapabilityReplies(result.results, { language }).join("\n\n");
+    const verifiedReply = buildCapabilityReplies(result.results, { language }).join("\n\n");
+    const reply = councilRequested
+      ? (useEnglishReplyFallback(language) ? "Verified tool read, not an Orchestra consultation. No models called; 0 units.\n\n" : "Проверка с реалния инструмент, не с Оркестър. Без заявки към модели; 0 единици.\n\n") + verifiedReply
+      : verifiedReply;
     // Redacted text is shown once to the authenticated owner. Persist the
     // metadata-only receipt, not log contents accessible through chat history.
     const receipt = result.results.find(({ request }) => request.capability === RUNTIME_LOG_CAPABILITY)?.result?.metadata?.runtimeLogSummary;

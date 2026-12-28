@@ -37,7 +37,7 @@ const ownerSession = await createGitHubSession(
 );
 const OWNER_COOKIE = `synchron_github_session=${ownerSession.id}`;
 
-test("Work answers a greeting through a backup engine when Grok fails", async (t) => {
+test("Work Auto stops on uncertain Grok 503 instead of starting another potentially billable attempt", async (t) => {
   const previous = {
     AI_CORE_PROVIDER: process.env.AI_CORE_PROVIDER,
     GROK_API_KEY: process.env.GROK_API_KEY,
@@ -75,10 +75,10 @@ test("Work answers a greeting through a backup engine when Grok fails", async (t
       workContext: { agent: { name: "Код", role: "coder", engine: "codex" } },
     })
     .expect(200);
-  assert.deepEqual(hosts, ["api.x.ai", "generativelanguage.googleapis.com"]);
-  assert.match(response.text, /Добър ден!/u);
-  assert.match(response.text, /"provider":"gemini","model":"gemini-test"/u);
-  assert.doesNotMatch(response.text, /event: error|code\.analyze/u);
+  assert.deepEqual(hosts, ["api.x.ai"]);
+  assert.match(response.text, /event: error/u);
+  assert.match(response.text, /GROK_UPSTREAM_ERROR/u);
+  assert.doesNotMatch(response.text, /event: done|code\.analyze/u);
 });
 
 test("Codex is no longer a Council choice", async (t) => {

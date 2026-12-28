@@ -117,3 +117,52 @@ test("codex models never get the reasoning effort they refuse", async () => {
   assert.equal(openAIReasoningEffort("gpt-5.3-codex", "high"), "high");
   assert.equal(openAIReasoningEffort("gpt-5.6", "none"), "none");
 });
+
+test("typed Auto decision routes code by role or structured context, but not images, premium choices, or unavailable models", async () => {
+  const { resolveSmartModel, resolveAutoModelAttempts, AUTO_AVATAR_MODEL, AUTO_FALLBACK_MODEL } = await import("../src/services/smartRoutingService.js");
+  const all = () => true;
+  const config = { defaultProvider: "vertex-gemini", isProviderConfigured: all };
+  assert.deepEqual(resolveSmartModel({ ...config, message: "Здравей" }), { modelId: AUTO_AVATAR_MODEL, reason: "plain-chat", complexity: "simple" });
+  assert.equal(resolveSmartModel({ ...config, message: "Анализирай подробно този договор" }).reason, "complex-general");
+  const code = { ...config, message: "Обясни какво прави тази функция и сравни различни варианти", assistant: "programmer" };
+  const decision = resolveSmartModel(code);
+  assert.deepEqual(decision, { modelId: AUTO_FALLBACK_MODEL, reason: "code-text", complexity: "complex" });
+  assert.ok(Object.isFrozen(decision));
+  assert.equal(resolveSmartModel({ ...code, mode: "work", workRole: "coder", assistant: null }).modelId, AUTO_FALLBACK_MODEL);
+  assert.equal(resolveSmartModel({ ...code, assistant: null, message: "Review this snippet:\n```js\nx += 1\n```" }).modelId, AUTO_FALLBACK_MODEL);
+  assert.equal(resolveSmartModel({ ...code, hasImage: true }).reason, "vision");
+  assert.equal(resolveSmartModel({ ...code, hasImage: true }).modelId, AUTO_AVATAR_MODEL);
+  assert.equal(resolveSmartModel({ ...code, allowCodeRouting: false }).modelId, AUTO_AVATAR_MODEL);
+  assert.equal(resolveSmartModel({ ...code, isProviderConfigured: p => p === "vertex-gemini" }).modelId, AUTO_AVATAR_MODEL);
+  assert.equal(resolveSmartModel({ ...code, explicitModel: "claude-opus" }).modelId, "claude-opus");
+  assert.equal(resolveSmartModel({ ...code, defaultProvider: "openai" }).reason, "configured-default");
+  assert.deepEqual(resolveAutoModelAttempts({ decision, ...config }), [
+    { provider: "vertex-open", model: "deepseek-ai/deepseek-v4.1-flash-maas" },
+    { provider: "vertex-gemini", model: "gemini-3.8-flash" },
+  ]);
+  assert.deepEqual(resolveAutoModelAttempts({ decision: resolveSmartModel({ ...code, hasImage: true }), ...config, hasImage: true }), [
+    { provider: "vertex-gemini", model: "gemini-3.8-flash" },
+  ]);
+  assert.deepEqual(resolveAutoModelAttempts({ decision, ...config, isProviderConfigured: () => false }), []);
+  assert.equal(resolveAutoModelAttempts({ decision, ...config, isProviderConfigured: p => p === "vertex-gemini" }).length, 1);
+});
+
+test("Auto retries known model rejection only; not budget, quota, refusal, transport, or uncertain timeout", async () => {
+  const { isKnownAutoModelRejection } = await import("../src/services/smartRoutingService.js");
+  const { NovariumError } = await import("../src/services/novariumService.js");
+  const { VertexAiGeminiError } = await import("../src/services/vertexAiGeminiService.js");
+  const { VertexOpenModelError } = await import("../src/services/vertexOpenModelsService.js");
+  const { ProductError } = await import("../src/services/productPlansService.js");
+  assert.equal(isKnownAutoModelRejection(new VertexAiGeminiError("fixture", "VERTEX_GEMINI_MODEL_NOT_FOUND", 404)), true);
+  assert.equal(isKnownAutoModelRejection(new VertexOpenModelError("fixture", "VERTEX_OPEN_MODEL_NOT_FOUND", 404)), true);
+  assert.equal(isKnownAutoModelRejection(new NovariumError("fixture", "OPENAI_UPSTREAM_ERROR", 401)), true);
+  for (const error of [
+    new VertexAiGeminiError("fixture", "VERTEX_GEMINI_RATE_LIMITED", 429),
+    new VertexAiGeminiError("fixture", "VERTEX_GEMINI_BLOCKED_RESPONSE", 400),
+    new VertexOpenModelError("fixture", "VERTEX_OPEN_MODEL_TIMEOUT", 504),
+    new NovariumError("fixture", "OPENAI_UPSTREAM_ERROR", 503),
+    new ProductError("fixture", "AI_ATTEMPT_LIMIT", 429),
+    new TypeError("fixture"),
+    Object.assign(new Error("fixture"), { code: "VERTEX_OPEN_MODEL_NOT_FOUND" }),
+  ]) assert.equal(isKnownAutoModelRejection(error), false, error.code);
+});

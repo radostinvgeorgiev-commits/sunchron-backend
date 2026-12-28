@@ -9,13 +9,11 @@ import {
 import { VertexAiGeminiError } from "./vertexAiGeminiService.js";
 import { VertexOpenModelError } from "./vertexOpenModelsService.js";
 import { ProductError } from "./productPlansService.js";
-import { selectSmartModel, AUTO_FALLBACK_MODEL } from "./smartRoutingService.js";
+import { resolveSmartModel, inferChatSpecialist, resolveAutoModelAttempts } from "./smartRoutingService.js";
 import {
   buildPickedModelBackupNote,
   buildVertexBackupNote,
-  resolveWorkAgentModel,
   resolveWorkAgentProvider,
-  withVertexBackup,
 } from "./workModeService.js";
 import { logSafeError, safeErrorMetadata } from "../utils/safeLogging.js";
 
@@ -81,21 +79,12 @@ export async function requestChatGptPluginAnswer({ env = process.env, input, que
   const configuredDefault = getConfiguredAiProvider(env);
   if (!configuredDefault) throw new ChatGptPluginError("NovariumAI AI provider configuration is invalid.", "PLUGIN_AI_PROVIDER_INVALID");
   const configured = (provider) => isAiProviderConfigured(provider, env);
-  const smartModel = selectSmartModel({ mode: "chat", message: question, defaultProvider: configuredDefault, isProviderConfigured: configured });
+  const decision = resolveSmartModel({ mode: "chat", message: question, assistant: inferChatSpecialist(question), defaultProvider: configuredDefault, isProviderConfigured: configured });
+  const smartModel = decision.modelId;
   const selectedProvider = resolveWorkAgentProvider(smartModel) || configuredDefault;
-  const selectedModel = resolveWorkAgentModel(smartModel) || getDefaultChatModel(selectedProvider, env);
-  const primary = { provider: selectedProvider, model: selectedModel };
-  let attempts = configured(selectedProvider) ? [primary] : [];
-  if (selectedProvider === "vertex-gemini" && configuredDefault !== selectedProvider && configured(configuredDefault)) {
-    attempts.push({ provider: configuredDefault, model: getDefaultChatModel(configuredDefault, env) });
-  } else if (selectedProvider === "vertex-gemini" && smartModel && configured("vertex-open")) {
-    attempts.push({ provider: "vertex-open", model: resolveWorkAgentModel(AUTO_FALLBACK_MODEL) });
-  } else if (attempts.length) {
-    attempts = withVertexBackup(attempts, { configured: configured("vertex-gemini") });
-  } else if (selectedProvider !== "vertex-gemini" && configured("vertex-gemini")) {
-    attempts.push({ provider: "vertex-gemini" });
-  }
-  attempts = attempts.slice(0, 2);
+  const attempts = resolveAutoModelAttempts({
+    decision, defaultProvider: configuredDefault, isProviderConfigured: configured,
+  });
   if (!attempts.length) throw new ChatGptPluginError("No NovariumAI provider is configured for this request.", "PLUGIN_AI_PROVIDER_NOT_CONFIGURED", 503, selectedProvider);
   let fallbackReason = attempts[0].provider === selectedProvider ? null : "PLUGIN_AI_PROVIDER_NOT_CONFIGURED";
   const language = /\p{Script=Cyrillic}/u.test(question) ? "bg" : "en";
@@ -121,7 +110,7 @@ export async function requestChatGptPluginAnswer({ env = process.env, input, que
       const note = fallback
         ? provider === "vertex-gemini" ? buildVertexBackupNote(selectedProvider, language) : buildPickedModelBackupNote(selectedProvider, model || provider, language)
         : "";
-      return { answer: note ? `${note}\n\n${text}` : text, provider, model, requestedModel, modelSource: model ? "provider-reported" : "not-reported", selectedProvider, fallback, ...(fallbackReason ? { fallbackReason } : {}) };
+      return { answer: note ? `${note}\n\n${text}` : text, provider, model, requestedModel, modelSource: model ? "provider-reported" : "not-reported", selectedProvider, routingReason: decision.reason, fallback, ...(fallbackReason ? { fallbackReason } : {}) };
     } catch (error) {
       const timedOut = signal.aborted || error?.name === "AbortError" || error?.name === "TimeoutError" || /TIMEOUT/u.test(safeErrorMetadata(error).code || "");
       const failure = providerError(error, attempt.provider, timedOut);

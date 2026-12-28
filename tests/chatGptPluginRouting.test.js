@@ -251,3 +251,22 @@ test("combined adapter provenance: direct Gemini uses the shared requireReported
     assert.equal(result.body.result.structuredContent.modelSource,expected?"provider-reported":"not-reported");
   }
 });
+
+test("plugin Auto uses code-text decision with the actual Vertex model and one known-rejection fallback", async () => {
+  const { VertexOpenModelError } = await import("../src/services/vertexOpenModelsService.js");
+  const question = "Explain this snippet:\n```js\nconst n = 1;\n```";
+  const f = fixture({ configuration: { ...env, ...vertex, AI_CORE_PROVIDER: "vertex-gemini" }, ask: async (options) => {
+    if (options.provider === "vertex-open") throw new VertexOpenModelError("fixture", "VERTEX_OPEN_MODEL_NOT_FOUND", 404);
+    return { text: "Synthetic answer", provider: options.provider, model: options.model };
+  } });
+  const result = await f.call("ask_novarium", { question }).expect(200);
+  assert.deepEqual(f.calls.map(x => [x.provider, x.model]), [
+    ["vertex-open", "deepseek-ai/deepseek-v4.1-flash-maas"],
+    ["vertex-gemini", "gemini-3.8-flash"],
+  ]);
+  assert.equal(result.body.result.structuredContent.routingReason, "code-text");
+  assert.equal(result.body.result.structuredContent.fallback, true);
+  assert.equal(result.body.result.structuredContent.fallbackReason, "VERTEX_OPEN_MODEL_NOT_FOUND");
+  assert.equal(result.body.result.structuredContent.provider, "vertex-gemini");
+  assert.equal(f.saves.length, 1);
+});

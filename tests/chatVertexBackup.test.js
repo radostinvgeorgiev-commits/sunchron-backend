@@ -29,7 +29,7 @@ test("Vertex stands last, once, and only when it is set up", () => {
   assert.match(buildVertexBackupNote("claude", "en"), /^⚠️ Claude did not answer/u);
 });
 
-test("the chat answers through Vertex, and says so, when the engine refuses", async (t) => {
+test("Auto chat answers through Vertex, and says so, on explicit authentication rejection", async (t) => {
   t.mock.method(GoogleAuth.prototype, "getClient", async () => ({
     getRequestHeaders: async () => new Headers({ authorization: "Bearer test" }),
   }));
@@ -37,7 +37,7 @@ test("the chat answers through Vertex, and says so, when the engine refuses", as
   t.mock.method(globalThis, "fetch", async (url) => {
     const host = new URL(url).hostname;
     hosts.push(host);
-    if (host === "api.openai.com") return new Response("", { status: 429 });
+    if (host === "api.openai.com") return new Response("", { status: 401 });
     assert.match(host, /^(?:[a-z0-9-]+-)?aiplatform\.googleapis\.com$/u);
     return Response.json({
       modelVersion: "gemini-test",
@@ -50,7 +50,7 @@ test("the chat answers through Vertex, and says so, when the engine refuses", as
     .send({ sessionId: "vertex-backup", message: "Добър ден" })
     .expect(200);
   assert.equal(hosts.filter((host) => host === "api.openai.com").length >= 1, true);
-  assert.match(response.text, /⚠️ OpenAI не отговори, затова отговаря резервният модел на Google \(Vertex\)\./u);
+  assert.match(response.text, /⚠️ Автоматичен избор: openai не беше наличен; отговори резервният gemini-test\./u);
   assert.match(response.text, /Добър ден!/u);
   assert.match(response.text, /"provider":"vertex-gemini"/u);
   assert.doesNotMatch(response.text, /event: error/u);

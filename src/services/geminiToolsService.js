@@ -6,7 +6,6 @@ import { DEFAULT_GEMINI_API_URL, DEFAULT_GEMINI_CHAT_MODEL } from "./novariumSer
 import { reservePublicAiFile } from "./publicAiBudget.js";
 import {
   buildVertexAiGenerateContentEndpoint,
-  isVertexAiConfigured,
   resolveVertexAiConfig,
 } from "./vertexAiGeminiService.js";
 import { searchWeb } from "./webSearchService.js";
@@ -74,11 +73,48 @@ function geminiConfig(env) {
   };
 }
 
-async function callGemini(body, { env, model, fetchImpl, signal, label, accessTokenImpl }) {
-  let endpoint;
+// Resolve once, before billing or a network request. A tool override is
+// honoured on both transports; otherwise Vertex uses its existing configured
+// model and the Gemini API uses its existing tool default.
+function resolveGeminiToolTarget(env, override, apiDefault) {
+  const vertexConfig = !env.GEMINI_API_KEY ? resolveVertexAiConfig(env) : null;
+  const model = override === undefined ? (vertexConfig?.configured ? vertexConfig.model : apiDefault) : override;
+  if (typeof model !== "string" || !/^[a-z][a-z0-9.-]{0,127}$/u.test(model)) {
+    throw new GeminiToolError("Невалиден модел за Gemini инструмента.", 503, "GEMINI_TOOL_CONFIG_INVALID");
+  }
+  if (vertexConfig?.configured) {
+    try {
+      return {
+        provider: "vertex-gemini",
+        model,
+        endpoint: buildVertexAiGenerateContentEndpoint({ ...vertexConfig, model }),
+      };
+    } catch {
+      throw new GeminiToolError("Невалиден модел за Gemini инструмента.", 503, "GEMINI_TOOL_CONFIG_INVALID");
+    }
+  }
+  const { apiKey, baseUrl } = geminiConfig(env);
+  return {
+    provider: "gemini",
+    model,
+    endpoint: `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`,
+    apiKey,
+  };
+}
+
+function assertGeminiToolActive(signal, label) {
+  if (signal?.aborted) throw new GeminiToolError(`${label} беше прекъснато. Опитай пак.`, 504, "GEMINI_TOOL_CANCELLED");
+}
+
+function safeReportedModel(value) {
+  return typeof value === "string" && /^[A-Za-z0-9._:/-]{1,120}$/u.test(value) ? value : null;
+}
+
+async function callGemini(body, { target, fetchImpl, signal, label, accessTokenImpl }) {
+  const { endpoint, provider, model } = target;
+  assertGeminiToolActive(signal, label);
   let headers;
-  if (!env.GEMINI_API_KEY && isVertexAiConfigured(env)) {
-    const vertexConfig = resolveVertexAiConfig(env);
+  if (provider === "vertex-gemini") {
     let token = "";
     try {
       token = accessTokenImpl
@@ -87,22 +123,20 @@ async function callGemini(body, { env, model, fetchImpl, signal, label, accessTo
     } catch {
       token = "";
     }
+    assertGeminiToolActive(signal, label);
     if (!token) {
       throw new GeminiToolError("Vertex AI не можа да вземе токен за достъп.", 503, "GEMINI_NOT_CONFIGURED");
     }
-    endpoint = buildVertexAiGenerateContentEndpoint({
-      ...vertexConfig,
-      model: vertexConfig.model || model,
-    });
     headers = {
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
     };
   } else {
-    const { apiKey, baseUrl } = geminiConfig(env);
-    endpoint = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`;
-    headers = { "Content-Type": "application/json", "x-goog-api-key": apiKey };
+    headers = { "Content-Type": "application/json", "x-goog-api-key": target.apiKey };
   }
+  assertGeminiToolActive(signal, label);
+  await reservePublicAiFile(provider, model);
+  assertGeminiToolActive(signal, label);
   let response;
   try {
     response = await fetchImpl(endpoint, {
@@ -112,16 +146,27 @@ async function callGemini(body, { env, model, fetchImpl, signal, label, accessTo
       signal,
     });
   } catch {
+    assertGeminiToolActive(signal, label);
     throw new GeminiToolError(`${label} беше прекъснато. Опитай пак.`, 502, "GEMINI_TOOL_INTERRUPTED");
   }
+  assertGeminiToolActive(signal, label);
   if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    console.error(
-      `[Gemini tool] ${label} upstream failed: ${response.status} ${detail.replace(/\s+/gu, " ").slice(0, 300)}`,
-    );
+    // Only bounded status metadata, never a provider error body.
+    const status = Number.isInteger(response.status) ? response.status : "unknown";
+    console.error(`[Gemini tool] ${label} upstream failed: ${status}`);
+    if (response.status === 429) {
+      throw new GeminiToolError(`${label} достигна лимита.`, 429, "GEMINI_TOOL_RATE_LIMITED");
+    }
     throw new GeminiToolError(`${label} временно не е достъпно.`, 502, "GEMINI_TOOL_UPSTREAM_ERROR");
   }
-  const data = await response.json();
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    assertGeminiToolActive(signal, label);
+    throw new GeminiToolError(`${label} върна невалиден отговор.`, 502, "GEMINI_TOOL_INVALID_RESPONSE");
+  }
+  assertGeminiToolActive(signal, label);
   const candidate = data?.candidates?.[0];
   const text = (candidate?.content?.parts || [])
     .map((part) => (typeof part?.text === "string" ? part.text : ""))
@@ -130,7 +175,7 @@ async function callGemini(body, { env, model, fetchImpl, signal, label, accessTo
   if (!text) {
     throw new GeminiToolError(`${label} не върна отговор.`, 502, "GEMINI_TOOL_EMPTY");
   }
-  return { text, candidate };
+  return { text, candidate, provider, requestedModel: model, reportedModel: safeReportedModel(data?.modelVersion) };
 }
 
 export async function summarizeYoutubeVideo(
@@ -139,15 +184,15 @@ export async function summarizeYoutubeVideo(
     env = process.env,
     fetchImpl = fetch,
     accessTokenImpl,
-    model = env.GEMINI_VIDEO_MODEL || env.GEMINI_MODEL || DEFAULT_GEMINI_CHAT_MODEL,
+    model = env.GEMINI_VIDEO_MODEL || undefined,
     signal = AbortSignal.timeout(120000),
   } = {},
 ) {
   const url = extractYoutubeUrl(message);
   if (!url) throw new GeminiToolError("Сложи линк към видео в YouTube.", 400, "YOUTUBE_URL_MISSING");
   const question = String(message).replace(url, "").trim();
-  await reservePublicAiFile("gemini", model);
-  const { text } = await callGemini(
+  const target = resolveGeminiToolTarget(env, model, env.GEMINI_MODEL || DEFAULT_GEMINI_CHAT_MODEL);
+  const { text, provider, requestedModel, reportedModel } = await callGemini(
     {
       contents: [
         {
@@ -167,9 +212,9 @@ export async function summarizeYoutubeVideo(
         },
       ],
     },
-    { env, model, fetchImpl, accessTokenImpl, signal, label: "Четенето на видеото" },
+    { target, fetchImpl, accessTokenImpl, signal, label: "Четенето на видеото" },
   );
-  return { text, sources: [{ title: "Видеото в YouTube", url }] };
+  return { text, sources: [{ title: "Видеото в YouTube", url }], metadata: { provider, requestedModel, reportedModel, route: "youtube" } };
 }
 
 export function extractMapsSources(candidate) {
@@ -190,14 +235,14 @@ export async function askGoogleMaps(
     env = process.env,
     fetchImpl = fetch,
     accessTokenImpl,
-    model = env.GEMINI_MAPS_MODEL || DEFAULT_MAPS_MODEL,
+    model = env.GEMINI_MAPS_MODEL || undefined,
     signal = AbortSignal.timeout(60000),
     fallbackSearch = searchWeb,
   } = {},
 ) {
   const question = typeof message === "string" ? message.trim().slice(0, 1500) : "";
   if (!question) throw new GeminiToolError("Напиши какво място търсиш.", 400, "PLACES_QUERY_EMPTY");
-  await reservePublicAiFile("gemini", model);
+  const target = resolveGeminiToolTarget(env, model, DEFAULT_MAPS_MODEL);
   let reply;
   try {
     reply = await callGemini(
@@ -220,18 +265,25 @@ export async function askGoogleMaps(
       ],
       tools: [{ googleMaps: {} }],
     },
-    { env, model, fetchImpl, accessTokenImpl, signal, label: "Търсенето в картите" },
+    { target, fetchImpl, accessTokenImpl, signal, label: "Търсенето в картите" },
   );
   } catch (error) {
-    // Maps grounding can be out of quota or not offered for the key; the
-    // person still gets an answer about the place from a web search.
-    if (!(error instanceof GeminiToolError) || error.status === 400 || error.code === "GEMINI_NOT_CONFIGURED" || !fallbackSearch) throw error;
-    return fallbackSearch(`${question}\nДай адрес, работно време и как да се стигне, ако е подходящо.`);
+    // Only the explicit upstream quota rejection permits the existing
+    // separately budgeted web-search fallback. A timeout, malformed body or
+    // ambiguous provider failure may already have incurred cost: do not retry.
+    if (!(error instanceof GeminiToolError) || error.code !== "GEMINI_TOOL_RATE_LIMITED" || !fallbackSearch) throw error;
+    assertGeminiToolActive(signal, "Търсенето в картите");
+    const fallback = await fallbackSearch(`${question}\nДай адрес, работно време и как да се стигне, ако е подходящо.`, { env, signal });
+    assertGeminiToolActive(signal, "Търсенето в картите");
+    return { ...fallback, metadata: { route: "web-search-fallback" } };
   }
-  return { text: reply.text, sources: extractMapsSources(reply.candidate) };
+  return { text: reply.text, sources: extractMapsSources(reply.candidate), metadata: { provider: reply.provider, requestedModel: reply.requestedModel, reportedModel: reply.reportedModel, route: "maps" } };
 }
 
 export function formatGeminiToolResult(result) {
   const lines = (result.sources || []).map(({ title, url }) => `• [${title}](${url})`);
-  return [result.text, lines.length ? "Източници:" : "", ...lines].filter(Boolean).join("\n");
+  const routeNote = result.metadata?.route === "web-search-fallback"
+    ? "Google Карти достигна лимита. Резултатът е от интернет търсене."
+    : "";
+  return [routeNote, result.text, lines.length ? "Източници:" : "", ...lines].filter(Boolean).join("\n");
 }

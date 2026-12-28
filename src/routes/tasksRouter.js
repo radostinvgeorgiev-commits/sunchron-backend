@@ -1,4 +1,6 @@
 import express from "express";
+import { createTaskRelayService } from "../services/taskRelayService.js";
+import { requireWorkCenterOwner } from "../middleware/ownerWorkCenter.js";
 
 import {
   addTaskNote,
@@ -36,8 +38,39 @@ export function createTasksRouter({
   linkProject = linkTaskToProject,
   prepareStatus = prepareTaskStatusChange,
   confirmStatus = confirmTaskStatusChange,
+  relay = createTaskRelayService(),
 } = {}) {
   const router = express.Router();
+
+  const relayHandler = (method) => async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (method !== "status") {
+      try {
+        const origin = new URL(req.get("origin"));
+        if (
+          !req.is("application/json") ||
+          origin.protocol !== "https:" ||
+          origin.host !== req.get("host") ||
+          req.get("sec-fetch-site") === "cross-site"
+        )
+          throw new Error();
+      } catch {
+        return res.status(403).json({ code: "RELAY_ORIGIN_INVALID" });
+      }
+    }
+    try {
+      return res.json(await relay[method](req.owner, req.body));
+    } catch (error) {
+      return sendError(res, error);
+    }
+  };
+  router.get("/assistant-relay", requireWorkCenterOwner, relayHandler("status"));
+  router.post("/assistant-relay", requireWorkCenterOwner, relayHandler("open"));
+  router.post(
+    "/assistant-relay/revoke",
+    requireWorkCenterOwner,
+    relayHandler("revoke"),
+  );
 
   router.get("/", async (req, res) => {
     try {

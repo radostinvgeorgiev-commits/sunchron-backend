@@ -103,6 +103,8 @@ const MCP_TOOL_IDS = Object.freeze({
   search_google_contacts: "google-contacts",
   prepare_google_contact: "google-contacts",
   publish_video_to_youtube: "youtube-channel",
+  claim_assistant_relay_task: "synchron-tasks",
+  complete_assistant_relay_task: "synchron-tasks",
   list_tasks: "synchron-tasks",
   create_task_draft: "synchron-tasks",
   add_task_note: "synchron-tasks",

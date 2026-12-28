@@ -687,6 +687,16 @@
     setBusy(false);
   }
 
+  async function showRelayStatus() {
+    const status = document.getElementById("relayStatus");
+    if (!status || !state.ownerApproved) return;
+    const response = await fetchJson("/api/tasks/assistant-relay");
+    const current = response.data;
+    status.textContent = response.ok ? current.status === "completed" ? "Успешен тест на удостоверен конектор: " + current.result : ({
+      empty: "Няма разрешен тест.", ready: "Чака удостоверен конектор.", claimed: "Конекторът е взел маркера.", revoked: "Тестът е прекратен.", expired: "Тестът е изтекъл.", unavailable: "Разрешението на конектора не е потвърдено."
+    })[current.status] || "Непотвърдено." : "Непотвърдено.";
+  }
+
   async function init() {
     if (els.refreshAllBtn) {
       els.refreshAllBtn.addEventListener("click", () => {
@@ -717,6 +727,8 @@
     }
 
     showCockpit(session.data.user || {});
+    document.getElementById("relayRefresh")?.addEventListener("click", () => void showRelayStatus());
+    void showRelayStatus();
     await refreshAll();
   }
 

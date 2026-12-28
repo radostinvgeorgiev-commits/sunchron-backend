@@ -402,6 +402,9 @@ export function requiredScopesForMcpTool(name) {
   ) {
     return [MCP_MEMORY_WRITE_SCOPE];
   }
+  if (["claim_assistant_relay_task", "complete_assistant_relay_task"].includes(name)) {
+    return [MCP_READ_SCOPE, MCP_TASKS_WRITE_SCOPE];
+  }
   if (
     [
       "create_task_draft",

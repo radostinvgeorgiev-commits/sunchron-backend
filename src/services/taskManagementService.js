@@ -10,6 +10,7 @@ import { executeAuditedWriteAction } from "./permissionService.js";
 import { createFirestoreTaskStore } from "./firestoreTaskStore.js";
 import { loadWorkspaceState } from "./workspaceStateService.js";
 
+export const ASSISTANT_RELAY_TASK_TYPE = "assistant-roundtrip-v1";
 const TASK_STATUS_ACTION = "tasks.write:update_status";
 const VALID_STATUSES = new Set([
   "draft",
@@ -155,7 +156,7 @@ async function loadOwnedTask(ownerId, taskId, { client, env } = {}) {
   const id = cleanId(taskId, "taskId");
   try {
     const document = await taskStore({ client, env }).get(id);
-    if (!document || document.data?.ownerHash !== ownerFingerprint(ownerId)) {
+    if (!document || document.data?.ownerHash !== ownerFingerprint(ownerId) || document.data?.type === ASSISTANT_RELAY_TASK_TYPE) {
       throw new TaskManagementError(
         "Задачата не е намерена.",
         404,
@@ -196,7 +197,7 @@ export async function listTasks(
       ownerFingerprint(ownerId),
       1_000,
     );
-    let tasks = documents.map(({ id, data }) =>
+    let tasks = documents.filter(({ data }) => data?.type !== ASSISTANT_RELAY_TASK_TYPE).map(({ id, data }) =>
       taskFromHit({ _id: id, _source: data }),
     );
     if (status !== undefined && status !== null && status !== "") {
@@ -237,7 +238,7 @@ export async function exportTasks(ownerId, { client, env = process.env } = {}) {
       ownerFingerprint(ownerId),
     );
     return documents
-      .map(({ id, data }) => taskFromHit({ _id: id, _source: data }))
+      .map(({ id, data }) => data?.type === ASSISTANT_RELAY_TASK_TYPE ? { id, type: data.type, status: data.expiresAt <= Date.now() ? "expired" : data.status, createdAt: new Date(data.createdAt).toISOString(), expiresAt: new Date(data.expiresAt).toISOString() } : taskFromHit({ _id: id, _source: data }))
       .sort((left, right) =>
         String(right.updatedAt || "").localeCompare(
           String(left.updatedAt || ""),

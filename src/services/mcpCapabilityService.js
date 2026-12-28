@@ -1162,25 +1162,50 @@ export function createMcpCapabilityHandler({
       );
     } else if (name === "list_available_capabilities") {
       registerCoreTools();
-      const [googleSessionId, githubSession] = await Promise.all([
-        resolveLatestGoogleSession(),
-        resolveLatestGitHubSession(),
-      ]);
-      const tools = listTools().map((registered) => ({
-        id: registered.id,
-        provider: registered.provider,
-        name: registered.name,
-        capabilities: registered.capabilities,
-        permissions: registered.permissions,
-        executable: isToolExecutable(registered.id),
-        runtime: getToolRuntimeAvailability(registered.id, {
+      // Inventory is not authorization and one provider's account choice
+      // must not suppress unrelated capabilities. A member must never
+      // resolve the configured owner's Google or GitHub credentials.
+      const owner = context.identity?.role === "owner";
+      const [googleLookup, githubLookup] = owner ? await Promise.allSettled([
+        Promise.resolve().then(() => resolveLatestGoogleSession()),
+        Promise.resolve().then(() => resolveLatestGitHubSession()),
+      ]) : [null, null];
+      const providerState = (lookup, google = false) => {
+        if (!lookup) return { state: "owner-only", code: "OWNER_ONLY" };
+        if (lookup.status === "fulfilled") return { state: lookup.value ? "stored-grant" : "not-connected", code: null };
+        if (google && lookup.reason?.code === "GOOGLE_RESTORE_INCOMPLETE" && lookup.reason?.pendingAccountChoice)
+          return { state: "pending-account-choice", code: "GOOGLE_RESTORE_INCOMPLETE" };
+        return { state: "unknown", code: google ? "GOOGLE_RESTORE_INCOMPLETE" : "GITHUB_STATUS_UNAVAILABLE" };
+      };
+      const google = { ...providerState(googleLookup, true), scopeStatus: "not-verified" };
+      const github = providerState(githubLookup);
+      const googleSessionId = googleLookup?.status === "fulfilled" ? googleLookup.value : null;
+      const githubSession = githubLookup?.status === "fulfilled" ? githubLookup.value : null;
+      const googleTools = new Set(["google-drive-read", "google-calendar-read", "google-calendar-write", "gmail-read", "google-contacts", "youtube-channel"]);
+      const githubTools = new Set(["github-read", "github-write", "github-copilot-agent", "github-confirmed-write"]);
+      const tools = listTools().map((registered) => {
+        let runtime = getToolRuntimeAvailability(registered.id, {
           ownerId,
           googleSessionId,
           githubSessionId: githubSession ? "connected" : "",
-        }),
-      }));
+        });
+        if (googleTools.has(registered.id) && google.code) {
+          runtime = { available: false, code: google.code, reason: google.state === "pending-account-choice"
+            ? "Избери Google профила си отново, за да потвърдим връзката."
+            : google.state === "owner-only" ? "Собственическата Google връзка не е достъпна за този профил."
+            : "Google връзката временно не може да бъде проверена." };
+        }
+        if (githubTools.has(registered.id) && github.code) {
+          runtime = { available: false, code: github.code, reason: github.state === "owner-only"
+            ? "Собственическата GitHub връзка не е достъпна за този профил."
+            : "GitHub връзката временно не може да бъде проверена." };
+        }
+        return { id: registered.id, provider: registered.provider, name: registered.name,
+          capabilities: registered.capabilities, permissions: registered.permissions,
+          executable: isToolExecutable(registered.id), runtime };
+      });
       result = textResult(
-        { tools, permissions: listPermissions() },
+        { tools, permissions: listPermissions(), connections: { google, github } },
         `Проверени са ${tools.length} инструмента и ${listPermissions().length} разрешения.`,
       );
     } else if (name === "get_avatar_profile") {

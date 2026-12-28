@@ -25,6 +25,8 @@
           <input type="time" class="routines-reminder-time" value="08:30" style="width:auto;" />
         </label>
         <button type="button" class="routines-reminder-btn">${text("Включи напомняне")}</button>
+        <button type="button" class="routines-reminder-off">${text("Изключи напомняне")}</button>
+        <small>${text("Само докато страницата е отворена и активна; не е фоново известие.")}</small>
       </div>
       <div class="routines-google-actions" style="display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px;">
         <button type="button" class="avatar-role-chip" data-gws="docs">📄 ${text("Нов Google Doc")}</button>
@@ -177,39 +179,75 @@
     }
   });
 
-  const REMINDER_KEY = "novariumRoutineReminderTime";
+  // The previous device-global key is intentionally not migrated. Only
+  // a signed-in profile can opt in; permission is never requested on load.
+  const ACTIVE_PROFILE = "novariumRoutineReminderActive:v2";
+  let reminderKey = null, lastFiredDay = "", identityGeneration = 0;
   const timeInput = $(".routines-reminder-time");
   const reminderBtn = $(".routines-reminder-btn");
-  try {
-    const saved = localStorage.getItem(REMINDER_KEY);
-    if (saved && timeInput) timeInput.value = saved;
-  } catch {}
-  reminderBtn?.addEventListener("click", async () => {
-    const chosen = timeInput?.value || "08:30";
-    try {
-      localStorage.setItem(REMINDER_KEY, chosen);
+  const reminderOff = $(".routines-reminder-off");
+  const validTime = value => typeof value === "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(value);
+  function setIdentity(user, publish = true) {
+    const key = typeof user?.id === "string" && user.id
+      ? "novariumRoutineReminderTime:v2:" + encodeURIComponent(String(user.authProvider || "identity-platform") + ":" + user.id)
+      : null;
+    if (publish) try {
+      if (key) localStorage.setItem(ACTIVE_PROFILE, key);
+      else localStorage.removeItem(ACTIVE_PROFILE);
     } catch {}
-    const granted = await globalThis.NovariumNotifications?.requestPermission?.();
-    status(
-      granted
-        ? `${text("✓ Напомнянето е включено за")} ${chosen}`
-        : `${text("Запазен час")} ${chosen} (${text("разреши известията в браузъра, за да получаваш сигнал")})`,
-    );
+    if (key === reminderKey) return;
+    identityGeneration++;
+    reminderKey = key;
+    lastFiredDay = "";
+    timeInput.value = "08:30";
+    reminderBtn.disabled = reminderOff.disabled = !key;
+    status("");
+    if (key) try {
+      const saved = localStorage.getItem(key);
+      if (validTime(saved)) timeInput.value = saved;
+    } catch {}
+  }
+  reminderBtn.disabled = reminderOff.disabled = true;
+  globalThis.NovariumRoutines = Object.freeze({setIdentity});
+  globalThis.addEventListener("storage", event => {
+    if (event.key === ACTIVE_PROFILE && event.newValue !== reminderKey) setIdentity(null, false);
   });
-  let lastFiredDay = "";
+  reminderBtn?.addEventListener("click", async () => {
+    const key = reminderKey, generation = identityGeneration;
+    const chosen = timeInput?.value;
+    if (!key || !validTime(chosen)) return;
+    const permission = await globalThis.NovariumNotifications?.request?.();
+    if (generation !== identityGeneration || key !== reminderKey) return;
+    if (permission !== "granted") {
+      try { localStorage.removeItem(key); } catch {}
+      status(text("Известията не са разрешени. Напомнянето не е включено."));
+      return;
+    }
+    try {
+      localStorage.setItem(key, chosen);
+      status(`${text("✓ Запазен час за активната страница:")} ${chosen}. ${text("Не работи при затворено приложение.")}`);
+    } catch {
+      status(text("Часът не можа да се запази. Напомнянето не е потвърдено."));
+    }
+  });
+  reminderOff?.addEventListener("click", () => {
+    if (!reminderKey) return;
+    identityGeneration++;
+    try { localStorage.removeItem(reminderKey); status(text("Напомнянето е изключено.")); }
+    catch { status(text("Изключването не е потвърдено.")); }
+    lastFiredDay = "";
+  });
   setInterval(() => {
     try {
-      const target = localStorage.getItem(REMINDER_KEY);
-      if (!target) return;
+      if (!reminderKey || document.hidden || globalThis.NovariumNotifications?.permission?.() !== "granted") return;
+      const target = localStorage.getItem(reminderKey);
+      if (!validTime(target)) return;
       const now = new Date();
       const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-      const dayKey = now.toISOString().slice(0, 10);
+      const dayKey = `${now.getFullYear()}-${now.getMonth()+1}-${now.getDate()}`;
       if (hhmm === target && lastFiredDay !== dayKey) {
         lastFiredDay = dayKey;
-        globalThis.NovariumNotifications?.notify?.(
-          text("Моите рутини — NovariumAI"),
-          text("Време е за твоята рутина и дневната викторина за Звезди!"),
-        );
+        globalThis.NovariumNotifications?.notify?.("NovariumAI", text("Имаш напомняне. Отвори приложението."));
       }
     } catch {}
   }, 30000);

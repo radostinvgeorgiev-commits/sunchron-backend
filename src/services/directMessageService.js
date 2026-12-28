@@ -137,7 +137,7 @@ export class DirectMessageService {
     const trimmed = items.slice(-MAX_STORED);
     this._mem = trimmed;
     const store = this._docStore();
-    if (!store) return;
+    if (!store) return false;
     try {
       if (typeof store.commitOperations === "function") {
         await store.commitOperations([
@@ -145,8 +145,9 @@ export class DirectMessageService {
         ]);
       } else if (typeof store.set === "function") {
         await store.set(DOC_ID, { items: trimmed, updatedAt: new Date().toISOString() });
-      }
-    } catch {}
+      } else return false;
+      return true;
+    } catch { return false; }
   }
 
   async _readPeople() {
@@ -382,8 +383,11 @@ export class DirectMessageService {
 
     const all = await this._readAll();
     all.push(message);
-    await this._writeAll(all);
-    return { ...message, isMine: true };
+    const committed = await this._writeAll(all);
+    const result = { ...message, isMine: true };
+    // Internal receipt only; do not extend the public message schema.
+    Object.defineProperty(result, "durableCommitConfirmed", { value: committed === true });
+    return result;
   }
 
   async toggleReaction(owner, messageId, emoji) {

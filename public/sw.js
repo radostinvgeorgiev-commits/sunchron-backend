@@ -27,25 +27,14 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
+// Notification payload is deliberately generic; never trust remote content
+// to appear on the lock screen or to open a deep link/accept a call.
 self.addEventListener("push", (event) => {
-  let payload = {};
-  try {
-    payload = event.data ? event.data.json() : {};
-  } catch {
-    payload = { notification: { title: "NovariumAI", body: event.data?.text?.() || "" } };
-  }
-  const title = payload.notification?.title || "NovariumAI";
-  const body = payload.notification?.body || "Ново съобщение в NovariumAI";
-  const isCall = payload.data?.isCall === "1";
-  event.waitUntil(
-    self.registration.showNotification(title, {
-      body,
-      icon: "/icon-192.png",
-      badge: "/icon-192.png",
-      vibrate: isCall ? [300, 150, 300, 150, 300] : [120],
-      requireInteraction: isCall,
-    }),
-  );
+  event.waitUntil(self.registration.showNotification("NovariumAI", {
+    body: "Имаш ново известие. Отвори приложението.",
+    icon: "/icon-192.png",
+    badge: "/icon-192.png",
+  }));
 });
 
 self.addEventListener("notificationclick", (event) => {
@@ -53,9 +42,11 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
-        if ("focus" in client) return client.focus();
+        try {
+          if (new URL(client.url).origin === self.location.origin && typeof client.focus === "function") return client.focus();
+        } catch {}
       }
-      return self.clients.openWindow("https://novariumai.com/");
+      return self.clients.openWindow(new URL("/", self.location.origin).href);
     }),
   );
 });

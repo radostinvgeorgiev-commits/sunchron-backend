@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
 
@@ -14,7 +15,8 @@ import {
   getLocalDocumentStore,
   resetLocalDocumentStoreForTests,
 } from "../src/services/localDocumentStore.js";
-import { PushNotificationService } from "../src/services/pushNotificationService.js";
+import { userHandleFor } from "../src/services/directMessageService.js";
+import { PushNotificationService, PUSH_ACCOUNTS } from "../src/services/pushNotificationService.js";
 
 const COUNCIL = "synchron-council-intents-v1";
 const PUSH = "synchron-push-tokens-v1";
@@ -211,113 +213,57 @@ const OTHER_SIGNED_IN = {
   memoryOwnerId: OTHER,
 };
 
-// The service over a store, recording the device token of every push sent.
+// Explicit device enrolment uses a stable profile id and consent; legacy
+// documents are not considered active and are removed only on account delete.
 function pushService(store, sent = []) {
   return new PushNotificationService({
     store,
-    fetchImpl: async (_url, init) => {
-      sent.push(JSON.parse(init.body).message.token);
-      return { ok: true };
-    },
+    fetchImpl: async (_url, init) => { sent.push(JSON.parse(init.body).message.token);return {ok:true}; },
     getToken: async () => "fake-google-token",
   });
 }
-
-// The token lists left in the store, whoever owns them.
-async function everyTokenList(store) {
-  const rows = await store.query(PUSH, {
-    filters: [{ field: "updatedAt", op: "GREATER_THAN_OR_EQUAL", value: "" }],
-    limit: 1000,
-  });
-  return rows.map(({ data }) => data.tokens);
-}
-
-test("push: clear removes the person's tokens and leaves other people's", async () => {
-  const store = createLocalDocumentStore();
-  let readable = true;
-  const sent = [];
-  // The same store, whose reads can fail as when Firestore does not answer.
-  const service = pushService(
-    {
-      ...store,
-      get: (...args) =>
-        readable
-          ? store.get(...args)
-          : Promise.reject(new Error("Firestore не отговори.")),
-    },
-    sent,
-  );
-  await service.registerToken(ME_SIGNED_IN, "token-me-phone");
-  await service.registerToken(ME_SIGNED_IN, "token-me-laptop");
-  await service.registerToken(OTHER_SIGNED_IN, "token-other");
-
-  assert.equal(await service.clear(ME_SIGNED_IN), true);
-
-  assert.deepEqual(await everyTokenList(store), [["token-other"]]);
-  const notifyBoth = async () => [
-    await service.notifyUser(ME_SIGNED_IN.email, { title: "Здравей" }),
-    await service.notifyUser(OTHER_SIGNED_IN.email, { title: "Здравей" }),
-  ];
-  assert.deepEqual(await notifyBoth(), [{ sent: 0 }, { sent: 1 }]);
-  // When the store cannot be read, this server's memory stands in, and it
-  // no longer holds the person's tokens either.
-  readable = false;
-  assert.deepEqual(await notifyBoth(), [{ sent: 0 }, { sent: 1 }]);
-  assert.deepEqual(sent, ["token-other", "token-other"]);
+const enroll = (owner, deviceId, token) => ({owner,input:{deviceId,token,provider:"fcm",consent:true}});
+const phone="synthetic-device-phone", laptop="synthetic-device-laptop";
+const row=(store,owner)=>store.get(PUSH_ACCOUNTS, createHash("sha256").update(owner.memoryOwnerId).digest("hex"));
+function awaitHandle(owner){ return userHandleFor(owner.email || owner.memoryOwnerId); }
+test("push: account deletion removes only this account's legacy and opted-in devices; no cache on read failure", async()=>{
+  const store=createLocalDocumentStore();
+  let readable=true;
+  const sent=[];
+  const service=pushService({...store,get:(...args)=>readable?store.get(...args):Promise.reject(Error("store unavailable"))},sent);
+  for(const [owner,id,token] of [[ME_SIGNED_IN,phone,"token-me-phone"],[ME_SIGNED_IN,laptop,"token-me-laptop"],[OTHER_SIGNED_IN,phone,"token-other"]])
+    await service.registerToken(owner,enroll(owner,id,token).input);
+  await store.set(PUSH,awaitHandle(ME_SIGNED_IN),{tokens:["legacy-me"]});
+  await store.set(PUSH,awaitHandle(OTHER_SIGNED_IN),{tokens:["legacy-other"]});
+  assert.equal(await service.clear(ME_SIGNED_IN),true);
+  assert.equal(await store.get(PUSH,awaitHandle(ME_SIGNED_IN)),null);
+  assert.ok(await store.get(PUSH,awaitHandle(OTHER_SIGNED_IN)));
+  assert.equal((await row(store,ME_SIGNED_IN)).data.deleted,true);
+  assert.deepEqual(await service.notifyUser(ME_SIGNED_IN.email),{sent:0,status:"no_device"});
+  assert.deepEqual(await service.notifyUser(OTHER_SIGNED_IN.email),{sent:1,status:"accepted"});
+  readable=false;
+  assert.deepEqual(await service.notifyUser(OTHER_SIGNED_IN.email),{sent:0,status:"unavailable"});
+  assert.deepEqual(sent,["token-other"]);
 });
-
-test("push: after clear on one server, another server's memory copy is not used", async () => {
-  const store = createLocalDocumentStore();
-  const sent = [];
-  const first = pushService(store, sent);
-  const second = pushService(store, sent);
-  await first.registerToken(ME_SIGNED_IN, "token-me-phone");
-
+test("push: clear on another server fences stale sends and concurrent old-account enrolment",async()=>{
+  const store=createLocalDocumentStore(),sent=[];
+  const first=pushService(store,sent),second=pushService(store,sent);
+  await first.registerToken(ME_SIGNED_IN,enroll(ME_SIGNED_IN,phone,"token-me").input);
   await second.clear(ME_SIGNED_IN);
-
-  assert.deepEqual(
-    await first.notifyUser(ME_SIGNED_IN.email, { title: "Здравей" }),
-    { sent: 0 },
-  );
-  assert.deepEqual(sent, []);
-  // A token registered later starts a new list without the deleted one.
-  await first.registerToken(ME_SIGNED_IN, "token-me-new");
-  assert.deepEqual(await everyTokenList(store), [["token-me-new"]]);
+  assert.deepEqual(await first.notifyUser(ME_SIGNED_IN.email),{sent:0,status:"no_device"});
+  await assert.rejects(()=>first.registerToken(ME_SIGNED_IN,enroll(ME_SIGNED_IN,laptop,"token-new").input),{code:"PUSH_ACCOUNT_CONFLICT"});
+  assert.deepEqual(sent,[]);
 });
-
-test("push: clear uses the key registerToken used, and does nothing without a person", async () => {
-  const store = createLocalDocumentStore();
-  const service = pushService(store);
-  // No email: the tokens are kept under the profile id.
-  const noEmail = {
-    id: "person-three",
-    email: "",
-    memoryOwnerId: "github:person-three",
-  };
-  await service.registerToken(noEmail, "token-three");
-  await service.registerToken(ME_SIGNED_IN, "token-me");
-  await service.registerToken(OTHER_SIGNED_IN, "token-other");
-
-  assert.equal(await service.clear({}), false);
-  assert.equal(await service.clear(""), false);
-  assert.equal(await service.clear(undefined), false);
-  assert.equal((await everyTokenList(store)).length, 3);
-
-  assert.equal(await service.clear(noEmail), true);
-  // A plain string is the key itself: here the email.
-  assert.equal(await service.clear(ME_SIGNED_IN.email), true);
-  assert.deepEqual(await everyTokenList(store), [["token-other"]]);
+test("push: clear supports verified no-email identity and rejects unverified strings",async()=>{
+  const store=createLocalDocumentStore(),service=pushService(store);
+  const owner={id:"person-three",memoryOwnerId:"github:person-three"};
+  await service.registerToken(owner,enroll(owner,phone,"token-three").input);
+  assert.equal(await service.clear({}),false);
+  assert.equal(await service.clear(owner.memoryOwnerId),false);
+  assert.equal(await service.clear(owner),true);
+  assert.equal((await row(store,owner)).data.deleted,true);
 });
-
-test("push: a failed delete is reported, not hidden", async () => {
-  const service = pushService({
-    get: async () => null,
-    commitOperations: async () => {
-      throw new Error("Firestore не отговори.");
-    },
-  });
-  await assert.rejects(
-    () => service.clear(ME_SIGNED_IN),
-    /Firestore не отговори/,
-  );
+test("push: a failed delete is reported, not hidden",async()=>{
+  const service=pushService({get:async()=>null,commitOperations:async()=>{throw Error("Firestore unavailable");}});
+  await assert.rejects(()=>service.clear(ME_SIGNED_IN),/Firestore unavailable/u);
 });

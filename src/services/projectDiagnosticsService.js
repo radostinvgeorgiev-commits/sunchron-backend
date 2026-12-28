@@ -9,6 +9,8 @@ import {
   checkCloudRunTelemetry,
   cloudRunSecretReferences,
 } from "./diagnosticsService.js";
+import { checkCloudRunInventory } from "./cloudRunInventoryService.js";
+import { checkCloudRunLatency } from "./cloudRunLatencyService.js";
 import { inspectStorageDependencies } from "./storageHealthService.js";
 
 const CLOUD_RUN_API = "https://run.googleapis.com/v2";
@@ -372,6 +374,7 @@ export async function getProjectDiagnostics({
   const triggerName =
     clean(env.CLOUD_BUILD_TRIGGER_NAME, 160) || DEFAULT_TRIGGER_NAME;
   const checkedAt = now();
+  const runtime = getGoogleCloudRuntimeStatus({ env });
   const publicOptions = { origin, fetchImpl, timeoutMs };
   const [publicHealth, readiness, mcp, firestore] = await Promise.all([
     publicCheck("/health", publicOptions),
@@ -400,12 +403,31 @@ export async function getProjectDiagnostics({
     let secretReferences;
     const runUrl = `${CLOUD_RUN_API}/projects/${projectId}/locations/${encodeURIComponent(region)}/services/${encodeURIComponent(service)}`;
     const buildUrl = `${CLOUD_BUILD_API}/projects/${projectId}`;
+    // Both optional owner diagnostics share one bounded wall-time budget.
+    // Inventory waits only for the existing project identity check, never
+    // for the latency query or the rest of the original diagnostic checks.
+    const optionalDeadline = performance.now() + Math.min(DEFAULT_TIMEOUT_MS, Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS);
+    const remainingOptionalTime = () => Math.floor(optionalDeadline - performance.now());
+    const cloudProjectPromise = checkCloudProject({ check, projectId });
+    const inventoryPromise = cloudProjectPromise.then((project) => {
+      const remaining = remainingOptionalTime();
+      if (remaining <= 0) return { status: "unavailable", errorCode: "CLOUD_RUN_INVENTORY_TIMEOUT" };
+      return checkCloudRunInventory({ check, projectId, projectNumber: project.status === "pass" && project.projectNumberMatchesConfiguredId === true ? project.projectNumber : null, service, region, timeoutMs: remaining, readDeadline: optionalDeadline });
+    });
+    const startLatency = () => {
+      const remaining = remainingOptionalTime();
+      return remaining > 0
+        ? checkCloudRunLatency({ check, projectId, service, region, revision: env.K_SERVICE === service ? runtime.revision : null, checkedAt, timeoutMs: remaining, readDeadline: optionalDeadline })
+        : Promise.resolve({ status: "unavailable", errorCode: "LATENCY_READ_TIMEOUT" });
+    };
     const [
       cloudRun,
       cloudBuildTrigger,
       cloudBuildLatest,
       cloudProject,
       [monitoring, logging],
+      latency,
+      inventory,
     ] = await Promise.all([
       check(runUrl, (payload) => {
         secretReferences = cloudRunSecretReferences(payload);
@@ -420,15 +442,17 @@ export async function getProjectDiagnostics({
             triggerListSummary(payload, triggerName),
           ),
       check(`${buildUrl}/builds?pageSize=10`, latestBuildSummary),
-      checkCloudProject({ check, projectId }),
+      cloudProjectPromise,
       checkCloudRunTelemetry({ check, projectId, service, region, checkedAt }),
+      startLatency(),
+      inventoryPromise,
     ]);
     Object.assign(checks, {
-      cloudRun,
+      cloudRun: { ...cloudRun, inventory },
       cloudBuildTrigger,
       cloudBuildLatest,
       cloudProject,
-      monitoring,
+      monitoring: { ...monitoring, latency },
       logging,
     });
     checks.secretManager = await checkCloudRunSecretVersions({
@@ -442,9 +466,9 @@ export async function getProjectDiagnostics({
     for (const name of CLOUD_CHECKS) {
       checks[name] = { status: "unavailable", errorCode: unavailableCode };
     }
+    checks.monitoring.latency = { status: "unavailable", errorCode: unavailableCode };
+    checks.cloudRun.inventory = { status: "unavailable", errorCode: unavailableCode };
   }
-
-  const runtime = getGoogleCloudRuntimeStatus({ env });
   const expectedCommit = clean(env.APP_COMMIT_SHA, 80);
   const observedCommits = [
     checks.publicHealth.commit,
@@ -489,6 +513,13 @@ export async function getProjectDiagnostics({
   });
 }
 
+function formatLatencyApprox({ approxMs, lowerMs, upperMsExclusive }) {
+  const rounded = approxMs.toFixed(1);
+  // Keep the displayed approximation inside the reported half-open bucket.
+  return Number(rounded) >= lowerMs && Number(rounded) < upperMsExclusive
+    ? rounded : String(approxMs);
+}
+
 export function formatProjectDiagnostics(report) {
   const label =
     { pass: "PASS", partial: "PARTIAL", fail: "FAIL" }[report.status] ||
@@ -505,6 +536,9 @@ export function formatProjectDiagnostics(report) {
             ? "има метрики за последните 30 мин"
             : "няма метрики за последните 30 мин"
           : "",
+        check?.latency?.status === "pass"
+          ? `Cloud Run latency за ${check.latency.revision}, ${check.latency.windowStart} – ${check.latency.windowEnd}, n=${check.latency.sampleCount}: p50≈${formatLatencyApprox(check.latency.p50)} ms [${check.latency.p50.lowerMs}, ${check.latency.p50.upperMsExclusive}), p95≈${formatLatencyApprox(check.latency.p95)} ms [${check.latency.p95.lowerMs}, ${check.latency.p95.upperMsExclusive}); общи HTTP заявки, не време до първи текст; наблюдавани ${check.latency.pointCount} точки от ${check.latency.observedStart} до ${check.latency.observedEnd}${check.latency.sampleAdequacy === "small-sample" ? "; малка извадка" : ""}`
+          : check?.latency ? `latency: няма проверена оценка (${check.latency.errorCode})${Number.isSafeInteger(check.latency.sampleCount) ? `; n=${check.latency.sampleCount}` : ""}` : "",
         typeof check?.recentErrorFound === "boolean" && status === "pass"
           ? check.recentErrorFound
             ? "има скорошна грешка в Cloud Run"
@@ -519,12 +553,31 @@ export function formatProjectDiagnostics(report) {
       return `• ${name}: ${status.toUpperCase()}${details ? ` (${details})` : ""}`;
     },
   );
+  const inventory = report.checks?.cloudRun?.inventory;
+  const inventoryLines = inventory ? [
+    `• Cloud Run inventory (${inventory.region || "регион непотвърден"}): ${inventory.status.toUpperCase()}${inventory.errorCode ? ` (${inventory.errorCode})` : ""}. Само конфигурационен статус; не брой реални заявки или разход.`,
+    ...["services", "jobs"].flatMap(kind => {
+      const list = inventory[kind];
+      if (!list) return [];
+      if (list.status !== "pass") return [`  ${kind}: непотвърден списък (${list.errorCode})`];
+      return [`  ${kind}: ${list.count}`, ...list.resources.map(resource => [
+        `  ${resource.name} (${resource.type}${resource.canonical ? "; configured canonical" : ""}): ${resource.condition}`,
+        resource.updateTime && `updated ${resource.updateTime}`,
+        resource.reconciling === true && "reconciling",
+        resource.latestReadyRevision && `latest ready ${resource.latestReadyRevision}`,
+        resource.latestCreatedRevision && `latest created ${resource.latestCreatedRevision}`,
+        resource.type === "service" && `allocation ${resource.trafficStatus}${resource.traffic ? ` ${resource.traffic.map(target => `${target.revision} ${target.percent}%`).join(", ")}` : ""}`,
+        resource.type === "job" && `latest execution ${resource.latestExecution ? `${resource.latestExecution.name}: ${resource.latestExecution.completionStatus}${resource.latestExecution.completionTime ? ` at ${resource.latestExecution.completionTime}` : ""}` : "unknown"}`,
+      ].filter(Boolean).join(" · "))];
+    }),
+  ] : [];
   return [
     `Project diagnostics: ${label}.`,
     `• Project: ${report.projectId || "не е наличен"}.`,
     `• Service: ${report.service || "не е наличен"} · region: ${report.region || "не е наличен"}.`,
     `• Commit: ${report.commit?.observed?.join(", ") || "не е наблюдаван"}${report.commit?.consistent ? " (съвпада)" : ""}.`,
     ...checkLines,
+    ...inventoryLines,
     "• Проверка само за четене. За тайните се проверяват метаданни за версиите.",
   ].join("\n");
 }

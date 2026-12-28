@@ -104,6 +104,10 @@ export function checkCloudProject({ check, projectId }) {
       projectNumber: /^projects\/[0-9]+$/u.test(data.name || "")
         ? data.name.split("/")[1]
         : null,
+      // Inventory accepts a numeric alias only if Resource Manager echoes
+      // the immutable projectId of our configured scope. Preserve the
+      // original project check and secret-version metadata behavior.
+      projectNumberMatchesConfiguredId: data.projectId === projectId && /^projects\/[0-9]+$/u.test(data.name || ""),
     }),
   );
 }

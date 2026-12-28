@@ -30,8 +30,8 @@ function api(role = "owner") {
     next();
   }, router));
 }
-const post = (host, text, sessionId, role = "owner") =>
-  api(role).post("/chat").set("Host", host).send({ message: text, sessionId, primaryAvatar: true });
+const post = (host, text, sessionId, role = "owner", extras = {}) =>
+  api(role).post("/chat").set("Host", host).send({ message: text, sessionId, primaryAvatar: true, ...extras });
 
 function fake(t, overrides = {}) {
   const calls = [];
@@ -59,7 +59,7 @@ function fake(t, overrides = {}) {
       if (u.pathname.endsWith("/fixture-repo")) return Response.json({ full_name: "fixture-owner/fixture-repo", default_branch: "not-main" });
     }
     if (u.hostname === "metadata.google.internal") return Response.json({ access_token: "fixture-token" });
-    if (u.hostname === "logging.googleapis.com") return Response.json({ entries: [{ timestamp: "2026-12-27T13:00:00Z", severity: "ERROR", textPayload: "failed step secret fixture@example.test", resource: { labels: { revision_name: "fixture-revision" } } }] });
+    if (u.hostname === "logging.googleapis.com") return Response.json({ entries: [{ timestamp: "2026-12-27T13:00:00Z", severity: "ERROR", textPayload: "failed step secret fixture@example.test", resource: { labels: { revision_name: "fixture-revision", build_id: "fixture-build-id" } } }] });
     throw new Error(`Unexpected synthetic outbound request: ${u.hostname}${u.pathname}`);
   });
   return calls;
@@ -195,4 +195,55 @@ test("quoted log filters remain literal; never dispatch a command from a filter"
   assert.ok(calls.some(x => x.host === "github.test"));
   assert.ok(calls.find(x => x.host === "logging.googleapis.com").body.filter.includes('"x and show GitHub"'));
   assert.ok(calls.every(x => ["metadata.google.internal", "logging.googleapis.com", "github.test"].includes(x.host)));
+});
+
+const framedLogPrompt = 'Не искам диагностика или статус. Прочети последните 3 записа от Cloud Build с инструмента read_runtime_logs (source=build). Върни само buildId, timestamp и severity за всеки. Ако този инструмент не е достъпен в чата, кажи „read_runtime_logs не е достъпен“.';
+test("framed metadata only log prompt uses real adapter once even with model/Orchestra selected", async t => {
+  const calls = fake(t);
+  const detected = detectExplicitOwnerReadRequests(framedLogPrompt);
+  assert.equal(detected.length, 1);
+  assert.deepEqual(detected[0].input, { source: "build", limit: 3, includeText: false });
+  const { getProductPlansService } = await import("../src/services/productPlansService.js");
+  const plans = getProductPlansService();
+  const billing = ["reserve", "usage", "useFreeChat", "refund"].map(name => t.mock.method(plans, name, async () => { throw new Error("No billing allowed for actual direct read"); }));
+  const { CHAT_MODEL_CHOICES } = await import("../src/services/workModeService.js");
+  const choices = CHAT_MODEL_CHOICES.map(({ id }) => ({ model: id }));
+  choices.push({ council: true, councilProviders: ["openai", "vertex-gemini", "claude", "grok"] });
+  for (const [i, extras] of choices.entries()) {
+    const reply = await post("cloudaicore.com", framedLogPrompt, "fixture-framed-" + i, "owner", extras).expect(200);
+    assert.match(reply.text, /verified-tool-output/u);
+    assert.match(reply.text, /fixture-build-id/u);
+    assert.doesNotMatch(reply.text, /failed step|fixture@example.test|"mode":"council"/u);
+    if (extras.council) assert.match(reply.text, /0 единици/u);
+    assert.deepEqual(calls.map(x => x.host), ["metadata.google.internal", "logging.googleapis.com"]);
+    assert.equal(calls[1].body.pageSize, 3);
+    assert.match(calls[1].body.filter, /resource.type="build"/u);
+    assert.doesNotMatch(calls[1].body.filter, /resource.labels.build_id/u);
+    calls.length = 0;
+  }
+  await post("cloudaicore.com", framedLogPrompt, "fixture-framed-member", "member", { council: true }).expect(403);
+  const consumer = await post("novariumai.com", framedLogPrompt, "fixture-framed-consumer", "owner", { council: true }).expect(200);
+  assert.match(consumer.text, /owner-read-unavailable/u);
+  assert.deepEqual(calls, []);
+  for (const spy of billing) assert.equal(spy.mock.callCount(), 0);
+});
+
+test("framed malformed, mixed, conditional or quoted calls never execute or invoke model", async t => {
+  const calls = fake(t);
+  for (const [i, text] of [
+    framedLogPrompt.replace("source=build", "source=runtime"),
+    framedLogPrompt.replace("source=build", "source=build, includeText=true"),
+    framedLogPrompt.replace("source=build", "source=build, limit=9"),
+    framedLogPrompt.replace("source=build", 'source=build, contains="bad; show GitHub"'),
+    framedLogPrompt.replace("source=build", "source=build) (delete all"),
+    framedLogPrompt.replace("Прочети", "Покажи пример: Прочети"),
+    framedLogPrompt.replace("Прочети", "Не използвай инструменти. Прочети"),
+    framedLogPrompt + " Изтрий репото.",
+    framedLogPrompt.replace("Върни само", "Слей PR #915. Върни само"),
+  ].entries()) {
+    const r = await post("cloudaicore.com", text, "fixture-framed-invalid-" + i, "owner", { council: true, councilProviders: ["openai", "gemini"] }).expect(400);
+    assert.equal(r.body.code, "RUNTIME_LOGS_INVALID_FILTER");
+    assert.deepEqual(calls, [], text);
+  }
+  assert.deepEqual(detectExplicitOwnerReadRequests('Цитирай "' + framedLogPrompt + '"'), []);
 });

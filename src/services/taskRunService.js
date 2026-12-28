@@ -4,7 +4,7 @@ import { resolvePersistenceBackend } from "../config/memoryBackend.js";
 import { createFirestoreTaskRunStore } from "./firestoreTaskRunStore.js";
 import { isSensitiveMemoryText } from "./memoryCandidateService.js";
 import { suggestMemory, listMemorySuggestions } from "./memorySuggestionService.js";
-import { learningSignal, proposeRepeatedOutcome } from "./outcomeLearningService.js";
+import { learningSignal, observeLearningCheckpoint, proposeRepeatedOutcome } from "./outcomeLearningService.js";
 import { hasVerifiedOutcomeEvidence } from "./cognitiveMetaCognitionService.js";
 
 const MAX_TITLE_LENGTH = 240;
@@ -713,6 +713,10 @@ export async function recordTaskRunCheckpoint(
     };
     const signal = learningSignal(outcome, learningLane);
     if (signal) outcome.learningSignal = signal;
+    const observations = observeLearningCheckpoint(current.learningObservations, {
+      lane: learningLane, verification: verificationSteps, at, outcome,
+    });
+    if (observations.length) updated.learningObservations = observations;
     updated.outcomes = [
       ...(Array.isArray(current.outcomes) ? current.outcomes : []),
       outcome,
@@ -765,7 +769,10 @@ export async function recordTaskRunCheckpoint(
         const documents = await requireFirestore(env).listByOwner(hash, 101);
         const runs = documents.length > 100 ? [] : documents
           .filter(({ data }) => data.ownerHash === hash)
-          .map(({ id: runId, data }) => taskRunFromData(runId, data));
+          .map(({ id: runId, data }) => ({
+            ...taskRunFromData(runId, data),
+            learningObservations: data.learningObservations,
+          }));
         const draft = proposeRepeatedOutcome({
           runs, currentRunId: id, projectId, signal, now: Date.parse(at),
         });
@@ -796,6 +803,10 @@ export async function recordTaskRunCheckpoint(
     }
     return taskRunFromData(id, updated);
   }
+  const observations = observeLearningCheckpoint(current.learningObservations, {
+    lane: learningLane, verification, at,
+  });
+  if (observations.length) updated.learningObservations = observations;
   await saveTaskRun(id, updated, env);
   return taskRunFromData(id, updated);
 }

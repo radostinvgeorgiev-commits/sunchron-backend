@@ -11,8 +11,13 @@ No raw evidence text, error details, prompts or user records are copied into
 that draft; its six source references point to three runs and three outcomes.
 A prior proposal marker suppresses the same pattern while its task record
 retains the marker, even after dismissal, approval, or expiry of evidence.
-No proposal if evidence is incomplete, mixed, sensitive, unknown, superseded
-by a non-terminal run, or policy-denied. Failed reads count only explicit
+Every server-observed allowlisted capability/lane keeps a minimal timestamped
+marker, even for an ineligible result. Unknown, sensitive, partial, denied,
+or later resumed/non-terminal observations break the chronological streak
+instead of disappearing and letting older successes count. Public checkpoint
+JSON can never supply the runtime marker; a later checkpoint on a previously
+trusted run can only invalidate its previous receipt. No proposal until
+three fresh eligible outcomes follow the last such barrier. Failed reads count only explicit
 transport timeout/unavailable codes for weather and GitHub; generic execution
 errors, API errors, and absent connections do not count. The
 existing unordered owner query reads at most 101 run records and fails closed

@@ -1754,6 +1754,9 @@ test("avatar chat produces one reviewed repeated-read suggestion through the aut
   stubClaude(t, { answer: async (url) => {
     if (url.startsWith("https://www.googleapis.com/calendar/v3/calendars/primary/events?")) {
       reads.push(url);
+      // A real failed tool response must break the same capability streak,
+      // even though Calendar's generic API failure is not learnable.
+      if (reads.length === 3) return Response.json({ error: { status: "UNAVAILABLE", message: "Synthetic unavailable" } }, { status: 503 });
       return Response.json({ items: [{ id: "fixture-event", summary: "SYNTHETIC event result", start: { dateTime: "2026-09-01T10:00:00+03:00" }, end: { dateTime: "2026-09-01T11:00:00+03:00" } }] });
     }
   } });
@@ -1778,23 +1781,34 @@ test("avatar chat produces one reviewed repeated-read suggestion through the aut
     for (const status of ["planning", "running", "completed"]) {
       await request(app).post("/api/task-runs/" + created.id + "/checkpoints").send({
         status, message: "Synthetic reported result", verified: true, learningLane: "owner-review",
+        learningObservations: [{ lane: "personal", capability: "calendar.read", at: new Date().toISOString(), outcomeId: "fake" }],
         verification: [{ capability: "calendar.read", status: "completed", tool: "google-calendar-read" }],
         verificationEvidence: [{ source: "fixture", facts: ["Fixture"], verified: true }],
       }).expect(200);
     }
   }
   assert.equal((await review(app)).length, 0);
-  for (let i = 0; i < 3; i++) {
+  assert.ok([...runs.values()].every((run) => !run.learningObservations));
+  for (let i = 0; i < 6; i++) {
     await request(app).post("/chat/chat")
       .set("Cookie", "synchron_google_session=" + cookie)
       .send({ sessionId: "learn-route-" + i, message: "Използвай инструмента за календара и покажи срещите ми утре" })
       .expect(200);
-    assert.equal((await review(app)).length, i === 2 ? 1 : 0);
+    assert.equal((await review(app)).length, i === 5 ? 1 : 0);
+    if (i === 2) {
+      const failedRun = [...runs.values()].find((run) => run.sessionId === "learn-route-2");
+      assert.equal(failedRun.status, "failed");
+      assert.equal(failedRun.learningObservations.length, 1);
+      assert.equal(failedRun.learningObservations[0].capability, "calendar.read");
+      assert.equal(failedRun.learningObservations[0].outcomeId, null);
+      assert.equal(failedRun.outcomes.at(-1).learningSignal, undefined);
+    }
   }
-  assert.equal(reads.length, 3);
+  assert.equal(reads.length, 6);
   const [proposal] = await review(app);
   assert.equal(proposal.status, "proposed");
   assert.equal(proposal.sourceRefs.length, 6);
+  assert.deepEqual(new Set(proposal.sourceRefs.filter((ref) => ref.type === "task-run").map((ref) => runs.get(ref.id).sessionId)), new Set(["learn-route-3", "learn-route-4", "learn-route-5"]));
   assert.doesNotMatch(JSON.stringify(proposal), /SYNTHETIC event result|fixture@example\.test/);
   assert.equal(approved.length, 0);
   assert.equal((await review(outside)).length, 0);

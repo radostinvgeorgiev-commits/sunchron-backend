@@ -11,6 +11,36 @@ const TRANSIENT_READ_FAILURES = new Map([
 const WINDOW_MS = 30 * 86_400_000;
 const MIN_RUNS = 3;
 
+function observedCapability(capability, lane) {
+  return ["personal", "owner-review"].includes(lane) &&
+    (PERSONAL.has(capability) || (lane === "owner-review" && OWNER.has(capability)));
+}
+
+// Only the authenticated server finalizer supplies lane and verification.
+// Retain fixed allowlisted capability names, not reasons, payloads, or user
+// text. Any later checkpoint on a known run invalidates its old evidence;
+// it may make a barrier but cannot turn public claims into evidence.
+export function observeLearningCheckpoint(previous, { lane, verification, at, outcome = null } = {}) {
+  const markers = new Map();
+  for (const marker of Array.isArray(previous) ? previous : []) {
+    if (observedCapability(marker?.capability, marker?.lane)) {
+      markers.set(`${marker.lane}:${marker.capability}`, {
+        lane: marker.lane, capability: marker.capability, at, outcomeId: null,
+      });
+    }
+  }
+  const eligible = learningSignal(outcome, lane);
+  for (const step of Array.isArray(verification) ? verification : []) {
+    const capability = step?.capability;
+    if (!observedCapability(capability, lane)) continue;
+    markers.set(`${lane}:${capability}`, {
+      lane, capability, at,
+      outcomeId: eligible?.capability === capability ? outcome.id : null,
+    });
+  }
+  return [...markers.values()];
+}
+
 export function learningSignal(outcome, lane) {
   if (!["personal", "owner-review"].includes(lane) || outcome?.verified !== true ||
       !["completed", "failed"].includes(outcome.resultStatus) ||
@@ -39,24 +69,34 @@ export function proposeRepeatedOutcome({ runs, currentRunId, signal, projectId, 
   const seen = new Set();
   for (const run of runs || []) {
     if ((run.projectId || "") !== (projectId || "") || seen.has(run.id)) continue;
-    // Keep at most one latest eligible outcome from each distinct run. An
-    // untrusted/client-authored later outcome cannot count as runtime evidence.
+    const marker = run.learningObservations?.find((item) =>
+      item.lane === signal.lane && item.capability === signal.capability);
+    if (!marker) continue;
+    seen.add(run.id);
+    const time = Date.parse(marker.at);
+    if (!Number.isFinite(time) || time > now) return null;
+    if (now - time > WINDOW_MS) continue;
     const outcome = run.latestVerifiedOutcome;
     const candidate = outcome?.learningSignal;
     const validated = learningSignal(outcome, candidate?.lane);
-    if (!candidate || !validated || run.status !== outcome.resultStatus ||
-        candidate.lane !== signal.lane || candidate.capability !== signal.capability ||
-        candidate.status !== validated.status || candidate.capability !== validated.capability ||
-        candidate.technical !== validated.technical) continue;
-    seen.add(run.id);
-    const time = Date.parse(outcome.verifiedAt);
-    if (!Number.isFinite(time) || time > now || now - time > WINDOW_MS) continue;
-    relevant.push({ run, outcome, candidate, time });
+    // Ineligible outcomes still occupy their chronological position. Only
+    // an exact verified receipt linked by the last trusted marker can count.
+    // Unknown, sensitive, partial or resumed runs are barriers, never evidence.
+    const qualifies = marker.outcomeId && marker.outcomeId === outcome?.id &&
+      marker.at === outcome?.verifiedAt && candidate && validated &&
+      run.status === outcome.resultStatus && candidate.lane === signal.lane &&
+      candidate.capability === signal.capability && candidate.status === validated.status &&
+      candidate.capability === validated.capability && candidate.technical === validated.technical;
+    relevant.push({ run, outcome, candidate: qualifies ? candidate : null, time });
   }
-  relevant.sort((a, b) => b.time - a.time || a.run.id.localeCompare(b.run.id));
+  // With equal timestamps, a barrier or contrary eligible result wins
+  // over a matching receipt instead of guessing its chronological order.
+  relevant.sort((a, b) => b.time - a.time ||
+    Number(a.candidate?.status === signal.status) - Number(b.candidate?.status === signal.status) ||
+    a.run.id.localeCompare(b.run.id));
   const recent = relevant.slice(0, MIN_RUNS);
   if (recent.length < MIN_RUNS || !recent.some(({ run }) => run.id === currentRunId) ||
-      recent.some(({ candidate }) => candidate.status !== signal.status)) return null;
+      recent.some(({ candidate }) => !candidate || candidate.status !== signal.status)) return null;
   const action = signal.status === "completed"
     ? "Запази успешния начин на проверка при сходна задача; потвърждавай всеки нов резултат отделно."
     : "Провери връзката, наличните права и доказателството за резултата; не заобикаляй разрешенията и не повтаряй автоматично.";

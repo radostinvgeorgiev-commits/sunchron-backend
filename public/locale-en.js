@@ -305,6 +305,38 @@ NovariumAI — начало|NovariumAI home
 Съобщение до NovariumAI|Message NovariumAI
 Пиши на NovariumAI|Message NovariumAI
 Гласово въвеждане|Voice input
+Глас с аватара|Voice with the avatar
+Гласов разговор на живо|Live voice conversation
+Диктовка в браузъра · 0 единици на сайта|Browser dictation · 0 site units
+Започни сървърен запис · 1 единица при разпознаване|Start server recording · 1 unit when transcribed
+Започни сървърен запис|Start server recording
+Спри и разпознай · 1 единица|Stop and transcribe · 1 unit
+Спри и разпознай|Stop and transcribe
+Спри диктовката|Stop dictation
+Този браузър не поддържа диктовка.|This browser does not support dictation.
+Обнови профила, за да започнеш диктовка.|Refresh your profile to start dictation.
+Профилът за диктовката е променен. Обнови страницата.|The dictation profile changed. Refresh the page.
+Профилът не можа да се провери. Обнови страницата.|The profile could not be verified. Refresh the page.
+На това устройство браузърната диктовка може да не поддържа избрания език. Можеш да опиташ и двата режима.|On this device, browser dictation may not support the selected language. You can try either mode.
+Диктовката добавя текст за преглед в чата, без да изпраща съобщение. Сървърният запис се изпраща само при „Спри и разпознай“.|Dictation adds text for review without sending a chat message. A server recording is sent only when you choose Stop and transcribe.
+Диктовката е отменена.|Dictation cancelled.
+Разговорът е променен. Диктовката е отменена.|The conversation changed. Dictation was cancelled.
+Разговорът е променен. Гласовият канал е спрян.|The conversation changed. The voice channel was stopped.
+Браузърната диктовка не е достъпна. Можеш изрично да избереш сървърен запис, ако е наличен.|Browser dictation is unavailable. You can explicitly choose server recording if available.
+Диктовката е прекъсната. Вече изпратен запис може да бъде обработен.|Dictation interrupted. A recording already sent may still be processed.
+Не получих текст от записа.|No text was returned from the recording.
+Разговорът е зает или променен. Диктовката не е добавена.|The conversation is busy or changed. Dictation was not added.
+Диктовката не можа да стартира. Провери микрофона и опитай отново.|Dictation could not start. Check the microphone and try again.
+Записът е празен, прекалено голям или с неподдържан формат.|The recording is empty, too large or unsupported.
+Разпознаване… Изпратеният запис може да бъде обработен и при прекъсване.|Transcribing… A recording already sent may be processed even if interrupted.
+Разпознаването не е потвърдено. Опитай отново.|Transcription was not confirmed. Try again.
+Подготвям микрофона…|Preparing the microphone…
+Говори свободно.|Speak freely.
+Записът е прекалено голям и не е изпратен.|The recording is too large and was not sent.
+Записът прекъсна и не е изпратен.|The recording stopped and was not sent.
+Записът е на устройството. Натисни „Спри и разпознай“, за да го изпратиш.|The recording is on this device. Choose Stop and transcribe to send it.
+Времето за диктовка изтече. Записът не е изпратен.|Dictation timed out. The recording was not sent.
+Диктовката прекъсна.|Dictation was interrupted.
 Разговор с глас|Talk with voice
 Свързано с твоите неща:|Connected to your own things:
 файл|file

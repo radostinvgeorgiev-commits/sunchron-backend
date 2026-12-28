@@ -51,7 +51,8 @@
   }
 
   const DIALOG_SELECTOR = ".share-dialog:not([hidden]), .community-dialog:not([hidden])";
-  const BODY_DIALOG_SELECTOR = "body > .share-dialog, body > .community-dialog";
+  // Voice capture is an exclusive modal, not a workspace panel.
+  const BODY_DIALOG_SELECTOR = "body > .share-dialog:not(.live-voice-dialog), body > .community-dialog";
   let wasDrawerOpen = false;
   let wasBrowserOpen = false;
   let wasCodeOpen = false;

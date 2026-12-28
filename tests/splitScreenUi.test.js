@@ -185,3 +185,21 @@ test("opening a module closes the drawer automatically", async () => {
     dom.window.close();
   }
 });
+
+
+test("voice capture remains a modal outside the workspace while normal modules mount", async () => {
+  const dom = createDom(390);
+  try {
+    const { document } = dom.window;
+    const workspace = document.getElementById("workspacePanel");
+    const voice = document.createElement("div");
+    voice.className = "share-dialog live-voice-dialog";
+    voice.setAttribute("aria-modal", "true");
+    document.body.append(voice);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(voice.parentElement, document.body);
+    assert.equal(voice.getAttribute("aria-modal"), "true");
+    assert.equal(workspace.hidden, true);
+    assert.equal(workspace.querySelector(".share-dialog").parentElement, workspace);
+  } finally { dom.window.close(); }
+});

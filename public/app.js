@@ -358,8 +358,18 @@ async function handleForgotPassword() {
 // A chat number belongs to one account: whoever signs in next in this
 // browser starts with a new one, so two accounts never write under the same
 // number (their action log could not be told apart).
+const ACTIVE_VOICE_BINDING_KEY = "novariumActiveVoiceBinding:v1";
+function markVoiceAccount(user) {
+  try {
+    if(typeof user?.voiceBinding==="string"&&/^[a-f0-9]{64}$/u.test(user.voiceBinding))
+      localStorage.setItem(ACTIVE_VOICE_BINDING_KEY,user.voiceBinding);
+    else localStorage.removeItem(ACTIVE_VOICE_BINDING_KEY);
+  } catch { /* the server still checks the exact request binding */ }
+}
+
 function startFreshSessionId() {
   state.sessionId = createSessionId();
+  document.dispatchEvent(new CustomEvent("novarium:conversation-session-changed"));
   writeLocalStorage("synchronSessionId", state.sessionId);
 }
 
@@ -369,6 +379,7 @@ async function handleLogout() {
   setCouncilMode(false);
   globalThis.SynchronTaskJournal?.setIdentity(null);
   globalThis.NovariumRoutines?.setIdentity(null);
+  markVoiceAccount(null);
   elements.logoutBtn.disabled = true;
   startFreshSessionId();
   try {
@@ -397,6 +408,7 @@ function isOwnerWorkCenter() {
 
 function applyAuthenticatedUser(user) {
   state.authenticatedUser = user;
+  markVoiceAccount(user);
   const displayName = user?.displayName || chatText("Потребител");
   const isOwner = user?.role === "owner";
   elements.profileName.textContent = displayName;
@@ -452,6 +464,7 @@ async function init() {
       await startApplication(session.user);
       return;
     }
+    markVoiceAccount(null);
     startFreshSessionId();
     elements.authGate.hidden = false;
     elements.appShell.hidden = true;
@@ -675,6 +688,7 @@ async function startNewChat({ withinProject = false } = {}) {
   clearPendingImage();
   const sessionId = createSessionId();
   state.sessionId = sessionId;
+  document.dispatchEvent(new CustomEvent("novarium:conversation-session-changed"));
   if (!withinProject)
     globalThis.SynchronWorkMode?.selectConversation(sessionId);
   writeLocalStorage("synchronSessionId", state.sessionId);
@@ -793,6 +807,7 @@ async function openConversation(sessionId, { withinProject = false } = {}) {
   cancelQueuedMedia();
   setCouncilMode(false);
   state.sessionId = sessionId;
+  document.dispatchEvent(new CustomEvent("novarium:conversation-session-changed"));
   if (!withinProject)
     globalThis.SynchronWorkMode?.selectConversation(sessionId);
   writeLocalStorage("synchronSessionId", sessionId);
@@ -3388,6 +3403,16 @@ globalThis.SynchronChat = {
   ...(globalThis.SynchronChat || {}),
   sessionId: () => state.sessionId,
   busy: () => state.chatBusy,
+  // The visible voice menu uses the same device preference as the existing
+  // dictation flow, rather than silently opening a paid Live conversation.
+  voiceOptions: () => ({
+    authenticated: Boolean(state.authenticatedUser && !elements.appShell.hidden),
+    member: state.authenticatedUser?.role !== "owner",
+    browser: Boolean(window.SpeechRecognition || window.webkitSpeechRecognition),
+    server: canRecordVoice(),
+    binding: state.authenticatedUser?.voiceBinding || null,
+    preferred: state.serverVoice ? "server" : state.recognition ? "browser" : null,
+  }),
   renderMarkdown: (element, text) => renderAgentText(element, text),
   append: (role, text, options) => appendMessage(role, text, null, options),
   // The page's own picture and clip lines (daily-plan.js): marked, so the

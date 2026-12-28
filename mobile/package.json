@@ -2,19 +2,27 @@
   "name": "novariumai-mobile",
   "version": "1.0.0",
   "private": true,
-  "description": "NovariumAI native mobile wrapper (Google Play, Huawei AppGallery, Apple App Store) via Capacitor",
+  "description": "NovariumAI internal offline native compile pilot via Capacitor",
   "scripts": {
-    "add:android": "npx cap add android",
-    "add:ios": "npx cap add ios",
-    "sync": "npx cap sync",
-    "open:android": "npx cap open android",
-    "open:ios": "npx cap open ios"
+    "add:android": "node scripts/prepare-native.mjs android",
+    "add:ios": "node scripts/prepare-native.mjs ios",
+    "sync": "cap sync",
+    "open:android": "cap open android",
+    "open:ios": "cap open ios",
+    "prepare:android": "node scripts/prepare-native.mjs android",
+    "prepare:ios": "node scripts/prepare-native.mjs ios",
+    "verify:native": "node scripts/verify-native.mjs",
+    "build:android": "node scripts/build-native.mjs android",
+    "build:ios": "node scripts/build-native.mjs ios",
+    "test": "node --test scripts/mobile.test.mjs"
   },
   "dependencies": {
-    "@capacitor/android": "^6.1.2",
-    "@capacitor/cli": "^6.1.2",
-    "@capacitor/core": "^6.1.2",
-    "@capacitor/ios": "^6.1.2",
-    "@capacitor/push-notifications": "^6.0.2"
+    "@capacitor/android": "9.2.1",
+    "@capacitor/cli": "9.2.1",
+    "@capacitor/core": "9.2.1",
+    "@capacitor/ios": "9.2.1"
+  },
+  "engines": {
+    "node": ">=24.24.0 <25"
   }
 }

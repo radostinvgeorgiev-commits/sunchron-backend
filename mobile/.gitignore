@@ -1,0 +1,10 @@
+# Generated from the pinned Capacitor templates; never commit signing/device files.
+/android/
+/ios/
+/build/
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist

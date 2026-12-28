@@ -224,6 +224,9 @@ function submissionScope(doc) {
 export function renderSkillForm(skill, container, context) {
   if (!skillExecutable(skill)) return;
   const avatarTaskMode = context.avatarTaskMode === true;
+  // First registry-backed, server-validated proposal slice in the existing
+  // composer task form. Other skills retain their established flow.
+  const requiresPreview = avatarTaskMode && skill.avatarIntake === "verified-preview";
   const form = el("form", "", "v2-skill-card");
   const schema = skill.inputSchema;
   const fields = [];
@@ -323,7 +326,7 @@ export function renderSkillForm(skill, container, context) {
     submit.textContent =
       schedule.value === "manual"
         ? context.avatarTaskMode
-          ? "Подготви задача · 0 единици"
+          ? requiresPreview ? "Прегледай предложение · 0 единици" : "Подготви задача · 0 единици"
           : "Започни сега · 0 единици"
         : "Запази график · 0 единици";
   };
@@ -357,12 +360,24 @@ export function renderSkillForm(skill, container, context) {
   const retry = el("button", "Повтори същата заявка", "v2-sheet-item");
   retry.type = "button";
   retry.hidden = true;
+  const approve = el("button", "Потвърди и подготви · 0 единици", "v2-sheet-item v2-sheet-primary");
+  const edit = el("button", "Редактирай предложението", "v2-sheet-item");
+  approve.type = edit.type = "button";
+  approve.hidden = edit.hidden = true;
   form.append(retry);
+  if (requiresPreview) form.append(approve, edit);
   let attached = null;
   const update = (record) => {
     if (attached !== record) return;
     status.textContent = record.message;
-    next.hidden = record.phase === "creating" || record.phase === "running";
+    next.hidden = ["creating", "running", "previewing", "awaiting-confirmation"].includes(record.phase);
+    approve.hidden = edit.hidden = record.phase !== "awaiting-confirmation";
+    approve.disabled = edit.disabled = record.phase !== "awaiting-confirmation";
+    if (requiresPreview && record.phase === "awaiting-confirmation") {
+      // A reopened sheet must display the original exact inputs before the
+      // person can confirm them, not an empty or edited form.
+      for (const field of fields) field.value = record.body.input[field.name] || "";
+    }
     retry.hidden = record.phase !== "unknown";
     retry.disabled = record.phase !== "unknown";
     if (record.phase === "rejected") {
@@ -382,7 +397,8 @@ export function renderSkillForm(skill, container, context) {
     if (
       !active(record) ||
       record.inFlight ||
-      record.avatarTaskMode !== avatarTaskMode
+      record.avatarTaskMode !== avatarTaskMode ||
+      (requiresPreview && !record.previewDigest)
     )
       return;
     record.inFlight = true;
@@ -397,6 +413,7 @@ export function renderSkillForm(skill, container, context) {
             timezone: record.body.timezone,
             idempotencyKey: record.body.idempotencyKey,
             confirmed: true,
+            ...(record.previewDigest ? { previewDigest: record.previewDigest } : {}),
           })
         : await personalRequest("", record.body);
       if (!active(record)) return; // the account signed out or changed
@@ -482,6 +499,48 @@ export function renderSkillForm(skill, container, context) {
       record.inFlight = false;
     }
   };
+  const previewSubmission = async (record) => {
+    if (!active(record) || record.inFlight || !requiresPreview) return;
+    record.inFlight = true;
+    publish(record, "previewing", "Проверявам предложението, без да създавам задача…");
+    try {
+      const result = await personalRequest("/assistant/preview", {
+        workflow: record.body.skillId, input: record.body.input,
+        permissions: record.body.permissions, timezone: record.body.timezone,
+        idempotencyKey: record.body.idempotencyKey,
+      });
+      if (!active(record)) return;
+      const proposal = result.proposal;
+      if (
+        proposal?.workflow !== record.body.skillId || proposal.version !== skill.version ||
+        proposal.title !== skill.title || typeof proposal.description !== "string" ||
+        proposal.costUnits !== 0 || proposal.maximumUnits !== 0 ||
+        !Array.isArray(proposal.permissions) || proposal.permissions.length !== 0 ||
+        proposal.scope !== "account" || proposal.mode !== "executable" ||
+        proposal.status !== "awaiting-confirmation" || proposal.schedule !== "manual" ||
+        proposal.requiresConfirmation !== true || proposal.artifactType !== "text/plain" ||
+        !/^[a-f0-9]{64}$/u.test(proposal.previewDigest || "")
+      ) throw new Error("Сървърът не потвърди точното предложение.");
+      record.previewDigest = proposal.previewDigest;
+      publish(record, "awaiting-confirmation",
+        `${proposal.title} · 0 единици · няма външни права. ${proposal.description} Няма създадена задача или изпратен имейл. Потвърди, за да запазиш задача за ръчно изпълнение.`);
+    } catch (error) {
+      if (!active(record)) return;
+      publish(record, "rejected", `Предложението не е потвърдено. Няма създадена задача. ${error?.status ? error.message : "Прегледай входа и опитай отново."}`);
+      scope.records.delete(skill.id);
+    } finally { record.inFlight = false; }
+  };
+  approve.addEventListener("click", () => {
+    if (!form.isConnected || !attached || attached.phase !== "awaiting-confirmation" ||
+        !active(attached) || !attached.previewDigest || approve.disabled) return;
+    void runSubmission(attached);
+  });
+  edit.addEventListener("click", () => {
+    if (!form.isConnected || !attached || attached.phase !== "awaiting-confirmation" ||
+        !active(attached) || edit.disabled) return;
+    scope.records.delete(skill.id);
+    publish(attached, "rejected", "Промени входа и прегледай ново предложение.");
+  });
   retry.addEventListener("click", () => {
     if (
       !form.isConnected ||
@@ -509,7 +568,11 @@ export function renderSkillForm(skill, container, context) {
     const original = previous.avatarTaskMode
       ? "Възложи задача"
       : "Аватар → Асистенти";
-    status.textContent = `Има започната заявка от „${original}“. Провери „Моят ден“ и се върни в същото меню, за да възстановиш точно тази заявка. Тук не може да бъде повторена.`;
+    const previewOnly = ["previewing", "awaiting-confirmation"].includes(previous.phase);
+    next.hidden = previewOnly;
+    status.textContent = previewOnly
+      ? `Има непотвърдено предложение от „${original}“. Няма създадена задача. Върни се в същото меню, за да го потвърдиш или редактираш.`
+      : `Има започната заявка от „${original}“. Провери „Моят ден“ и се върни в същото меню, за да възстановиш точно тази заявка. Тук не може да бъде повторена.`;
   } else if (previous) {
     attached = previous;
     previous.onUpdate = update;
@@ -560,7 +623,8 @@ export function renderSkillForm(skill, container, context) {
       onUpdate: update,
     };
     scope.records.set(skill.id, attached);
-    void runSubmission(attached);
+    if (requiresPreview) void previewSubmission(attached);
+    else void runSubmission(attached);
   });
   container.replaceChildren(form);
 }

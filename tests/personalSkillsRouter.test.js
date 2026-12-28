@@ -10,13 +10,14 @@ import {
 } from "../src/routes/personalSkillsRouter.js";
 
 function fixture(options = {}) {
+  const { ownerProfile = null, ...serviceOptions } = options;
   const secret = "synthetic-only-secret-1234567890123456";
   let clock = Date.parse("2026-12-27T06:00:00Z");
   const service = createPersonalSkillService({
     now: () => clock,
     store: createLocalDocumentStore(),
     env: { REMINDER_CRON_SECRET: secret },
-    ...options,
+    ...serviceOptions,
   });
   const app = express();
   app.set("trust proxy", 1);
@@ -29,7 +30,7 @@ function fixture(options = {}) {
       if (["alice", "bob"].includes(req.get("X-Test-Profile")))
         req.owner = {
           memoryOwnerId: req.get("X-Test-Profile"),
-          role: "member",
+          role: req.get("X-Test-Profile") === ownerProfile ? "owner" : "member",
         };
       next();
     },
@@ -449,4 +450,60 @@ test("avatar routes calendar, real XLSX and marketing to their existing own-acco
     }
   }
   assert.deepEqual(reads, ["fixture-alice", "fixture-bob"]);
+});
+
+test("avatar composer structured draft proposal is read-only, scope/price verified, manual prepare and actual artifact shared by owner/public", async t => {
+  const { app, service } = fixture({ ownerProfile: "alice" });
+  const api = request(app);
+  const external=t.mock.method(globalThis,"fetch",async()=>{throw Error("No model or external write")});
+  const send=(host,who,path,payload)=>api.post(path).set("X-Test-Profile",who).set("Host",host)
+    .set("X-Forwarded-Proto","https").set("Origin","https://"+host).set("Sec-Fetch-Site","same-origin").send(payload);
+  const previewPath="/api/personal-skills/assistant/preview", preparePath="/api/personal-skills/assistant/prepare";
+  const base={workflow:"secretary/draft-file",input:draft.input,permissions:[],timezone:"Europe/Sofia",idempotencyKey:"preview-test-0123456789"};
+  await api.post(previewPath).send(base).expect(401);
+  await api.post(previewPath).set("X-Test-Profile","alice").set("Host","cloudaicore.com")
+    .set("X-Forwarded-Proto","https").set("Origin","https://evil.invalid").send(base).expect(403);
+  for(const forged of [
+    {ownerId:"bob"},{role:"owner"},{workflow:"code.write"},{workflow:"secretary/calendar-plan"},
+    {permissions:["mail.send"]},{costUnits:0},{confirmed:true},{input:{...base.input,subject:"bad\nheader"}},
+    {input:{...base.input,purpose:""}},{timezone:"Invalid/Zone"},{idempotencyKey:"bad"},
+  ]) await send("cloudaicore.com","alice",previewPath,{...base,...forged}).expect(400);
+  const a=(await send("cloudaicore.com","alice",previewPath,base).expect(200)).body.proposal;
+  const bInput={...base,input:{...draft.input,purpose:"Public isolated fixture draft."}};
+  const b=(await send("novariumai.com","bob",previewPath,bInput).expect(200)).body.proposal;
+  for(const item of [a,b]){
+    assert.equal(item.workflow,base.workflow);assert.equal(item.version,"1");assert.equal(item.status,"awaiting-confirmation");
+    assert.equal(item.scope,"account");assert.equal(item.mode,"executable");assert.deepEqual(item.permissions,[]);
+    assert.equal(item.costUnits,0);assert.equal(item.maximumUnits,0);assert.equal(item.requiresConfirmation,true);
+    assert.equal(item.schedule,"manual");assert.equal(item.artifactType,"text/plain");
+    assert.match(item.previewDigest,/^[a-f0-9]{64}$/u);
+    assert.equal(item.id,undefined);assert.equal(item.job,undefined);
+    assert.doesNotMatch(JSON.stringify(item),/synthetic@example.invalid|Public isolated fixture draft/u);
+  }
+  assert.notEqual(a.previewDigest,b.previewDigest);
+  const sameOther=(await send("novariumai.com","bob",previewPath,base).expect(200)).body.proposal;
+  assert.notEqual(a.previewDigest,sameOther.previewDigest); // account bound
+  assert.deepEqual(await service.list("alice"),[]);assert.deepEqual(await service.list("bob"),[]);
+  await send("cloudaicore.com","alice",preparePath,{...base,previewDigest:a.previewDigest,confirmed:false}).expect(400);
+  await send("novariumai.com","bob",preparePath,{...base,previewDigest:a.previewDigest,confirmed:true}).expect(400);
+  await send("cloudaicore.com","alice",preparePath,{...base,input:{...base.input,purpose:"Changed after preview"},previewDigest:a.previewDigest,confirmed:true}).expect(400);
+  await send("cloudaicore.com","alice",preparePath,{...base,idempotencyKey:"new-key-12345678901234",previewDigest:a.previewDigest,confirmed:true}).expect(400);
+  assert.deepEqual(await service.list("alice"),[]);assert.deepEqual(await service.list("bob"),[]);
+  for(const [host,who,payload,preview] of [["cloudaicore.com","alice",base,a],["novariumai.com","bob",bInput,b]]){
+    const req={...payload,previewDigest:preview.previewDigest,confirmed:true};
+    const job=(await send(host,who,preparePath,req).expect(201)).body.job;
+    assert.equal(job.status,"ready");assert.equal(job.result,null);assert.equal(job.nextRunAt,null);
+    assert.equal((await send(host,who,preparePath,req).expect(201)).body.job.id,job.id);
+    await service.runDue({maxBatch:10});assert.equal((await service.list(who))[0].status,"ready");
+    const wrong=who==="alice"?"bob":"alice";
+    await send(host,wrong,`/api/personal-skills/${job.id}/run`,{}).expect(404);
+    const complete=(await send(host,who,`/api/personal-skills/${job.id}/run`,{}).expect(200)).body.job;
+    assert.equal(complete.status,"completed");assert.equal(complete.result.costUnits,0);assert.equal(complete.result.aiProviderCalled,false);
+    assert.ok(complete.result.evidence.length>0);
+    const artifact=await api.get(`/api/personal-skills/${job.id}/artifacts/email`).set("Host",host).set("X-Test-Profile",who).expect(200);
+    assert.equal(artifact.headers["x-artifact-sha256"],complete.result.artifacts[0].sha256);
+    assert.ok(artifact.text.includes(payload.input.purpose));
+    await api.get(`/api/personal-skills/${job.id}/artifacts/email`).set("Host",host).set("X-Test-Profile",wrong).expect(404);
+  }
+  assert.equal(external.mock.callCount(),0);
 });

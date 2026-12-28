@@ -846,3 +846,77 @@ for (const originalAvatarMode of [false, true]) {
     }
   });
 }
+
+const draftSkill = {
+  id: "secretary/draft-file", specialist: "secretary", title: "Чернова на имейл",
+  version:"1", avatarIntake:"verified-preview", mode:"executable", recurring:false, capabilities:[], costUnits:0, maximumUnits:0,
+  inputSchema:{type:"object",required:["recipient","subject","purpose"],properties:{
+    recipient:{type:"string",title:"До",format:"email",maxLength:254},
+    subject:{type:"string",title:"Тема",maxLength:160},
+    purpose:{type:"string",title:"Съдържание",format:"textarea",maxLength:2000},
+  }},
+};
+const previewFixture = {
+  workflow:draftSkill.id,version:"1",title:draftSkill.title,description:"Създава текст; не изпраща.",
+  permissions:[],costUnits:0,maximumUnits:0,scope:"account",mode:"executable",
+  status:"awaiting-confirmation",schedule:"manual",requiresConfirmation:true,artifactType:"text/plain",
+  previewDigest:"e".repeat(64),
+};
+const draftJob={...createdJob(),skillId:draftSkill.id};
+const waitUI=()=>new Promise(resolve=>setTimeout(resolve,10));
+function fillDraft(form,subject="Fixture subject"){
+  form.querySelector('[name="recipient"]').value="synthetic@example.invalid";
+  form.querySelector('[name="subject"]').value=subject;
+  form.querySelector('[name="purpose"]').value="Fixture body";
+}
+function submitDraft(form,dom){form.dispatchEvent(new dom.window.Event("submit",{bubbles:true,cancelable:true}))}
+const confirmDraft=form=>[...form.querySelectorAll("button")].find(x=>x.textContent.startsWith("Потвърди и подготви"));
+test("avatar draft form first previews, reopens with exact frozen inputs, explicit confirm prepares only; no auto-run",async()=>{
+  const priorDoc=globalThis.document,priorFetch=globalThis.fetch;
+  const dom=new JSDOM("<div id='target'></div>",{url:"https://novarium.test/"});globalThis.document=dom.window.document;
+  const calls=[];
+  globalThis.fetch=async(path,opts)=>{calls.push({path,body:JSON.parse(opts.body)});return ok(path.endsWith("/preview")?{proposal:previewFixture}:{job:draftJob})};
+  try{
+    const target=document.getElementById("target"),ctx={avatarTaskMode:true,openSheet:()=>{}};
+    renderSkillForm(draftSkill,target,ctx);let form=target.querySelector("form");
+    fillDraft(form);submitDraft(form,dom);submitDraft(form,dom);await waitUI();
+    assert.deepEqual(calls.map(x=>x.path),["/api/personal-skills/assistant/preview"]);
+    assert.equal(calls[0].body.confirmed,undefined);
+    assert.deepEqual(calls[0].body.permissions,[]);
+    assert.match(form.querySelector('[role="status"]').textContent,/няма външни права.*Няма създадена задача/u);
+    assert.ok(!confirmDraft(form).hidden);
+    renderSkillForm(draftSkill,target,ctx);form=target.querySelector("form");
+    assert.equal(form.querySelector('[name="subject"]').value,"Fixture subject");
+    assert.equal(form.querySelector('[name="purpose"]').disabled,true);
+    assert.deepEqual(calls.map(x=>x.path),["/api/personal-skills/assistant/preview"]);
+    confirmDraft(form).click();confirmDraft(form).click();await waitUI();
+    assert.deepEqual(calls.map(x=>x.path),["/api/personal-skills/assistant/preview","/api/personal-skills/assistant/prepare"]);
+    assert.equal(calls[1].body.confirmed,true);
+    assert.equal(calls[1].body.previewDigest,previewFixture.previewDigest);
+    assert.deepEqual(calls[1].body.input,calls[0].body.input);
+    assert.equal(calls[1].body.idempotencyKey,calls[0].body.idempotencyKey);
+    assert.match(form.querySelector('[role="status"]').textContent,/Моят ден/u);
+  }finally{globalThis.document=priorDoc;globalThis.fetch=priorFetch;dom.window.close()}
+});
+test("invalid proposal or account change never permits preparing; preview-only edit creates no durable job",async()=>{
+  const priorDoc=globalThis.document,priorFetch=globalThis.fetch;
+  const dom=new JSDOM("<div id='target'></div>",{url:"https://novarium.test/"});globalThis.document=dom.window.document;
+  const calls=[];let respond=()=>ok({proposal:{...previewFixture,costUnits:1}});
+  globalThis.fetch=async(path,opts)=>{calls.push({path,body:JSON.parse(opts.body)});return respond()};
+  try{
+    const target=document.getElementById("target"),ctx={avatarTaskMode:true,openSheet:()=>{}};
+    renderSkillForm(draftSkill,target,ctx);let form=target.querySelector("form");fillDraft(form);
+    submitDraft(form,dom);await waitUI();assert.ok(confirmDraft(form).hidden);
+    assert.match(form.querySelector('[role="status"]').textContent,/Предложението не е потвърдено/u);
+    respond=()=>ok({proposal:previewFixture});submitDraft(form,dom);await waitUI();assert.ok(!confirmDraft(form).hidden);
+    [...form.querySelectorAll("button")].find(x=>x.textContent==="Редактирай предложението").click();
+    assert.equal(form.querySelector('[name="subject"]').disabled,false);fillDraft(form,"New subject");
+    let release;respond=()=>new Promise(resolve=>{release=resolve});
+    submitDraft(form,dom);await waitUI();
+    document.dispatchEvent(new dom.window.Event("novarium:signed-in"));
+    release(ok({proposal:previewFixture}));await waitUI();
+    confirmDraft(form).click();await waitUI();
+    assert.ok(calls.every(x=>x.path.endsWith("/preview")));
+    assert.equal(calls.length,3);
+  }finally{globalThis.document=priorDoc;globalThis.fetch=priorFetch;dom.window.close()}
+});

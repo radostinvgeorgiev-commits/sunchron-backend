@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import { listPersonalSkills } from "../src/services/personalSkillRegistry.js";
+import { previewConsumerAssistantTask } from "../src/services/consumerAssistantOrchestrator.js";
 import { open } from "../public/v2/specialists.mjs";
 
 test("visible avatar composer task handoff loads personal chooser only, leaves draft/model alone, prepares no automatic run", async () => {
@@ -32,6 +33,8 @@ test("visible avatar composer task handoff loads personal chooser only, leaves d
     });
     if (path === "/api/personal-skills")
       return reply({ skills: [task], jobs: [], workerConfigured: false });
+    if (path.endsWith("/assistant/preview"))
+      return reply({ proposal: previewConsumerAssistantTask("fixture-owner", JSON.parse(opts.body)) });
     if (path.endsWith("/assistant/prepare"))
       return reply({
         job: {
@@ -107,8 +110,19 @@ test("visible avatar composer task handoff loads personal chooser only, leaves d
     await new Promise((resolve) => setTimeout(resolve, 10));
     assert.deepEqual(
       calls.filter((x) => x.method === "POST").map((x) => x.path),
-      ["/api/personal-skills/assistant/prepare"],
+      ["/api/personal-skills/assistant/preview"],
     );
+    assert.match(form.querySelector("[role='status']").textContent, /Няма създадена задача/u);
+    const approve = Array.from(form.querySelectorAll("button")).find(x => x.textContent.startsWith("Потвърди и подготви"));
+    assert.equal(approve.hidden, false);
+    approve.click();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const posts = calls.filter((x) => x.method === "POST");
+    assert.deepEqual(posts.map((x) => x.path), ["/api/personal-skills/assistant/preview", "/api/personal-skills/assistant/prepare"]);
+    assert.equal(posts[1].data.confirmed, true);
+    assert.deepEqual(posts[1].data.input, posts[0].data.input);
+    assert.equal(posts[1].data.idempotencyKey, posts[0].data.idempotencyKey);
+    assert.equal(posts[1].data.previewDigest, previewConsumerAssistantTask("fixture-owner",posts[0].data).previewDigest);
     assert.match(
       form.querySelector("[role='status']").textContent,
       /Моят ден/u,

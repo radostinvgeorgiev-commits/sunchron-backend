@@ -31,6 +31,19 @@ export function setAndroidTargetSdk(value) {
     "minSdkVersion rootProject.ext.minSdkVersion\n        " + declaration);
 }
 
+export function setAndroidWebkitDependency(value) {
+  // MainActivity uses AndroidX WebKit directly. Capacitor exposes it as its
+  // own implementation dependency, not on this app module's compile API.
+  const declaration = 'implementation "androidx.webkit:webkit:${rootProject.ext.androidxWebkitVersion}"';
+  if (value.includes(declaration)) {
+    if (value.split("androidx.webkit:webkit").length !== 2) throw new Error("Duplicate Android WebKit dependency");
+    return value;
+  }
+  if (value.includes("androidx.webkit:webkit")) throw new Error("Unexpected Android WebKit dependency");
+  const anchor = "implementation project(':capacitor-android')";
+  return replaceExactlyOnce(value, anchor, anchor + "\n    " + declaration);
+}
+
 function installAndroidGuard(root) {
   const sources = join(root, "native/android");
   const javaDir = join(root, "android/app/src/main/java/com/novariumai/app");
@@ -63,7 +76,7 @@ export function prepareNative(platform, root = mobileRoot) {
     if (updated !== existing) writeFileSync(target, updated);
     const gradle = join(root, "android/app/build.gradle");
     const previousGradle = readFileSync(gradle, "utf8");
-    const updatedGradle = setAndroidTargetSdk(previousGradle);
+    const updatedGradle = setAndroidWebkitDependency(setAndroidTargetSdk(previousGradle));
     if (updatedGradle !== previousGradle) writeFileSync(gradle, updatedGradle);
     installAndroidGuard(root);
   } else {

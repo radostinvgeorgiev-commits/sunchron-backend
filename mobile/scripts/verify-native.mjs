@@ -15,7 +15,9 @@ for (const platform of process.argv.slice(2).length ? process.argv.slice(2) : ["
   if (platform === "android") {
     const gradle = read("android/variables.gradle");
     check(/compileSdkVersion\s*=\s*37\b/u.test(gradle) && /targetSdkVersion\s*=\s*37\b/u.test(gradle), "Android target SDK is not 37");
+    check(/androidxWebkitVersion\s*=\s*['"]1\.17\.1['"]/u.test(gradle), "Pinned AndroidX WebKit version changed");
     const appGradle = read("android/app/build.gradle");
+    check(appGradle.includes('implementation "androidx.webkit:webkit:${rootProject.ext.androidxWebkitVersion}"'), "App Gradle does not directly consume pinned WebKit");
     check(/applicationId "com\.novariumai\.app"/u.test(appGradle), "Android application ID changed");
     check(/targetSdk\s*=\s*rootProject\.ext\.targetSdkVersion/u.test(appGradle), "App Gradle does not consume targetSdk 37");
     const manifest = read("android/app/src/main/AndroidManifest.xml");

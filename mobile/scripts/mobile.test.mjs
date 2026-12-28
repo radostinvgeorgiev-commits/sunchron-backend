@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "nod
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mobileRoot, hardenAndroidManifest, setAndroidTargetSdk } from "./prepare-native.mjs";
+import { mobileRoot, hardenAndroidManifest, setAndroidTargetSdk, setAndroidWebkitDependency } from "./prepare-native.mjs";
 import { assertOfflinePermissions, assertTargetSdk37 } from "./verify-android-artifacts.mjs";
 
 const read = (file) => readFileSync(join(mobileRoot, file), "utf8");
@@ -119,4 +119,14 @@ test("target SDK is consumed in generated app Gradle and required in compiled ma
   assert.doesNotThrow(() => assertTargetSdk37('<uses-sdk android:targetSdkVersion="37"/>', "fixture"));
   assert.doesNotThrow(() => assertTargetSdk37("targetSdkVersion:'37.0'", "fixture"));
   assert.throws(() => assertTargetSdk37('<uses-sdk android:targetSdkVersion="36"/>', "fixture"), /not 37/u);
+});
+
+test("app directly consumes the same pinned AndroidX WebKit dependency as Capacitor", () => {
+  const template = "dependencies {\n    implementation project(':capacitor-android')\n}";
+  const updated = setAndroidWebkitDependency(template);
+  assert.match(updated, /implementation "androidx\.webkit:webkit:\$\{rootProject\.ext\.androidxWebkitVersion\}"/u);
+  assert.equal(setAndroidWebkitDependency(updated), updated);
+  assert.throws(() => setAndroidWebkitDependency("unexpected"), /Unexpected native template/u);
+  assert.throws(() => setAndroidWebkitDependency(template + '\nimplementation "androidx.webkit:webkit:2.0.0"'), /Unexpected Android WebKit/u);
+  assert.throws(() => setAndroidWebkitDependency(updated + '\nimplementation "androidx.webkit:webkit:2.0.0"'), /Duplicate Android WebKit/u);
 });

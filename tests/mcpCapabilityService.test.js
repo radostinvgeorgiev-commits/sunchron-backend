@@ -141,11 +141,32 @@ test("Google Cloud project diagnostics is read-only and uses the verified owner"
   const result = await handler(
     "get_google_cloud_project_diagnostics",
     {},
-    { ownerId: "verified-owner" },
+    { ownerId: "verified-owner", identity: { role: "owner" } },
   );
   assert.equal(result.result.structuredContent.status, "pass");
   assert.equal(calls.at(-1)[1].action, "infrastructure.read");
   assert.equal(calls.at(-1)[1].decision, "allow");
+});
+
+test("owner project read tools reject members, testers and missing identity before resolving owner credentials or adapters", async () => {
+  const calls = [];
+  const handler = createMcpCapabilityHandler({
+    audit: async () => calls.push("audit"),
+    resolveLatestGitHubSession: async () => { calls.push("owner-session"); return null; },
+    dependencies: {
+      getGitHubOverview: async () => { calls.push("overview"); return {}; },
+      getGitHubFile: async () => { calls.push("file"); return {}; },
+      getGoogleCloudProjectDiagnostics: async () => { calls.push("diagnostics"); return {}; },
+    },
+  });
+  for (const role of ["member", "tester", "anonymous", undefined]) {
+    const context = { ownerId: "caller-fixture", ...(role ? { identity: { role } } : {}) };
+    for (const name of ["get_github_overview", "get_github_file", "get_google_cloud_project_diagnostics"]) {
+      await assert.rejects(() => handler(name, name === "get_github_file" ? { path: "README.md" } : {}, context),
+        error => error.code === -32602 && /само за собственика/u.test(error.message));
+    }
+  }
+  assert.deepEqual(calls, []);
 });
 
 test("send_message injects the verified owner and preserves the safe chat boundary", async () => {
@@ -260,12 +281,12 @@ test("GitHub MCP read capabilities use the active owner OAuth session", async ()
   const overview = await handler(
     "get_github_overview",
     { limit: 5 },
-    { ownerId: "verified-owner" },
+    { ownerId: "verified-owner", identity: { role: "owner" } },
   );
   const file = await handler(
     "get_github_file",
     { path: "README.md", ref: "main" },
-    { ownerId: "verified-owner" },
+    { ownerId: "verified-owner", identity: { role: "owner" } },
   );
 
   assert.equal(calls[0][1].accessToken, "mcp-oauth-token");

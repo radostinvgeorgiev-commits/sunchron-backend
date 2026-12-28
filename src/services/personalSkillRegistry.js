@@ -74,6 +74,9 @@ const definitions = [
   },
   {
     id: "secretary/draft-file",
+    // First validated proposal slice from the avatar composer. Other
+    // workflows keep their existing intake until reviewed individually.
+    avatarIntake: "verified-preview",
     specialist: "secretary",
     title: "Чернова на имейл",
     description:

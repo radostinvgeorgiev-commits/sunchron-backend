@@ -316,6 +316,7 @@ export function createMcpRequestHandler({
   listConversations = listConversationSummaries,
   listMessages = listConversationMessages,
   audit = recordAuditEvent,
+  taskRelay,
   buildCleanupPlan = buildMergedBranchCleanupPlan,
   executeCleanup = executeMergedBranchCleanup,
   createConfirmation = createDurableConfirmation,
@@ -332,7 +333,7 @@ export function createMcpRequestHandler({
   // (gmailExposureService.js).
   gmailExposure = () => getGmailExposureService(),
 } = {}) {
-  const callCapabilityTool = createMcpCapabilityHandler({ audit });
+  const callCapabilityTool = createMcpCapabilityHandler({ audit, dependencies: taskRelay ? { taskRelay } : {} });
 
   // The tools a call needs: the one behind its name, and for
   // confirm_google_action the one of the step it confirms (a Gmail send or

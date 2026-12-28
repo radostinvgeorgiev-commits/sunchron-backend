@@ -78,6 +78,7 @@ import {
   prepareTaskStatusChange,
   TASK_MANAGEMENT_STATUSES,
 } from "./taskManagementService.js";
+import { createTaskRelayService } from "./taskRelayService.js";
 import { loadWorkspaceState } from "./workspaceStateService.js";
 import {
   AVATAR_PROFILE_FIELDS,
@@ -104,6 +105,7 @@ const REVERSIBLE_WRITE = Object.freeze({
   openWorldHint: true,
   idempotentHint: false,
 });
+const RELAY_WRITE = Object.freeze({ readOnlyHint: false, destructiveHint: false, openWorldHint: false, idempotentHint: true });
 const CONFIRMED_WRITE = Object.freeze({
   readOnlyHint: false,
   destructiveHint: true,
@@ -128,6 +130,9 @@ function tool(name, title, description, inputSchema, annotations = READ_ONLY) {
 }
 
 export const MCP_CAPABILITY_TOOLS = Object.freeze([
+  tool("claim_assistant_relay_task", "Тестова заявка към асистент", "Само собственик: взема един изрично разрешен синтетичен тест, без лични данни, без модел и без външно действие. Не удостоверява личния Dot.", { type: "object", properties: {}, additionalProperties: false }, RELAY_WRITE),
+  tool("complete_assistant_relay_task", "Върни тестов маркер", "Само собственик: потвърждава точния активен тест с неговия nonce. Не приема свободен текст или външни действия.", { type: "object", properties: { nonce: { type: "string", pattern: "^[a-f0-9-]{36}$" } }, required: ["nonce"], additionalProperties: false }, RELAY_WRITE),
+
   tool(
     "send_message",
     "Изпрати съобщение до NovariumAI",
@@ -817,6 +822,8 @@ const TOOL_NAMES = new Set(MCP_CAPABILITY_TOOLS.map(({ name }) => name));
 // session, or run billable probes using owner project credentials. Keep them
 // behind the verified owner role without changing existing OAuth scopes.
 const OWNER_PROJECT_TOOLS = new Set([
+  "claim_assistant_relay_task",
+  "complete_assistant_relay_task",
   "get_github_overview",
   "get_github_file",
   "get_google_cloud_project_diagnostics",
@@ -1010,7 +1017,11 @@ export function createMcpCapabilityHandler({
     const sessionId = ownerId;
     let result;
 
-    if (name === "send_message" || name === "continue_session") {
+    if (name === "claim_assistant_relay_task" || name === "complete_assistant_relay_task") {
+      const relay = dependencies.taskRelay || createTaskRelayService();
+      const value = await relay[name === "claim_assistant_relay_task" ? "claim" : "complete"](context.identity, args);
+      result = textResult(value, "Синтетичен тест на удостоверен конектор, не лична Dot връзка.");
+    } else if (name === "send_message" || name === "continue_session") {
       const conversation = await (
         dependencies.sendAgentMessage || sendMcpAgentMessage
       )({

@@ -138,3 +138,33 @@ jsonPayload.utm_content!="smoke-test"
 на един израз да не размества останалите преводи. Допълнителните каталози
 са подготвени предварително с M2M100. Липсващи преводи използват английския
 текст. Разговори, профили и лична памет не се изпращат към преводача.
+
+### Cloud Run latency (same read-only diagnostics)
+
+Existing `get_google_cloud_project_diagnostics` additionally requests the automatic
+`run.googleapis.com/request_latencies` DELTA DISTRIBUTION metric in milliseconds
+for the verified runtime `K_REVISION` and configured project/service/region.
+No new tool, permission, metric provider or infrastructure is required. The
+separate original request-count presence check remains unchanged. Scope covers
+all HTTP request statuses reaching that specific revision, not just chat, not a
+benchmark of the AI model, not end-to-end browser latency or first token time.
+
+The fixed 30-minute interval ends at a UTC minute boundary at least two minutes
+before the check (Monitoring sample visibility delay). Four pages of at most
+250 points each, within one eight-second read deadline shared with regional
+Cloud Run inventory (or smaller existing diagnostic timeout); complete returned histograms only. Identical
+bucket schemas across pages/label shards are summed by counts; percentile
+nearest ranks use a uniform-within-bucket approximation, include their bucket
+ranges and observed sample count. Missing, incomplete, duplicate, inconsistent,
+permission-denied or truncated results have no percentile estimate; a rank in an
+open overflow bucket likewise gives no estimate. Observed bounds and point
+count describe returned data, not proof of traffic in every minute. Fewer than
+100 returned requests are labelled a small sample. No raw metric labels,
+exemplars, request content or credentials leave the diagnostic projection.
+
+Primary references: [Cloud Run latency metric](https://docs.cloud.google.com/stackdriver/docs/solutions/slo-monitoring/sli-metrics/req-resp-metrics),
+[distribution percentiles](https://docs.cloud.google.com/monitoring/api/v3/distribution-metrics),
+[time series pagination](https://docs.cloud.google.com/monitoring/api/ref_v3/rest/v3/projects.timeSeries/list).
+A real reading requires existing Monitoring access and actual samples; synthetic
+tests do not establish production numbers. Compare the same revision/window and
+request class for later analysis; production AI timing requires separate approval.

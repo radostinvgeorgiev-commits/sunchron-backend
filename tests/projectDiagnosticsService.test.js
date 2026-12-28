@@ -285,3 +285,95 @@ test("diagnostics reports disabled APIs, missing access, and blocked secret refe
   ]);
   assert.doesNotMatch(JSON.stringify(report), /unreported-iam-error/u);
 });
+
+test('existing diagnostics adds fixed runtime latency projection without changing request count or exposing raw metrics',async()=>{
+  const calls=[];
+  const revision='synchron-backend-google-00055-85g';
+  const env={GOOGLE_CLOUD_PROJECT:'fixture-project',K_SERVICE:'synchron-backend-google',K_REVISION:revision,GOOGLE_CLOUD_REGION:'europe-west1'};
+  const report=await getProjectDiagnostics({env,accessTokenProvider:async()=> 'fixture-token',inspectStorage:inspectHealthyStorage,now:()=> '2026-08-23T00:00:00.000Z',fetchImpl:async(url,opts={})=>{
+    const parsed=new URL(url);
+    if(parsed.hostname==='monitoring.googleapis.com'){
+      calls.push({url:parsed,opts});
+      if(parsed.searchParams.get('view')==='HEADERS') return response({timeSeries:[{}]});
+      return response({unit:'ms',timeSeries:[{metric:{type:'run.googleapis.com/request_latencies',labels:{private:'fixture-private-label'}},resource:{type:'cloud_run_revision',labels:{project_id:'fixture-project',service_name:env.K_SERVICE,location:env.GOOGLE_CLOUD_REGION,revision_name:revision}},metricKind:'DELTA',valueType:'DISTRIBUTION',points:[{interval:{startTime:'2026-08-22T23:30:00Z',endTime:'2026-08-22T23:31:00Z'},value:{distributionValue:{count:'10',bucketOptions:{explicitBuckets:{bounds:[0,100,200]}},bucketCounts:['0','5','5']}}}]}]});
+    }
+    if(parsed.pathname==='/health'||parsed.pathname==='/health/ready')return response({status:'ok'});
+    if(parsed.pathname==='/mcp')return response({result:{tools:[{name:'safe_tool'}]}});
+    if(parsed.hostname==='run.googleapis.com')return response({name:env.K_SERVICE,latestReadyRevision:revision});
+    if(parsed.hostname==='cloudbuild.googleapis.com')return response({});
+    if(parsed.hostname==='cloudresourcemanager.googleapis.com')return response({state:'ACTIVE'});
+    if(parsed.hostname==='logging.googleapis.com')return response({});
+    throw Error('unexpected fixture URL');
+  }});
+  assert.equal(calls.length,2);assert.equal(calls[0].url.searchParams.get('view'),'HEADERS');
+  assert.equal(calls[1].opts.method,'GET');assert.equal(calls[1].opts.redirect,'error');assert.equal(calls[1].opts.headers.Authorization,'Bearer fixture-token');
+  assert.equal(report.checks.monitoring.samplePresent,true);assert.equal(report.checks.monitoring.status,'pass');
+  assert.equal(report.checks.monitoring.latency.status,'pass');assert.equal(report.checks.monitoring.latency.sampleCount,10);
+  assert.match(formatProjectDiagnostics(report),/n=10: p50≈90\.0 ms.*p95≈190\.0 ms/u);
+  assert.doesNotMatch(JSON.stringify(report),/fixture-private-label|fixture-token/u);
+});
+
+test('formatted decimal rounding never displays an exclusive bucket boundary',()=>{
+  const report={status:'pass',checks:{monitoring:{status:'pass',latency:{status:'pass',revision:'fixture-revision',windowStart:'start',windowEnd:'end',sampleCount:10,pointCount:1,observedStart:'start',observedEnd:'end',p50:{approxMs:1.04,lowerMs:1.03,upperMsExclusive:1.05},p95:{approxMs:1.049,lowerMs:1.03,upperMsExclusive:1.05}}}}};
+  const text=formatProjectDiagnostics(report);
+  assert.match(text,/p50≈1\.04 ms \[1\.03, 1\.05\)/u);
+  assert.match(text,/p95≈1\.049 ms \[1\.03, 1\.05\)/u);
+});
+
+test('existing diagnostics projects regional inventory without raw service/job templates, keeps canonical check',async()=>{
+  const requests=[];const service='synchron-backend-google';const env={GOOGLE_CLOUD_PROJECT:'fixture-project',CLOUD_RUN_SERVICE:service,GOOGLE_CLOUD_REGION:'europe-west1'};
+  const report=await getProjectDiagnostics({env,accessTokenProvider:async()=> 'fixture-token',inspectStorage:inspectHealthyStorage,now:()=> '2026-08-23T00:00:00.000Z',fetchImpl:async(url,opts={})=>{
+    const parsed=new URL(url);requests.push({parsed,opts});
+    if(parsed.hostname==='run.googleapis.com'){
+      if(parsed.pathname.endsWith('/services'))return response({services:[{name:`projects/123456789/locations/europe-west1/services/${service}`,terminalCondition:{state:'CONDITION_SUCCEEDED'},generation:'1',observedGeneration:'1',trafficStatuses:[{revision:`${service}-1`,percent:100}],template:{private:'fixture-private-env'}}]});
+      if(parsed.pathname.endsWith('/jobs'))return response({jobs:[{name:'projects/fixture-project/locations/europe-west1/jobs/fixture-job',terminalCondition:{state:'CONDITION_FAILED'},template:{private:'fixture-private-secret'}}]});
+      return response({name:service,terminalCondition:{state:'CONDITION_SUCCEEDED'}});
+    }
+    if(parsed.pathname==='/health'||parsed.pathname==='/health/ready')return response({status:'ok'});
+    if(parsed.pathname==='/mcp')return response({result:{tools:[{name:'safe_tool'}]}});
+    if(parsed.hostname==='cloudbuild.googleapis.com'||parsed.hostname==='logging.googleapis.com'||parsed.hostname==='monitoring.googleapis.com')return response({});
+    if(parsed.hostname==='cloudresourcemanager.googleapis.com')return response({name:'projects/123456789',projectId:'fixture-project',state:'ACTIVE'});
+    throw Error('unexpected fixture URL');
+  }});
+  const inventory=report.checks.cloudRun.inventory;assert.equal(report.checks.cloudRun.status,'pass');assert.equal(inventory.status,'pass');assert.equal(inventory.services.count,1);assert.equal(inventory.jobs.count,1);
+  assert.match(formatProjectDiagnostics(report),/fixture-job \(job\): CONDITION_FAILED/u);assert.match(formatProjectDiagnostics(report),/synchron-backend-google \(service; configured canonical\)/u);
+  assert.doesNotMatch(JSON.stringify(report),/fixture-private|fixture-token/u);
+  const lists=requests.filter(x=>x.parsed.hostname==='run.googleapis.com'&&x.parsed.searchParams.has('fields'));assert.equal(lists.length,2);
+  for(const {opts} of lists){assert.equal(opts.method,'GET');assert.equal(opts.redirect,'error');assert.equal(opts.headers.Authorization,'Bearer fixture-token');}
+});
+
+test('same owner diagnostic starts inventory during latency read and refuses mismatched numeric alias independently', async()=>{
+  const service='synchron-backend-google', revision=`${service}-0001-a`;
+  const env={GOOGLE_CLOUD_PROJECT:'fixture-project',K_SERVICE:service,K_REVISION:revision,GOOGLE_CLOUD_REGION:'europe-west1'};
+  for(const echoedId of ['fixture-project','other-project',undefined]){
+    let releaseLatency, latencyStarted=false, overlap=false, inventoryCalls=0;
+    const latch=new Promise(resolve=>{releaseLatency=resolve});
+    const report=await getProjectDiagnostics({env,timeoutMs:1000,accessTokenProvider:async()=> 'fixture-token',inspectStorage:inspectHealthyStorage,now:()=> '2026-08-23T00:00:00.000Z',fetchImpl:async(url)=>{
+      const parsed=new URL(url);
+      if(parsed.hostname==='monitoring.googleapis.com'){
+        if(parsed.searchParams.get('view')==='HEADERS')return response({timeSeries:[{}]});
+        latencyStarted=true;
+        await new Promise((resolve,reject)=>{
+          const timer=setTimeout(()=>reject(new Error('inventory not started concurrently')),500);
+          latch.then(()=>{clearTimeout(timer);resolve()});
+        });
+        return response({unit:'ms',timeSeries:[{metric:{type:'run.googleapis.com/request_latencies'},resource:{type:'cloud_run_revision',labels:{project_id:'fixture-project',service_name:service,location:'europe-west1',revision_name:revision}},metricKind:'DELTA',valueType:'DISTRIBUTION',points:[{interval:{startTime:'2026-08-22T23:30:00Z',endTime:'2026-08-22T23:31:00Z'},value:{distributionValue:{count:'10',bucketOptions:{explicitBuckets:{bounds:[0,100,200]}},bucketCounts:['0','5','5']}}}]}]});
+      }
+      if(parsed.hostname==='run.googleapis.com'){
+        if(parsed.pathname.endsWith('/services')){inventoryCalls++;overlap=latencyStarted;releaseLatency();return response({services:[{name:`projects/123456789/locations/europe-west1/services/${service}`}]});}
+        if(parsed.pathname.endsWith('/jobs')){inventoryCalls++;return response({});}
+        return response({name:service,latestReadyRevision:revision});
+      }
+      if(parsed.pathname==='/health'||parsed.pathname==='/health/ready')return response({status:'ok'});
+      if(parsed.pathname==='/mcp')return response({result:{tools:[{name:'safe_tool'}]}});
+      if(parsed.hostname==='cloudbuild.googleapis.com'||parsed.hostname==='logging.googleapis.com')return response({});
+      if(parsed.hostname==='cloudresourcemanager.googleapis.com')return response({name:'projects/123456789',projectId:echoedId,state:'ACTIVE'});
+      throw Error('unexpected fixture URL');
+    }});
+    assert.equal(inventoryCalls,2);assert.equal(overlap,true);assert.equal(report.checks.monitoring.latency.status,'pass');assert.equal(report.checks.cloudProject.status,'pass');
+    const inv=report.checks.cloudRun.inventory;
+    assert.equal(inv.services.status,echoedId==='fixture-project'?'pass':'unavailable');
+    if(echoedId!=='fixture-project'){assert.equal(inv.services.resources,undefined);assert.equal(inv.services.errorCode,'CLOUD_RUN_INVENTORY_SCOPE_OR_DUPLICATE');}
+    assert.equal(inv.jobs.status,'pass');assert.equal(inv.jobs.count,0);
+  }
+});

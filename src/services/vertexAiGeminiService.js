@@ -708,6 +708,9 @@ export async function requestVertexAiGeminiResponse({
   const endpoint = buildVertexAiGenerateContentEndpoint(config);
   const fittedInput = fitPublicAiInput(input);
   await reservePublicAiCall(fittedInput, "vertex-gemini", config.model);
+  // A cancellation can occur while the async budget reservation is in flight,
+  // before the abort listener below exists. Never start a provider request then.
+  if (signal?.aborted) throw clientAbortError();
   const messages = normalizeVertexAiMessages(fittedInput);
   const systemMessages = messages
     .filter((item) => item.role === "system")
@@ -794,7 +797,8 @@ export async function requestVertexAiGeminiResponse({
       googleAuthFactory,
       clientFactory,
     });
-    if (clientAborted) throw clientAbortError();
+    if (clientAborted || signal?.aborted) throw clientAbortError();
+    if (timedOut) throw timeoutError();
 
     let response;
     try {

@@ -1361,10 +1361,14 @@ const executors = Object.freeze({
   },
   "openai-web-search": async ({ input }) =>
     formatWebSearchResult(await searchWeb(input.message, { language: input.language }), { language: input.language }),
-  "gemini-youtube": async ({ input }) =>
-    formatGeminiToolResult(await summarizeYoutubeVideo(input.message)),
-  "gemini-maps": async ({ input }) =>
-    formatGeminiToolResult(await askGoogleMaps(input.message)),
+  "gemini-youtube": async ({ input, runtimeEnvironment }) => {
+    const result = await summarizeYoutubeVideo(input.message, { env: runtimeEnvironment });
+    return { output: formatGeminiToolResult(result), metadata: result.metadata };
+  },
+  "gemini-maps": async ({ input, runtimeEnvironment }) => {
+    const result = await askGoogleMaps(input.message, { env: runtimeEnvironment });
+    return { output: formatGeminiToolResult(result), metadata: result.metadata };
+  },
   "google-cloud-read": async () =>
     formatGoogleCloudRuntimeStatus(getGoogleCloudRuntimeStatus()),
   "google-cloud-diagnostics": async () =>

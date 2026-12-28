@@ -26,6 +26,8 @@ import {
   createGoogleAuthClient,
 } from "../src/services/googleAdcAuth.js";
 
+import { createPublicAiBudgetContext } from "../src/services/publicAiBudget.js";
+
 const VERTEX_ENV = Object.freeze({
   VERTEX_AI_ENABLED: "true",
   VERTEX_AI_PROJECT_ID: "project-123",
@@ -502,4 +504,32 @@ test("Vertex request carries the thinking level in generationConfig", async () =
     },
   });
   assert.deepEqual(sent.generationConfig.thinkingConfig, { thinkingLevel: "LOW" });
+});
+
+test("Vertex shared search adapter does not dispatch after cancellation while reserving or loading OAuth", async () => {
+  for (const stage of ["budget", "oauth"]) {
+    const controller = new AbortController();
+    let reservations = 0, authentications = 0, requests = 0;
+    const budget = createPublicAiBudgetContext({
+      reserve: async () => {
+        reservations++;
+        if (stage === "budget") { await Promise.resolve(); controller.abort(); }
+      },
+    });
+    await assert.rejects(() => budget({ owner: { role: "member", id: "fixture-member" } }, null, () => requestVertexAiGeminiResponse({
+      env: VERTEX_ENV,
+      input: [{ role: "user", content: "Synthetic web lookup" }],
+      tools: [{ googleSearch: {} }],
+      signal: controller.signal,
+      authClient: fakeAuthClient(async () => {
+        authentications++;
+        if (stage === "oauth") { await Promise.resolve(); controller.abort(); }
+        return { Authorization: "Bearer fake-adc-token" };
+      }),
+      fetchImpl: async () => { requests++; return vertexResponse({}); },
+    })), error => error.code === "VERTEX_GEMINI_CLIENT_ABORT");
+    assert.equal(reservations, 1);
+    assert.equal(authentications, stage === "oauth" ? 1 : 0);
+    assert.equal(requests, 0);
+  }
 });

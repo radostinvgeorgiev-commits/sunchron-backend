@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import express from "express";
 import { getDirectMessageService, userHandleFor } from "../services/directMessageService.js";
 import { createFirestoreDocumentStore } from "../services/firestoreDocumentStore.js";
-import { getPushNotificationService } from "../services/pushNotificationService.js";
+import { getPushNotificationService, pushDeviceMutation, pushDeviceCookie, pushDeviceCookieValue, PUSH_DEVICE_COOKIE, PUSH_CONSENT_MAX_AGE_MS } from "../services/pushNotificationService.js";
 import { logSafeError } from "../utils/safeLogging.js";
 
 import { DEFAULT_GEMINI_CHAT_MODEL } from "../services/novariumService.js";
@@ -93,6 +93,7 @@ export async function removeStaleCallRooms(options = {}) {
 
 export function createDirectMessageRouter({
   service = getDirectMessageService(),
+  pushService = getPushNotificationService(),
   rtcStore,
   env = process.env,
   fetchImpl = globalThis.fetch,
@@ -177,15 +178,33 @@ export function createDirectMessageRouter({
     }
   });
 
-  const pushService = getPushNotificationService();
-
-  router.post("/push-token", async (req, res) => {
-    try {
-      const result = await pushService.registerToken(req.owner, req.body?.token);
+  const pushCookieOptions = { httpOnly:true, secure:true, sameSite:"strict", path:"/" };
+  const pushError = (res,error) => res.status([400,404,409].includes(error?.status)?error.status:503)
+    .json({error:"Настройката за известия не е потвърдена.",code:[400,404,409].includes(error?.status)?error.code:"PUSH_UNAVAILABLE"});
+  const pushGuard = (req,res,next) => {
+    res.setHeader("Cache-Control","no-store");
+    if(!req.owner?.memoryOwnerId)return res.status(401).json({error:"Влез в профила си."});
+    if(!pushDeviceMutation(req))return res.status(403).json({error:"Невалиден източник на заявка."});
+    next();
+  };
+  router.post("/push-token", pushGuard, async (req,res)=>{
+    try{
+      const previous=pushDeviceCookie(req);
+      const binding=pushDeviceCookieValue(req.owner,req.body?.deviceId);
+      if(previous&&binding!==`${previous.account}.${previous.deviceId}`)return res.status(409).json({code:"PUSH_DEVICE_CONFLICT",error:"Изключи предишното устройство първо."});
+      const result=await pushService.registerToken(req.owner,req.body);
+      if(result.enrolled!==true)return res.status(503).json({error:"Записването не е потвърдено."});
+      res.cookie(PUSH_DEVICE_COOKIE,binding,{...pushCookieOptions,maxAge:PUSH_CONSENT_MAX_AGE_MS});
       res.json(result);
-    } catch (error) {
-      res.status(error.status || 500).json({ error: error.message || "Неуспешно записване." });
-    }
+    }catch(error){pushError(res,error);}
+  });
+  router.post("/push-token/revoke",pushGuard,async(req,res)=>{
+    try{
+      const result=await pushService.revokeDevice(req.owner,req.body?.deviceId);
+      const previous=pushDeviceCookie(req);
+      if(result.revoked===true&&previous&&pushDeviceCookieValue(req.owner,req.body?.deviceId)===`${previous.account}.${previous.deviceId}`)res.clearCookie(PUSH_DEVICE_COOKIE,pushCookieOptions);
+      res.json(result);
+    }catch(error){pushError(res,error);}
   });
 
   router.post("/", async (req, res) => {
@@ -195,13 +214,13 @@ export function createDirectMessageRouter({
         body: req.body?.body,
         attachment: req.body?.attachment || null,
       });
-      const isCall = String(message.body || "").includes("nvcall://");
-      void pushService.notifyUser(message.to, {
-        title: isCall ? `📞 Входящо обаждане от ${message.fromName}` : `💬 ${message.fromName}`,
-        body: isCall ? "Натисни, за да приемеш разговора в NovariumAI" : message.body || "📎 Файл/Снимка",
-        isCall,
-      });
-      res.status(201).json({ message });
+      // Message persistence and push provider acceptance are separate.
+      // No urgency based on untrusted chat text; no sender, body, or room
+      // identifier leaves the application in the generic lockscreen alert.
+      if (message.durableCommitConfirmed === true) try { await pushService.notifyUser(message.to); } catch {}
+      // Do not disclose whether the recipient has registered devices or
+      // received a lockscreen alert to the sender.
+      res.status(201).json({ message, push: {status:"not_verified"} });
     } catch (error) {
       res.status(error.status || 500).json({ error: error.message || "Неуспешно изпращане." });
     }

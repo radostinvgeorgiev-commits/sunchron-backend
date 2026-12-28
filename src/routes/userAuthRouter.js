@@ -49,6 +49,7 @@ import { logSafeError } from "../utils/safeLogging.js";
 import { afterSignInPath, clearAfterSignInCookie } from "../middleware/signInFirst.js";
 import { signInFinishesWhereStarted } from "../middleware/startOnCallbackOrigin.js";
 import { recordActivity } from "../services/activityService.js";
+import { revokePushOnLogout, PUSH_DEVICE_COOKIE } from "../services/pushNotificationService.js";
 
 const router = express.Router();
 
@@ -346,6 +347,9 @@ router.post("/password-reset", async (req, res) => {
 });
 
 router.post("/logout", async (req, res) => {
+  // A registered browser keeps its opaque device id in an HttpOnly cookie.
+  // Never clear a different account's devices or assert revocation on failure.
+  const pushRevoked=await revokePushOnLogout(req,res,{resolveIdentity:resolveRequestIdentity});
   try {
     await signOutUser(req.headers.cookie);
     const githubCookies = parseGitHubCookies(req.headers.cookie);
@@ -357,7 +361,8 @@ router.post("/logout", async (req, res) => {
     clearUserSessionCookie(),
     "synchron_github_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0",
   ]);
-  return res.json({ authenticated: false });
+  if(pushRevoked===true)res.clearCookie(PUSH_DEVICE_COOKIE,{httpOnly:true,secure:true,sameSite:"strict",path:"/"});
+  return res.json({ authenticated: false, ...(pushRevoked!==null ? {pushRevoked} : {}) });
 });
 
 export default router;

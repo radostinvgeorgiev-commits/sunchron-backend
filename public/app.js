@@ -366,10 +366,16 @@ function startFreshSessionId() {
 async function handleLogout() {
   setCouncilMode(false);
   globalThis.SynchronTaskJournal?.setIdentity(null);
+  globalThis.NovariumRoutines?.setIdentity(null);
   elements.logoutBtn.disabled = true;
   startFreshSessionId();
   try {
-    await fetch("/api/auth/logout", { method: "POST" });
+    const response = await fetch("/api/auth/logout", { method: "POST", headers:{"Content-Type":"application/json"}, body:"{}" });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || result?.authenticated !== false || result?.pushRevoked === false)
+      globalThis.alert?.(chatText("Изходът продължава, но изключването на известията за това устройство не е потвърдено. Изключи ги в настройките на устройството."));
+  } catch {
+    globalThis.alert?.(chatText("Изходът и изключването на известията за това устройство не са потвърдени. Изключи ги в настройките на устройството."));
   } finally {
     globalThis.location.href = "/";
   }
@@ -479,6 +485,7 @@ async function startApplication(user) {
   elements.appShell.hidden = false;
   // Parts that loaded before sign-in (e.g. the assistants row) reload now,
   // so signing in with a password needs no page refresh.
+  globalThis.NovariumRoutines?.setIdentity(user);
   document.dispatchEvent(new CustomEvent("novarium:signed-in"));
   if (isOwnerWorkCenter()) {
     globalThis.SynchronCodeWorkspace?.afterSignIn();

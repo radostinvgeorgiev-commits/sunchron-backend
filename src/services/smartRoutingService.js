@@ -1,3 +1,5 @@
+import { resolveWorkAgentModel, resolveWorkAgentProvider } from "./workModeService.js";
+
 // Smart routing between Chat and Work modes, task complexity model selection,
 // automatic topic-based specialist matching in Chat mode, and clean Bulgarian
 // orthography guidance.
@@ -206,29 +208,81 @@ export function classifyTaskComplexity({
 
 const VERTEX_ROUTED_PROVIDERS = new Set(["gemini", "vertex-gemini", "vertex-open"]);
 
-export function selectSmartModel({
+// Keep the owner's strong Gemini default and the already configured, one-unit
+// DeepSeek text model. Auto never chooses a premium external provider or Gemma
+// just because its credentials exist. Configuration is not proof of health.
+export const AUTO_AVATAR_MODEL = "vertex-gemini-3.8-flash";
+export const AUTO_FALLBACK_MODEL = "vertex-deepseek-v4.1-flash";
+
+/**
+ * @typedef {"explicit"|"vision"|"code-text"|"complex-general"|"plain-chat"|"configured-default"} RoutingReason
+ * @typedef {{ modelId?: string, reason: RoutingReason, complexity: "simple"|"complex" }} SmartModelDecision
+ */
+export function resolveSmartModel({
   mode = "chat",
   explicitModel = undefined,
   message = "",
   assistant = null,
+  workRole = null,
+  allowCodeRouting = true,
   hasImage = false,
   defaultProvider = "vertex-gemini",
   isProviderConfigured = () => false,
 } = {}) {
-  if (explicitModel) return explicitModel;
-  if (!VERTEX_ROUTED_PROVIDERS.has(defaultProvider)) return undefined;
-  // The avatar's main engine is Gemini 3.8 Flash through Vertex AI (the Cloud
-  // Run service account, no API key), for simple and complex turns alike. The
-  // small open models (Gemma) stay in the picker but no longer answer "auto"
-  // (owner's decision 2026-12-14: the avatar runs on strong models).
-  if (isProviderConfigured("vertex-gemini")) return AUTO_AVATAR_MODEL;
-  return undefined;
+  const complexity = classifyTaskComplexity({ message, mode, assistant, hasImage });
+  const result = (modelId, reason) => Object.freeze({ modelId, reason, complexity });
+  if (explicitModel && explicitModel !== "auto") return result(explicitModel, "explicit");
+  if (!VERTEX_ROUTED_PROVIDERS.has(defaultProvider) || !isProviderConfigured("vertex-gemini"))
+    return result(undefined, "configured-default");
+  if (hasImage) return result(AUTO_AVATAR_MODEL, "vision");
+  const assistantId = typeof assistant === "string" ? assistant : assistant?.id;
+  // Structured code context, selected coding role, or existing specialist
+  // matcher; context/complexity matter, not a single new keyword or phrase.
+  const codeText = typeof message === "string" && message.includes("```");
+  const codingSpecialist = assistantId === "programmer" || workRole === "coder";
+  if (allowCodeRouting && complexity === "complex" && (codeText || codingSpecialist) && isProviderConfigured("vertex-open"))
+    return result(AUTO_FALLBACK_MODEL, "code-text");
+  return result(AUTO_AVATAR_MODEL, complexity === "complex" ? "complex-general" : "plain-chat");
 }
 
-// The id selectSmartModel returns for "auto" when Vertex AI is configured.
-export const AUTO_AVATAR_MODEL = "vertex-gemini-3.8-flash";
-// The second try for "auto" chat when Gemini refuses, on the same Vertex AI.
-export const AUTO_FALLBACK_MODEL = "vertex-deepseek-v4.1-flash";
+// Keep the existing public selector contract for call sites.
+export function selectSmartModel(options) {
+  return resolveSmartModel(options).modelId;
+}
+
+// A single request gets at most two configured adapters, and no open
+// text endpoint ever serves as an image backup. No trial fan-out.
+export function resolveAutoModelAttempts({
+  decision,
+  defaultProvider,
+  isProviderConfigured,
+  hasImage = false,
+} = {}) {
+  const provider = resolveWorkAgentProvider(decision?.modelId) || defaultProvider;
+  const model = resolveWorkAgentModel(decision?.modelId);
+  const primary = provider && isProviderConfigured(provider) ? [{ provider, model }] : [];
+  const backupId = provider === "vertex-gemini" && !hasImage ? AUTO_FALLBACK_MODEL : AUTO_AVATAR_MODEL;
+  const backupProvider = resolveWorkAgentProvider(backupId);
+  if (backupProvider !== provider && isProviderConfigured(backupProvider)) {
+    primary.push({ provider: backupProvider, model: resolveWorkAgentModel(backupId) });
+  }
+  return primary;
+}
+
+const KNOWN_MODEL_REJECTIONS = new Set([
+  "OPENAI_NOT_CONFIGURED", "GEMINI_NOT_CONFIGURED", "GROK_NOT_CONFIGURED", "CLAUDE_NOT_CONFIGURED",
+  "VERTEX_GEMINI_DISABLED", "VERTEX_GEMINI_API_DISABLED", "VERTEX_GEMINI_MODEL_NOT_FOUND",
+  "VERTEX_GEMINI_UNAUTHORIZED", "VERTEX_GEMINI_ADC_AUTH_FAILED", "VERTEX_GEMINI_NOT_CONFIGURED",
+  "VERTEX_OPEN_MODEL_DISABLED", "VERTEX_OPEN_MODEL_AUTH_FAILED", "VERTEX_OPEN_MODEL_NOT_FOUND",
+]);
+
+// Only known configuration/auth/model rejection is safe to retry. Never
+// retry a budget, policy, safety, quota, timeout or unknown transport result.
+export function isKnownAutoModelRejection(error) {
+  if (!["NovariumError", "VertexAiGeminiError", "VertexOpenModelError"].includes(error?.name)) return false;
+  return KNOWN_MODEL_REJECTIONS.has(error.code) ||
+    (error.status === 401 && /^(OPENAI|GEMINI|GROK|CLAUDE)_UPSTREAM_ERROR$/u.test(error.code || ""));
+}
 
 // Whether an "auto" chat turn counts as plain talk. Plain talk stays free for
 // a member whatever model answers it, as it was when Gemma answered it.

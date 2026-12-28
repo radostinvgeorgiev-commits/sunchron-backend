@@ -369,7 +369,10 @@ import {
   buildModeBehaviorRule,
   hasExplicitMediaIntent,
   inferChatSpecialist,
-  selectSmartModel,
+  resolveSmartModel,
+  resolveAutoModelAttempts,
+  isKnownAutoModelRejection,
+  AUTO_AVATAR_MODEL,
   isAutoSimpleChat,
   AUTO_FALLBACK_MODEL,
 } from "../services/smartRoutingService.js";
@@ -3709,7 +3712,7 @@ router.post("/chat", async (req, res) => {
       : undefined;
   const inferredSpecialistId =
     interactionMode === "work" || assistant ? null : inferChatSpecialist(cleanMessage);
-  const smartModelChoice = selectSmartModel({
+  const smartModelDecision = resolveSmartModel({
     mode: interactionMode,
     explicitModel:
       interactionMode === "work"
@@ -3718,11 +3721,15 @@ router.post("/chat", async (req, res) => {
             : undefined)
         : explicitChatModel,
     message: cleanMessage,
-    assistant: assistant || inferredSpecialistId,
+    assistant: pickedChatModel && !explicitChatModel ? null : assistant || inferredSpecialistId,
     hasImage: Boolean(image),
+    allowCodeRouting: !pickedChatModel || Boolean(explicitChatModel),
+    workRole: cleanWorkContext?.agent?.role,
     defaultProvider: getConfiguredAiProvider(),
     isProviderConfigured: isAiProviderConfigured,
   });
+  const smartModelChoice = smartModelDecision.modelId;
+  const autoModelTurn = smartModelDecision.reason !== "explicit" && !pickedChatModel;
   const chatModelChoice =
     interactionMode === "work" ? explicitChatModel : smartModelChoice;
   // Plain talk on "auto" stays free for a member, whichever model answers.
@@ -4170,7 +4177,7 @@ router.post("/chat", async (req, res) => {
     isFreeChatTurnRequest({
       identity: req.owner,
       mode: interactionMode,
-      model: autoSimpleChat ? undefined : chatModelChoice,
+      model: autoSimpleChat ? undefined : autoModelTurn && chatModelChoice === AUTO_FALLBACK_MODEL ? AUTO_AVATAR_MODEL : chatModelChoice,
       council: councilRequested || Boolean(councilIntentId),
       image,
     })
@@ -5969,13 +5976,20 @@ router.post("/chat", async (req, res) => {
 
   const isWork = interactionMode === "work";
   const preferredModel = resolveWorkAgentModel(
-    cleanWorkContext?.agent?.model || chatModelChoice,
+    smartModelChoice,
   );
   let attempts = aiProviderConfigured
     ? [{ provider: aiProvider, model: preferredModel }]
     : [];
   // If the picked model fails (overloaded, retired), the site default answers.
-  if (chatModelChoice) {
+  if (autoModelTurn) {
+    attempts = resolveAutoModelAttempts({
+      decision: smartModelDecision,
+      defaultProvider: getConfiguredAiProvider(),
+      isProviderConfigured: isAiProviderConfigured,
+      hasImage: Boolean(image),
+    });
+  } else if (chatModelChoice) {
     const fallbackProvider = getConfiguredAiProvider();
     if (
       fallbackProvider &&
@@ -5997,7 +6011,7 @@ router.post("/chat", async (req, res) => {
       });
     }
   }
-  if (isWork) {
+  if (isWork && !autoModelTurn) {
     if (
       aiProviderConfigured &&
       preferredModel &&
@@ -6016,7 +6030,7 @@ router.post("/chat", async (req, res) => {
   // In the chat Vertex AI stands behind every other engine (Work has its own
   // chain above and keeps its tool results with the picked engine).
   const ownBackups = attempts.length;
-  if (!isWork) {
+  if (!isWork && !autoModelTurn) {
     attempts = withVertexBackup(attempts, { configured: isAiProviderConfigured("vertex-gemini") });
   }
   const vertexAdded = attempts.length > ownBackups;
@@ -6097,7 +6111,7 @@ router.post("/chat", async (req, res) => {
   // (GROK_TIMEOUT_MS=30000) otherwise cuts Grok off again after 30 s.
   // A first engine whose only backup is Vertex keeps its full time too.
   const pickedAttemptTimeoutMs =
-    (explicitChatModel && attempts.length > 1) || (vertexAdded && ownBackups === 1)
+    ((explicitChatModel || autoModelTurn) && attempts.length > 1) || (vertexAdded && ownBackups === 1)
       ? Math.max(
           DEFAULT_AI_TIMEOUT_MS,
           getAiProviderTimeoutMs(attempts[0].provider),
@@ -6122,6 +6136,7 @@ router.post("/chat", async (req, res) => {
   try {
     let aiResponse;
     let answeredAttemptIndex = 0;
+    let autoFallbackReason = null;
     for (const [index, attempt] of attempts.entries()) {
       const deadline =
         attempts.length > 1
@@ -6154,8 +6169,10 @@ router.post("/chat", async (req, res) => {
         break;
       } catch (error) {
         attemptTimedOut = deadline?.aborted === true;
-        if (index === attempts.length - 1 || abortController.signal.aborted)
+        if (index === attempts.length - 1 || abortController.signal.aborted ||
+            (autoModelTurn && (attemptTimedOut || !isKnownAutoModelRejection(error))))
           throw error;
+        if (autoModelTurn) autoFallbackReason = error.code;
         logSafeError("[NovariumAI] Work provider attempt failed", error);
       }
     }
@@ -6173,6 +6190,10 @@ router.post("/chat", async (req, res) => {
           aiResponse.model,
           language,
         )
+      : autoModelTurn && (autoFallbackReason || aiResponse.provider !== aiProvider)
+        ? (useEnglishReplyFallback(language)
+            ? `⚠️ Automatic routing: ${chatModelChoiceLabel(smartModelChoice) || aiProvider} was unavailable; backup ${aiResponse.model} answered.`
+            : `⚠️ Автоматичен избор: ${chatModelChoiceLabel(smartModelChoice) || aiProvider} не беше наличен; отговори резервният ${aiResponse.model}.`)
       : vertexAdded && answeredAttemptIndex === attempts.length - 1
         ? buildVertexBackupNote(attempts[0].provider, language)
         : "";
@@ -6347,6 +6368,10 @@ router.post("/chat", async (req, res) => {
       mode: capabilityResults.length ? "agentic" : "conversation",
       provider: aiResponse.provider,
       model: aiResponse.model,
+      modelRouting: { mode: autoModelTurn ? "auto" : "explicit", reason: smartModelDecision.reason,
+        requestedProvider: aiProvider, requestedModel: preferredModel || getDefaultChatModel(aiProvider),
+        fallback: answeredAttemptIndex > 0 || aiResponse.provider !== aiProvider,
+        ...(autoFallbackReason ? { fallbackReason: autoFallbackReason } : {}) },
       ...(isWork
         ? {
             linkedProjectContext: cleanWorkContext?.project.id

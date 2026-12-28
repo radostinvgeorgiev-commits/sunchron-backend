@@ -10,3 +10,5 @@ firestore.indexes.json
 docs
 tests
 deploy
+
+tools/markitdown-offline

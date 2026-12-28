@@ -1,0 +1,2 @@
+# Optional developer-only converter; NOT installed by the Node/Cloud Run app.
+markitdown[docx,xlsx,pptx,pdf]==0.1.10

@@ -549,7 +549,7 @@ export function createPersonalSkillService({
       throw error;
     }
   }
-  async function finish(job, outcome, errorCode = null) {
+  async function finish(job, executionPath, outcome, errorCode = null) {
     const row = await get(job.id);
     // No stale worker can overwrite pause/cancel/delete or a newer lease.
     if (
@@ -574,6 +574,9 @@ export function createPersonalSkillService({
         completedAt: iso(at),
         costUnits: 0,
         aiProviderCalled: false,
+        // Assigned by the server dispatch path, never request metadata.
+        // Same atomic commit as the result; not evidence of an automatic trigger.
+        executionPath,
       };
       const future = nextScheduledAt(job, Math.max(at, job.occurrenceAt));
       Object.assign(data, {
@@ -592,6 +595,7 @@ export function createPersonalSkillService({
             occurrenceAt: result.occurrenceAt,
             completedAt: result.completedAt,
             costUnits: result.costUnits,
+            executionPath: result.executionPath,
             artifacts: resultView(result).artifacts,
           },
         ].slice(-10),
@@ -621,7 +625,7 @@ export function createPersonalSkillService({
       throw error;
     }
   }
-  async function runClaimed(job) {
+  async function runClaimed(job, executionPath) {
     const controller = new AbortController();
     let timer;
     try {
@@ -700,7 +704,7 @@ export function createPersonalSkillService({
         }),
       ]);
       clearTimeout(timer);
-      return await finish(job, outcome);
+      return await finish(job, executionPath, outcome);
     } catch (error) {
       const code =
         error?.status === 401 || error?.status === 403
@@ -712,7 +716,7 @@ export function createPersonalSkillService({
               ].includes(error?.code)
             ? error.code
             : "PERSONAL_SKILL_EXECUTION_FAILED";
-      return finish(job, null, code); // no raw upstream errors or inputs in logs
+      return finish(job, executionPath, null, code); // no raw upstream errors or inputs in logs
     } finally {
       clearTimeout(timer);
     }
@@ -747,7 +751,7 @@ export function createPersonalSkillService({
       }
     }
     const job = await claim(id, ownerId);
-    if (job) await runClaimed(job);
+    if (job) await runClaimed(job, "interactive");
     return jobView((await getOwned(ownerId, id)).data);
   }
   async function runDue({ maxBatch = 3 } = {}) {
@@ -769,7 +773,7 @@ export function createPersonalSkillService({
       const job = await claim(id);
       if (!job) continue;
       claimed++;
-      const outcome = await runClaimed(job);
+      const outcome = await runClaimed(job, "due_worker");
       if (outcome) committed++;
       if (outcome === "completed") completed++;
     }

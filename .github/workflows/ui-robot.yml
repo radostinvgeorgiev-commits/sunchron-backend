@@ -42,6 +42,10 @@ jobs:
         if: github.event_name != 'workflow_run'
         run: node tests/ui/robot.mjs
 
+      - name: Durable workspace recovery (local synthetic accounts only)
+        if: github.event_name != 'workflow_run'
+        run: node tests/ui/durable-workspace.mjs
+
       - name: Check the live site in a browser (signed out, then with the test account)
         if: github.event_name == 'workflow_run'
         # Without these two secrets the signed-in steps are skipped. The test

@@ -920,3 +920,31 @@ test("invalid proposal or account change never permits preparing; preview-only e
     assert.equal(calls.length,3);
   }finally{globalThis.document=priorDoc;globalThis.fetch=priorFetch;dom.window.close()}
 });
+
+test("execution-path provenance distinguishes worker evidence from an automatic schedule or legacy record", () => {
+  const priorDoc = globalThis.document;
+  const dom = new JSDOM("");
+  globalThis.document = dom.window.document;
+  try {
+    const job = completeJob();
+    const cardText = () => taskCard(job, true, () => {}).textContent;
+    assert.equal(validPersonalResult(job), true);
+    assert.match(cardText(), /стария резултат не е записан/u);
+    job.result.executionPath = "due_worker";
+    assert.equal(validPersonalResult(job), false);
+    assert.doesNotMatch(cardText(), /фонов работник/u);
+    job.history[0].executionPath = "due_worker";
+    assert.equal(validPersonalResult(job), true);
+    assert.match(
+      cardText(),
+      /фонов работник \(не доказва автоматичен график\)/u,
+    );
+    job.result.executionPath = job.history[0].executionPath = "interactive";
+    assert.match(cardText(), /ръчно стартиране/u);
+    job.result.executionPath = job.history[0].executionPath = "scheduler";
+    assert.equal(validPersonalResult(job), false);
+  } finally {
+    globalThis.document = priorDoc;
+    dom.window.close();
+  }
+});

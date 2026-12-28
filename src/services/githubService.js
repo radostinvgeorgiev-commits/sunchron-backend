@@ -111,7 +111,8 @@ async function githubRequest(path, options = {}, readOptions = {}) {
         "GITHUB_API_ERROR",
       );
     }
-    return response.json();
+    // The request deadline must cover consumption of the body, not only headers.
+    return await response.json();
   } catch (error) {
     if (error instanceof GitHubServiceError) throw error;
     if (error?.name === "AbortError") {
@@ -119,6 +120,13 @@ async function githubRequest(path, options = {}, readOptions = {}) {
         "GitHub не отговори навреме.",
         504,
         "GITHUB_TIMEOUT",
+      );
+    }
+    if (error instanceof SyntaxError) {
+      throw new GitHubServiceError(
+        "GitHub върна невалиден JSON.",
+        502,
+        "GITHUB_INVALID_RESPONSE",
       );
     }
     throw new GitHubServiceError(

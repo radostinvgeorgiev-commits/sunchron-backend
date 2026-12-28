@@ -66,6 +66,43 @@ test("returns a repository summary in read-only mode", async () => {
   assert.equal(summary.defaultBranch, "main");
 });
 
+test("normalizes malformed successful GitHub response without returning its body", async () => {
+  global.fetch = async () => new Response("synthetic private invalid body", { status: 200 });
+  await assert.rejects(() => getRepositorySummary(), error =>
+    error instanceof GitHubServiceError && error.status === 502 &&
+    error.code === "GITHUB_INVALID_RESPONSE" && !error.message.includes("synthetic private"));
+});
+
+test("keeps the GitHub request timeout active until the response body is consumed", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let signal;
+  let bodyStarted = false;
+  global.fetch = async (_url, options) => {
+    signal = options.signal;
+    return {
+      ok: true,
+      status: 200,
+      json() {
+        bodyStarted = true;
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      },
+    };
+  };
+  const pending = getRepositorySummary();
+  // Attach a rejection handler before advancing the synthetic clock.
+  const outcome = pending.catch(error => error);
+  await Promise.resolve();
+  assert.equal(bodyStarted, true);
+  t.mock.timers.tick(10_000);
+  assert.equal(signal.aborted, true, "deadline must not clear when headers resolve");
+  const error = await outcome;
+  assert.ok(error instanceof GitHubServiceError);
+  assert.equal(error.status, 504);
+  assert.equal(error.code, "GITHUB_TIMEOUT");
+});
+
 test("uses the owner OAuth token before the configured public read token", async () => {
   process.env.GITHUB_TOKEN = "configured-read-token";
   global.fetch = async (_url, options) => {

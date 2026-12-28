@@ -1,0 +1,64 @@
+name: Azure staging read-only preflight
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  verify:
+    # Must match the owner-approved environment's selected deployment branch.
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'radostinvgeorgiev-commits/sunchron-backend' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: azure-staging
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_CORE_OUTPUT: none
+      AZURE_CORE_ONLY_SHOW_ERRORS: 'true'
+      EXPECTED_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      EXPECTED_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+    steps:
+      - name: Validate required environment variables
+        shell: bash
+        run: |
+          set -euo pipefail
+          uuid='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+          for value in "$AZURE_CLIENT_ID" "$EXPECTED_TENANT_ID" "$EXPECTED_SUBSCRIPTION_ID"; do
+            if ! [[ "$value" =~ $uuid ]]; then
+              echo 'Missing or invalid Azure staging identifier.' >&2
+              exit 1
+            fi
+          done
+
+      - name: Azure OIDC login
+        uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2 # v2.3.2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          audience: api://AzureADTokenExchange
+          allow-no-subscriptions: false
+
+      - name: Verify the expected subscription and staging resource group
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual_subscription="$(az account show --query id --output tsv --only-show-errors)"
+          actual_tenant="$(az account show --query tenantId --output tsv --only-show-errors)"
+          if [[ "${actual_subscription,,}" != "${EXPECTED_SUBSCRIPTION_ID,,}" || "${actual_tenant,,}" != "${EXPECTED_TENANT_ID,,}" ]]; then
+            echo 'Azure login did not resolve to the expected tenant and subscription.' >&2
+            exit 1
+          fi
+
+          group_id="$(az group show --subscription "$EXPECTED_SUBSCRIPTION_ID" --name novarium-microsoft-staging --query id --output tsv --only-show-errors)"
+          expected_group_id="/subscriptions/$EXPECTED_SUBSCRIPTION_ID/resourceGroups/novarium-microsoft-staging"
+          if [[ "${group_id,,}" != "${expected_group_id,,}" ]]; then
+            echo 'Azure resource group did not resolve to the expected staging scope.' >&2
+            exit 1
+          fi
+
+          echo 'Azure OIDC and staging scope verified. No resources created or deployed.'

@@ -31,6 +31,7 @@ import {
   createGmailDraft,
   getLatestGoogleSessionId,
   GoogleDriveError,
+  GOOGLE_CONNECTOR_CHOICE_GUIDANCE,
   listDriveFiles,
   listGoogleCalendarEvents,
   saveSessionFor,
@@ -1191,7 +1192,7 @@ export function createMcpCapabilityHandler({
         });
         if (googleTools.has(registered.id) && google.code) {
           runtime = { available: false, code: google.code, reason: google.state === "pending-account-choice"
-            ? "Избери Google профила си отново, за да потвърдим връзката."
+            ? GOOGLE_CONNECTOR_CHOICE_GUIDANCE
             : google.state === "owner-only" ? "Собственическата Google връзка не е достъпна за този профил."
             : "Google връзката временно не може да бъде проверена." };
         }

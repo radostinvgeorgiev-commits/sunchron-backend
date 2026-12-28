@@ -23,6 +23,9 @@ import {
   grantedExtras,
   isGoogleScopeMissing,
   latestMainSessionFor,
+  listGoogleConnectorAccounts,
+  chooseGoogleConnectorAccount,
+  revokeGoogleConnectorAccount,
   GOOGLE_LINKED_EXTRAS,
   GOOGLE_PENDING_SESSION_ID,
   saveAnswerToGoogle,
@@ -43,6 +46,7 @@ import {
   listPhotosPickerItems,
 } from "../services/googlePhotosService.js";
 import { logSafeError } from "../utils/safeLogging.js";
+import { requireWorkCenterOwner } from "../middleware/ownerWorkCenter.js";
 import { markStartHost } from "../middleware/returnToConnectStart.js";
 import { publicAiBudgetContext } from "../services/publicAiBudget.js";
 import { ProductError } from "../services/productPlansService.js";
@@ -99,6 +103,31 @@ function sendError(res, error) {
     ...(known && error.code ? { code: error.code } : {}),
   });
 }
+
+// The owner deliberately chooses the account for cookie-less MCP only.
+// This is separate from the browser's own Google sign-in and from consent.
+export function createGoogleConnectorAccountRouter({ list = listGoogleConnectorAccounts, choose = chooseGoogleConnectorAccount, revoke = revokeGoogleConnectorAccount } = {}) {
+  const routes = express.Router();
+  routes.use(requireWorkCenterOwner, (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+  const action = (run, fields) => async (req, res) => {
+    try {
+      if (fields) {
+        let origin;
+        try { origin = new URL(req.get("origin")); } catch {}
+        if (!req.is("application/json") || origin?.protocol !== "https:" || origin.host !== req.get("host") || req.get("sec-fetch-site") === "cross-site")
+          return res.status(403).json({ code: "GOOGLE_CHOICE_ORIGIN_INVALID" });
+        if (!req.body || typeof req.body !== "object" || Object.keys(req.body).length !== fields.length || fields.some(key => !Object.hasOwn(req.body,key)))
+          return res.status(400).json({ code: "GOOGLE_CHOICE_INVALID" });
+      }
+      return res.json(await run(req.owner, req.body));
+    } catch (error) { sendError(res, error); }
+  };
+  routes.get("/", action(list));
+  routes.post("/", action(choose, ["choiceId", "expectedRevision", "consent"]));
+  routes.post("/revoke", action(revoke, ["expectedRevision", "consent"]));
+  return routes;
+}
+router.use("/connector-account", createGoogleConnectorAccountRouter());
 
 router.get("/connect", async (req, res) => {
   try {

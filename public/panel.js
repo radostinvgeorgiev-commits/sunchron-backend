@@ -222,6 +222,8 @@ function hasPathPlaceholder(path) {
 // public/google-drive.js). Google keeps one permission per account, so
 // stopping it stops Google on every device of the person.
 const QUESTIONS_BY_PATH = {
+  "/api/google/connector-account": "Да разреша ли избрания Google профил само за AI CORE? Другите профили и разрешения не се променят.",
+  "/api/google/connector-account/revoke": "Да спра ли Google достъпа на AI CORE? Google профилите и връзките в сайта остават.",
   "/api/google/disconnect":
     "Да спра ли достъпа на NovariumAI до Google? Това спира Google на всички твои устройства. После пощата и Drive се разрешават отново.",
   "/api/github/disconnect": "Да спра ли достъпа на NovariumAI до GitHub?",
@@ -644,6 +646,37 @@ function changedRefusal(request) {
 // The last answer and, under it, the kept file's link and why a request was
 // not sent while they were hidden. While they are hidden (see state.veil),
 // a note says why instead, with that line under it.
+// The buttons belong to the current authenticated server answer. They
+// disappear with that answer when the identity changes or the page is
+// hidden. They load the existing API console and use its confirmation
+// and pre-send identity check, never a separate write path.
+function appendConnectorChoiceButtons(output, response) {
+  if (state.who !== "owner" || state.veil || !response?.ok ||
+      routeKey(response.path) !== "/api/google/connector-account" ||
+      !Array.isArray(response.body?.candidates) ||
+      !/^(?:none|[a-f0-9]{64})$/u.test(response.body.revision)) return;
+  const revision = response.body.revision;
+  const add = (label, path, body) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.dataset.googleConnectorChoice = "";
+    button.addEventListener("click", () => {
+      if (state.veil || state.who !== "owner" || state.lastResponse !== response || state.running > 0) return;
+      loadIntoConsole({ method: "POST", path, body });
+      els.requestForm.requestSubmit();
+    });
+    output.append("\n", button);
+  };
+  for (const candidate of response.body.candidates.slice(0, 32)) {
+    if (typeof candidate?.label !== "string" || candidate.label.length > 300 ||
+        typeof candidate.choiceId !== "string" || !/^[a-f0-9]{64}$/u.test(candidate.choiceId)) continue;
+    add((candidate.selected ? "Избран: " : "Избери: ") + candidate.label,
+      "/api/google/connector-account", { choiceId: candidate.choiceId, expectedRevision: revision, consent: true });
+  }
+  add("Спри Google само за AI CORE", "/api/google/connector-account/revoke", { expectedRevision: revision, consent: true });
+}
+
 function render() {
   const output = els.responseOutput;
   output.classList.remove("error");
@@ -683,6 +716,7 @@ function render() {
     const head = `[${response.timestamp}] ${response.method} ${response.path} -> ${response.status} ${response.statusText || ""}${moved}`;
     output.textContent = `${head}\n\n${formatData(response.body)}`;
     output.classList.toggle("error", state.lastIsError);
+    appendConnectorChoiceButtons(output, response);
   } else {
     output.textContent = state.emptyNote;
   }

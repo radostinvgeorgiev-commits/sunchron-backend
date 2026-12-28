@@ -88,19 +88,19 @@ export function createFirestoreOAuthSessionStore({
       if (row.data?.firestoreProvider !== "google-consent-fence" || !row.updateTime ||
           !row.data.entries || typeof row.data.entries !== "object" || Array.isArray(row.data.entries))
         throw configurationError("Invalid OAuth consent state.");
-      return { entries: row.data.entries, updateTime: row.updateTime };
+      return { entries: row.data.entries, updateTime: row.updateTime, ...(row.data.connectorChoice !== undefined ? { connectorChoice: row.data.connectorChoice } : {}) };
     },
-    updateConsentState(accountKey, entries, stateVersion) {
+    updateConsentState(accountKey, entries, stateVersion, connectorChoice) {
       if (provider !== "google" || !/^[0-9a-f]{32}$/u.test(accountKey) || !stateVersion)
         throw configurationError("Invalid OAuth consent account.");
       return store.set(collection, `consent.${accountKey}`, {
-        firestoreProvider: "google-consent-fence", entries,
+        firestoreProvider: "google-consent-fence", entries, ...(connectorChoice !== undefined ? { connectorChoice } : {}),
       }, { updateTime: stateVersion });
     },
     // The new encrypted main grant and its authoritative consent fence
     // become visible together. A concurrent change of an earlier grant or
     // the fence aborts the whole write rather than reviving a credential.
-    createConsentSession(id, payload, { accountKey, entries, stateVersion, previousId, previousVersion } = {}) {
+    createConsentSession(id, payload, { accountKey, entries, stateVersion, previousId, previousVersion, connectorChoice } = {}) {
       const operations = [{
         type: "set", collection, id, data: { ...payload, firestoreProvider: provider }, createOnly: true,
       }];
@@ -109,9 +109,23 @@ export function createFirestoreOAuthSessionStore({
       });
       if (entries) operations.push({
         type: "set", collection, id: `consent.${accountKey}`,
-        data: { firestoreProvider: "google-consent-fence", entries },
+        data: { firestoreProvider: "google-consent-fence", entries, ...(connectorChoice !== undefined ? { connectorChoice } : {}) },
         ...(stateVersion ? { updateTime: stateVersion } : { createOnly: true }),
       });
+      return store.commitOperations(operations);
+    },
+    setConnectorChoice(accountKey, entries, connectorChoice, stateVersion, candidate) {
+      if (provider !== "google" || !/^[0-9a-f]{32}$/u.test(accountKey))
+        throw configurationError("Invalid OAuth connector account.");
+      const operations = [{
+        type: "set", collection, id: `consent.${accountKey}`,
+        data: { firestoreProvider: "google-consent-fence", entries, connectorChoice },
+        ...(stateVersion ? { updateTime: stateVersion } : { createOnly: true }),
+      }];
+      if (candidate) {
+        if (!candidate.id || !candidate.updateTime) throw configurationError("Missing selected grant version.");
+        operations.push({ type: "verify", collection, id: candidate.id, updateTime: candidate.updateTime });
+      }
       return store.commitOperations(operations);
     },
     linkVersions(id, payload, updateTime, linkedId, linkedVersion) {

@@ -62,6 +62,7 @@ Firestore + Identity Platform проверки, актуален MCP катал�
 - `docs/CURRENT_PRODUCT_ACCEPTANCE.md`
 - `docs/DEPLOYMENT_READINESS_CHECKLIST.md`
 - `docs/OWNER_ACCEPTANCE_RUNBOOK.md`
+- `docs/AVATAR_CORE_CONTRACT.md` (канонични инварианти на единния аватар)
 - `docs/AVATAR_ROADMAP.md` (посока, фази, модел на парите)
 - `docs/PRODUCT_DIRECTION.md`
 - `docs/GOOGLE_CLOUD_CONFIGURATION_CATALOG.md`

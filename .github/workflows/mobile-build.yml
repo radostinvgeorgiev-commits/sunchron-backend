@@ -1,51 +1,100 @@
-name: Build Mobile App (Android APK & AAB)
+name: Build NovariumAI internal mobile test artifacts
 
+# Standard free public-repo runners. PRs compile only; manual builds can retain
+# internal test artifacts briefly. No signing secrets, store upload, or deploy.
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - ".github/workflows/mobile-build.yml"
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "Internal test platform (iOS uses macOS runner minutes)"
+        required: true
+        default: android
+        type: choice
+        options:
+          - android
+          - ios
+          - both
 
 permissions:
   contents: read
 
 jobs:
   build-android:
-    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || inputs.platform == 'android' || inputs.platform == 'both'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: "24.24.0"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: 21
-      - name: Install Capacitor & generate Android project
+          java-version: "21"
+      - name: Verify the runner's preinstalled SDK (no license acceptance)
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$sdk"
+          test -f "$sdk/platforms/android-37.0/android.jar" || test -f "$sdk/platforms/android-37/android.jar"
+          test -d "$sdk/build-tools/37.0.0"
+          test -s "$sdk/licenses/android-sdk-license"
+          java -version
+      - name: Locked Capacitor dependencies and tests
         working-directory: mobile
         run: |
-          npm install
-          npx cap add android
-          npx cap sync android
-      - name: Build Android APK & AAB (for Huawei AppGallery & Google Play Closed Testing)
-        working-directory: mobile/android
-        run: |
-          mkdir -p ~/.gradle/init.d
-          cat << 'EOF' > ~/.gradle/init.d/maven-mirror.gradle
-          allprojects {
-            buildscript {
-              repositories {
-                maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
-              }
-            }
-            repositories {
-              maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
-            }
-          }
-          EOF
-          chmod +x gradlew
-          ./gradlew assembleDebug bundleRelease
-      - name: Upload Android APK & AAB artifacts
-        uses: actions/upload-artifact@v7
+          npm ci --no-audit --no-fund
+          npm test
+      - name: Credential-free Android APK and unsigned AAB
+        working-directory: mobile
+        run: npm run build:android
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch'
         with:
-          name: novariumai-android-builds
+          name: novariumai-android-INTERNAL-NOT-STORE-READY
+          retention-days: 1
+          if-no-files-found: error
           path: |
             mobile/android/app/build/outputs/apk/debug/*.apk
             mobile/android/app/build/outputs/bundle/release/*.aab
+
+  build-ios:
+    if: github.event_name == 'pull_request' || inputs.platform == 'ios' || inputs.platform == 'both'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.24.0"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Locked Capacitor dependencies and tests
+        working-directory: mobile
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+      - name: Verify Xcode and build unsigned iOS simulator app
+        working-directory: mobile
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          npm run build:ios
+      - name: Package simulator app only for manual internal builds
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: mobile
+        run: ditto -c -k --sequesterRsrc --keepParent build/ios-simulator/Build/Products/Debug-iphonesimulator/App.app build/NovariumAI-iOS-SIMULATOR.zip
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: novariumai-ios-SIMULATOR-NOT-STORE-READY
+          retention-days: 1
+          if-no-files-found: error
+          path: mobile/build/NovariumAI-iOS-SIMULATOR.zip

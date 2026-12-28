@@ -154,6 +154,7 @@ test("mounted owner request -> current capability handler -> readback, same exac
   );
   const status = await request(f.app)
     .get("/api/tasks/assistant-relay")
+    .set("Host", "cloudaicore.com")
     .expect(200);
   assert.equal(status.body.result, "ack:" + nonce);
   assert.deepEqual(requiredScopesForMcpTool(claim), [
@@ -167,15 +168,19 @@ test("mounted owner request -> current capability handler -> readback, same exac
 });
 test("no consent, CSRF, member, foreign owner and second grant fail closed", async () => {
   const f = fixture();
-  await request(f.app)
+  const csrf = await request(f.app)
     .post("/api/tasks/assistant-relay")
+    .set("Host", "cloudaicore.com")
     .set("Origin", "https://evil.test")
     .send({ expectedNonce: null, consent: true })
     .expect(403);
-  await request(f.app)
+  assert.equal(csrf.body.code, "RELAY_ORIGIN_INVALID");
+  const member = await request(f.app)
     .get("/api/tasks/assistant-relay")
+    .set("Host", "cloudaicore.com")
     .set("x-role", "member")
     .expect(403);
+  assert.equal(member.body.code, "OWNER_ONLY");
   await assert.rejects(
     f.relay.open(f.owner, { expectedNonce: null, consent: false }),
   );

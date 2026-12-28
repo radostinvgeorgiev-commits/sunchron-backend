@@ -43,6 +43,12 @@ export function userHandleFor(emailOrId) {
   return `u_${crypto.createHash("sha256").update(`nv-dm-user::${raw}`).digest("hex").slice(0, 12)}`;
 }
 
+// The verified account identity is mapped identically by auth/session,
+// message retrieval and RTC. No client-supplied identity is authoritative.
+export function directMessageHandleForOwner(owner = {}) {
+  return userHandleFor(owner?.email || owner?.memoryOwnerId || owner?.id || "");
+}
+
 function initialsFor(name) {
   const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return "П";
@@ -77,7 +83,7 @@ function threadIdFor(a, b) {
 
 function normalizeUser(owner = {}) {
   const rawKey = normalizeKey(owner.email || owner.memoryOwnerId || owner.id || "");
-  const id = userHandleFor(rawKey);
+  const id = directMessageHandleForOwner(owner);
   const name = String(owner.displayName || owner.name || rawKey.split("@")[0] || "Потребител")
     .trim()
     .slice(0, 60);
@@ -423,8 +429,12 @@ export class DirectMessageService {
     const me = normalizeUser(owner);
     if (!me.id) return [];
     const [all, people] = await Promise.all([this._readAll(), this._touchPerson(me)]);
+    // Reverse persisted insertion order before the stable sort: distinct
+    // messages can share an ISO millisecond. A notification cursor is the
+    // message ID, never only its timestamp.
     const mine = all
       .filter((m) => Array.isArray(m.participants) && m.participants.includes(me.id))
+      .reverse()
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     const byPeer = new Map();
     for (const msg of mine) {
@@ -439,6 +449,18 @@ export class DirectMessageService {
           lastAt: msg.createdAt,
           fromMe: msg.from === me.id,
         });
+      }
+      // A newer outgoing text (or ordinary incoming text) must not hide an
+      // incoming call invitation between two global polls. Expose only the
+      // newest respective inbound records already owned by this recipient.
+      if (msg.from !== me.id && msg.to === me.id) {
+        const thread = byPeer.get(peer);
+        const call = /nvcall:\/\/([a-zA-Z0-9_-]{1,48})\?video=(0|1)/u.test(msg.body || "");
+        const key = call ? "lastIncomingCall" : "lastIncomingMessage";
+        if (!thread[key]) thread[key] = {
+          id: msg.id, createdAt: msg.createdAt,
+          preview: msg.body || (msg.attachment ? `📎 ${msg.attachment.name}` : ""),
+        };
       }
     }
     return [...byPeer.values()];

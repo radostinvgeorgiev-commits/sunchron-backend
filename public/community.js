@@ -263,24 +263,42 @@
   };
   const shortTime = (value) => timeLabel(value, { hour: "numeric", minute: "2-digit" });
 
-  const playPing = () => {
+  // One audio context, unlocked only by a real foreground interaction.
+  // Never create a new suspended context inside a polling response (iOS).
+  let notificationAudio;
+  let notificationSessionPaused = false;
+  const soundAllowed = () => !notificationSessionPaused && !document.hidden && !document.getElementById("appShell")?.hidden;
+  const unlockSound = (event) => {
+    if (!event.isTrusted || !soundAllowed()) return;
+    const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
+    if (!Context) return;
     try {
-      const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
-      if (!Ctx) return;
-      const ctx = new Ctx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(880, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.09);
-      gain.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.24);
+      notificationAudio ||= new Context();
+      if (notificationAudio.state !== "running") void notificationAudio.resume().catch(() => {});
     } catch {}
   };
+  document.addEventListener("pointerdown", unlockSound, { passive: true });
+  // Touch user activation can be granted only on release/click (Safari).
+  document.addEventListener("pointerup", unlockSound, { passive: true });
+  document.addEventListener("click", unlockSound);
+  document.addEventListener("keydown", unlockSound);
+  const playTone = ({ start, end, volume, duration, type = "sine" }) => {
+    if (!soundAllowed() || notificationAudio?.state !== "running") return false;
+    try {
+      const ctx = notificationAudio;
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(start, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(end, ctx.currentTime + 0.09);
+      gain.gain.setValueAtTime(volume, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.onended = () => { osc.disconnect(); gain.disconnect(); };
+      osc.start(); osc.stop(ctx.currentTime + duration + 0.02);
+      return true;
+    } catch { return false; }
+  };
+  const playPing = () => playTone({ start: 880, end: 1320, volume: 0.08, duration: 0.22 });
 
   const prepareAttachment = async (file) => {
     if (!file) return null;
@@ -1039,6 +1057,7 @@
     const res = await fetch(`/api/community${path}`, {
       method,
       credentials: "same-origin",
+      cache: "no-store",
       headers: body ? { "Content-Type": "application/json" } : undefined,
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -1710,11 +1729,17 @@
     const res = await fetch(`/api/dm${path}`, {
       method: body ? "POST" : "GET",
       credentials: "same-origin",
+      cache: "no-store",
       headers: body ? { "Content-Type": "application/json" } : undefined,
       body: body ? JSON.stringify(body) : undefined,
+      signal: body ? undefined : AbortSignal.timeout(10000),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || text("Неуспешно зареждане."));
+    if (!res.ok) {
+      const error = new Error(data.error || text("Неуспешно зареждане."));
+      error.status = res.status;
+      throw error;
+    }
     return data;
   };
 
@@ -1883,9 +1908,8 @@
       if (request !== roomRequest) return;
       lastRoomMessages = { version, lastId: newest?.id, callVisible };
       if (newIncoming) {
-        const callInfo = parseCallLink(newest.body);
-        if (callInfo && !callVisible) showCallBanner(callInfo, peer, newest.createdAt);
-        else playPing();
+        // Global recipient cursor owns signal/sound, including the active
+        // room. Rendering the same message is not a second notification.
         void loadChatDirectory();
       }
       if (rendered) {
@@ -2003,55 +2027,114 @@
   alertBanner.className = "dm-incoming-banner";
   alertBanner.hidden = true;
   alertBanner.style.cssText =
-    "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:300;max-width:92vw;width:360px;padding:12px 14px;border-radius:16px;background:rgba(15,17,52,0.98);border:1.5px solid #00f0ff;box-shadow:0 12px 36px rgba(0,0,0,0.65);color:#fff;display:flex;flex-direction:column;gap:8px;";
+    "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:10000;margin:0;max-width:92vw;width:360px;padding:12px 14px;border-radius:16px;background:rgba(15,17,52,0.98);border:1.5px solid #00f0ff;box-shadow:0 12px 36px rgba(0,0,0,0.65);color:#fff;display:flex;flex-direction:column;gap:8px;";
   document.body.appendChild(alertBanner);
 
-  let ringInterval;
-  let ringTimeout;
-  let ringtoneContext;
-  document.addEventListener("pointerdown", () => {
-    const Context = globalThis.AudioContext || globalThis.webkitAudioContext;
-    if (!Context) return;
-    try {
-      ringtoneContext ||= new Context();
-      if (ringtoneContext.state === "suspended") void ringtoneContext.resume().catch(() => {});
-    } catch {}
-  }, { passive: true });
-
+  alertBanner.setAttribute("role", "status");
+  alertBanner.setAttribute("aria-live", "polite");
+  // Native modal dialogs appear in the browser's top layer. A manual
+  // non-modal popover keeps the banner visible above every app screen;
+  // older browsers retain the fixed banner fallback.
+  const topLayer = typeof alertBanner.showPopover === "function";
+  if (topLayer) alertBanner.setAttribute("popover", "manual");
+  const showBanner = () => {
+    // A native modal makes everything outside it inert, even another
+    // top-layer popover. Mount inside the currently open modal; we do not
+    // dismiss or otherwise change the person's current workspace.
+    const host = [...document.querySelectorAll("dialog[open]")].reverse()
+      .find(node => { try { return node.matches(":modal"); } catch { return false; } }) || document.body;
+    if (alertBanner.parentNode !== host) {
+      if (topLayer && alertBanner.matches(":popover-open")) {
+        try { alertBanner.hidePopover(); } catch {}
+      }
+      host.appendChild(alertBanner);
+    }
+    alertBanner.hidden = false;
+    if (topLayer && alertBanner.hasAttribute("popover") && !alertBanner.matches(":popover-open")) {
+      try { alertBanner.showPopover(); } catch { alertBanner.removeAttribute("popover"); }
+    }
+  };
+  const hideBanner = () => {
+    if (topLayer && alertBanner.matches(":popover-open")) {
+      try { alertBanner.hidePopover(); } catch {}
+    }
+    alertBanner.hidden = true;
+    alertBanner.replaceChildren();
+    document.body.appendChild(alertBanner);
+    delete alertBanner.dataset.callRoom;
+  };
+  let ringInterval, ringTimeout, bannerTimeout;
+  const validRecipient = (handle) => typeof handle === "string" && /^u_[a-f0-9]{12}$/u.test(handle);
+  // Handle comes from the authenticated shell, including when its event
+  // arrived before this script loaded. Never bootstrap from a DM poll.
+  let boundRecipient = validRecipient(appShell?.dataset.dmHandle) ? appShell.dataset.dmHandle : null;
+  let sessionEpoch = 0, signedInAt = Date.now(), paused = !boundRecipient;
+  notificationSessionPaused = paused;
+  const foreground = () => !paused && !document.hidden && !appShell?.hidden;
   const stopRing = () => {
     clearInterval(ringInterval);
     clearTimeout(ringTimeout);
+    ringInterval = ringTimeout = null;
   };
+  const closeBanner = () => { stopRing(); clearTimeout(bannerTimeout); hideBanner(); };
   const playRingtone = () => {
-    const tone = () => {
-      if (ringtoneContext?.state !== "running") return;
-      const ctx = ringtoneContext;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(660, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.15);
-      gain.gain.setValueAtTime(0.12, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.46);
-    };
+    const tone = () => playTone({ start: 660, end: 880, volume: 0.12, duration: 0.45, type: "triangle" });
     stopRing();
-    tone();
-    ringInterval = setInterval(tone, 1400);
-    ringTimeout = setTimeout(stopRing, 18_000);
+    const played = tone();
+    if (played) {
+      ringInterval = setInterval(tone, 1400);
+      ringTimeout = setTimeout(stopRing, 18_000);
+    }
+    return played;
   };
-
+  const soundButton = (isCall) => {
+    const button = element("button", "dm-alert-sound", text("Включи звука"));
+    button.type = "button";
+    button.addEventListener("click", async (event) => {
+      if (!event.isTrusted || !foreground()) return;
+      unlockSound(event);
+      try { await notificationAudio?.resume(); } catch {}
+      if (!foreground() || !alertBanner.contains(button)) return;
+      if (isCall ? playRingtone() : playPing()) button.hidden = true;
+    });
+    return button;
+  };
   const seenCalls = new Set();
-  const showCallBanner = (callInfo, peer, timestamp) => {
-    if (!(Date.now() - Date.parse(timestamp) <= 60_000) || seenCalls.has(callInfo.roomId) ||
-        (activeCall && !activeCall.finished)) return;
-    if (seenCalls.size >= 200) seenCalls.clear();
-    seenCalls.add(callInfo.roomId);
+  const freshCall = (timestamp) => {
+    const age = Date.now() - Date.parse(timestamp);
+    return Number.isFinite(age) && age >= -5000 && age <= 60_000;
+  };
+  const confirmIncomingCall = async (callInfo, peer) => {
+    const response = await fetch(`/api/dm/rtc/${encodeURIComponent(callInfo.roomId)}/incoming`, {
+      cache: "no-store", credentials: "same-origin", signal: AbortSignal.timeout(5000),
+    });
+    if (response.status === 404 || response.status === 410) return false;
+    if (!response.ok) {
+      const error = new Error("incoming verification unavailable");
+      error.status = response.status;
+      throw error;
+    }
+    return (await response.json()).caller === peer.id;
+  };
+  let bannerCall = null;
+  const showCallBanner = async (callInfo, peer, timestamp, epoch) => {
+    if (!foreground() || !freshCall(timestamp) || seenCalls.has(callInfo.roomId) ||
+        (activeCall && !activeCall.finished) || bannerCall) return;
+    try {
+      // Chat text is not an authoritative incoming call. Check the bound
+      // room, the actual offer sender, and unaccepted/unended state first.
+      const verified = await confirmIncomingCall(callInfo, peer);
+      if (epoch !== sessionEpoch || !foreground() || !freshCall(timestamp)) return;
+      if (seenCalls.size >= 200) seenCalls.clear();
+      seenCalls.add(callInfo.roomId);
+      if (!verified || (activeCall && !activeCall.finished) || bannerCall) return;
+    } catch (error) {
+      if (epoch === sessionEpoch && [401, 403].includes(error.status)) resetIncoming(false);
+      return; // retry on transport failure; never ring on uncertainty
+    }
+    closeBanner();
+    bannerCall = { callInfo, peer };
     alertBanner.dataset.callRoom = callInfo.roomId;
-    playRingtone();
     alertBanner.innerHTML = `
       <strong class="dm-banner-title"></strong>
       <div class="dm-banner-actions">
@@ -2060,74 +2143,152 @@
       </div>`;
     alertBanner.querySelector(".dm-banner-title").textContent =
       `${text(callInfo.video ? "Входящо видеообаждане от" : "Входящо обаждане от")} ${peer.name || text("Потребител")}`;
-    alertBanner.hidden = false;
-    const acceptButton = alertBanner.querySelector(".dm-accept-call");
-    setTimeout(() => {
-      if (alertBanner.contains(acceptButton)) alertBanner.hidden = true;
-    }, Math.max(0, 60_000 - (Date.now() - Date.parse(timestamp))));
-    acceptButton.addEventListener("click", async () => {
-      stopRing();
-      alertBanner.hidden = true;
+    if (!playRingtone()) alertBanner.querySelector(".dm-banner-actions").append(soundButton(true));
+    showBanner();
+    const dismissCall = () => { bannerCall = null; closeBanner(); };
+    bannerTimeout = setTimeout(dismissCall, Math.max(0, 60_000 - (Date.now() - Date.parse(timestamp))));
+    alertBanner.querySelector(".dm-accept-call").addEventListener("click", async () => {
+      dismissCall();
       await openCommunity("chat");
       void openRoom(peer);
       void openNativeCall(callInfo.roomId, callInfo.video, false);
     });
     alertBanner.querySelector(".dm-decline-call").addEventListener("click", () => {
-      stopRing();
-      alertBanner.hidden = true;
+      dismissCall();
       void rtcRequest(callInfo.roomId, { body: { type: "hangup", payload: { declined: true } } }).catch(() => {});
     });
   };
 
-  const seenLastAt = new Map();
+  // Bound by the existing 400-message store. Keep pending alerts separate
+  // from displayed IDs: two peers in the same poll cannot overwrite each
+  // other's banner or be silently marked notified.
+  const ALERT_LIMIT = 400;
+  const seenIncoming = new Set(), pendingIncoming = new Map();
+  const markIncomingSeen = (id) => {
+    seenIncoming.add(id);
+    while (seenIncoming.size > ALERT_LIMIT) seenIncoming.delete(seenIncoming.values().next().value);
+  };
+  const displayPending = () => {
+    if (!foreground() || bannerCall || !alertBanner.hidden) return;
+    for (const [id, { peer, incoming }] of pendingIncoming) {
+      const sameRoom = !dialog.hidden && activeTab === "chat" && activePeer?.id === peer.id;
+      const played = playPing();
+      if (sameRoom && played) {
+        pendingIncoming.delete(id); markIncomingSeen(id);
+        continue;
+      }
+      alertBanner.innerHTML = `
+        <strong class="dm-banner-title"></strong>
+        <div class="dm-banner-preview"></div>
+        <div class="dm-banner-actions">
+          <button type="button" class="dm-open-msg primary">${text("Отвори чата")}</button>
+          <button type="button" class="dm-dismiss-msg">${text("Затвори")}</button>
+        </div>`;
+      alertBanner.querySelector(".dm-banner-title").textContent =
+        `${text("Ново съобщение от")} ${peer.name || text("Потребител")}`;
+      alertBanner.querySelector(".dm-banner-preview").textContent = incoming.preview || "";
+      if (!played) alertBanner.querySelector(".dm-banner-actions").append(soundButton(false));
+      showBanner();
+      // Consume only the alert actually shown, not the rest of the batch.
+      pendingIncoming.delete(id); markIncomingSeen(id);
+      alertBanner.querySelector(".dm-open-msg").addEventListener("click", async () => {
+        closeBanner(); await openCommunity("chat"); void openRoom(peer);
+        displayPending();
+      });
+      alertBanner.querySelector(".dm-dismiss-msg").addEventListener("click", () => {
+        closeBanner(); displayPending();
+      });
+      break;
+    }
+  };
   let bgInitialized = false;
   let incomingPending = false;
   const checkIncoming = async () => {
-    if (incomingPending || appShell?.hidden) return;
+    if (incomingPending || !foreground()) return;
     incomingPending = true;
+    const epoch = sessionEpoch;
     try {
-      const { threads = [] } = await dmCall("");
-      for (const t of threads) {
-        const prev = seenLastAt.get(t.peer);
-        seenLastAt.set(t.peer, t.lastAt);
-        if (!t.lastAt || t.lastAt === prev || t.fromMe) continue;
-        const peer = { id: t.peer, name: t.peerName, initials: t.peerInitials };
-        const incomingCall = parseCallLink(t.lastMessage);
-        if (incomingCall) {
-          showCallBanner(incomingCall, peer, t.lastAt);
-        } else if (bgInitialized && (dialog.hidden || activeTab !== "chat" || activePeer?.id !== t.peer) && (alertBanner.hidden || !alertBanner.querySelector(".dm-accept-call"))) {
-          delete alertBanner.dataset.callRoom;
-          playPing();
-          alertBanner.innerHTML = `
-            <strong class="dm-banner-title"></strong>
-            <div class="dm-banner-preview"></div>
-            <div class="dm-banner-actions">
-              <button type="button" class="dm-open-msg primary">${text("Отвори чата")}</button>
-              <button type="button" class="dm-dismiss-msg">${text("Затвори")}</button>
-            </div>`;
-          alertBanner.querySelector(".dm-banner-title").textContent =
-            `${text("Ново съобщение от")} ${peer.name || text("Потребител")}`;
-          alertBanner.querySelector(".dm-banner-preview").textContent = t.lastMessage || "";
-          alertBanner.hidden = false;
-          alertBanner.querySelector(".dm-open-msg").addEventListener("click", async () => {
-            alertBanner.hidden = true;
-            await openCommunity("chat");
-            void openRoom(peer);
-          });
-          alertBanner.querySelector(".dm-dismiss-msg").addEventListener("click", () => {
-            alertBanner.hidden = true;
-          });
+      const { threads = [], recipientHandle } = await dmCall("");
+      if (epoch !== sessionEpoch || !foreground()) return;
+      // Compare even the very first poll with the separately authenticated
+      // shell. A cookie may have changed before the first DM response.
+      if (!validRecipient(recipientHandle) || recipientHandle !== boundRecipient) {
+        resetIncoming(false);
+        return;
+      }
+      if (!alertBanner.hidden) showBanner();
+      if (bannerCall) {
+        const current = bannerCall;
+        try {
+          if (!(await confirmIncomingCall(current.callInfo, current.peer)) &&
+              epoch === sessionEpoch && bannerCall === current) {
+            bannerCall = null; closeBanner();
+          }
+        } catch (error) {
+          if (epoch === sessionEpoch && [401, 403].includes(error.status)) resetIncoming(false);
+          // Do not infer hangup from a transient transport failure.
         }
       }
+      if (epoch !== sessionEpoch || !foreground()) return;
+      // Calls first, including if later ordinary/outgoing text masked them.
+      for (const t of threads) {
+        const incoming = t.lastIncomingCall;
+        const call = parseCallLink(incoming?.preview);
+        if (call) await showCallBanner(call, { id: t.peer, name: t.peerName, initials: t.peerInitials }, incoming.createdAt, epoch);
+        if (epoch !== sessionEpoch || !foreground()) return;
+      }
+      for (const t of threads) {
+        const incoming = t.lastIncomingMessage;
+        if (!incoming?.id || seenIncoming.has(incoming.id) || pendingIncoming.has(incoming.id)) continue;
+        // Initial load is not an old-message sound flood; an incoming
+        // message while the first request is in flight may still signal.
+        if (!bgInitialized && Date.parse(incoming.createdAt) < signedInAt) {
+          markIncomingSeen(incoming.id);
+          continue;
+        }
+        if (pendingIncoming.size >= ALERT_LIMIT) continue; // not consumed
+        pendingIncoming.set(incoming.id, {
+          incoming, peer: { id: t.peer, name: t.peerName, initials: t.peerInitials },
+        });
+      }
       bgInitialized = true;
-    } catch {} finally {
-      incomingPending = false;
-    }
+      displayPending();
+    } catch (error) {
+      // Server session can be revoked remotely while the browser is open.
+      // No previous private preview or ringing context may survive denial.
+      if (epoch === sessionEpoch && [401, 403].includes(error.status)) resetIncoming(false);
+    } finally { incomingPending = false; }
   };
-  document.addEventListener("novarium:signed-in", () => void checkIncoming());
+  const resetIncoming = (signedIn, handle = null) => {
+    sessionEpoch += 1;
+    boundRecipient = signedIn && validRecipient(handle) &&
+      handle === appShell?.dataset.dmHandle ? handle : null;
+    paused = !boundRecipient;
+    notificationSessionPaused = paused;
+    signedInAt = Date.now();
+    bgInitialized = false;
+    seenIncoming.clear(); pendingIncoming.clear(); seenCalls.clear();
+    bannerCall = null; closeBanner();
+    const ctx = notificationAudio;
+    notificationAudio = undefined;
+    try { void ctx?.close().catch(() => {}); } catch {}
+  };
+  document.addEventListener("novarium:signed-in", (event) => {
+    resetIncoming(true, event.detail?.dmHandle); void checkIncoming();
+  });
+  document.addEventListener("novarium:signed-out", () => resetIncoming(false));
+  if (appShell) new MutationObserver(() => {
+    if (appShell.hidden) resetIncoming(false);
+  }).observe(appShell, { attributes: true, attributeFilter: ["hidden"] });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) void checkIncoming();
+    else { stopRing(); }
+  });
+  window.addEventListener("pagehide", () => resetIncoming(false));
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) { resetIncoming(true, appShell?.dataset.dmHandle); void checkIncoming(); }
   });
   setInterval(() => void checkIncoming(), 7000);
+  void checkIncoming();
 
 })();

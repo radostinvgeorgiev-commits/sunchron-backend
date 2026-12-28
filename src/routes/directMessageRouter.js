@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import express from "express";
-import { getDirectMessageService, userHandleFor } from "../services/directMessageService.js";
+import { getDirectMessageService, directMessageHandleForOwner } from "../services/directMessageService.js";
 import { createFirestoreDocumentStore } from "../services/firestoreDocumentStore.js";
 import { getPushNotificationService, pushDeviceMutation, pushDeviceCookie, pushDeviceCookieValue, PUSH_DEVICE_COOKIE, PUSH_CONSENT_MAX_AGE_MS } from "../services/pushNotificationService.js";
 import { logSafeError } from "../utils/safeLogging.js";
@@ -161,9 +161,10 @@ export function createDirectMessageRouter({
   });
 
   router.get("/", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     try {
       const threads = await service.listThreads(req.owner);
-      res.json({ threads });
+      res.json({ threads, recipientHandle: directMessageHandleForOwner(req.owner) });
     } catch (error) {
       res.status(error.status || 500).json({ error: error.message || "Неуспешно зареждане." });
     }
@@ -324,10 +325,16 @@ export function createDirectMessageRouter({
   const getRtcStore = () => (rtcStore ||= createFirestoreDocumentStore({ env }));
   const roomLifetime = 4 * 60 * 60 * 1000;
   const callError = (res, status, error) => res.status(status).json({ error });
-  const callIdentity = (owner) => userHandleFor(owner?.email || owner?.memoryOwnerId || owner?.id);
+  const callIdentity = directMessageHandleForOwner;
   const allowedInRoom = (room, me) => !room?.participants || room.participants.includes(me);
   const isBoundRoom = (roomId) => roomId.startsWith("nv2_");
   const validRoom = (roomId) => /^[a-zA-Z0-9_-]{1,48}$/u.test(roomId);
+  // A bound call needs an actual offer-shaped SDP, not arbitrary JSON or
+  // a chat link. This is a bounded descriptor check, not media negotiation.
+  const validOfferDescriptor = (payload) => payload?.type === "offer" &&
+    typeof payload.sdp === "string" && payload.sdp.length <= 20_000 &&
+    /^v=0\r?\n/u.test(payload.sdp) && /^m=(?:audio|video) [0-9]+ [^\r\n]+/mu.test(payload.sdp);
+  const FRESH_OFFER_MS = 60_000;
   // A room without a valid time counts as stale.
   const roomExpired = (room, currentAt) =>
     !Number.isFinite(room.updatedAt) || currentAt - room.updatedAt > roomLifetime;
@@ -353,7 +360,8 @@ export function createDirectMessageRouter({
       : payload && typeof payload === "object" && !Array.isArray(payload);
     if (!me) return callError(res, 401, "Нужен е вход в профила.");
     if (!validRoom(roomId) || !["offer", "answer", "ice", "hangup", "caption"].includes(type) ||
-        !validPayload || JSON.stringify(payload).length > 20_000) {
+        !validPayload || JSON.stringify(payload).length > 20_000 ||
+        (isBoundRoom(roomId) && type === "offer" && !validOfferDescriptor(payload))) {
       return callError(res, 400, "Невалиден сигнал за обаждане.");
     }
     const retryId = typeof eventId === "string" && /^[a-z0-9-]{1,48}$/iu.test(eventId) ? eventId : null;
@@ -390,7 +398,7 @@ export function createDirectMessageRouter({
         if (type === "caption" && !participants) return callError(res, 400, "Обаждането не поддържа субтитри.");
 
         const seq = (room?.seq || currentEvents.at(-1)?.seq || 0) + 1;
-        const event = { seq, sender: me, type, payload, id: retryId };
+        const event = { seq, sender: me, type, payload, id: retryId, createdAt: currentAt };
         const data = type === "hangup"
           ? endedRoomData({ event, participants, currentAt })
           : {
@@ -405,6 +413,29 @@ export function createDirectMessageRouter({
       }
     }
     return callError(res, 503, "Обаждането е временно недостъпно.");
+  });
+
+  router.get("/rtc/:room/incoming", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const roomId = req.params.room;
+    const me = callIdentity(req.owner);
+    if (!me) return callError(res, 401, "Нужен е вход в профила.");
+    if (!validRoom(roomId) || !isBoundRoom(roomId)) return callError(res, 404, "Обаждането не е намерено.");
+    try {
+      const record = await getRtcStore().get(RTC_COLLECTION, roomId, { includeMetadata: true });
+      const room = record?.data;
+      const offer = room?.offerEvent;
+      const caller = offer?.sender;
+      const offerAge = now() - offer?.createdAt;
+      if (!Number.isFinite(offerAge) || offerAge < 0 || offerAge > FRESH_OFFER_MS ||
+          !validOfferDescriptor(offer?.payload) || !Array.isArray(room?.participants) || room.participants.length !== 2 ||
+          !room.participants.includes(me) || !room.participants.includes(caller) ||
+          caller === me || room.ended || room.answerEvent || roomExpired(room, now()))
+        return callError(res, 404, "Обаждането не е намерено.");
+      return res.json({ caller });
+    } catch {
+      return callError(res, 503, "Обаждането е временно недостъпно.");
+    }
   });
 
   router.get("/rtc/:room", async (req, res) => {

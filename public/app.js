@@ -364,6 +364,8 @@ function startFreshSessionId() {
 }
 
 async function handleLogout() {
+  delete elements.appShell.dataset.dmHandle;
+  document.dispatchEvent(new CustomEvent("novarium:signed-out"));
   setCouncilMode(false);
   globalThis.SynchronTaskJournal?.setIdentity(null);
   globalThis.NovariumRoutines?.setIdentity(null);
@@ -481,12 +483,18 @@ async function startApplication(user) {
     create: () => startNewChat({ withinProject: true }),
     closeDrawer: closeDataDrawer,
   });
+  // This value came from the verified /api/auth/session response, not an
+  // incoming DM response or a client-supplied identity.
+  if (/^u_[a-f0-9]{12}$/u.test(user?.dmHandle || "")) elements.appShell.dataset.dmHandle = user.dmHandle;
+  else delete elements.appShell.dataset.dmHandle;
   elements.authGate.hidden = true;
   elements.appShell.hidden = false;
   // Parts that loaded before sign-in (e.g. the assistants row) reload now,
   // so signing in with a password needs no page refresh.
   globalThis.NovariumRoutines?.setIdentity(user);
-  document.dispatchEvent(new CustomEvent("novarium:signed-in"));
+  document.dispatchEvent(new CustomEvent("novarium:signed-in", {
+    detail: { dmHandle: elements.appShell.dataset.dmHandle || null },
+  }));
   if (isOwnerWorkCenter()) {
     globalThis.SynchronCodeWorkspace?.afterSignIn();
     globalThis.SynchronAiSpend?.start();

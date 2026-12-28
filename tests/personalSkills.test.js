@@ -119,6 +119,8 @@ test("email draft has verified bytes, explicit recipient and no external side ef
   assert.equal(completed.status, "completed");
   assert.equal(completed.result.costUnits, 0);
   assert.equal(completed.result.aiProviderCalled, false);
+  assert.equal(completed.result.executionPath, "interactive");
+  assert.equal(completed.history.at(-1).executionPath, "interactive");
   assert.ok(
     completed.result.evidence.some(({ facts }) =>
       facts.includes("not sent; not saved to Gmail"),
@@ -348,6 +350,8 @@ test("closed-client cron execution uses persisted due state, distinct workers cl
   assert.equal(current.status, "queued");
   assert.equal(current.nextRunAt, "2026-12-28T07:00:00.000Z");
   assert.equal(current.checkpoint.status, "completed");
+  assert.equal(current.result.executionPath, "due_worker");
+  assert.equal(current.history.at(-1).executionPath, "due_worker");
   // Simulate process death AFTER claim, BEFORE result commit. The expired
   // lease is reclaimed; one more occurrence, not two copies of the old one.
   const row = await store.get(PERSONAL_SKILL_COLLECTION, job.id, {
@@ -369,6 +373,8 @@ test("closed-client cron execution uses persisted due state, distinct workers cl
   assert.equal((await next.runDue()).committed, 1);
   [current] = await next.list("alice");
   assert.equal(current.history.length, 2);
+  assert.equal(current.result.executionPath, "due_worker");
+  assert.equal(current.history.at(-1).executionPath, "due_worker");
   assert.notEqual(
     current.history[0].occurrenceId,
     current.history[1].occurrenceId,

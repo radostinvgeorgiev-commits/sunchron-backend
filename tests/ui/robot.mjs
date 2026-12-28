@@ -5,6 +5,7 @@
 //                                      → signed-out checks on the live site
 import { communityCalls } from "./community-calls.mjs";
 import { webPanel } from "./web-panel.mjs";
+import { visibleBrowserEntry } from "./browser-entry-flow.mjs";
 import { television } from "./television.mjs";
 import { makeZip } from "./make-zip.mjs";
 import { FULL_DESCRIPTIONS, MEDIA_DESCRIPTIONS, WEB_SEARCH_FIXTURE_QUERY, startStubServer } from "./stub-server.mjs";
@@ -1623,32 +1624,7 @@ async function liveSignedIn(origin) {
     await final.waitFor({ timeout: 30000 });
     expect((await final.innerText()).includes("NovariumAI работи"), "уточненото не стигна до крайния модел");
   });
-  await step("Жив сайт: вътрешният браузър се отваря, без да затвори чата", async () => {
-    const panel = page.locator("#nvWebPanel");
-    const compose = page.locator("#chatInput");
-    try {
-      await page.locator("#nvRailMore").click();
-      const services = page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
-      await services.waitFor({ state: "visible", timeout: 5000 });
-      await services.getByRole("button", { name: "Браузър", exact: true }).click();
-      await panel.waitFor({ state: "visible", timeout: 10000 });
-      expect((await panel.locator('[data-web="question"]').count()) === 0, "има втори AI разговор в панела");
-      await panel.locator('[data-web="browser"]').click();
-      const preview = panel.frameLocator(".nv-web-browser iframe:not([hidden])").frameLocator("#nvWebContent");
-      await preview.locator("#publicTitle").waitFor({ timeout: 10000 });
-      // On a phone the browser and the chat take turns on the screen, as in
-      // the local check (tests/ui/web-panel.mjs): switch to the chat first.
-      const chatSwitch = page.locator('.mobile-pane-switch [data-mobile-pane="chat"]');
-      if (await chatSwitch.isVisible()) await chatSwitch.click();
-      await compose.fill("Проверка на разделения изглед");
-      expect(await compose.inputValue() === "Проверка на разделения изглед", "чатът не приема чернова");
-      await compose.clear();
-    } finally {
-      const panelSwitch = page.locator('.mobile-pane-switch [data-mobile-pane="panel"]');
-      if (await panelSwitch.isVisible()) await panelSwitch.click();
-      if (await panel.isVisible()) await panel.locator('[data-web="close"]').click();
-    }
-  });
+  await step("Жив сайт: вътрешният браузър се отваря, без да затвори чата", () => visibleBrowserEntry(page));
   await step("Жив сайт: чатът и социалната мрежа зареждат", async () => {
     const panel = page.locator(".community-dialog");
     try {

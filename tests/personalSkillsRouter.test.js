@@ -229,7 +229,7 @@ test("worker refuses ordinary profile/invalid secret, ignores manual-ready, runs
   const run = await api
     .post(path)
     .set("X-Reminder-Cron-Secret", secret)
-    .send({ maxBatch: 1, ownerId: "bob" })
+    .send({ maxBatch: 1, ownerId: "bob", executionPath: "interactive" })
     .expect(200);
   assert.equal(run.body.claimed, 1);
   assert.equal(run.body.completed, 1);
@@ -248,6 +248,17 @@ test("worker refuses ordinary profile/invalid secret, ignores manual-ready, runs
   const done = listing.body.jobs.find(({ id }) => id === created.body.job.id);
   assert.equal(done.status, "queued");
   assert.equal(done.checkpoint.status, "completed");
+  assert.equal(done.result.executionPath, "due_worker");
+  assert.equal(done.history.at(-1).executionPath, "due_worker");
+  assert.deepEqual(
+    (
+      await api
+        .get("/api/personal-skills")
+        .set("X-Test-Profile", "bob")
+        .expect(200)
+    ).body.jobs,
+    [],
+  );
   const again = await api
     .post(path)
     .set("X-Reminder-Cron-Secret", secret)

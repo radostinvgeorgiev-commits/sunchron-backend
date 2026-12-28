@@ -138,6 +138,19 @@ export function taskCard(run, personal, refresh) {
     const completed = dateLabel(run.result?.completedAt);
     if (completed)
       card.append(el("p", `Последен отчетен резултат: ${completed}`));
+    if (validPersonalResult(run)) {
+      const path = run.result.executionPath;
+      card.append(
+        el(
+          "p",
+          path === "due_worker"
+            ? "Последно успешно изпълнение: фонов работник (не доказва автоматичен график)."
+            : path === "interactive"
+              ? "Последно успешно изпълнение: ръчно стартиране."
+              : "Начинът на стартиране на стария резултат не е записан.",
+        ),
+      );
+    }
     if (run.lastError)
       card.append(
         el(

@@ -178,6 +178,11 @@ export function validPersonalResult(job) {
     prior.occurrenceAt === result.occurrenceAt &&
     prior.completedAt === result.completedAt &&
     prior.costUnits === result.costUnits &&
+    // Legacy records contain neither value and stay readable. New records
+    // attest the same known execution path in both atomic result manifests.
+    prior.executionPath === result.executionPath &&
+    (result.executionPath === undefined ||
+      ["interactive", "due_worker"].includes(result.executionPath)) &&
     Array.isArray(prior.artifacts) &&
     prior.artifacts.length === result.artifacts.length &&
     result.artifacts.every((artifact) =>

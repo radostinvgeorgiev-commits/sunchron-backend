@@ -6,7 +6,9 @@ import {
   requestAiResponse,
 } from "./novariumService.js";
 import { isVertexAiConfigured, resolveVertexAiModel } from "./vertexAiGeminiService.js";
-import { publicAiOutputLimit, reservePublicAiFile } from "./publicAiBudget.js";
+import { publicAiOutputLimit, reservePublicAiFile, runPublicAiMediaAdapter } from "./publicAiBudget.js";
+import { ProductError } from "./productPlansService.js";
+import { decodeCanonicalBase64, declaredMediaSignature } from "../utils/mediaPayload.js";
 import { claudeAuthHeaders, claudeFederationConfig } from "./claudeAuth.js";
 
 const ALLOWED_IMAGE_TYPES = new Set([
@@ -55,7 +57,10 @@ export function validateImageInput(image) {
   }
 
   const base64 = dataUrl.slice(prefix.length);
-  if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(base64)) {
+  if (base64.length > Math.ceil(MAX_IMAGE_BYTES * 4 / 3) + 8)
+    throw new ImageServiceError("Снимката трябва да бъде до 5 MB.", 413, "IMAGE_TOO_LARGE");
+  const bytes = decodeCanonicalBase64(base64);
+  if (!bytes || !declaredMediaSignature(bytes, mimeType)) {
     throw new ImageServiceError(
       "Снимката е в невалиден формат.",
       400,
@@ -63,7 +68,7 @@ export function validateImageInput(image) {
     );
   }
 
-  const byteLength = Buffer.from(base64, "base64").byteLength;
+  const byteLength = bytes.byteLength;
   if (!byteLength || byteLength > MAX_IMAGE_BYTES) {
     throw new ImageServiceError(
       "Снимката трябва да бъде до 5 MB.",
@@ -101,9 +106,17 @@ export async function analyzeImage({
     try {
       return await analyzeWithVertex({ validated, prompt, context, env, fetchImpl, authClient, requestVertex, signal });
     } catch (error) {
-      if (signal?.aborted) throw error;
+      if (signal?.aborted || error instanceof ProductError) throw error;
+      // An unknown transport/outcome, empty response or upstream 5xx must
+      // not become a second charged provider request. Members are quoted
+      // one file-priced attempt and never silently reserve a second one.
+      const definiteRejection = new Set([
+        "VERTEX_GEMINI_API_DISABLED", "VERTEX_GEMINI_MODEL_NOT_FOUND",
+        "VERTEX_GEMINI_UNAUTHORIZED", "VERTEX_GEMINI_FORBIDDEN",
+        "VERTEX_GEMINI_RATE_LIMITED", "VERTEX_GEMINI_ADC_AUTH_FAILED",
+      ]).has(error?.code);
       console.error(`[Vertex vision] ${error?.code || error?.name || "error"}`.slice(0, 200));
-      if (!geminiAccessKey && !(claudeAccessKey || claudeFederationConfig(env)) && !(modelAccessKey && validated.mimeType !== "application/pdf")) {
+      if (publicAiOutputLimit() || !definiteRejection || (!geminiAccessKey && !(claudeAccessKey || claudeFederationConfig(env)) && !(modelAccessKey && validated.mimeType !== "application/pdf"))) {
         throw new ImageServiceError(
           `Разпознаването на ${validated.mimeType === "application/pdf" ? "документа" : "снимката"} не успя. Опитай пак.`,
           502,
@@ -148,23 +161,23 @@ export async function analyzeImage({
 
   async function analyzeWithVertex({ validated, prompt, context, env, fetchImpl, authClient, requestVertex, signal }) {
     const base64 = validated.dataUrl.slice(`data:${validated.mimeType};base64,`.length);
-    const model = env.GEMINI_VISION_MODEL || resolveVertexAiModel(env);
-    await reservePublicAiFile("vertex-gemini", model);
-    const response = await requestVertex({
+    const model = String(env.GEMINI_VISION_MODEL || "").trim() || resolveVertexAiModel(env);
+    const input = [{
+      role: "user",
+      content:
+        [context, prompt].filter(Boolean).join("\n\n") ||
+        (validated.mimeType === "application/pdf" ? "Обобщи този документ." : "Какво виждаш на тази снимка?"),
+    }];
+    const response = await runPublicAiMediaAdapter("file", "vertex-gemini", model, input, () => requestVertex({
       provider: "vertex-gemini",
       env,
       model,
-      input: [{
-        role: "user",
-        content:
-          [context, prompt].filter(Boolean).join("\n\n") ||
-          (validated.mimeType === "application/pdf" ? "Обобщи този документ." : "Какво виждаш на тази снимка?"),
-      }],
+      input,
       fetchImpl,
       authClient,
       signal,
       mediaParts: [{ inlineData: { mimeType: validated.mimeType, data: base64 } }],
-    });
+    }));
     const text = String(response?.text || "").trim();
     if (!text) {
       throw new ImageServiceError(
@@ -219,6 +232,7 @@ export async function analyzeImage({
               ],
             },
           ],
+          ...(publicAiOutputLimit() ? { generationConfig: { maxOutputTokens: publicAiOutputLimit() } } : {}),
         }),
         signal,
       },

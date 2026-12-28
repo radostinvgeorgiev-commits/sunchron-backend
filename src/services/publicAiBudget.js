@@ -6,6 +6,7 @@ import {
   PUBLIC_REQUEST_CREDITS,
 } from "./productPlansService.js";
 const context = new AsyncLocalStorage();
+const prepaidAdapter = new AsyncLocalStorage();
 export function createPublicAiBudgetContext({
   reserve = (identity, credits, details) =>
     getProductPlansService().reserve(identity, credits, details),
@@ -103,6 +104,17 @@ export async function reservePublicAiCall(input, provider = "", model = "", cred
       "AI_CONTEXT_LIMIT",
       413,
     );
+  // The trusted media caller has already purchased one specialized call.
+  // This receipt is local to that callback, single-use, and bound to the
+  // same account context/provider/model. It never suppresses input/output
+  // caps or lets a fallback/provider change reuse the reservation.
+  const receipt = prepaidAdapter.getStore();
+  if (receipt?.scope === scope) {
+    if (receipt.used || receipt.provider !== provider || receipt.model !== model)
+      throw new ProductError("Разрешеният медиен опит вече е използван или променен.", "AI_MEDIA_RESERVATION_MISMATCH", 409);
+    receipt.used = true;
+    return;
+  }
   if (scope.calls >= 6)
     throw new ProductError(
       "Достигнат е лимитът за опити в тази задача.",
@@ -128,6 +140,22 @@ export async function reservePublicAiVoice(provider = "", model = "") {
   if (!scope) return;
   scope.calls++;
   await scope.reserve(scope.identity, PUBLIC_VOICE_CREDITS, { provider, model });
+}
+// A specialized Vertex call also enters the generic text adapter. Reserve
+// the advertised specialized price once, then consume one exact scoped
+// receipt at the adapter's own charge gate. Non-Vertex file providers keep
+// their existing reservePublicAiFile call; a second attempt requires a new
+// explicit user request, not another call within this receipt.
+export async function runPublicAiMediaAdapter(kind, provider, model, input, run) {
+  const scope = context.getStore();
+  if (!scope) return run();
+  if (JSON.stringify(fitPublicAiInput(input) || "").length > PUBLIC_CONTEXT_LIMIT)
+    throw new ProductError("Контекстът е твърде дълъг. Започни нов разговор.", "AI_CONTEXT_LIMIT", 413);
+  if (!["voice", "file"].includes(kind) || prepaidAdapter.getStore()?.scope === scope || scope.calls >= 6)
+    throw new ProductError("Достигнат е лимитът за медийни опити.", "AI_ATTEMPT_LIMIT", 429);
+  if (kind === "voice") await reservePublicAiVoice(provider, model);
+  else await reservePublicAiFile(provider, model);
+  return prepaidAdapter.run({ scope, provider, model, used: false }, run);
 }
 // A generated video (Gemini Omni Flash, up to 10 seconds at 720p with sound):
 // about 1 US dollar at cost, so 100 units. Units are given back when the

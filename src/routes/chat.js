@@ -5636,6 +5636,7 @@ router.post("/chat", async (req, res) => {
     verified = false,
     verification = [],
     verificationEvidence,
+    learningLane,
   }) => {
     if (!durableTaskRunId || !status || !message) return;
     taskRunWriteChain = taskRunWriteChain
@@ -5649,6 +5650,7 @@ router.post("/chat", async (req, res) => {
           source,
           verified,
           verification,
+          learningLane,
           ...(verificationEvidence !== undefined
             ? { verificationEvidence }
             : {}),
@@ -5723,6 +5725,7 @@ router.post("/chat", async (req, res) => {
             ) &&
             task.steps.some((step) => step.status === "failed"),
       verification: Array.isArray(task?.steps) ? task.steps : [],
+      learningLane: isOwnerAccount && ownerToolsAllowed ? "owner-review" : "personal",
       verificationEvidence: Array.isArray(task?.verificationEvidence)
         ? task.verificationEvidence
         : status === "completed" && task?.verified === true

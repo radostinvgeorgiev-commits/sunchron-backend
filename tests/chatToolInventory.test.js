@@ -1722,3 +1722,88 @@ test("„нарисувай ми котка“ starts the picture at once: free 
     t.mock.restoreAll();
   }
 });
+
+test("avatar chat produces one reviewed repeated-read suggestion through the authenticated inbox", async (t) => {
+  const { setMemorySuggestionStoreForTests, approveMemorySuggestion } = await import("../src/services/memorySuggestionService.js");
+  const { createMemoryInboxRouter } = await import("../src/routes/memoryInboxRouter.js");
+  const { createTaskRunsRouter } = await import("../src/routes/taskRunsRouter.js");
+  // Disable real ADC discovery, in addition to the local fetch guard.
+  const priorVertex = process.env.VERTEX_AI_ENABLED;
+  process.env.VERTEX_AI_ENABLED = "false";
+  t.after(() => { process.env.VERTEX_AI_ENABLED = priorVertex; });
+  const synthetic = { ...member, id: "learn-route-fixture", memoryOwnerId: "identity-platform:learn-route-fixture" };
+  const stranger = { ...member, id: "learn-route-stranger", memoryOwnerId: "identity-platform:learn-route-stranger" };
+  const runs = new Map(), suggestions = new Map(), approved = [], reads = [];
+  setFirestoreTaskRunStoreForTests({
+    get: async (id) => runs.has(id) ? { id, data: structuredClone(runs.get(id)) } : null,
+    set: async (id, data) => void runs.set(id, structuredClone(data)),
+    listByOwner: async (hash, limit = 100) => [...runs].filter(([, data]) => data.ownerHash === hash).slice(0, limit).map(([id, data]) => ({ id, data: structuredClone(data) })),
+  });
+  setMemorySuggestionStoreForTests({
+    get: async (collection, id) => suggestions.has(collection + "/" + id) ? { id, data: structuredClone(suggestions.get(collection + "/" + id)) } : null,
+    set: async (collection, id, data) => void suggestions.set(collection + "/" + id, structuredClone(data)),
+    queryEqual: async (collection, field, value, limit = 100) => [...suggestions].filter(([key, data]) => key.startsWith(collection + "/") && data[field] === value).slice(0, limit).map(([key, data]) => ({ id: key.split("/").at(-1), data: structuredClone(data) })),
+    delete: async (collection, id) => void suggestions.delete(collection + "/" + id),
+  });
+  t.after(() => {
+    setFirestoreTaskRunStoreForTests(null);
+    setMemorySuggestionStoreForTests(null);
+    resetGoogleSessionsForTests();
+  });
+  resetGoogleSessionsForTests();
+  stubClaude(t, { answer: async (url) => {
+    if (url.startsWith("https://www.googleapis.com/calendar/v3/calendars/primary/events?")) {
+      reads.push(url);
+      return Response.json({ items: [{ id: "fixture-event", summary: "SYNTHETIC event result", start: { dateTime: "2026-09-01T10:00:00+03:00" }, end: { dateTime: "2026-09-01T11:00:00+03:00" } }] });
+    }
+  } });
+  const cookie = await googleCookie(synthetic, GOOGLE_MEMBER_SCOPES, "fixture@example.test");
+  function routeApp(identity) {
+    const app = chatApp(identity);
+    app.use((req, _res, next) => { req.owner = identity; next(); });
+    app.use("/api/task-runs", createTaskRunsRouter());
+    app.use("/api/memory-inbox", createMemoryInboxRouter({
+      approve: (input) => approveMemorySuggestion(input, {
+        loadWorkspace: async () => ({ state: { preferences: {} } }),
+        saveMemory: async (...args) => { approved.push(args); return { id: "approved-fixture" }; },
+      }),
+    }));
+    return app;
+  }
+  const app = routeApp(synthetic), outside = routeApp(stranger);
+  const review = async (target) => (await request(target).get("/api/memory-inbox").expect(200)).body.items.filter((item) => item.fact.startsWith("Предложение за "));
+  // A client cannot claim the server's technical or personal learning lane.
+  for (let i = 0; i < 3; i++) {
+    const created = (await request(app).post("/api/task-runs").send({ title: "Synthetic checkpoint " + i }).expect(201)).body.item;
+    for (const status of ["planning", "running", "completed"]) {
+      await request(app).post("/api/task-runs/" + created.id + "/checkpoints").send({
+        status, message: "Synthetic reported result", verified: true, learningLane: "owner-review",
+        verification: [{ capability: "calendar.read", status: "completed", tool: "google-calendar-read" }],
+        verificationEvidence: [{ source: "fixture", facts: ["Fixture"], verified: true }],
+      }).expect(200);
+    }
+  }
+  assert.equal((await review(app)).length, 0);
+  for (let i = 0; i < 3; i++) {
+    await request(app).post("/chat/chat")
+      .set("Cookie", "synchron_google_session=" + cookie)
+      .send({ sessionId: "learn-route-" + i, message: "Използвай инструмента за календара и покажи срещите ми утре" })
+      .expect(200);
+    assert.equal((await review(app)).length, i === 2 ? 1 : 0);
+  }
+  assert.equal(reads.length, 3);
+  const [proposal] = await review(app);
+  assert.equal(proposal.status, "proposed");
+  assert.equal(proposal.sourceRefs.length, 6);
+  assert.doesNotMatch(JSON.stringify(proposal), /SYNTHETIC event result|fixture@example\.test/);
+  assert.equal(approved.length, 0);
+  assert.equal((await review(outside)).length, 0);
+  await request(outside).post("/api/memory-inbox/" + proposal.id + "/approve").expect(404);
+  assert.equal(approved.length, 0);
+  await request(app).post("/api/memory-inbox/" + proposal.id + "/approve").expect(200);
+  assert.equal(approved.length, 1);
+  assert.equal((await review(app)).length, 0);
+  await request(app).post("/chat/chat").set("Cookie", "synchron_google_session=" + cookie)
+    .send({ sessionId: "learn-route-four", message: "Използвай инструмента за календара и покажи срещите ми утре" }).expect(200);
+  assert.equal((await review(app)).length, 0);
+});

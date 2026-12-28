@@ -14,6 +14,7 @@ import {
 import { createKnowledgeFilesService } from "../src/services/knowledgeFilesService.js";
 import {
   listMemorySuggestions,
+  dismissMemorySuggestion,
   setMemorySuggestionStoreForTests,
 } from "../src/services/memorySuggestionService.js";
 
@@ -719,4 +720,57 @@ test("task lessons remain isolated by owner and exact project", async () => {
       .length,
     0,
   );
+});
+
+test("runtime-only repeated read results draft one scoped improvement; public checkpoints cannot count", async () => {
+  setFirestoreTaskRunStoreForTests(fakeStore());
+  setMemorySuggestionStoreForTests(fakeMemoryStore());
+  let tick = Date.now() - 60000;
+  const opts = { env, now: () => new Date(tick += 1000).toISOString() };
+  async function run(id, ownerId, projectId, learningLane, capability = "calendar.read", status = "completed") {
+    const created = await createTaskRun({ ownerId, projectId, title: "Тестова задача " + id }, { ...opts, createId: () => id });
+    for (const phase of ["planning", "running"]) {
+      await recordTaskRunCheckpoint({ ownerId, runId: created.id, status: phase, message: "Тестов етап." }, opts);
+    }
+    return recordTaskRunCheckpoint({
+      ownerId, runId: created.id, status, message: "Синтетичен резултат " + id,
+      verified: true, learningLane,
+      verification: [{ capability, status, ...(status === "completed" ? { tool: "synthetic" } : { error: "GITHUB_TIMEOUT" }) }],
+      verificationEvidence: [{ source: "synthetic", facts: ["Fixture"], verified: true }],
+    }, opts);
+  }
+  const improvements = async (ownerId, projectId) => (await listMemorySuggestions(ownerId, {
+    env, projectId, now: () => tick,
+  })).filter((item) => item.fact.startsWith("Предложение за "));
+  await run("fake1", "learn-owner", "a", undefined);
+  await run("one", "learn-owner", "a", "personal");
+  await run("two", "learn-owner", "a", "personal");
+  await run("other-owner", "another-owner", "a", "personal");
+  await run("other-project", "learn-owner", "b", "personal");
+  assert.equal((await improvements("learn-owner", "a")).length, 0);
+  const third = await run("three", "learn-owner", "a", "personal");
+  assert.equal(third.latestVerifiedOutcome.learningProposal.status, "proposed");
+  assert.equal(third.latestVerifiedOutcome.learningProposal.actionAuthority, "none");
+  const proposed = await improvements("learn-owner", "a");
+  assert.equal(proposed.length, 1);
+  assert.equal(proposed[0].sourceRefs.length, 6);
+  assert.equal(proposed[0].confidence, "inferred");
+  assert.equal(proposed[0].status, "proposed");
+  assert.doesNotMatch(JSON.stringify(proposed[0]), /Синтетичен резултат|Fixture/);
+  const fourth = await run("four", "learn-owner", "a", "personal");
+  assert.equal(fourth.latestVerifiedOutcome.learningProposal, undefined);
+  assert.deepEqual(await improvements("learn-owner", "a"), proposed);
+  await dismissMemorySuggestion({ ownerId: "learn-owner", id: proposed[0].id }, { env });
+  await run("five", "learn-owner", "a", "personal");
+  assert.equal((await improvements("learn-owner", "a")).length, 0);
+  assert.equal((await improvements("another-owner", "a")).length, 0);
+  assert.equal((await improvements("learn-owner", "b")).length, 0);
+
+  for (const id of ["member1", "member2", "member3"]) await run(id, "member", "p", "personal", "code.read", "failed");
+  assert.equal((await improvements("member", "p")).length, 0);
+  for (const id of ["owner1", "owner2", "owner3"]) await run(id, "runtime-owner", "p", "owner-review", "code.read", "failed");
+  const technical = await improvements("runtime-owner", "p");
+  assert.equal(technical.length, 1);
+  assert.match(technical[0].fact, /само чернова/);
+  assert.match(technical[0].fact, /Не променяй код/);
 });

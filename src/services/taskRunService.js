@@ -3,7 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { resolvePersistenceBackend } from "../config/memoryBackend.js";
 import { createFirestoreTaskRunStore } from "./firestoreTaskRunStore.js";
 import { isSensitiveMemoryText } from "./memoryCandidateService.js";
-import { suggestMemory } from "./memorySuggestionService.js";
+import { suggestMemory, listMemorySuggestions } from "./memorySuggestionService.js";
+import { learningSignal, proposeRepeatedOutcome } from "./outcomeLearningService.js";
 import { hasVerifiedOutcomeEvidence } from "./cognitiveMetaCognitionService.js";
 
 const MAX_TITLE_LENGTH = 240;
@@ -503,6 +504,7 @@ export async function recordTaskRunCheckpoint(
     stepCompleted = false,
     sessionId,
     resumeOutcome = null,
+    learningLane, // Internal server finalizer only; never forwarded by public task routes.
   } = {},
   { env = process.env, now = () => new Date().toISOString() } = {},
 ) {
@@ -709,6 +711,8 @@ export async function recordTaskRunCheckpoint(
       },
       lesson,
     };
+    const signal = learningSignal(outcome, learningLane);
+    if (signal) outcome.learningSignal = signal;
     updated.outcomes = [
       ...(Array.isArray(current.outcomes) ? current.outcomes : []),
       outcome,
@@ -748,6 +752,46 @@ export async function recordTaskRunCheckpoint(
           await saveTaskRunOutcome(id, ownerId, outcome, env, now),
         );
         throw error;
+      }
+    }
+    // Outcome learning is best-effort: a proposal must never change the
+    // result of the already-durable task or its existing lesson.
+    if (signal) {
+      try {
+        const projectId = current.projectId || "";
+        // The store's owner query has no guaranteed time ordering. A capped
+        // incomplete history must not be interpreted as a complete streak.
+        const hash = ownerHash(ownerId);
+        const documents = await requireFirestore(env).listByOwner(hash, 101);
+        const runs = documents.length > 100 ? [] : documents
+          .filter(({ data }) => data.ownerHash === hash)
+          .map(({ id: runId, data }) => taskRunFromData(runId, data));
+        const draft = proposeRepeatedOutcome({
+          runs, currentRunId: id, projectId, signal, now: Date.parse(at),
+        });
+        if (draft) {
+          const pending = await listMemorySuggestions(ownerId, { env, projectId });
+          const existing = pending.find((item) => item.fact === draft.fact);
+          const proposal = existing || await suggestMemory({
+            ownerId,
+            fact: draft.fact,
+            scope: projectId ? "project" : "personal",
+            source: "novarium",
+            reason: draft.reason,
+            projectId,
+            sourceRefs: draft.sourceRefs,
+            layer: "procedural",
+            memoryKind: "lesson",
+          }, { env });
+          outcome.learningProposal = {
+            key: draft.key, suggestionId: proposal.id,
+            status: "proposed", actionAuthority: "none",
+          };
+          Object.assign(updated, await saveTaskRunOutcome(id, ownerId, outcome, env, now));
+        }
+      } catch {
+        // Never expose raw provider/Firestore errors or fail an executed task.
+        // The next eligible task can retry a proposal if the inbox is restored.
       }
     }
     return taskRunFromData(id, updated);

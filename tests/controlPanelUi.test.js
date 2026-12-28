@@ -3448,3 +3448,30 @@ test("paid read probes require confirmation but cache-only status is safe to vie
   await panel.run("GET","/health/status?cached=1&cached=0");
   assert.deepEqual(panel.requests(),["GET /health/status?cached=1"]);
 });
+
+test("owner Google account choice uses exact console body, confirmation and identity boundary", async(t)=>{
+  const path="/api/google/connector-account", id="a".repeat(64), revision="b".repeat(64);
+  let current=sessionAnswer("owner-a","owner");
+  const panel=await openPanel(t,{respond:(url)=>{
+    if(url==="/api/auth/session")return current;
+    if(url===path)return {ok:true,status:200,statusText:"OK",text:async()=>JSON.stringify({revision,state:"unset",candidates:[{choiceId:id,label:"per***@example.test · 12345678"}]})};
+  }});
+  await panel.run("GET",path);
+  const doc=panel.window.document;
+  const buttons=()=>[...doc.querySelectorAll("[data-google-connector-choice]")];
+  assert.equal(buttons().length,2);
+  assert.match(buttons()[0].textContent,/per\*\*\*@example.test/);
+  panel.window.confirm=()=>false;
+  buttons()[0].click(); await panel.settle(); await panel.settle();
+  assert.ok(!panel.requests().includes("POST "+path));
+  await panel.run("GET",path);
+  panel.window.confirm=()=>true;
+  buttons()[0].click(); await panel.settle(); await panel.settle();
+  const sent=panel.sent.find(x=>x.method==="POST"&&x.url===path);
+  assert.deepEqual(JSON.parse(sent.body),{choiceId:id,expectedRevision:revision,consent:true});
+  await panel.run("GET",path);
+  await panel.hide();
+  assert.equal(buttons().length,0);
+  current=sessionAnswer("member-b","member"); await panel.seen();
+  assert.equal(buttons().length,0);
+});

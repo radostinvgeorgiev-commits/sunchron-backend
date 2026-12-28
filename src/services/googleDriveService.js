@@ -425,6 +425,21 @@ function grantSubjectKey(session) {
 }
 
 const REVOKED_CONSENT = "revoked-consent-fence";
+const CONNECTOR_SUBJECT_KEY = /^[0-9a-f]{64}$/u;
+const CONNECTOR_SESSION_ID = /^[A-Za-z0-9_-]{20,100}$/u;
+function validConnectorChoice(choice) {
+  return choice === undefined || (choice && typeof choice === "object" &&
+    Number.isFinite(Date.parse(choice.updatedAt)) &&
+    (choice.state === "blocked" && Object.keys(choice).length === 2 ||
+      choice.state === "selected" && Object.keys(choice).length === 4 &&
+      CONNECTOR_SUBJECT_KEY.test(choice.subjectKey) && CONNECTOR_SESSION_ID.test(choice.sessionId)));
+}
+export const GOOGLE_CONNECTOR_CHOICE_GUIDANCE = "В Режим Собственик (cloudaicore.com/panel) отвори „Google профили за AI CORE“, избери правилния профил и потвърди.";
+function connectorChoiceRequired() {
+  const error = new GoogleDriveError(GOOGLE_CONNECTOR_CHOICE_GUIDANCE, 503, "GOOGLE_RESTORE_INCOMPLETE");
+  error.pendingAccountChoice = true;
+  throw error;
+}
 
 async function consentState(accountKey) {
   if (!accountKey) return null;
@@ -433,7 +448,7 @@ async function consentState(accountKey) {
     const store = getFirestoreSessionStore();
     if (typeof store.getConsentState !== "function") return null; // in-memory test doubles
     const state = await store.getConsentState(accountKey);
-    if (state && (Object.keys(state.entries).length > 32 ||
+    if (state && (!validConnectorChoice(state.connectorChoice) || Object.keys(state.entries).length > 32 ||
         Object.entries(state.entries).some(([key, id]) => !/^[0-9a-f]{64}$/u.test(key) ||
           (id !== REVOKED_CONSENT && !/^[A-Za-z0-9_-]{20,100}$/u.test(id)))))
       throw new Error("Invalid consent state");
@@ -456,16 +471,17 @@ async function tombstoneDisconnectedConsent(accountKey, snapshot) {
     return;
   }
   const entries = Object.fromEntries(Object.keys(snapshot.entries).map((subject) => [subject, REVOKED_CONSENT]));
+  const connectorChoice = snapshot.connectorChoice ? { state: "blocked", updatedAt: new Date().toISOString() } : undefined;
   try {
     if (resolvePersistenceBackend() !== "firestore") {
       if (localConsentStates.get(accountKey) !== snapshot) throw new Error("Consent changed");
-      localConsentStates.set(accountKey, { entries });
+      localConsentStates.set(accountKey, { entries, ...(connectorChoice !== undefined ? { connectorChoice } : {}) });
     } else {
       const store = getFirestoreSessionStore();
       if (typeof store.updateConsentState !== "function" || !snapshot.updateTime)
         throw new Error("Atomic consent disconnect unavailable");
       // Do not overwrite a fresh authorization concurrent with disconnect.
-      await store.updateConsentState(accountKey, entries, snapshot.updateTime);
+      await store.updateConsentState(accountKey, entries, snapshot.updateTime, connectorChoice);
     }
   } catch {
     throw new GoogleDriveError("Google връзката бе променена. Опитай отново.", 503, "GOOGLE_RESTORE_INCOMPLETE");
@@ -1089,19 +1105,28 @@ export async function createSession(
     const needsFence = Boolean(subjectKey && session.accountKey && (establishFence || state?.entries[subjectKey]));
     if (establishFence && !needsFence)
       throw new Error("Missing verified OAuth consent identity");
-    const entries = needsFence ? { ...(state?.entries || {}), [subjectKey]: id } : null;
+    const previousChoice = state?.connectorChoice;
+    // Only the exact selected main grant can transfer the connector choice
+    // to its verified same-subject successor. Never infer a different grant
+    // merely from the last browser login. A denied/identity-only successor
+    // remains selected but unavailable; no fallback to another token.
+    const carryChoice = previousChoice?.state === "selected" && previousChoice.subjectKey === subjectKey &&
+      previousChoice.sessionId === previousId && Boolean(previousVersion);
+    const connectorChoice = carryChoice ? { ...previousChoice, sessionId: id } : previousChoice;
+    const entries = needsFence ? { ...(state?.entries || {}), [subjectKey]: id }
+      : carryChoice ? { ...state.entries } : null;
     if (entries && Object.keys(entries).length > 32) throw new Error("OAuth consent account limit");
-    if (resolvePersistenceBackend() === "firestore" && (needsFence || previousVersion)) {
+    if (resolvePersistenceBackend() === "firestore" && (needsFence || previousVersion || carryChoice)) {
       const store = getFirestoreSessionStore();
       if (typeof store.createConsentSession !== "function") throw new Error("Atomic consent storage unavailable");
       await store.createConsentSession(id, encryptGoogleSession(session), {
         accountKey: session.accountKey, entries, stateVersion: state?.updateTime,
-        previousId, previousVersion,
+        previousId, previousVersion, connectorChoice,
       });
       persisted = true;
     } else {
       persisted = await persistSession(id, session);
-      if (entries) localConsentStates.set(session.accountKey, { entries });
+      if (entries) localConsentStates.set(session.accountKey, { entries, ...(connectorChoice !== undefined ? { connectorChoice } : {}) });
     }
   } catch (error) {
     logSafeError("[Google session] Persistence failure", error);
@@ -1568,12 +1593,143 @@ async function findLatestMainSession(belongs, accountKey = "", { allowLegacy = f
   return null;
 }
 
+// Owner-only explicit connector selection. Browser sessions and Google
+// OAuth grants are untouched. No provider request, refresh, scope change or
+// global scan is allowed in this flow.
+function connectorOwnerKey(owner) {
+  if (owner?.role !== "owner" || owner.memoryOwnerId !== (process.env.MEMORY_OWNER_ID || "primary-user"))
+    throw new GoogleDriveError("Само за собственика.", 403, "OWNER_ONLY");
+  if (resolvePersistenceBackend() !== "firestore")
+    throw new GoogleDriveError("Google връзката временно не може да бъде проверена.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+  return googleAccountKey(owner.memoryOwnerId);
+}
+function connectorRevision(state) {
+  return state?.updateTime ? crypto.createHash("sha256").update(state.updateTime).digest("hex") : "none";
+}
+function verifiedGoogleLabel(session, subjectKey) {
+  try {
+    const claims = JSON.parse(Buffer.from(String(session.id_token).split(".")[1], "base64url").toString("utf8"));
+    const email = claims.email_verified === true && typeof claims.email === "string" && claims.email.length <= 254 ? claims.email : "";
+    const split = email.lastIndexOf("@");
+    if (split > 0) return `${email.slice(0, Math.min(3, split))}***${email.slice(split)} · ${subjectKey.slice(0,8)}`;
+  } catch { /* No label can authorize a subject. */ }
+  return `Google профил · ${subjectKey.slice(0, 8)}`;
+}
+function eligibleConnectorSession(session, id, key, state) {
+  const subjectKey = grantSubjectKey(session);
+  const fence = state?.entries?.[subjectKey];
+  return session?.accountKey === key && subjectKey && !isLinkedSession(session) && !linkedGrantKind(session.scope) &&
+    session.access_token && hasGoogleDataScope(session.scope) &&
+    (session.refresh_token || session.expiresAt > Date.now()) &&
+    (!fence || fence === id) ? subjectKey : "";
+}
+async function connectorGrantVersion(store, id, key, state) {
+  try {
+    const row = await store.getVersion(id);
+    if (!row?.updateTime || row.payload.accountKey !== key) return null;
+    const session = decryptGoogleSession(row.payload);
+    const subjectKey = eligibleConnectorSession(session, id, key, state);
+    if (!subjectKey) return null;
+    return { id, subjectKey, updateTime: row.updateTime, label: verifiedGoogleLabel(session, subjectKey),
+      choiceId: crypto.createHash("sha256").update(JSON.stringify([key, subjectKey, id, row.updateTime])).digest("hex") };
+  } catch {
+    throw new GoogleDriveError("Google връзката временно не може да бъде проверена.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+  }
+}
+async function connectorChoices(owner) {
+  const key = connectorOwnerKey(owner);
+  const store = getFirestoreSessionStore();
+  const state = await consentState(key);
+  const indexed = await store.listForAccount(key, 1000);
+  if (!indexed.complete) return connectorChoiceRequired();
+  // Read only decrypted records from this tenant. Group by verified subject,
+  // and show at most one current eligible main per subject. The opaque
+  // choice handle includes its exact version, so a change requires refresh.
+  const candidates = new Map();
+  for (const { id, payload } of indexed.rows) {
+    let candidate;
+    try {
+      const session = decryptGoogleSession(payload);
+      const subject = eligibleConnectorSession(session, id, key, state);
+      if (!subject) continue;
+      if (candidates.has(subject) && id !== state?.connectorChoice?.sessionId) continue;
+      candidate = await connectorGrantVersion(store, id, key, state);
+    } catch (error) {
+      if (error instanceof GoogleDriveError && error.code === "GOOGLE_RESTORE_INCOMPLETE") throw error;
+      continue;
+    }
+    if (candidate && (!candidates.has(candidate.subjectKey) || candidate.id === state?.connectorChoice?.sessionId)) candidates.set(candidate.subjectKey,candidate);
+    if (candidates.size > 32) return connectorChoiceRequired();
+  }
+  const final = await consentState(key);
+  if (connectorRevision(final) !== connectorRevision(state)) return connectorChoiceRequired();
+  const choice = state?.connectorChoice;
+  return { key, store, state, candidates: [...candidates.values()], choice };
+}
+export async function listGoogleConnectorAccounts(owner) {
+  const { state, candidates, choice } = await connectorChoices(owner);
+  return { revision: connectorRevision(state), state: choice?.state || "unset",
+    selectedValid: Boolean(choice?.state === "selected" && candidates.some(row => row.id === choice.sessionId && row.subjectKey === choice.subjectKey)),
+    candidates: candidates.map(row => ({ choiceId: row.choiceId, label: row.label,
+      selected: choice?.state === "selected" && choice.sessionId === row.id })) };
+}
+export async function chooseGoogleConnectorAccount(owner, { choiceId, expectedRevision, consent } = {}) {
+  if (consent !== true || typeof choiceId !== "string" || !CONNECTOR_SUBJECT_KEY.test(choiceId))
+    throw new GoogleDriveError("Избери и потвърди точния Google профил.", 400, "GOOGLE_CHOICE_INVALID");
+  const { key, store, state, candidates } = await connectorChoices(owner);
+  if (expectedRevision !== connectorRevision(state)) return connectorChoiceRequired();
+  const candidate = candidates.find(row => row.choiceId === choiceId);
+  if (!candidate) return connectorChoiceRequired();
+  const choice = { state: "selected", subjectKey: candidate.subjectKey, sessionId: candidate.id, updatedAt: new Date().toISOString() };
+  try { await store.setConnectorChoice(key, state?.entries || {}, choice, state?.updateTime, candidate); }
+  catch { return connectorChoiceRequired(); }
+  return listGoogleConnectorAccounts(owner);
+}
+export async function revokeGoogleConnectorAccount(owner, { expectedRevision, consent } = {}) {
+  if (consent !== true) throw new GoogleDriveError("Потвърди прекъсването за AI CORE.", 400, "GOOGLE_CHOICE_INVALID");
+  const key = connectorOwnerKey(owner);
+  const store = getFirestoreSessionStore();
+  const state = await consentState(key);
+  if (expectedRevision !== connectorRevision(state)) return connectorChoiceRequired();
+  try { await store.setConnectorChoice(key, state?.entries || {}, { state: "blocked", updatedAt: new Date().toISOString() }, state?.updateTime); }
+  catch { return connectorChoiceRequired(); }
+  return { state: "blocked", selectedValid: false };
+}
+
 export async function getLatestGoogleSessionId() {
   // Only the owner's main connections: a member's Google never reaches owner
   // tools, and a save-only token (drive.file) would fail every other tool.
-  return latestMainSessionFor({
-    memoryOwnerId: process.env.MEMORY_OWNER_ID || "primary-user", role: "owner",
-  });
+  const owner = { memoryOwnerId: process.env.MEMORY_OWNER_ID || "primary-user", role: "owner" };
+  const key = googleAccountKey(owner.memoryOwnerId);
+  const state = await consentState(key);
+  const choice = state?.connectorChoice;
+  if (!choice) {
+    let id;
+    try {
+      id = await latestMainSessionFor(owner); // existing single-subject behavior
+    } catch (error) {
+      // Only the cookie-less connector needs the owner-side choice. Browser
+      // restoration keeps its existing message and behavior.
+      if (error?.code === "GOOGLE_RESTORE_INCOMPLETE" && error.pendingAccountChoice) return connectorChoiceRequired();
+      throw error;
+    }
+    const final = await consentState(key);
+    if (final?.connectorChoice || connectorRevision(final) !== connectorRevision(state)) return connectorChoiceRequired();
+    return id;
+  }
+  if (choice.state !== "selected" || resolvePersistenceBackend() !== "firestore") return connectorChoiceRequired();
+  const store = getFirestoreSessionStore();
+  const selected = await connectorGrantVersion(store, choice.sessionId, key, state);
+  if (!selected || selected.subjectKey !== choice.subjectKey) return connectorChoiceRequired();
+  // Re-read selection and grant across asynchronous reads. An explicit
+  // switch/revoke or concurrent consent/storage change cannot fall through.
+  const finalState = await consentState(key);
+  const finalGrant = await connectorGrantVersion(store, choice.sessionId, key, finalState);
+  const lastState = await consentState(key);
+  if (!finalState || finalState.updateTime !== state.updateTime || lastState?.updateTime !== state.updateTime ||
+      finalGrant?.updateTime !== selected.updateTime || finalGrant?.subjectKey !== choice.subjectKey)
+    return connectorChoiceRequired();
+  return choice.sessionId;
 }
 
 // The person's own newest main connection. A connect from a new browser, or

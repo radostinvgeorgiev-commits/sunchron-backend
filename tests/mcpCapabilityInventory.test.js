@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createMcpCapabilityHandler } from "../src/services/mcpCapabilityService.js";
-import { GoogleDriveError } from "../src/services/googleDriveService.js";
+import { GoogleDriveError, GOOGLE_CONNECTOR_CHOICE_GUIDANCE } from "../src/services/googleDriveService.js";
 
 const owner = { ownerId: "owner-a", identity: { role: "owner", memoryOwnerId: "owner-a" } };
 const member = { ownerId: "member-b", identity: { role: "member", memoryOwnerId: "member-b" } };
@@ -22,6 +22,7 @@ test("Google ambiguity does not suppress unrelated inventory or relay, and direc
   const result = (await call("list_available_capabilities", {}, owner)).result.structuredContent;
   assert.equal(result.connections.google.state, "pending-account-choice");
   assert.equal(result.connections.google.code, "GOOGLE_RESTORE_INCOMPLETE");
+  assert.equal(result.tools.find(x=>x.id==="gmail-read").runtime.reason, GOOGLE_CONNECTOR_CHOICE_GUIDANCE);
   assert.equal(result.connections.github.state, "stored-grant");
   for (const id of googleIds) assert.equal(result.tools.find(x=>x.id===id).runtime.available, false);
   assert.equal(result.tools.find(x=>x.id==="google-firestore-memory").runtime.code !== "GOOGLE_RESTORE_INCOMPLETE", true);

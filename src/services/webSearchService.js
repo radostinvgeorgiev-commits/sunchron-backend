@@ -1,3 +1,4 @@
+import { replyLanguageInstruction, useEnglishReplyFallback } from "../config/replyLanguage.js";
 import { ProductError } from "./productPlansService.js";
 import { requestAiResponse } from "./novariumService.js";
 import { isVertexAiConfigured, resolveVertexAiModel } from "./vertexAiGeminiService.js";
@@ -32,7 +33,7 @@ function askedForWebSearch(text) {
     /(?:актуалн(?:о|ото|а|ата|и|ите)|днешн(?:о|ото|а|ата|и|ите))\s+(?:време|прогноза|новини|цена|курс|резултат)/iu.test(
       text,
     ) ||
-    /\bweb\s*search\b|\binternet\s*search\b/iu.test(text)
+    /\bweb\s*search\b|\binternet\s*search\b|\b(?:search|look\s+up)\s+(?:the\s+)?(?:web|internet)\b/iu.test(text)
   );
 }
 
@@ -94,11 +95,11 @@ function extractOpenAiText(response) {
   return typeof content?.text === "string" ? content.text.trim() : "";
 }
 
-export function formatWebSearchResult(result) {
+export function formatWebSearchResult(result, { language } = {}) {
   const sourceLines = result.sources.map(
     ({ title, url }) => `• [${title}](${url})`,
   );
-  return [result.text, sourceLines.length ? "Източници:" : "", ...sourceLines]
+  return [result.text, sourceLines.length ? (useEnglishReplyFallback(language) ? "Sources:" : "Източници:") : "", ...sourceLines]
     .filter(Boolean)
     .join("\n");
 }
@@ -112,6 +113,7 @@ export async function searchWeb(
     signal = AbortSignal.timeout(60000),
     authClient,
     roleInstruction = "",
+    language = "bg",
   } = {},
 ) {
   const cleanQuery = typeof query === "string" ? query.trim() : "";
@@ -146,9 +148,14 @@ export async function searchWeb(
         role: "user",
         content: [
           ...(cleanRole ? [cleanRole] : []),
-          "Отговори на български език.",
-          "Направи актуално интернет търсене и дай ясен, практичен отговор.",
-          "Не измисляй факти. Използвай видими и проверими източници.",
+          replyLanguageInstruction(language),
+          ...(useEnglishReplyFallback(language) ? [
+            "Search the web for current information and give a clear, practical answer.",
+            "Do not invent facts. Use visible, verifiable sources.",
+          ] : [
+            "Направи актуално интернет търсене и дай ясен, практичен отговор.",
+            "Не измисляй факти. Използвай видими и проверими източници.",
+          ]),
           "",
           cleanQuery,
         ].join("\n"),

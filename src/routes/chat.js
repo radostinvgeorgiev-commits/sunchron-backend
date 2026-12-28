@@ -1436,7 +1436,15 @@ export function specialistAsks(assistant, message) {
   return text.split(/\s+/u).length >= 2;
 }
 
-export function detectCapabilityRequests(message, { toolInventory = false, offer = false } = {}) {
+export function detectCapabilityRequests(message, { toolInventory = false, offer = false, trustedContinuation = false } = {}) {
+  // A quoted/contact instruction discussed as text is not consent for a
+  // private read. A real user's short yes to the authenticated preceding
+  // next-step may run that one quoted contact command; a magic text prefix
+  // typed by the client is not a trusted continuation.
+  if (isNonExecutableContactText(message)) {
+    const query = trustedContinuation ? contactQueryFromTrustedStep(shortYesStepText(message)) : "";
+    return query ? [{ capability: "contacts.read", action: "contacts.read", message: query }] : [];
+  }
   const runtimeLogRequest = detectRuntimeLogRequest(message);
   if (runtimeLogRequest && !hasExplicitNoToolBoundary(message)) return [runtimeLogRequest];
   // The whole message is the email (its text may hold several sentences).
@@ -1977,15 +1985,27 @@ function splitOwnerReadCommands(text) {
 // quoted prompts, or a conditional tool call. All filter fields still use
 // the existing parser and validator; projection is not a build ID selector.
 function framedOwnerLogRead(message) {
-  const text = String(message || "").trim();
+  const raw = String(message || "").trim();
   const preamble = /^(?:не\s+искам\s+диагностика\s+или\s+статус|без\s+диагностика\s+и\s+статус|no\s+diagnostics\s+or\s+status)[.!]\s+/iu;
-  if (!preamble.test(text) || !/\bread_runtime_logs\b/iu.test(text)) return null;
+  // A copied Markdown-bold prompt is still the person's whole current
+  // command. Strip only one balanced outer pair, never quotes, code fences,
+  // nested markup or instructions surrounding a copied example.
+  const frameLike = /(?:не\s+искам\s+диагностика\s+или\s+статус|без\s+диагностика\s+и\s+статус|no\s+diagnostics\s+or\s+status)[.!]/iu.test(raw) &&
+    /\bread_runtime_logs\b/iu.test(raw);
+  let text = raw;
+  if (raw.startsWith("**") || raw.endsWith("**")) {
+    if (!raw.startsWith("**") || !raw.endsWith("**") || raw.slice(2, -2).includes("**"))
+      return frameLike ? { invalid: true } : null;
+    text = raw.slice(2, -2).trim();
+  }
+  if (!preamble.test(text) || !/\bread_runtime_logs\b/iu.test(text))
+    return frameLike ? { invalid: true } : null;
   const core = text.replace(preamble, "");
   const output = /[.!]\s+(?:върни|покажи|return|show)\s+(?:само|only)\s+buildId,\s*timestamp\s+(?:и|and)\s+severity\s+(?:за\s+всеки(?:\s+запис)?|for\s+each(?:\s+entry)?)[.!]?\s*/iu;
   const projection = core.match(output);
   if (!projection || hasExplicitNoToolBoundary(text)) return { invalid: true };
   const suffix = core.slice(projection.index + projection[0].length).trim();
-  const unavailable = /^(?:ако\s+този\s+инструмент\s+не\s+е\s+достъпен\s+в\s+чата,\s+кажи\s+[„"“]read_runtime_logs\s+не\s+е\s+достъпен[“”"]|if\s+this\s+tool\s+is\s+not\s+available\s+in\s+chat,\s+say\s+"read_runtime_logs\s+is\s+unavailable")[.!]?$/iu;
+  const unavailable = /^(?:ако\s+този\s+инструмент\s+не\s+(?:ти\s+)?е\s+достъпен\s+в\s+чата,\s+кажи\s+[„"“]read_runtime_logs\s+не\s+е\s+достъпен[“”"]|if\s+this\s+tool\s+is\s+not\s+available\s+in\s+chat,\s+say\s+"read_runtime_logs\s+is\s+unavailable")[.!]?$/iu;
   if (suffix && !unavailable.test(suffix)) return { invalid: true };
   const query = core.slice(0, projection.index).trim();
   // No additional command, regardless of what the log parser might ignore.
@@ -2409,7 +2429,7 @@ export async function readPlainWordsPlan({
   vertexReady = isVertexAiConfigured(),
 } = {}) {
   const text = typeof message === "string" ? message.trim() : "";
-  if (!text || (!apiKey && !geminiApiKey && !vertexReady)) return NO_PLAIN_WORDS;
+  if (!text || isNonExecutableContactText(text) || (!apiKey && !geminiApiKey && !vertexReady)) return NO_PLAIN_WORDS;
   // An exact command keeps its own path: the tool detector reads it.
   if (parseEmailSendRequest(task) || parseContactCreateRequest(task)) return NO_PLAIN_WORDS;
   const conversation = Array.isArray(turns) ? turns : [];
@@ -2685,10 +2705,41 @@ export function parseContactCreateRequest(message) {
 // Item 3, fix 4 (Team 2's live probes 28.11: „намери ми телефона на
 // счетоводителя в контактите“ and „потърси иван в контактите ми“ got „нямам
 // инструмент за контакти“): the name may come before „в контактите“ too.
-const CONTACT_ASK =
-  /(?:намери|намери|търси|потърси|покажи|дай|кажи|провери|имаш\s+ли|find|search|look\s+up|show|give|what(?:'s|\s+is))/iu;
+const CONTACT_ASK_PREFIX =
+  /^(?:(?:моля|please)[,\s]+)?(?:(?:може\s+ли\s+да|можеш\s+ли\s+да|can\s+you|could\s+you)\s+)?(?:намери|търси|потърси|покажи|дай|кажи|провери|имаш\s+ли|find|search(?:\s+for)?|look\s+up|show|give|what(?:'s|\s+is))\s+/iu;
 const CONTACT_WORD = /(?:контакт(?:а|ът|и|ите)?|contacts?)(?=[\s:,.!?-]|$)/iu;
 const CONTACT_QUOTES = /^[\s„“”«»"'‘’]+|[\s„“”«»"'‘’?.!,;:]+$/gu;
+const CONTACT_AFTER_HEAD = /^(?:(?:ми|ме|me)\s+)?(?:(?:в|във|от|сред|между|in|from|among)\s+)?(?:(?:моите|мои|my)\s+)?(?:google\s+)?(?:контакт(?:а|ът|и|ите)?|contacts?)(?=[\s:,.!?-]|$)/iu;
+const CONTACT_BEFORE_TAIL = /\s+(?:в|във|от|сред|между|in|from|among)\s+(?:(?:моите|мои|my)\s+)?(?:google\s+)?(?:контакт(?:а|ът|и|ите)?|contacts?)(?:\s+(?:ми|my))?[\s„“”«»"'‘’?.!,;:]*$/iu;
+const CONTACT_META_ACTION = /^(?:(?:моля|please)[,\s]+)?(?:преведи|цитирай|обясни|анализирай|резюмирай|translate|quote|explain|analy[sz]e|summari[sz]e)(?=[:\s])/iu;
+const CONTACT_QUERY_EMBEDDED_COMMAND = /(?<![\p{L}\p{N}])(?:намери|потърси|търси|покажи|прочети|изпрати|създай|изтрий|преведи|цитирай|find|search|show|read|send|create|delete|translate|quote)(?![\p{L}\p{N}])/iu;
+const CONTACT_META_TEXT = /^(?:(?:моля|please)[,\s]+)?(?:(?:покажи|дай|прочети|напиши|преведи|цитирай|обясни|анализирай|резюмирай|show|give|read|write|translate|quote|explain|analy[sz]e|summari[sz]e)\s+(?:(?:ми|ме|me|the|an?|another)\s+)*(?:текст(?:а|ът)?|думите|израз(?:а|ът)?|следното|пример(?:а|ен|на|но|и)?|фраз(?:а|ата)|цитат(?:а|ът)?|команд(?:а|ата)|инструкци(?:я|ята)|example|text|words|phrase|quote|command|instruction)|(?:какво\s+означава|как\s+да\s+напиша|what\s+does|how\s+would\s+I\s+write|what\s+is\s+an\s+example))(?!\p{L})/iu;
+const CONTACT_CONDITIONAL = /(?<![\p{L}\p{N}])(?:ако|if|unless|когато)(?![\p{L}\p{N}])/iu;
+
+// Quoting the entire instruction (not just quoting a name) and examples,
+// translation, or conditional contact commands are text, not tool consent.
+export function isNonExecutableContactText(message) {
+  const text = typeof message === "string" ? message.trim() : "";
+  if (!CONTACT_WORD.test(text)) return false;
+  if (CONTACT_META_ACTION.test(text) || CONTACT_META_TEXT.test(text) || CONTACT_CONDITIONAL.test(text) ||
+      hasExplicitNoToolBoundary(text) || /(?:without\s+(?:using\s+)?tools|do\s+not\s+use\s+tools)/iu.test(text)) return true;
+  const quotes = /„([^“”]*)[“”]|“([^”]*)”|«([^»]*)»|"([^"]*)"|‘([^’]*)’|'([^']*)'|`([^`]*)`/gu;
+  for (const match of text.matchAll(quotes)) {
+    const quoted = match.slice(1).find(part => part !== undefined)?.trim() || "";
+    if (CONTACT_ASK_PREFIX.test(quoted) && CONTACT_WORD.test(quoted)) return true;
+  }
+  return false;
+}
+
+function contactQueryFromTrustedStep(step) {
+  const clean = typeof step === "string" ? step.trim() : "";
+  const direct = parseContactSearchQuery(clean);
+  if (direct) return direct;
+  // Existing Next-line syntax: the user answered the offered step, not an
+  // illustrative command pasted in a new message.
+  const offered = clean.match(/^(?:напиши\s+[„"“]да[“"”]\s+и\s+(?:пускам|изпълнявам)|reply\s+["“]yes["”]\s+and\s+(?:I\s+will\s+run|I.ll\s+run))\s+[„"“]([^"“”]+)[“"”][.!?\s]*$/iu);
+  return offered ? parseContactSearchQuery(offered[1]) : "";
+}
 
 // Google finds a contact by the start of a word, so the Bulgarian article
 // is dropped: „счетоводителя“ finds „Счетоводител“, „банката“ finds „Банка“.
@@ -2697,51 +2748,42 @@ function contactNameStem(word) {
   return word.replace(/(?:ът|ят|та|то|те|я)$/u, "");
 }
 
-function cleanContactQuery(value) {
+function cleanContactQuery(value, { stem = false } = {}) {
   const query = String(value || "")
     .replace(CONTACT_QUOTES, "")
     .replace(/\s+/gu, " ")
     .trim();
-  if (query.length < 2 || query.length > 100) return "";
-  return query
-    .split(" ")
-    .map(contactNameStem)
-    .join(" ");
+  if (query.length < 2 || query.length > 100 || CONTACT_CONDITIONAL.test(query) ||
+      CONTACT_ASK_PREFIX.test(query) || CONTACT_QUERY_EMBEDDED_COMMAND.test(query) || CONTACT_META_TEXT.test(query) ||
+      PERSONAL_READ_MIXED.test(query) || /[;\n]/u.test(query)) return "";
+  return stem ? query.split(" ").map(contactNameStem).join(" ") : query;
 }
 
 export function parseContactSearchQuery(message) {
   const text = String(message || "").trim();
-  if (!CONTACT_ASK.test(text)) return "";
-  const parts = text.split(CONTACT_WORD);
-  if (parts.length < 2) return "";
-  // „Намери в контактите Иван“: the name after the word.
-  const after = parts[parts.length - 1]
-    .replace(/^\s*(?:ми|my)(?=[\s:,.!?-]|$)/iu, "")
-    .replace(/^[\s:,-]+/u, "")
-    .replace(/^(?:на|за|named|for)\s+/iu, "")
-    // The quotes of a step that gives the example („Намери в контактите
-    // Иван“, review r6: Google got „Иван“ with its closing quote and found
-    // no one) and the end punctuation, on both ends.
-    .replace(CONTACT_QUOTES, "")
-    .trim();
-  if (after) return after.length >= 2 && after.length <= 100 ? after : "";
-  // „Намери ми телефона на счетоводителя в контактите“, „потърси иван в
-  // контактите ми“: the name before it.
-  const before = parts
-    .slice(0, -1)
-    .join(" ")
-    .replace(CONTACT_QUOTES, "")
-    .replace(/\s+(?:в|във|от|сред|между|in|from|among)(?:\s+(?:моите|мои|my))?$/iu, "")
-    .replace(
-      /^(?:моля[,\s]+)?(?:намери|търси|потърси|покажи|дай|кажи|провери|имаш\s+ли|find|search(?:\s+for)?|look\s+up|show(?:\s+me)?|give\s+me|what(?:'s|\s+is))(?:\s+(?:ми|ме|me))?(?:\s+|$)/iu,
-      "",
-    )
+  const command = text.match(CONTACT_ASK_PREFIX);
+  if (!command || isNonExecutableContactText(text)) return "";
+  const operand = text.slice(command[0].length).trim();
+  // The contact collection is the actual grammatical object, not a word
+  // embedded somewhere in a displayed example. A quoted name is fine.
+  const after = operand.match(CONTACT_AFTER_HEAD);
+  if (after) {
+    const query = operand.slice(after[0].length)
+      .replace(/^\s*(?:ми|my)(?=[\s:,.!?-]|$)/iu, "")
+      .replace(/^[\s:,-]+/u, "")
+      .replace(/^(?:контакта|contact)\s+/iu, "")
+      .replace(/^(?:на|за|named|for)\s+/iu, "");
+    return cleanContactQuery(query);
+  }
+  const tail = operand.match(CONTACT_BEFORE_TAIL);
+  if (!tail) return "";
+  const before = operand.slice(0, tail.index)
+    .replace(/^(?:ми|ме|me)\s+/iu, "")
     .replace(
       /^(?:(?:мобилния|мобилният|телефона|телефонът|номера|номерът|имейла|имейлът|мейла|адреса|адресът|данните|контакта)\s+(?:на|за)|(?:the\s+)?(?:phone(?:\s+number)?|number|email|address|details)\s+(?:of|for))\s+/iu,
       "",
-    )
-    .replace(/^(?:ми|my)(?:\s+|$)/iu, "");
-  return cleanContactQuery(before);
+    );
+  return cleanContactQuery(before, { stem: true });
 }
 
 // "моят YouTube канал", "каналът ми в YouTube", "колко гледания имат видеата ми",
@@ -3737,6 +3779,9 @@ router.post("/chat", async (req, res) => {
   const mediaAvailable = mediaAvailability(process.env, { member: !isOwnerAccount });
   const cleanSessionId = typeof sessionId === "string" ? sessionId.trim() : "";
   const cleanMessage = typeof message === "string" ? message.trim() : "";
+  const contactTextOnly = isNonExecutableContactText(cleanMessage);
+  const contactMentionWithoutCommand = CONTACT_WORD.test(cleanMessage) &&
+    !splitCapabilitySubtasks(cleanMessage).some(part => Boolean(parseContactSearchQuery(part)));
   const councilRequested =
     !councilIntentId &&
     // „Изключи Съвет и направи видеото“ sends the same words again.
@@ -5663,7 +5708,7 @@ router.post("/chat", async (req, res) => {
   // gets this chat's turns, and neither does the reader then.
   const councilMedia = councilRequested && !image ? mediaAsked(cleanMessage) : "";
   const readingPlainWords = !councilRequested || Boolean(councilMedia);
-  const plainWordsPlan = readingPlainWords && !avatarTurn.resolved && !memoryAction && capabilityPlanningAllowed
+  const plainWordsPlan = readingPlainWords && !contactTextOnly && !avatarTurn.resolved && !memoryAction && capabilityPlanningAllowed
     ? await readPlainWordsPlan({
         message: yesMessage,
         task: taskMessage,
@@ -5836,11 +5881,11 @@ router.post("/chat", async (req, res) => {
     return;
   }
 
-  const fallbackCapabilityRequests = !avatarTurn.resolved && !memoryAction
+  const fallbackCapabilityRequests = !contactTextOnly && !avatarTurn.resolved && !memoryAction
     ? filterCapabilityRequestsForIdentity(
         withPlainWordsRequests(
           plainWordsPlan,
-          detectCapabilityRequests(taskMessage, { toolInventory: true }),
+          detectCapabilityRequests(taskMessage, { toolInventory: true, trustedContinuation: Boolean(continuation.step && taskMessage === continuation.task) }),
         ),
         toolIdentity,
         memberToolOptions,
@@ -5856,14 +5901,16 @@ router.post("/chat", async (req, res) => {
   // branch above. Never let a short yes, Council selection or planner read
   // them and pass log text into ordinary model evidence/history.
   const normalizeCapabilityRequests = (requests) =>
-    filterCapabilityRequestsForIdentity(requests, toolIdentity, memberToolOptions)
-      .filter(({ capability }) => capability !== RUNTIME_LOG_CAPABILITY &&
+    filterCapabilityRequestsForIdentity(contactTextOnly ? [] : requests, toolIdentity, memberToolOptions)
+      .filter(({ capability }) => (!contactMentionWithoutCommand || capability !== "contacts.read") &&
+        capability !== RUNTIME_LOG_CAPABILITY &&
         (!mentionsRuntimeLogs(taskMessage) || !["system.integrations.status", "infrastructure.googlecloud.read", "infrastructure.googlecloud.diagnostics.read"].includes(capability)));
   emitTaskRunEvent = sendEvent;
   const taskExecution = await orchestrateTask({
     message: taskMessage,
     fallbackRequests: fallbackCapabilityRequests,
     planningAllowed:
+      !contactTextOnly &&
       !avatarTurn.resolved &&
       capabilityPlanningAllowed &&
       !memoryAction &&

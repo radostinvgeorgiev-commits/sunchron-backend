@@ -11,7 +11,7 @@ Object.assign(process.env, {
   GOOGLE_CLIENT_ID:"fixture-google-client", GOOGLE_CLIENT_SECRET:"fixture-not-a-secret",
   GOOGLE_REDIRECT_URI:"https://novarium.test/api/google/callback",
 });
-const { default: router, detectExplicitPersonalToolReads } = await import("../src/routes/chat.js");
+const { default: router, detectExplicitPersonalToolReads, detectCapabilityRequests, parseContactSearchQuery } = await import("../src/routes/chat.js");
 const { createSession, GOOGLE_MEMBER_SCOPES, resetGoogleSessionsForTests, encryptGoogleSession, googleAccountKey, setFirestoreGoogleSessionStoreForTests } = await import("../src/services/googleDriveService.js");
 const { getProductPlansService, ProductError } = await import("../src/services/productPlansService.js");
 const { createPublicAiBudgetContext } = await import("../src/services/publicAiBudget.js");
@@ -204,6 +204,68 @@ test("standalone explicit read recognizer excludes pure Council, quoted, conditi
     "Покажи календара ми. Изпрати писмо до test@example.test.",
     "Използвай инструмента за календара и намери в контактите Иван",
   ]) assert.deepEqual(detectExplicitPersonalToolReads(text),[],text);
+});
+
+test("quoted current-turn contact instructions are text in Bulgarian and English, never private tool execution", async t=>{
+  const f=fixture(t);
+  const cookie=await cookieFor(member);
+  const examples=[
+    ["bg","Покажи текста „Намери в контактите Иван“"],
+    ["en",'Show an example: "Find in contacts Ivan"'],
+    ["bg","Преведи: Намери в контактите Иван"],
+    ["bg","Покажи ми думите Намери Иван в контактите"],
+    ["en","Translate: Find in contacts Ivan"],
+    ["en",'Explain the phrase "Find in contacts Ivan"'],
+    ["bg","Ако можеш, намери Иван в контактите"],
+    ["en","Find John in my contacts if possible"],
+    ["bg","„Намери в контактите Иван“"],
+  ];
+  for(const [exampleIndex,[language,message]] of examples.entries()){
+    assert.equal(parseContactSearchQuery(message),"", message);
+    assert.deepEqual(detectExplicitPersonalToolReads(message),[],message);
+    assert.deepEqual(detectCapabilityRequests(message,{toolInventory:true}),[],message);
+    for(const [index,extra] of [{},{model:"vertex-gemini-3.8-flash"},{council:true,councilProviders:["gemini"]}].entries()){
+      const before=f.calls.length;
+      const r=await f.post(member,"novariumai.com",message,`fixture-text-${language}-${exampleIndex}-${index}`,{...extra,language},cookie);
+      assert.equal(r.status,200,r.text);
+      const done=event(r,"done");
+      assert.notEqual(done.mode,"verified-tool-output");
+      const modelCalls=f.calls.slice(before);
+      assert.ok(modelCalls.length<=1 && modelCalls.every(x=>x.type==="model"),message);
+      assert.doesNotMatch(r.text,/Private contact|Private calendar/);
+    }
+  }
+});
+
+test("quoting only an actual contact name is safe; exact query reaches own Contacts adapter",async t=>{
+  const f=fixture(t);const cookie=await cookieFor(member);
+  for(const [language,message] of [["bg","Намери в контактите „Иван“"],["en",'Find in contacts "Ivan"']]){
+    assert.equal(parseContactSearchQuery(message),language==="en"?"Ivan":"Иван");
+    const before=f.calls.length;
+    const r=await f.post(member,"novariumai.com",message,`fixture-quoted-name-${language}`,{council:true,councilProviders:["gemini"],language},cookie);
+    assert.equal(event(r,"done").mode,"verified-tool-output");
+    assert.deepEqual(f.calls.slice(before).map(x=>[x.type,x.query]),[["contacts",""],["contacts",language==="en"?"Ivan":"Иван"]]);
+  }
+});
+
+test("direct Web search propagates validated English and Bulgarian language to the one budgeted adapter",async t=>{
+  const f=fixture(t);
+  for(const [language,message] of [["en","Search the web for recent news about Plovdiv"],["bg",web]]){
+    const before=f.calls.length,debit=f.reserves.length;
+    const r=await f.post(member,"novariumai.com",message,`fixture-web-language-${language}`,{council:true,councilProviders:["gemini"],language});
+    assert.equal(event(r,"done").mode,"verified-tool-output");
+    const calls=f.calls.slice(before);
+    assert.deepEqual(calls.map(x=>x.type),["web"]);
+    const body=JSON.stringify(calls[0].body);
+    assert.match(body,language==="en"?/use English/u:/use Bulgarian/u);
+    if(language==="en")assert.doesNotMatch(body,/Отговори на български език/u);
+    assert.match(r.text,/Verified synthetic web result/u);
+    assert.equal(f.reserves.length-debit,1);
+  }
+  const {formatWebSearchResult}=await import("../src/services/webSearchService.js");
+  const source={text:"Fixture",sources:[{title:"Source",url:"https://example.test/fixture"}]};
+  assert.equal(formatWebSearchResult(source,{language:"en"}),"Fixture\nSources:\n• [Source](https://example.test/fixture)");
+  assert.equal(formatWebSearchResult(source),"Fixture\nИзточници:\n• [Source](https://example.test/fixture)");
 });
 
 test("pure Orchestra deliberation remains Council; no personal-tool evidence sent", async t=>{

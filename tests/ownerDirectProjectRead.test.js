@@ -59,7 +59,7 @@ function fake(t, overrides = {}) {
       if (u.pathname.endsWith("/fixture-repo")) return Response.json({ full_name: "fixture-owner/fixture-repo", default_branch: "not-main" });
     }
     if (u.hostname === "metadata.google.internal") return Response.json({ access_token: "fixture-token" });
-    if (u.hostname === "logging.googleapis.com") return Response.json({ entries: [{ timestamp: "2026-12-27T13:00:00Z", severity: "ERROR", textPayload: "failed step secret fixture@example.test", resource: { labels: { revision_name: "fixture-revision", build_id: "fixture-build-id" } } }] });
+    if (u.hostname === "logging.googleapis.com") return Response.json({ entries: overrides.logs || [{ timestamp: "2026-12-27T13:00:00Z", severity: "ERROR", textPayload: "failed step secret fixture@example.test", resource: { labels: { revision_name: "fixture-revision", build_id: "fixture-build-id" } } }] });
     throw new Error(`Unexpected synthetic outbound request: ${u.hostname}${u.pathname}`);
   });
   return calls;
@@ -227,6 +227,43 @@ test("framed metadata only log prompt uses real adapter once even with model/Orc
   assert.match(consumer.text, /owner-read-unavailable/u);
   assert.deepEqual(calls, []);
   for (const spy of billing) assert.equal(spy.mock.callCount(), 0);
+});
+
+test("exact user's framed log command with optional ти and whole Markdown bold uses only metadata tool, across host gates", async t => {
+  const logs = [
+    { timestamp:"2026-12-27T13:00:00Z", severity:"ERROR", textPayload:"fixture hidden one", resource:{labels:{build_id:"fixture-build-id-one", revision_name:"fixture-revision"}} },
+    { timestamp:"2026-12-27T12:00:00Z", severity:"WARNING", textPayload:"fixture hidden two", resource:{labels:{build_id:"fixture-build-id-two", revision_name:"fixture-revision"}} },
+    { timestamp:"2026-12-27T11:00:00Z", severity:"INFO", textPayload:"fixture hidden three", resource:{labels:{build_id:"fixture-build-id-three", revision_name:"fixture-revision"}} },
+  ];
+  const calls = fake(t,{logs});
+  const actual = framedLogPrompt.replace("не е достъпен в чата", "не ти е достъпен в чата");
+  for (const [i, text] of [actual, `**${actual}**`].entries()) {
+    const reply = await post("cloudaicore.com", text, "actual-framed-" + i, "owner", {
+      council: true, councilProviders: ["openai", "gemini", "vertex-open", "claude"],
+    }).expect(200);
+    assert.match(reply.text, /verified-tool-output/u);
+    for (const log of logs) {
+      assert.ok(reply.text.includes(log.resource.labels.build_id));
+      assert.ok(reply.text.includes(log.timestamp.slice(0,19)));
+      assert.ok(reply.text.includes(log.severity));
+    }
+    assert.match(reply.text, /0 единици/u);
+    assert.doesNotMatch(reply.text, /fixture hidden|fixture-revision|failed step|fixture@example.test|"mode":"council"/u);
+    assert.deepEqual(calls.map(x => x.host), ["metadata.google.internal", "logging.googleapis.com"]);
+    assert.equal(calls[1].body.pageSize, 3);
+    assert.match(calls[1].body.filter, /resource.type="build"/u);
+    assert.doesNotMatch(calls[1].body.filter, /resource.labels.build_id/u);
+    calls.length = 0;
+    const consumer = await post("novariumai.com", text, "actual-framed-consumer-" + i, "owner", { council: true }).expect(200);
+    assert.match(consumer.text, /owner-read-unavailable/u);
+    await post("cloudaicore.com", text, "actual-framed-member-" + i, "member", { council: true }).expect(403);
+    assert.deepEqual(calls, []);
+  }
+  for(const [i,text] of [`**${actual}`, `${actual}**`, `Цитирай "${actual}"`, `"${actual}"`, "```"+actual+"```", `**${actual}** Изтрий репото.`, `**${actual.replace("source=build","source=build, includeText=true")}**`].entries()) {
+    const denied=await post("cloudaicore.com",text,"actual-framed-denied-"+i,"owner",{council:true,councilProviders:["openai","gemini"]}).expect(400);
+    assert.equal(denied.body.code,"RUNTIME_LOGS_INVALID_FILTER");
+    assert.deepEqual(calls,[]);
+  }
 });
 
 test("framed malformed, mixed, conditional or quoted calls never execute or invoke model", async t => {

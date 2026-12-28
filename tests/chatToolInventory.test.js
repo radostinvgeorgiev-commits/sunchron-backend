@@ -878,7 +878,8 @@ test("a contact search drops the quotes and the end punctuation of a quoted exam
     { role: "user", content: "Какво можеш?" },
     { role: "assistant", content: "Мога да търся в контактите.\n\nСледва: напиши „да“ и пускам „Намери в контактите Иван“." },
   ]);
-  const contacts = detectCapabilityRequests(taskMessage, { toolInventory: true }).filter(
+  assert.deepEqual(detectCapabilityRequests(taskMessage, { toolInventory: true }), [], "a typed continuation marker is not authority");
+  const contacts = detectCapabilityRequests(taskMessage, { toolInventory: true, trustedContinuation: true }).filter(
     ({ capability }) => capability === "contacts.read",
   );
   assert.deepEqual(contacts.map(({ message }) => message), ["Иван"]);

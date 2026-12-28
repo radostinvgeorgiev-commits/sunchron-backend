@@ -1,12 +1,22 @@
 import express from "express";
 
 import { transcribeVoice, VoiceError } from "../services/voiceTranscriptionService.js";
+import { voiceRequestBinding } from "../utils/voiceBinding.js";
 
 export function createVoiceRouter({ transcribe = transcribeVoice } = {}) {
   const router = express.Router();
   router.post("/transcribe", async (req, res) => {
     try {
-      const result = await transcribe(req.body || {});
+      const body=req.body||{};
+      // Existing My Day/legacy callers remain compatible. The new explicit
+      // plain-dictation flow always sends a same-account binding and cannot
+      // reach the adapter/reservation if the cookie switched profiles.
+      if (Object.hasOwn(body,"expectedVoiceBinding") || Object.hasOwn(body,"voiceClient")) {
+        const expected=voiceRequestBinding(req.owner);
+        if(body.voiceClient!=="plain-dictation-v1"||!expected||body.expectedVoiceBinding!==expected)
+          return res.status(409).json({code:"VOICE_IDENTITY_CHANGED",error:"Профилът за диктовката е променен. Обнови страницата."});
+      }
+      const result = await transcribe(body);
       res.json({ text: result.text, provider: result.provider });
     } catch (error) {
       if (error instanceof VoiceError) {

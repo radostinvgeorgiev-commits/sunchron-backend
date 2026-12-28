@@ -50,6 +50,7 @@ import { logSafeError } from "../utils/safeLogging.js";
 import { afterSignInPath, clearAfterSignInCookie } from "../middleware/signInFirst.js";
 import { signInFinishesWhereStarted } from "../middleware/startOnCallbackOrigin.js";
 import { recordActivity } from "../services/activityService.js";
+import { voiceRequestBinding } from "../utils/voiceBinding.js";
 import { revokePushOnLogout, PUSH_DEVICE_COOKIE } from "../services/pushNotificationService.js";
 
 const router = express.Router();
@@ -100,6 +101,7 @@ router.get("/session", async (req, res) => {
             // Opaque current DM handle from the same verified owner mapping.
             // Used only to fence the shell against a later cookie/account change.
             dmHandle: directMessageHandleForOwner(identity),
+            voiceBinding: voiceRequestBinding(identity),
           }
         : null,
     });

@@ -68,6 +68,7 @@ test("owner explicit latest merged PR/main SHA uses only exact real read adapter
   const calls = fake(t);
   const r = await post("cloudaicore.com", prompt, "fixture-owner-main").expect(200);
   assert.match(r.text, /"mode":"verified-tool-output"/u);
+  assert.match(r.text, /"avatarContractVersion":1/u);
   assert.match(r.text, /"ok":true/u);
   assert.ok(r.text.includes(fullSha));
   assert.ok(r.text.includes(mergeSha));

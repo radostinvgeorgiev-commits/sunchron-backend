@@ -45,3 +45,16 @@ Logging. Verify ask-only/member denial, no text in returned or persisted
 results, and ordinary provider attribution. Automated tests mock provider and
 logging calls and cannot establish deployed provider availability, real OAuth
 client support, billing, cloud permission or successful live data access.
+
+## Един и същ аватар и AI CORE
+
+[AVATAR_CORE_CONTRACT.md](AVATAR_CORE_CONTRACT.md) е каноничният договор и за
+съществуващия AI CORE / ChatGPT конектор. Чатът и пълният MCP използват
+съществуващите planner, Task Orchestrator, Capability Engine и памет по
+удостоверен акаунт; конекторът не е отделен аватар или копие на паметта.
+Типизираният директен dispatch в сайта е първият проверим срез, а
+специфичните MCP OAuth/scopes, разрешения, превключватели, потвърждения,
+бюджет и по-строгият metadata-only резултат за логове остават непроменени.
+Този договор не активира нови OAuth scopes, plugin настройки, постоянен
+обратен канал към външен асистент или привилегирован достъп за потребители.
+Реалната двупосочна съвместимост и всяка нова връзка са отделно приемане.

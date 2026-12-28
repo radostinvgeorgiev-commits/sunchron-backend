@@ -61,6 +61,7 @@ test("same owner/public, consumer member, every model or Orchestra: one actual t
       const before=todoSpy.mock.callCount();
       const p=await post(host,identity,"Покажи задачите ми",session,choice).expect(200);
       assert.match(p.text,/"mode":"verified-tool-output"/u);
+      assert.match(p.text,/"avatarContractVersion":1/u);
       assert.ok(p.text.includes("Тестова задача "+which));
       assert.ok(!p.text.includes("Тестова задача "+other));
       assert.equal(todoSpy.mock.callCount(),before+1);
@@ -69,6 +70,7 @@ test("same owner/public, consumer member, every model or Orchestra: one actual t
       const n=librarianSpy.mock.callCount();
       const r=await post(host,identity,"Провери библиотеката",session+"-l",choice).expect(200);
       assert.match(r.text,/"mode":"avatar-librarian"/u);
+      assert.match(r.text,/"avatarContractVersion":1/u);
       assert.equal(r.headers["x-novarium-transient-reply"],"librarian");
       assert.ok(r.text.includes("тестово "+food+" "+which));
       assert.ok(!r.text.includes("тестово "+otherFood+" "+other));
@@ -181,4 +183,34 @@ test("failed local reads are truthful and audited without private task/excerpt d
   assert.match(stillRead.text,/"ok":true/u);
   assert.equal(model.mock.callCount(),0);
   for(const spy of billing)assert.equal(spy.mock.callCount(),0);
+});
+
+test("ordinary Council discussion remains the selected-model consultation, not direct read on either surface", async t=>{
+  const previous={};
+  for(const [key,value] of Object.entries({VERTEX_AI_ENABLED:"true",VERTEX_AI_PROJECT_ID:"novarium-test",GEMINI_API_KEY:"fixture-only"})){
+    previous[key]=process.env[key];process.env[key]=value;
+  }
+  t.after(()=>{for(const [key,value] of Object.entries(previous))if(value===undefined)delete process.env[key];else process.env[key]=value});
+  const read=t.mock.method(getPersonalTodoService(),"list",()=>{throw Error("no todo read in discussion")});
+  const lib=t.mock.method(getLibrarian(),"review",()=>{throw Error("no Library read in discussion")});
+  const calls=[];
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    const hostname=new URL(url).hostname;
+    assert.equal(hostname,"generativelanguage.googleapis.com");
+    calls.push(JSON.parse(options.body));
+    return Response.json({candidates:[{content:{parts:[{text:"Fixture advice for restaurant planning."}]}}]});
+  });
+  const plans=getProductPlansService();
+  const reserve=t.mock.method(plans,"reserve",async()=> "fixture-reservation");
+  t.mock.method(plans,"usage",async()=>({remaining:100}));
+  for(const [i,[host,identity]] of [[hostA,a],[hostB,b],[hostB,a]].entries()){
+    const response=await post(host,identity,"Как да планирам ресторант?", "core-discussion-"+i,{council:true,councilProviders:["gemini-api"],model:"auto"}).expect(200);
+    assert.match(response.text,/"mode":"council"/u);
+    assert.match(response.text,/Fixture advice for restaurant planning/u);
+    assert.doesNotMatch(response.text,/avatarContractVersion|verified-tool-output/u);
+  }
+  assert.equal(calls.length,3);
+  assert.equal(reserve.mock.callCount(),1);
+  assert.equal(reserve.mock.calls[0].arguments[0].memoryOwnerId,b.memoryOwnerId);
+  assert.equal(read.mock.callCount(),0);assert.equal(lib.mock.callCount(),0);
 });

@@ -1,5 +1,6 @@
 import { isWorkCenterRequest, ownerWorkAllowed, ownerToolIdentity } from "../middleware/ownerWorkCenter.js";
 import { RUNTIME_LOG_CAPABILITY, RuntimeLogError, validateRuntimeLogInput } from "../services/runtimeLogService.js";
+import { isDirectProjectReadCapability, resolveDirectReadIntent, authorizeDirectRead, validateDirectReadInput, inspectDirectReadSwitches, executeDirectReadPlan, executeDirectLibrarianRead } from "../services/directReadIntentService.js";
 import { detectRuntimeLogRequest, mentionsRuntimeLogs } from "../services/runtimeLogIntent.js";
 import { analyzeOwnerRepositoryFile, isOwnerRepositoryAnalysisIntent, OwnerRepositoryAnalysisError, REPO_ANALYSIS_HELP } from "../services/ownerRepositoryAnalysisService.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -1867,10 +1868,6 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
 // These are direct, current-turn project reads, not a planner suggestion or
 // permission to execute a "yes". Only the existing owner work-center may
 // run them. The generic detector remains available for mixed/user tools.
-const DIRECT_PROJECT_READS = new Set([
-  "code.read", "code.task-status", "code.copilot-task-status",
-  "infrastructure.googlecloud.read", RUNTIME_LOG_CAPABILITY,
-]);
 const PROJECT_READ_VERB = /^(?:(?:моля|please)[,\s]+)?(?:(?:може\s+ли\s+да|можеш\s+ли\s+да|can\s+you|could\s+you)\s+)?(?:провери|покажи|прочети|изброй|дай|виж|read|show|check|list|get|fetch)\s+/iu;
 const PROJECT_READ_OBJECT = /^(?:(?:ми|ме|me|the|only|само|реално|актуалн[а-я]*|точн[а-я]*)\s+)*(?:(?:за\s+четене|read[\s-]*only)\s+)?(?:(?:последн[а-я]*|най-нов[а-я]*|текущ[а-я]*|активн[а-я]*|latest|last|current|active|статус(?:а|ът)?|състояние(?:то)?|обзор|overview|sha|commit|комит[а-я]*|сл[яе]т[а-я]*|merged|merge)\s+(?:(?:на|of|в|от|for)\s+)?)*(?:github|ги[тд][\s-]*хъб|(?:pull[\s-]*request|pr)(?=\s|#|$)|main\b|cloud\s*run|google\s*cloud|хранилище(?:то)?\b)/iu;
 const READ_ONLY_TRAILER = /^(?:само\s+(?:за\s+)?четене|без\s+(?:кодови\s+)?промени|не\s+прави\s+(?:никакви\s+)?промени|не\s+използвай\s+други\s+инструменти|read[\s-]*only|no\s+changes|do\s+not\s+make\s+changes)[.!?\s]*$/iu;
@@ -2013,7 +2010,7 @@ export function detectExplicitOwnerReadRequests(message) {
     if ((!explicitTool && (!verb || !PROJECT_READ_OBJECT.test(part.slice(verb[0].length)))) ||
         /(?:изпрати|публикувай|стартирай|задействай|изтрий|промени|възложи|send\s+|publish|delete\s+|trigger|deploy\s+now)/iu.test(part)) return [];
     const detected = detectCapabilityRequests(part, { toolInventory: true });
-    if (!detected.length || detected.some(({ capability }) => !DIRECT_PROJECT_READS.has(capability)))
+    if (!detected.length || detected.some(({ capability }) => !isDirectProjectReadCapability(capability)))
       return [];
     requests.push(...detected);
   }
@@ -3839,32 +3836,41 @@ router.post("/chat", async (req, res) => {
   // sending their query or returned data to a planner or model on this turn. This also keeps
   // the primary avatar's clarification, Council and generic status paths
   // from replacing a log read with an unrelated probe.
-  const framedLog = !image && !councilIntentId && !rewrite ? framedOwnerLogRead(cleanMessage) : null;
-  if (framedLog?.invalid) {
-    // Invalid framed requests are not sent to Council or a paid fallback.
-    return res.status(400).json({ code: "RUNTIME_LOGS_INVALID_FILTER", error: "Невалидна или смесена заявка за логове. Въведи отделно: read_runtime_logs source=build, limit=3, includeText=false." });
+  const directRead = resolveDirectReadIntent({
+    message: cleanMessage, image, rewrite, councilIntentId,
+    detectFramedLog: framedOwnerLogRead,
+    detectProjectReads: detectExplicitOwnerReadRequests,
+    detectLog: detectRuntimeLogRequest,
+    noToolBoundary: hasExplicitNoToolBoundary,
+    declinedLocalRead: declinedPersonalLocalRead,
+    detectLocalRead: detectExplicitPersonalLocalRead,
+  });
+  const directReadAuthorization = {
+    ownerId, toolIdentity, ownerToolsAllowed, isOwnerAccount, workCenter: isWorkCenterRequest(req),
+  };
+  const directReadAccess = () => authorizeDirectRead(directRead, directReadAuthorization);
+  const directReadSwitches = () => inspectDirectReadSwitches(directRead, directReadAuthorization, () => getToolSwitchService().capabilitiesOff(ownerId));
+  if (directRead.kind === "invalid") {
+    // Invalid requests are not sent to Council or a paid fallback.
+    return res.status(400).json({ code: directRead.code, error: "Невалидна или смесена заявка за логове. Въведи отделно: read_runtime_logs source=build, limit=3, includeText=false." });
   }
-  const logRequest = !image && !councilIntentId && !hasExplicitNoToolBoundary(cleanMessage)
-    ? detectRuntimeLogRequest(cleanMessage) : null;
-  const directProjectReads = !image && !councilIntentId && !rewrite
-    ? detectExplicitOwnerReadRequests(cleanMessage) : [];
-  const readRequests = directProjectReads.length ? directProjectReads : logRequest ? [logRequest] : [];
-  if (readRequests.length) {
-    const readingLogs = readRequests.some(({ capability }) => capability === RUNTIME_LOG_CAPABILITY);
-    if (!ownerToolsAllowed) {
-      if (isOwnerAccount && !isWorkCenterRequest(req)) {
+  if (directRead.kind === "owner-project-read") {
+    const { requests: readRequests, readingLogs } = directRead;
+    const access = directReadAccess();
+    if (!access.allowed) {
+      if (access.redirectOwner) {
         sendOwnerReadUnavailable(res, language);
         return;
       }
-      return res.status(403).json({
+      return res.status(access.status).json({
         error: readingLogs ? "Логовете са достъпни само за собственика." : "Инструментите за проекта са достъпни само за собственика.",
-        code: readingLogs ? "RUNTIME_LOGS_FORBIDDEN" : "OWNER_WORK_CENTER_REQUIRED",
+        code: access.code,
       });
     }
     // Fail closed on any invalid filter before dispatching GitHub, Cloud
     // metadata, or another adapter in the same compound request.
     try {
-      for (const read of readRequests) if (read.capability === RUNTIME_LOG_CAPABILITY) validateRuntimeLogInput(read.input);
+      validateDirectReadInput(directRead);
     } catch (error) {
       if (error instanceof RuntimeLogError && error.status === 400)
         return res.status(400).json({ error: error.message, code: error.code });
@@ -3872,18 +3878,16 @@ router.post("/chat", async (req, res) => {
     }
     let result;
     try {
-      const off = await getToolSwitchService().capabilitiesOff(ownerId);
-      if (off.unavailable) return res.status(503).json({ error: "Няма достъп до настройките на инструментите.", code: "TOOL_SWITCH_UNAVAILABLE" });
-      const blocked = readRequests.find(({ capability }) => off.has(capability));
-      if (blocked) {
-        return res.status(403).json({ error: `${capabilityLabel(blocked.capability)} е разкачен в „Инструменти“.`, code: "TOOL_SWITCHED_OFF" });
-      }
-      result = await orchestrateTask({
-        message: cleanMessage,
-        fallbackRequests: readRequests,
-        planningAllowed: false,
+      const switches = await directReadSwitches();
+      if (!switches.allowed) return res.status(switches.status).json({
+        code: switches.code, error: switches.capability
+          ? `${capabilityLabel(switches.capability)} е разкачен в „Инструменти“.`
+          : "Няма достъп до настройките на инструментите.",
+      });
+      result = await executeDirectReadPlan(directRead, {
+        message: cleanMessage, authorization: directReadAuthorization,
         executeFn: executeCapability,
-        executionContext: { ownerId, identity: req.owner, githubSessionId, sessionId: cleanSessionId, language, runtimeLogReadAuthorized: readingLogs },
+        executionContext: { ownerId, identity: toolIdentity, githubSessionId, sessionId: cleanSessionId, language, runtimeLogReadAuthorized: readingLogs },
         audit: auditAction,
       });
     } catch (error) {
@@ -3914,7 +3918,7 @@ router.post("/chat", async (req, res) => {
       // Metadata only: client history may retain this receipt, never the text.
       ...(receipt ? { transientReceipt: receipt } : {}),
       ok: result.task.status !== "failed",
-      mode: "verified-tool-output",
+      mode: "verified-tool-output", avatarContractVersion: directRead.contractVersion,
       capabilities: readRequests.map(({ capability }) => capability),
       task: result.task,
       ...getConversationPersistenceMetadata(persisted),
@@ -3922,15 +3926,14 @@ router.post("/chat", async (req, res) => {
     res.end();
     return;
   }
-  if (!image && !councilIntentId && !rewrite && declinedPersonalLocalRead(cleanMessage)) {
+  if (directRead.kind === "declined-personal-read") {
     startEventStream(res, { noStore: true });
     writeEvent(res, "token", { token: useEnglishReplyFallback(language) ? "No personal tool was called." : "Не е използван личен инструмент." });
-    writeEvent(res, "done", { ok: true, mode: "personal-read-not-requested", capabilities: [], conversationPersisted: false });
+    writeEvent(res, "done", { ok: true, mode: "personal-read-not-requested", avatarContractVersion: directRead.contractVersion, capabilities: [], conversationPersisted: false });
     res.end();
     return;
   }
-  const personalLocalRead = !image && !councilIntentId && !rewrite
-    ? detectExplicitPersonalLocalRead(cleanMessage) : null;
+  const personalLocalRead = directRead.kind === "personal-local-read" ? directRead.local : null;
   const localReadLabel = councilRequested
     ? (useEnglishReplyFallback(language) ? "Verified personal read, not an Orchestra consultation. No models called; 0 units.\n\n" : "Проверка с личния инструмент, не с Оркестър. Без заявки към модели; 0 единици.\n\n")
     : "";
@@ -3947,25 +3950,32 @@ router.post("/chat", async (req, res) => {
   if (personalLocalRead) {
     // All personal local data uses the authenticated tenant, including the
     // same owner on the consumer host. No request-body owner/role is accepted.
-    const cap = personalLocalRead === "librarian" ? "memory.read" : personalLocalRead;
-    if (!ownerId || !filterCapabilityRequestsForIdentity([{ capability: cap }], toolIdentity).length) {
-      await auditPersonalRead("deny", "failed", "PERSONAL_READ_FORBIDDEN");
-      return res.status(403).json({ code: "PERSONAL_READ_FORBIDDEN", error: "Необходим е собствен удостоверен профил." });
+    const access = directReadAccess();
+    if (!access.allowed) {
+      await auditPersonalRead("deny", "failed", access.code);
+      return res.status(access.status).json({ code: access.code, error: "Необходим е собствен удостоверен профил." });
     }
   }
   if (personalLocalRead === "todos.read") {
     let result;
     try {
-      const off = await getToolSwitchService().capabilitiesOff(ownerId);
-      if (off.unavailable) {
-        await auditPersonalRead("deny", "failed", "TOOL_SWITCH_UNAVAILABLE");
-        return res.status(503).json({ error: "Няма достъп до настройките на инструментите.", code: "TOOL_SWITCH_UNAVAILABLE" });
+      const switches = await directReadSwitches();
+      if (!switches.allowed) {
+        await auditPersonalRead("deny", "failed", switches.code);
+        return res.status(switches.status).json({ code: switches.code, error: switches.capability
+          ? "„Моите задачи“ е разкачен в „Инструменти“."
+          : "Няма достъп до настройките на инструментите." });
       }
-      if (off.has("todos.read")) {
-        await auditPersonalRead("deny", "failed", "TOOL_SWITCHED_OFF");
-        return res.status(403).json({ code: "TOOL_SWITCHED_OFF", error: "„Моите задачи“ е разкачен в „Инструменти“." });
-      }
-      result = await executeCapability("todos.read", { ownerId, identity: toolIdentity, message: cleanMessage, sessionId: cleanSessionId, language });
+      // Use the same task orchestrator as owner capability reads, but no
+      // planner, no durable task and no duplicate audit. The personal read
+      // keeps the existing minimal outcome-only audit below.
+      const execution = await executeDirectReadPlan(directRead, {
+        message: cleanMessage, authorization: directReadAuthorization, executeFn: executeCapability,
+        executionContext: { ownerId, identity: toolIdentity, sessionId: cleanSessionId, language },
+      });
+      const step = execution.results[0];
+      if (step?.status !== "fulfilled" || execution.results.length !== 1) throw step?.error || new Error("PERSONAL_READ_UNAVAILABLE");
+      result = step.result;
     } catch (error) {
       logSafeError("[Personal todo read] Request failed", error);
       await auditPersonalRead("deny", "failed", "PERSONAL_READ_UNAVAILABLE");
@@ -3976,7 +3986,7 @@ router.post("/chat", async (req, res) => {
     const persisted = await saveConversationTurnBestEffort(cleanSessionId, cleanMessage, reply, ownerId);
     startEventStream(res, { noStore: true });
     writeEvent(res, "token", { token: localReadLabel + reply });
-    writeEvent(res, "done", { ok: true, mode: "verified-tool-output", capabilities: ["todos.read"], ...getConversationPersistenceMetadata(persisted) });
+    writeEvent(res, "done", { ok: true, mode: "verified-tool-output", avatarContractVersion: directRead.contractVersion, capabilities: ["todos.read"], ...getConversationPersistenceMetadata(persisted) });
     res.end();
     return;
   }
@@ -3987,7 +3997,14 @@ router.post("/chat", async (req, res) => {
     let reply, receipt;
     let ok = false;
     try {
-      const review = await getLibrarian().review(ownerId);
+      // Memory is always on under its own settings; the typed read
+      // contract still checks the same account and consumes once.
+      const switches = await directReadSwitches();
+      if (!switches.allowed) throw new Error("LIBRARIAN_UNAVAILABLE");
+      const review = await executeDirectLibrarianRead(directRead, {
+        authorization: directReadAuthorization,
+        review: ownId => getLibrarian().review(ownId),
+      });
       receipt = english
         ? `Library review: ${review.total} checked; ${review.candidates.length} review suggestions shown. Private excerpts not saved.`
         : `Преглед на Библиотеката: ${review.total} проверени; ${review.candidates.length} предложения за преглед. Личните откъси не са запазени.`;
@@ -4013,7 +4030,7 @@ router.post("/chat", async (req, res) => {
       : "";
     writeEvent(res, "token", { token: label + reply });
     writeEvent(res, "done", {
-      ok, mode: "avatar-librarian", transientReply: "librarian", contextExcluded: true,
+      ok, mode: "avatar-librarian", avatarContractVersion: directRead.contractVersion, transientReply: "librarian", contextExcluded: true,
       ...(ok ? { transientReceipt: receipt } : { errorCode: "LIBRARIAN_UNAVAILABLE" }),
       ...getConversationPersistenceMetadata(persisted),
     });
@@ -4061,7 +4078,7 @@ router.post("/chat", async (req, res) => {
     const { step } = shortContinuation(cleanMessage, storedAvatarHistory);
     if (step && !isGitHubWriteRequest(step) &&
         (mentionsRuntimeLogs(step) || detectCapabilityRequests(step, { offer: true, toolInventory: true })
-          .some(({ capability }) => DIRECT_PROJECT_READS.has(capability)))) {
+          .some(({ capability }) => isDirectProjectReadCapability(capability)))) {
       sendOwnerReadUnavailable(res, language);
       return;
     }

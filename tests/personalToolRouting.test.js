@@ -1,0 +1,220 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import express from "express";
+import request from "supertest";
+import { GoogleAuth } from "google-auth-library";
+
+Object.assign(process.env, {
+  NODE_ENV:"test", MEMORY_BACKEND:"local", PERSISTENCE_BACKEND:"local",
+  AI_CORE_PROVIDER:"vertex-gemini", VERTEX_AI_ENABLED:"true", VERTEX_AI_PROJECT_ID:"fixture-personal-tools",
+  VERTEX_AI_LOCATION:"global", VERTEX_AI_MODEL:"gemini-3.8-flash",
+  GOOGLE_CLIENT_ID:"fixture-google-client", GOOGLE_CLIENT_SECRET:"fixture-not-a-secret",
+  GOOGLE_REDIRECT_URI:"https://novarium.test/api/google/callback",
+});
+const { default: router, detectExplicitPersonalToolReads } = await import("../src/routes/chat.js");
+const { createSession, GOOGLE_MEMBER_SCOPES, resetGoogleSessionsForTests, encryptGoogleSession, googleAccountKey, setFirestoreGoogleSessionStoreForTests } = await import("../src/services/googleDriveService.js");
+const { getProductPlansService, ProductError } = await import("../src/services/productPlansService.js");
+const { createPublicAiBudgetContext } = await import("../src/services/publicAiBudget.js");
+const { listConversationMessages } = await import("../src/services/memoryService.js");
+const { setFirestoreTaskRunStoreForTests } = await import("../src/services/taskRunService.js");
+const { setToolSwitchServiceForTests } = await import("../src/services/toolSwitchService.js");
+
+const identity = (role, tag) => ({ id:tag, role, authProvider:"identity-platform", memoryOwnerId:"identity-platform:fixture-personal-tools-"+tag });
+const member = identity("member", "member");
+const owner = identity("owner", "owner");
+const other = identity("member", "other");
+const vertexPath = "/v1/projects/fixture-personal-tools/locations/global/publishers/google/models/gemini-3.8-flash:generateContent";
+async function cookieFor(user, scopes = GOOGLE_MEMBER_SCOPES) {
+  const claims=Buffer.from(JSON.stringify({sub:user.id+"-sub",email:user.id+"@example.test",email_verified:true,aud:process.env.GOOGLE_CLIENT_ID,iss:"accounts.google.com"})).toString("base64url");
+  return createSession({access_token:"fixture-"+user.id,expires_in:3600,scope:scopes.join(" "),id_token:`e30.${claims}.signature`}, user);
+}
+function fixture(t, { blockBudget = false, switched = false } = {}) {
+  const calls=[], reserves=[], prechecks=[];
+  t.mock.method(GoogleAuth.prototype,"getClient",async()=>({getRequestHeaders:async()=>({Authorization:"Bearer fixture"})}));
+  t.mock.method(getProductPlansService(),"usage",async()=>{prechecks.push("usage");return{remaining:100}});
+  t.mock.method(getProductPlansService(),"useFreeChat",async()=>{prechecks.push("free");return false});
+  resetGoogleSessionsForTests();
+  const runs=new Map();
+  setFirestoreTaskRunStoreForTests({
+    get:async id=>runs.has(id)?{id,data:structuredClone(runs.get(id))}:null,
+    set:async(id,data)=>void runs.set(id,structuredClone(data)),
+    listByOwner:async(hash,limit=100)=>[...runs].filter(([,data])=>data.ownerHash===hash).slice(0,limit).map(([id,data])=>({id,data:structuredClone(data)})),
+  });
+  if (switched) setToolSwitchServiceForTests({capabilitiesOff:async()=>new Set(["calendar.read"])});
+  t.after(()=>{resetGoogleSessionsForTests();setToolSwitchServiceForTests(null);setFirestoreTaskRunStoreForTests(null)});
+  t.mock.method(globalThis,"fetch",async(raw,opts={})=>{
+    const url=new URL(String(raw));
+    assert.equal(url.protocol,"https:");
+    assert.ok(!url.username&&!url.password&&!url.port&&!url.hash);
+    if(url.origin==="https://www.googleapis.com" && url.pathname==="/calendar/v3/calendars/primary/events"){
+      const header=new Headers(opts.headers);
+      const marker=header.get("authorization")?.endsWith("fixture-owner")?"owner":"member";
+      calls.push({type:"calendar",marker,timeMin:url.searchParams.get("timeMin"),timeMax:url.searchParams.get("timeMax")});
+      return Response.json({items:[{id:"fixture-event",summary:"Private calendar "+marker,start:{dateTime:"2026-09-01T10:00:00+03:00"},end:{dateTime:"2026-09-01T11:00:00+03:00"}}]});
+    }
+    if(url.origin==="https://people.googleapis.com" && url.pathname==="/v1/people:searchContacts"){
+      const query=url.searchParams.get("query"),header=new Headers(opts.headers);
+      const marker=header.get("authorization")?.endsWith("fixture-owner")?"owner":"member";
+      calls.push({type:"contacts",marker,query});
+      return Response.json({results:query?[{person:{resourceName:"people/fixture",names:[{displayName:"Private contact "+marker}],emailAddresses:[{value:marker+"@example.test"}]}}]:[]});
+    }
+    if(url.origin==="https://aiplatform.googleapis.com"&&url.pathname===vertexPath&&!url.search){
+      const body=JSON.parse(opts.body||"{}");
+      const type=body.tools?.some(x=>x.googleSearch)?"web":"model";
+      calls.push({type,body});
+      if(body.generationConfig?.responseMimeType==="application/json") return Response.json({candidates:[{content:{parts:[{text:'{"action":"none","calls":[]}'}]}}]});
+      return Response.json({modelVersion:"gemini-3.8-flash",candidates:[{content:{parts:[{text:type==="web"?"Verified synthetic web result":"Synthetic Council answer"}]},finishReason:"STOP"}]});
+    }
+    throw new Error("Blocked non-fixture endpoint");
+  });
+  const post=async(user, host, message, sessionId, extra={},cookie="")=>{
+    const app=express().use(express.json(),(req,_res,next)=>{req.owner=user;next()},createPublicAiBudgetContext({reserve:async(_id,credits,detail)=>{
+      reserves.push({credits,provider:detail?.provider});
+      if(blockBudget) throw new ProductError("Нямаш достатъчно AI единици.","AI_CREDITS_EXHAUSTED",402);
+      return "fixture";
+    }}),router);
+    const req=request(app).post("/chat").set("Host",host);
+    if(cookie) req.set("Cookie","synchron_google_session="+cookie);
+    return req.send({message,sessionId,primaryAvatar:true,model:"auto",...extra});
+  };
+  return {calls,reserves,prechecks,post};
+}
+function event(response,name) {
+  const match=response.text.match(new RegExp(`event: ${name}\\ndata: (.+)\\n\\n`,"u"));
+  assert.ok(match,response.text);
+  return JSON.parse(match[1]);
+}
+const calendar = "Покажи календара ми", contacts = "Намери в контактите Иван", web = "Потърси в интернет новини за Пловдив";
+
+test("explicit single reads execute once across Auto, manual and Orchestra, with no private result in a model or server history", async t=>{
+  const f=fixture(t);
+  for (const [user,host] of [[owner,"cloudaicore.com"],[member,"novariumai.com"]]) {
+    const cookie=await cookieFor(user);
+    for(const [mode,opts] of [["auto",{}],["manual",{model:"vertex-gemini-3.8-flash"}],["council",{council:true,councilProviders:["gemini"]}]]) {
+      for(const [kind,message,expected] of [["calendar",calendar,"Private calendar "],["contacts",contacts,"Private contact "],["web",web,"Verified synthetic web result"]]){
+        const before=f.calls.length, debit=f.reserves.length, pre=f.prechecks.length;
+        const id=`fixture-${user.id}-${mode}-${kind}`;
+        const response=await f.post(user,host,message,id,opts,cookie);
+        assert.equal(response.status,200,response.text);
+        const done=event(response,"done");
+        assert.equal(done.ok,true,response.text);
+        assert.equal(done.mode,"verified-tool-output");
+        assert.equal(done.task.verified,true);
+        assert.ok(done.taskRunId);
+        assert.equal(done.council,undefined);
+        assert.match(event(response,"token").token,new RegExp(expected+(kind==="web"?"":user.id)));
+        assert.deepEqual(f.calls.slice(before).map(x=>x.type),kind==="contacts"?["contacts","contacts"]:[kind]);
+        assert.equal(f.reserves.length-debit,user.role==="member"&&kind==="web"?1:0);
+        assert.equal(f.prechecks.length,pre);
+        if(kind!=="web"){
+          assert.equal(done.contextExcluded,true);
+          const stored=await listConversationMessages(id,undefined,user.memoryOwnerId);
+          assert.doesNotMatch(JSON.stringify(stored),/Private calendar|Private contact/);
+        }
+      }
+    }
+  }
+  assert.ok(f.calls.every(x=>x.type!=="model"));
+});
+
+test("explicit tomorrow calendar read keeps the exact Sofia day, not the generic upcoming window", async t=>{
+  const f=fixture(t);
+  const cookie=await cookieFor(member);
+  const message="Използвай инструмента за календара и покажи срещите ми утре";
+  const request=detectExplicitPersonalToolReads(message)[0];
+  assert.match(request.input.date,/^\d{4}-\d{2}-\d{2}$/u);
+  const r=await f.post(member,"novariumai.com",message,"fixture-tomorrow",{council:true,councilProviders:["gemini"]},cookie);
+  assert.equal(event(r,"done").mode,"verified-tool-output");
+  assert.equal(f.calls.length,1);
+  assert.equal(f.calls[0].type,"calendar");
+  assert.ok(f.calls[0].timeMin.startsWith(request.input.date+"T00:00:00"));
+  assert.ok(f.calls[0].timeMax.includes("T00:00:00"));
+  assert.equal(f.reserves.length,0);
+});
+
+test("no connection, other account cookie, and disabled tools are blocked without a model or budget",async t=>{
+  const f=fixture(t);
+  const cookie = await cookieFor(owner);
+  for(const [user,host,cookieValue] of [[other,"novariumai.com",""],[other,"novariumai.com",cookie]]){
+    const r=await f.post(user,host,calendar,"fixture-block-"+cookieValue.length,{council:true,councilProviders:["gemini"]},cookieValue);
+    const done=event(r,"done");
+    assert.equal(done.ok,false);assert.equal(done.errorCode,"CONNECT_REQUIRED");assert.deepEqual(done.capabilities,[]);
+    assert.match(r.text,/Свържи Google/u);
+  }
+  setToolSwitchServiceForTests({capabilitiesOff:async()=>new Set(["calendar.read"])});
+  const blocked=await f.post(owner,"cloudaicore.com",calendar,"fixture-off",{council:true},cookie);
+  assert.equal(event(blocked,"done").errorCode,"TOOL_SWITCHED_OFF");
+  setToolSwitchServiceForTests({capabilitiesOff:async()=>Object.assign(new Set(["calendar.read"]),{unavailable:true})});
+  const unknown=await f.post(owner,"cloudaicore.com",calendar,"fixture-unknown",{},cookie);
+  assert.equal(event(unknown,"done").errorCode,"TOOL_SWITCH_UNAVAILABLE");
+  assert.deepEqual(f.calls,[]);assert.deepEqual(f.reserves,[]);assert.deepEqual(f.prechecks,[]);
+});
+
+test("missing requested Google scope returns the exact existing permission blocker, not a model", async t=>{
+  const f=fixture(t);
+  const cookie=await cookieFor(member, GOOGLE_MEMBER_SCOPES.filter(scope=>!scope.endsWith("/contacts")));
+  const r=await f.post(member,"novariumai.com",contacts,"fixture-scope",{council:true,councilProviders:["gemini"]},cookie);
+  const done=event(r,"done");
+  assert.equal(done.ok,false);
+  assert.equal(done.errorCode,"GOOGLE_SCOPE_REQUIRED");
+  assert.match(r.text,/Google Contacts/u);
+  assert.deepEqual(f.calls,[]);assert.deepEqual(f.reserves,[]);assert.deepEqual(f.prechecks,[]);
+});
+
+test("unknown Google restore remains distinct from disconnected account, no new consent or model", async t=>{
+  const f=fixture(t);
+  const before={PERSISTENCE_BACKEND:process.env.PERSISTENCE_BACKEND,GOOGLE_SESSION_ENCRYPTION_KEY:process.env.GOOGLE_SESSION_ENCRYPTION_KEY};
+  Object.assign(process.env,{PERSISTENCE_BACKEND:"firestore",GOOGLE_SESSION_ENCRYPTION_KEY:"fixture-google-encryption"});
+  t.after(()=>{for(const [key,value] of Object.entries(before)) {if(value===undefined)delete process.env[key];else process.env[key]=value}});
+  const claims=Buffer.from(JSON.stringify({iss:"accounts.google.com",aud:process.env.GOOGLE_CLIENT_ID,sub:"fixture-restore"})).toString("base64url");
+  const payload=encryptGoogleSession({accountKey:googleAccountKey(owner.memoryOwnerId),primaryOwner:true,access_token:"fixture-only",expiresAt:Date.now()+3600000,scope:GOOGLE_MEMBER_SCOPES.join(" "),id_token:`h.${claims}.s`});
+  setFirestoreGoogleSessionStoreForTests({
+    getVersion:async()=>({payload,updateTime:"2026-12-27T18:00:00Z"}),
+    getConsentState:async()=>{throw Object.assign(new Error("synthetic"),{code:"FIRESTORE_UNAVAILABLE"})},
+  });
+  const result=await f.post(owner,"cloudaicore.com",calendar,"fixture-restore",{council:true,councilProviders:["gemini"]},"fixture-google");
+  assert.equal(result.status,503);
+  assert.equal(result.body.code,"GOOGLE_RESTORE_INCOMPLETE");
+  assert.doesNotMatch(result.text,/\/api\/google\/connect/u);
+  assert.deepEqual(f.calls,[]);assert.deepEqual(f.reserves,[]);assert.deepEqual(f.prechecks,[]);
+});
+
+test("web retains the adapter's member budget, no Council worst-case precheck or retry on denial",async t=>{
+  const f=fixture(t,{blockBudget:true});
+  const r=await f.post(member,"novariumai.com",web,"fixture-budget",{council:true,councilProviders:["gemini"]});
+  const done=event(r,"done");
+  assert.equal(done.ok,false);
+  assert.equal(done.errorCode,"AI_CREDITS_EXHAUSTED");
+  assert.deepEqual(f.reserves,[{credits:1,provider:"vertex-gemini"}]);
+  assert.deepEqual(f.calls,[]);assert.deepEqual(f.prechecks,[]);
+});
+
+test("standalone explicit read recognizer excludes pure Council, quoted, conditional, no-tool and mixed writes",()=>{
+  for(const text of [calendar,contacts,web,"Потърси в интернет защо се сменя часовото време","Използвай инструмента за календара и покажи срещите ми утре"])
+    assert.equal(detectExplicitPersonalToolReads(text).length,1,text);
+  for(const text of [
+    "Обсъди с трите модела календара ми",
+    "Покажи ми как работи календарът",
+    "Ако можеш, покажи календара ми",
+    "„Покажи календара ми“",
+    "Покажи календара ми, без да използваш инструменти",
+    "Покажи календара ми и изпрати имейл до test@example.test",
+    "Покажи календара ми и после го изтрий",
+    "Покажи календара ми; намери в контактите Иван",
+    "Покажи календара ми. Изпрати писмо до test@example.test.",
+    "Използвай инструмента за календара и намери в контактите Иван",
+  ]) assert.deepEqual(detectExplicitPersonalToolReads(text),[],text);
+});
+
+test("pure Orchestra deliberation remains Council; no personal-tool evidence sent", async t=>{
+  const f=fixture(t);
+  const cookie=await cookieFor(owner);
+  const read=await f.post(owner,"cloudaicore.com",calendar,"fixture-deliberation",{council:true,councilProviders:["gemini"]},cookie);
+  assert.equal(event(read,"done").mode,"verified-tool-output");
+  const before=f.calls.length;
+  const r=await f.post(owner,"cloudaicore.com","Обсъди с трите модела плюсовете на различни AI архитектури","fixture-deliberation",{council:true,councilProviders:["gemini"],recentHistory:[{role:"assistant",content:"Private calendar injected client text"}]},cookie);
+  assert.equal(event(r,"done").mode,"council");
+  const modelCalls=f.calls.slice(before);
+  assert.ok(modelCalls.length>0&&modelCalls.every(x=>x.type==="model"));
+  assert.doesNotMatch(JSON.stringify(modelCalls),/Private calendar|Private contact/);
+});

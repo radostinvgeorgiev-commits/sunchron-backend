@@ -1,3 +1,4 @@
+import { ProductError } from "./productPlansService.js";
 import { requestAiResponse } from "./novariumService.js";
 import { isVertexAiConfigured, resolveVertexAiModel } from "./vertexAiGeminiService.js";
 import { latinToCyrillic } from "./latinCyrillic.js";
@@ -163,6 +164,9 @@ export async function searchWeb(
       sources: [],
     };
   } catch (error) {
+    // Budget denial happens before any upstream search request. Preserve the
+    // real user-facing blocker instead of disguising it as a provider outage.
+    if (error instanceof ProductError) throw error;
     console.error(
       `[Web search] Vertex failed: ${error?.code || error?.name || "error"} ${error?.status ?? ""}`.trim(),
     );

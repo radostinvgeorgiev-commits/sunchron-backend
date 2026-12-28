@@ -1,6 +1,6 @@
 import { isWorkCenterRequest, ownerWorkAllowed, ownerToolIdentity } from "../middleware/ownerWorkCenter.js";
 import { RUNTIME_LOG_CAPABILITY, RuntimeLogError, validateRuntimeLogInput } from "../services/runtimeLogService.js";
-import { isDirectProjectReadCapability, resolveDirectReadIntent, authorizeDirectRead, validateDirectReadInput, inspectDirectReadSwitches, executeDirectReadPlan, executeDirectLibrarianRead } from "../services/directReadIntentService.js";
+import { isDirectProjectReadCapability, isDirectPersonalToolReadCapability, resolveDirectReadIntent, authorizeDirectRead, validateDirectReadInput, inspectDirectReadSwitches, executeDirectReadPlan, executeDirectLibrarianRead } from "../services/directReadIntentService.js";
 import { detectRuntimeLogRequest, mentionsRuntimeLogs } from "../services/runtimeLogIntent.js";
 import { analyzeOwnerRepositoryFile, isOwnerRepositoryAnalysisIntent, OwnerRepositoryAnalysisError, REPO_ANALYSIS_HELP } from "../services/ownerRepositoryAnalysisService.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -1866,6 +1866,54 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
   const broadLogSubstitutes = new Set(["system.integrations.status", "infrastructure.googlecloud.read", "infrastructure.googlecloud.diagnostics.read"]);
   return withoutRepeatedDayParts(mentionsRuntimeLogs(message)
     ? requests.filter(({ capability }) => !broadLogSubstitutes.has(capability)) : requests);
+}
+
+// A standalone, explicitly requested read must use the authenticated
+// adapter even when Orchestra or an explicit chat model was selected. Do not
+// promote mixed, quoted, conditional, hypothetical or tool-inventory prompts
+// to this direct path. Existing parsers supply only the bounded read input.
+const PERSONAL_READ_COMMAND = /^(?:(?:моля|please)[,\s]+)?(?:(?:може\s+ли\s+да|можеш\s+ли\s+да|can\s+you|could\s+you)\s+)?(?:покажи|прочети|изброй|провери|дай|виж|намери|потърси|търси|read|show|list|check|get|find|search|look\s+up)\s+/iu;
+const OWN_CALENDAR_OBJECT = /^(?:(?:ми\s+(?:календара?|събитията?|срещите?|ангажиментите?|програмата|графика))|(?:календара?|събитията?|срещите?|ангажиментите?|програмата|графика)\s+ми|моя(?:т|та)?\s+(?:google\s+)?календар|(?:me\s+)?my\s+(?:google\s+)?(?:calendar|events|meetings|schedule|agenda))(?:(?:\s+(?:за|for))?\s+(?<day>днес|утре|вдругиден|другиден|след\s+утре|today|tomorrow|day\s+after\s+tomorrow))?[.!?\s]*$/iu;
+const PERSONAL_READ_DISCUSSION = /(?:как\s+(?:работи|да|може|можеш)|защо|пример(?:но|и)?|обясни|научи|ако\s+|дали\s+|how\s+(?:to|does|can)|why\s+|for\s+example|hypothetical|if\s+)/iu;
+const PERSONAL_READ_MIXED = /[;\n]|\s+(?:и|and)\s+(?:после|след\s+това|изпрати|напиши|създай|добави|запиши|запомни|промени|изтрий|публикувай|провери|покажи|прочети|намери|потърси|then|send|write|create|add|save|remember|edit|delete|publish|check|show|read|find|search)\s+/iu;
+const PERSONAL_TOOL_PREFIX = /^(?:(?:моля|please)[,\s]+)?(?:използвай|ползвай|use)\s+(?:(?:инструмента\s+за|the)\s+)?(?<tool>календара|контактите|интернет\s+търсенето|calendar(?:\s+tool)?|contacts(?:\s+tool)?|web\s+search(?:\s+tool)?)\s+(?:и|and)\s+/iu;
+export function detectExplicitPersonalToolReads(message) {
+  const clean = typeof message === "string" ? message.trim() : "";
+  const framed = clean.match(PERSONAL_TOOL_PREFIX);
+  const command = framed ? clean.slice(framed[0].length) : clean;
+  if (!PERSONAL_READ_COMMAND.test(command) || PERSONAL_READ_MIXED.test(command) ||
+      splitCapabilitySubtasks(command).length !== 1 ||
+      hasExplicitNoToolBoundary(clean) || /(?:without\s+(?:using\s+)?tools|do\s+not\s+use\s+tools)/iu.test(clean) ||
+      isMultiEngineCouncilRequest(clean) || /```/u.test(clean) ||
+      isToolInventoryMessage(splitCapabilitySubtasks(clean))) return [];
+  // Only a single standalone read from the same existing detector. Mixed
+  // requests (including any write) keep their established confirmation flow.
+  const detected = detectCapabilityRequests(command, { toolInventory: true });
+  if (detected.length !== 1 || !isDirectPersonalToolReadCapability(detected[0].capability)) return [];
+  const capability = detected[0].capability;
+  if (capability !== "web.search" && PERSONAL_READ_DISCUSSION.test(clean)) return [];
+  // A web search can be an explicit request to research "why/how..." as
+  // its query, not a discussion about whether the assistant has the tool.
+  if (capability === "web.search" && /(?:ако\s+(?:можеш|имаш\s+достъп)|if\s+you\s+can)/iu.test(clean)) return [];
+  if (capability === "calendar.read") {
+    const object = command.slice(command.match(PERSONAL_READ_COMMAND)[0].length).match(OWN_CALENDAR_OBJECT);
+    if (!object) return [];
+    if (object.groups.day) {
+      // Reuse the calendar service's Sofia-relative-day parser. Do not
+      // silently turn "tomorrow" into its generic upcoming-events listing.
+      const dayWords = object.groups.day.toLowerCase();
+      const canonical = /[a-z]/u.test(dayWords) ? `What do I have ${dayWords}` : `Какво имам ${dayWords}`;
+      const days = myDaysAsked(canonical, sofiaNow().date);
+      if (days.length !== 1) return [];
+      detected[0] = { ...detected[0], input: { ...detected[0].input, date: days[0] } };
+    }
+  }
+  if (framed) {
+    const named = /(?:календар|calendar)/iu.test(framed.groups.tool) ? "calendar.read"
+      : /(?:контакт|contacts)/iu.test(framed.groups.tool) ? "contacts.read" : "web.search";
+    if (named !== capability) return [];
+  }
+  return detected;
 }
 
 // These are direct, current-turn project reads, not a planner suggestion or
@@ -3839,6 +3887,122 @@ router.post("/chat", async (req, res) => {
     res.end();
     return;
   }
+  let emitTaskRunEvent = () => {};
+  let durableTaskRunId = null;
+  const pendingTaskRunWrites = [];
+  let taskRunWriteChain = Promise.resolve();
+  const queueTaskRunCheckpoint = ({
+    status,
+    stepIndex = 0,
+    message,
+    source = "orchestrator",
+    verified = false,
+    verification = [],
+    verificationEvidence,
+    learningLane,
+  }) => {
+    if (!durableTaskRunId || !status || !message) return;
+    taskRunWriteChain = taskRunWriteChain
+      .then(() =>
+        recordTaskRunCheckpoint({
+          ownerId,
+          runId: durableTaskRunId,
+          status,
+          stepIndex,
+          message,
+          source,
+          verified,
+          verification,
+          learningLane,
+          ...(verificationEvidence !== undefined
+            ? { verificationEvidence }
+            : {}),
+        }),
+      )
+      .catch((error) => {
+        logSafeError("[Task run] Checkpoint write failure", error);
+      });
+    const write = taskRunWriteChain;
+    pendingTaskRunWrites.push(write);
+  };
+  const notifyTaskRun = (taskEvent) => {
+    const event = durableTaskRunId
+      ? { ...taskEvent, taskRunId: durableTaskRunId }
+      : taskEvent;
+    emitTaskRunEvent("task", event);
+    const status = durableTaskRunStatus(taskEvent.status);
+    if (!status) return;
+    queueTaskRunCheckpoint({
+      status,
+      stepIndex: Number.isInteger(taskEvent.step)
+        ? Math.max(0, taskEvent.step - 1)
+        : 0,
+      message: durableTaskRunMessage(status, taskEvent.message),
+    });
+  };
+  const createDurableTaskRun = async ({ requests }) => {
+    if (!requests.length) return null;
+    try {
+      const created = await createTaskRun({
+        ownerId,
+        sessionId: cleanSessionId,
+        projectId: cleanWorkContext?.project?.id || "",
+        title: cleanMessage.slice(0, 240) || "AI задача",
+        mode: interactionMode,
+        steps: requests.map(({ capability, message }) =>
+          message ? `${capability}: ${message}` : capability,
+        ),
+      });
+      durableTaskRunId = created.id;
+      emitTaskRunEvent("task", {
+        taskRunId: durableTaskRunId,
+        status: "planning",
+        message: "Задачата е запазена и има устойчив checkpoint.",
+        verified: false,
+      });
+      queueTaskRunCheckpoint({
+        status: "planning",
+        message: "Избраните стъпки са записани и чакат изпълнение.",
+      });
+      return { taskRunId: durableTaskRunId };
+    } catch (error) {
+      logSafeError("[Task run] Creation failure", error);
+      return null;
+    }
+  };
+  const finalizeDurableTaskRun = async (task) => {
+    if (!durableTaskRunId) return;
+    const status = durableTaskRunStatus(task?.status) || "failed";
+    queueTaskRunCheckpoint({
+      status,
+      message: durableTaskRunMessage(status, task?.message),
+      stepIndex: Math.max(0, Number(task?.totalSteps || 0) - 1),
+      verified:
+        status === "completed"
+          ? task?.verified === true
+          : ["failed", "partial"].includes(status) &&
+            Array.isArray(task?.steps) &&
+            task.steps.length > 0 &&
+            task.steps.every((step) =>
+              ["completed", "failed"].includes(step?.status),
+            ) &&
+            task.steps.some((step) => step.status === "failed"),
+      verification: Array.isArray(task?.steps) ? task.steps : [],
+      learningLane: isOwnerAccount && ownerToolsAllowed ? "owner-review" : "personal",
+      verificationEvidence: Array.isArray(task?.verificationEvidence)
+        ? task.verificationEvidence
+        : status === "completed" && task?.verified === true
+          ? (task.steps || [])
+              .filter((step) => step?.status === "completed")
+              .map((step) => ({
+                source: step.tool || step.capability || "capability-result",
+                facts: [`Проверената стъпка „${step.capability || step.tool || "инструмент"}“ завърши успешно.`],
+                verified: true,
+              }))
+          : [],
+    });
+    await Promise.allSettled(pendingTaskRunWrites.splice(0));
+  };
   // Explicit current-turn project reads use the real adapters without
   // sending their query or returned data to a planner or model on this turn. This also keeps
   // the primary avatar's clarification, Council and generic status paths
@@ -3851,9 +4015,11 @@ router.post("/chat", async (req, res) => {
     noToolBoundary: hasExplicitNoToolBoundary,
     declinedLocalRead: declinedPersonalLocalRead,
     detectLocalRead: detectExplicitPersonalLocalRead,
+    detectPersonalToolReads: detectExplicitPersonalToolReads,
   });
   const directReadAuthorization = {
     ownerId, toolIdentity, ownerToolsAllowed, isOwnerAccount, workCenter: isWorkCenterRequest(req),
+    ownGoogle: Boolean(googleSessionId), googleSessionId, googleLookupUnavailable, googleScopes: googleConnection?.scopes,
   };
   const directReadAccess = () => authorizeDirectRead(directRead, directReadAuthorization);
   const directReadSwitches = () => inspectDirectReadSwitches(directRead, directReadAuthorization, () => getToolSwitchService().capabilitiesOff(ownerId));
@@ -3928,6 +4094,74 @@ router.post("/chat", async (req, res) => {
       mode: "verified-tool-output", avatarContractVersion: directRead.contractVersion,
       capabilities: readRequests.map(({ capability }) => capability),
       task: result.task,
+      ...getConversationPersistenceMetadata(persisted),
+    });
+    res.end();
+    return;
+  }
+  if (directRead.kind === "personal-tool-read") {
+    const english = useEnglishReplyFallback(language);
+    const requested = directRead.requests[0].capability;
+    // Explicit current-turn reads use the same permission/switch checks and
+    // real executor as other avatar tools. User-selected models are not
+    // given personal tool output, and Orchestra is not run for this read.
+    const unavailable = async (blocked) => {
+      const code = blocked.code || "PERSONAL_READ_UNAVAILABLE";
+      const error = code === "GOOGLE_RESTORE_INCOMPLETE"
+        ? (english ? "The existing Google connection could not be checked. Try again; no new consent is needed yet." : "Google връзката временно не може да бъде проверена. Опитай отново, без ново свързване.")
+        : code === "CONNECT_REQUIRED"
+          ? (english ? `Connect your own Google account: [Connect Google](${googleConnectPath()}).` : `Свържи своя Google профил: [Свържи Google](${googleConnectPath()}).`)
+          : code === "GOOGLE_SCOPE_REQUIRED"
+            ? (english ? `Google ${requested === "calendar.read" ? "Calendar" : "Contacts"} permission is missing from this connection. Review your existing [Google connection](${googleConnectPath()}).` : `Google ${requested === "calendar.read" ? "Calendar" : "Contacts"} няма дадено разрешение. Провери своята [Google връзка](${googleConnectPath()}).`)
+          : code === "TOOL_SWITCHED_OFF"
+            ? (english ? "This tool is disconnected in Tools." : "Инструментът е разкачен в „Инструменти“.")
+            : code === "TOOL_SWITCH_UNAVAILABLE"
+              ? (english ? "Tool settings could not be checked. Try again." : "Настройките на инструментите не могат да бъдат проверени. Опитай отново.")
+              : (english ? "This personal tool is not available for your account." : "Този личен инструмент не е достъпен за твоя профил.");
+      await auditAction({ action: requested, decision: "deny", outcome: "failed", resource: requested, ownerId, sessionId: cleanSessionId, details: code });
+      startEventStream(res, { noStore: true });
+      writeEvent(res, "token", { token: error });
+      writeEvent(res, "done", { ok: false, mode: "personal-tool-read-blocked", errorCode: code, capabilities: [], requestedCapabilities: [requested], conversationPersisted: false });
+      res.end();
+    };
+    let execution;
+    try {
+      const access = directReadAccess();
+      if (!access.allowed) return unavailable(access);
+      const switches = await directReadSwitches();
+      if (!switches.allowed) return unavailable(switches);
+      // A paid web search still reserves through the existing adapter and
+      // public budget context. Never mark this read as a free chat turn.
+      execution = await executeDirectReadPlan(directRead, {
+        message: cleanMessage, authorization: directReadAuthorization, executeFn: executeCapability,
+        executionContext: { ownerId, identity: toolIdentity, googleSessionId, sessionId: cleanSessionId, language },
+        audit: auditAction, onPlan: createDurableTaskRun, notify: notifyTaskRun,
+      });
+      await finalizeDurableTaskRun(execution.task);
+    } catch (error) {
+      logSafeError("[Personal tool read] Failed", error);
+      return unavailable({ code: "PERSONAL_READ_UNAVAILABLE" });
+    }
+    const result = execution.results[0];
+    const ok = result?.status === "fulfilled" && execution.results.length === 1;
+    const label = councilRequested
+      ? (english ? "Direct tool request, not an Orchestra consultation. " : "Пряка заявка към инструмент, не консултация с Оркестъра. ")
+      : "";
+    const reply = label + buildCapabilityReplies(execution.results, { language }).join("\n\n");
+    // Do not store raw private calendar/contact output in a history that
+    // another model, including Council, may later read. Keep a safe receipt.
+    const receipt = english
+      ? `Tool ${requested}: ${ok ? "completed" : "not confirmed"}. Personal results are not kept in server history.`
+      : `Инструмент ${requested}: ${ok ? "изпълнен" : "не е потвърден"}. Личните резултати не се пазят в сървърната история.`;
+    const persisted = await saveConversationTurnBestEffort(cleanSessionId, cleanMessage, requested === "web.search" ? reply : receipt, ownerId);
+    startEventStream(res, { noStore: true });
+    writeEvent(res, "token", { token: reply });
+    writeEvent(res, "done", {
+      ok, mode: "verified-tool-output", avatarContractVersion: directRead.contractVersion,
+      capabilities: [requested], task: execution.task,
+      ...(execution.taskRunId ? { taskRunId: execution.taskRunId } : {}),
+      ...(ok && requested !== "web.search" ? { contextExcluded: true } : {}),
+      ...(ok ? {} : { errorCode: safeErrorCode(result?.error, "PERSONAL_READ_UNAVAILABLE") }),
       ...getConversationPersistenceMetadata(persisted),
     });
     res.end();
@@ -5625,121 +5859,7 @@ router.post("/chat", async (req, res) => {
     filterCapabilityRequestsForIdentity(requests, toolIdentity, memberToolOptions)
       .filter(({ capability }) => capability !== RUNTIME_LOG_CAPABILITY &&
         (!mentionsRuntimeLogs(taskMessage) || !["system.integrations.status", "infrastructure.googlecloud.read", "infrastructure.googlecloud.diagnostics.read"].includes(capability)));
-  let durableTaskRunId = null;
-  const pendingTaskRunWrites = [];
-  let taskRunWriteChain = Promise.resolve();
-  const queueTaskRunCheckpoint = ({
-    status,
-    stepIndex = 0,
-    message,
-    source = "orchestrator",
-    verified = false,
-    verification = [],
-    verificationEvidence,
-    learningLane,
-  }) => {
-    if (!durableTaskRunId || !status || !message) return;
-    taskRunWriteChain = taskRunWriteChain
-      .then(() =>
-        recordTaskRunCheckpoint({
-          ownerId,
-          runId: durableTaskRunId,
-          status,
-          stepIndex,
-          message,
-          source,
-          verified,
-          verification,
-          learningLane,
-          ...(verificationEvidence !== undefined
-            ? { verificationEvidence }
-            : {}),
-        }),
-      )
-      .catch((error) => {
-        logSafeError("[Task run] Checkpoint write failure", error);
-      });
-    const write = taskRunWriteChain;
-    pendingTaskRunWrites.push(write);
-  };
-  const notifyTaskRun = (taskEvent) => {
-    const event = durableTaskRunId
-      ? { ...taskEvent, taskRunId: durableTaskRunId }
-      : taskEvent;
-    sendEvent("task", event);
-    const status = durableTaskRunStatus(taskEvent.status);
-    if (!status) return;
-    queueTaskRunCheckpoint({
-      status,
-      stepIndex: Number.isInteger(taskEvent.step)
-        ? Math.max(0, taskEvent.step - 1)
-        : 0,
-      message: durableTaskRunMessage(status, taskEvent.message),
-    });
-  };
-  const createDurableTaskRun = async ({ requests }) => {
-    if (!requests.length) return null;
-    try {
-      const created = await createTaskRun({
-        ownerId,
-        sessionId: cleanSessionId,
-        projectId: cleanWorkContext?.project?.id || "",
-        title: cleanMessage.slice(0, 240) || "AI задача",
-        mode: interactionMode,
-        steps: requests.map(({ capability, message }) =>
-          message ? `${capability}: ${message}` : capability,
-        ),
-      });
-      durableTaskRunId = created.id;
-      sendEvent("task", {
-        taskRunId: durableTaskRunId,
-        status: "planning",
-        message: "Задачата е запазена и има устойчив checkpoint.",
-        verified: false,
-      });
-      queueTaskRunCheckpoint({
-        status: "planning",
-        message: "Избраните стъпки са записани и чакат изпълнение.",
-      });
-      return { taskRunId: durableTaskRunId };
-    } catch (error) {
-      logSafeError("[Task run] Creation failure", error);
-      return null;
-    }
-  };
-  const finalizeDurableTaskRun = async (task) => {
-    if (!durableTaskRunId) return;
-    const status = durableTaskRunStatus(task?.status) || "failed";
-    queueTaskRunCheckpoint({
-      status,
-      message: durableTaskRunMessage(status, task?.message),
-      stepIndex: Math.max(0, Number(task?.totalSteps || 0) - 1),
-      verified:
-        status === "completed"
-          ? task?.verified === true
-          : ["failed", "partial"].includes(status) &&
-            Array.isArray(task?.steps) &&
-            task.steps.length > 0 &&
-            task.steps.every((step) =>
-              ["completed", "failed"].includes(step?.status),
-            ) &&
-            task.steps.some((step) => step.status === "failed"),
-      verification: Array.isArray(task?.steps) ? task.steps : [],
-      learningLane: isOwnerAccount && ownerToolsAllowed ? "owner-review" : "personal",
-      verificationEvidence: Array.isArray(task?.verificationEvidence)
-        ? task.verificationEvidence
-        : status === "completed" && task?.verified === true
-          ? (task.steps || [])
-              .filter((step) => step?.status === "completed")
-              .map((step) => ({
-                source: step.tool || step.capability || "capability-result",
-                facts: [`Проверената стъпка „${step.capability || step.tool || "инструмент"}“ завърши успешно.`],
-                verified: true,
-              }))
-          : [],
-    });
-    await Promise.allSettled(pendingTaskRunWrites.splice(0));
-  };
+  emitTaskRunEvent = sendEvent;
   const taskExecution = await orchestrateTask({
     message: taskMessage,
     fallbackRequests: fallbackCapabilityRequests,

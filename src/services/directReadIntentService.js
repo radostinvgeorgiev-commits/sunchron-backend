@@ -1,6 +1,7 @@
 import { filterCapabilityRequestsForIdentity } from "./memberCapabilityPolicy.js";
 import { RUNTIME_LOG_CAPABILITY, validateRuntimeLogInput } from "./runtimeLogService.js";
 import { orchestrateTask } from "./taskOrchestratorService.js";
+import { allowsPersonalGoogleReadScope } from "./chatToolInventory.js";
 import { AVATAR_CORE_CONTRACT } from "../config/avatarCoreContract.js";
 
 // One typed, non-model decision for existing direct reads. This is not a
@@ -10,6 +11,12 @@ const DIRECT_PROJECT_READS = new Set([
   "code.read", "code.task-status", "code.copilot-task-status",
   "infrastructure.googlecloud.read", RUNTIME_LOG_CAPABILITY,
 ]);
+
+// Only existing, read-only adapters are admitted. Each has a bounded explicit
+// current-turn recognizer in the chat; this is not a new planner.
+const DIRECT_PERSONAL_TOOL_READS = new Set(["calendar.read", "contacts.read", "web.search"]);
+const GOOGLE_PERSONAL_TOOL_READS = new Set(["calendar.read", "contacts.read"]);
+export const isDirectPersonalToolReadCapability = capability => DIRECT_PERSONAL_TOOL_READS.has(capability);
 
 export const isDirectProjectReadCapability = capability => DIRECT_PROJECT_READS.has(capability);
 const directPolicy = AVATAR_CORE_CONTRACT.directReadPolicy;
@@ -29,7 +36,7 @@ function decision(kind, fields = {}) {
 export function resolveDirectReadIntent({
   message, image, rewrite, councilIntentId,
   detectFramedLog, detectProjectReads, detectLog, noToolBoundary,
-  declinedLocalRead, detectLocalRead,
+  declinedLocalRead, detectLocalRead, detectPersonalToolReads = () => [],
 }) {
   if (image || councilIntentId) return decision("conversation");
   // Preserve the established standalone log path (including its original
@@ -66,15 +73,36 @@ export function resolveDirectReadIntent({
     target: "librarian", scope: "own-account", local,
     requests: Object.freeze([Object.freeze({ capability: "memory.read" })]),
   });
+  const personalTools = detectPersonalToolReads(message);
+  if (personalTools.length === 1 && personalTools.every(({ capability }) => DIRECT_PERSONAL_TOOL_READS.has(capability))) {
+    return decision("personal-tool-read", {
+      target: "capability-plan", scope: "own-account",
+      requests: Object.freeze(personalTools.map(request => Object.freeze({ ...request }))),
+      ownGoogleRequired: personalTools.some(({ capability }) => GOOGLE_PERSONAL_TOOL_READS.has(capability)),
+    });
+  }
   return decision("conversation");
 }
 
-export function authorizeDirectRead(intent, { ownerId, toolIdentity, ownerToolsAllowed, isOwnerAccount, workCenter }) {
+export function authorizeDirectRead(intent, { ownerId, toolIdentity, ownerToolsAllowed, isOwnerAccount, workCenter, ownGoogle = false, googleLookupUnavailable = false, googleScopes = [] }) {
   if (!issued.has(intent)) return { allowed: false, status: 400, code: "DIRECT_READ_INVALID" };
   if (intent.kind === "owner-project-read") {
     if (ownerToolsAllowed && workCenter && ownerId && toolIdentity?.role === "owner") return { allowed: true };
     if (isOwnerAccount && !workCenter) return { allowed: false, redirectOwner: true };
     return { allowed: false, status: 403, code: intent.readingLogs ? "RUNTIME_LOGS_FORBIDDEN" : "OWNER_WORK_CENTER_REQUIRED" };
+  }
+  if (intent.kind === "personal-tool-read") {
+    if (!ownerId || !["owner", "member", "tester"].includes(toolIdentity?.role))
+      return { allowed: false, status: 403, code: "PERSONAL_READ_FORBIDDEN" };
+    if (intent.ownGoogleRequired && googleLookupUnavailable)
+      return { allowed: false, status: 503, code: "GOOGLE_RESTORE_INCOMPLETE" };
+    if (intent.ownGoogleRequired && !ownGoogle)
+      return { allowed: false, status: 401, code: "CONNECT_REQUIRED" };
+    if (intent.ownGoogleRequired && !intent.requests.every(({ capability }) => allowsPersonalGoogleReadScope(capability, googleScopes)))
+      return { allowed: false, status: 403, code: "GOOGLE_SCOPE_REQUIRED" };
+    if (filterCapabilityRequestsForIdentity(intent.requests, toolIdentity, { ownGoogle }).length === intent.requests.length)
+      return { allowed: true };
+    return { allowed: false, status: 403, code: "PERSONAL_READ_FORBIDDEN" };
   }
   if (intent.kind === "personal-local-read") {
     if (ownerId && filterCapabilityRequestsForIdentity(intent.requests, toolIdentity).length === intent.requests.length)
@@ -93,7 +121,7 @@ export function validateDirectReadInput(intent) {
 // Memory (including Librarian) is intentionally always on; other direct
 // reads consult the same tool-switch service once, fail closed on outage.
 export async function inspectDirectReadSwitches(intent, authorization, readOff) {
-  if (!issued.has(intent) || executed.has(intent) || !["owner-project-read", "personal-local-read"].includes(intent.kind))
+  if (!issued.has(intent) || executed.has(intent) || !["owner-project-read", "personal-local-read", "personal-tool-read"].includes(intent.kind))
     return { allowed: false, status: 400, code: "DIRECT_READ_INVALID" };
   const access = authorizeDirectRead(intent, authorization);
   if (!access.allowed) return access;
@@ -106,7 +134,7 @@ export async function inspectDirectReadSwitches(intent, authorization, readOff) 
   }
   // An in-process, current-turn decision remembers that real, existing
   // account/switch check. This is not a permission grant or stored token.
-  checked.set(intent, { ownerId: authorization.ownerId, toolIdentity: authorization.toolIdentity });
+  checked.set(intent, { ownerId: authorization.ownerId, toolIdentity: authorization.toolIdentity, googleSessionId: authorization.googleSessionId });
   return { allowed: true };
 }
 
@@ -115,7 +143,8 @@ function consumeDecision(intent, authorization, target) {
     throw new TypeError("DIRECT_READ_INVALID");
   const check = checked.get(intent);
   if (!authorization || !authorizeDirectRead(intent, authorization).allowed ||
-      check?.ownerId !== authorization.ownerId || check?.toolIdentity !== authorization.toolIdentity)
+      check?.ownerId !== authorization.ownerId || check?.toolIdentity !== authorization.toolIdentity ||
+      check?.googleSessionId !== authorization.googleSessionId)
     throw new TypeError("DIRECT_READ_FORBIDDEN");
   validateDirectReadInput(intent);
   // Consume before executing. An uncertain failure is not permission to
@@ -130,14 +159,16 @@ export function executeDirectLibrarianRead(intent, { authorization, review }) {
 }
 
 // The two capability-based direct paths share the real existing task
-// orchestrator/engine with planning disabled. No durable task is created by
-// this read, and no new provider or billing reservation is introduced.
-export function executeDirectReadPlan(intent, { message, executionContext, executeFn, audit, authorization }) {
+// orchestrator/engine with planning disabled. Existing project/local reads
+// remain non-durable; the new personal-tool read may use the existing chat
+// task tracker and the actual adapter's normal budget.
+export function executeDirectReadPlan(intent, { message, executionContext, executeFn, audit, authorization, onPlan, notify }) {
   if (!authorization || executionContext.ownerId !== authorization.ownerId ||
-      executionContext.identity !== authorization.toolIdentity)
+      executionContext.identity !== authorization.toolIdentity ||
+      (intent.ownGoogleRequired && executionContext.googleSessionId !== authorization.googleSessionId))
     throw new TypeError("DIRECT_READ_FORBIDDEN");
   consumeDecision(intent, authorization, "capability-plan");
-  const allowed = intent.scope === "owner-work-center" ? DIRECT_PROJECT_READS : new Set(["todos.read"]);
+  const allowed = intent.scope === "owner-work-center" ? DIRECT_PROJECT_READS : intent.kind === "personal-tool-read" ? DIRECT_PERSONAL_TOOL_READS : new Set(["todos.read"]);
   if (!intent.requests.length || intent.requests.some(({ capability }) => !allowed.has(capability)))
     throw new TypeError("DIRECT_READ_INVALID");
   return orchestrateTask({
@@ -147,5 +178,6 @@ export function executeDirectReadPlan(intent, { message, executionContext, execu
     executeFn,
     executionContext,
     audit,
+    ...(intent.kind === "personal-tool-read" ? { onPlan, notify } : {}),
   });
 }

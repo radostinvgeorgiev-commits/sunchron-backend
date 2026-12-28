@@ -1958,6 +1958,30 @@ function framedOwnerLogRead(message) {
   return { request: { ...log, input: { ...log.input, includeText: false, ...(invalidFilter ? { invalidFilter: true } : {}) } } };
 }
 
+// A small, whole-turn allowlist for LOCAL personal reads. The existing
+// permissive todo parser remains useful for ordinary chat, but is not
+// sufficient authority to bypass the planner/Council for a mixed sentence.
+export function detectExplicitPersonalLocalRead(message) {
+  const clean = typeof message === "string" ? message.trim() : "";
+  if (!clean || hasExplicitNoToolBoundary(clean) || /["'`„“”«»|\r\n]/u.test(clean)) return null;
+  if (isLibrarianCommand(clean)) return "librarian";
+  const exactTodo = /^(?:(?:(?:покажи|прочети|изброй|дай|виж)\s+(?:ми\s+)?)?(?:моите\s+(?:отворени\s+)?задачи|задачите\s+ми|отворените\s+ми\s+задачи)|(?:кви|какви|каки|кои)\s+(?:ми\s+)?задачи\s+(?:имам(?:\s+отворени)?|ми\s+остават)|(?:show|list|read)\s+my\s+(?:open\s+)?(?:tasks|to-?dos?)|my\s+(?:open\s+)?(?:tasks|to-?dos?)|what\s+tasks\s+do\s+i\s+have)[.!?]*$/iu;
+  return exactTodo.test(clean) && readTodoWords(clean)?.type === "read" && !excludesTodos(clean) ? "todos.read" : null;
+}
+
+// A negative or quoted request for these exact local reads is not authority
+// to let the permissive legacy todo detector (or a planner) read the list.
+function declinedPersonalLocalRead(message) {
+  const clean = String(message || "").trim();
+  if (hasExplicitNoToolBoundary(clean) && splitCapabilitySubtasks(clean).some(part => detectExplicitPersonalLocalRead(part))) return true;
+  const negated = clean.match(/^не\s+(?:показвай|чети|изброявай|проверявай|преглеждай)\s+(.+)$/iu);
+  if (negated && (detectExplicitPersonalLocalRead("покажи " + negated[1]) || detectExplicitPersonalLocalRead("провери " + negated[1]))) return true;
+  const englishNegation = clean.match(/^(?:do\s+not|don['’]t)\s+(.+)$/iu);
+  if (englishNegation && detectExplicitPersonalLocalRead(englishNegation[1])) return true;
+  const quoted = clean.match(/^(?:(?:цитирай|напиши\s+пример|покажи\s+пример|quote|give\s+an\s+example)[,:\s]+)?["„“«]([^"„“”«»]+)["“”»][.!?]*$/iu);
+  return Boolean(quoted && detectExplicitPersonalLocalRead(quoted[1]));
+}
+
 export function detectExplicitOwnerReadRequests(message) {
   const clean = typeof message === "string" ? message.trim() : "";
   if (!clean || hasExplicitNoToolBoundary(clean)) return [];
@@ -3898,6 +3922,104 @@ router.post("/chat", async (req, res) => {
     res.end();
     return;
   }
+  if (!image && !councilIntentId && !rewrite && declinedPersonalLocalRead(cleanMessage)) {
+    startEventStream(res, { noStore: true });
+    writeEvent(res, "token", { token: useEnglishReplyFallback(language) ? "No personal tool was called." : "Не е използван личен инструмент." });
+    writeEvent(res, "done", { ok: true, mode: "personal-read-not-requested", capabilities: [], conversationPersisted: false });
+    res.end();
+    return;
+  }
+  const personalLocalRead = !image && !councilIntentId && !rewrite
+    ? detectExplicitPersonalLocalRead(cleanMessage) : null;
+  const localReadLabel = councilRequested
+    ? (useEnglishReplyFallback(language) ? "Verified personal read, not an Orchestra consultation. No models called; 0 units.\n\n" : "Проверка с личния инструмент, не с Оркестър. Без заявки към модели; 0 единици.\n\n")
+    : "";
+  // As with ordinary read steps, audit best-effort with only capability,
+  // authenticated account and fixed outcome codes. No task text or excerpts.
+  const auditPersonalRead = (decision, outcome, details) => {
+    const capability = personalLocalRead === "librarian" ? "memory.read" : "todos.read";
+    return auditAction({
+      actor: "novarium-avatar", action: capability, capability, ownerId,
+      decision, outcome, resource: personalLocalRead === "librarian" ? "personal-librarian" : "personal-todos",
+      sessionId: cleanSessionId, ...(details ? { details } : {}),
+    });
+  };
+  if (personalLocalRead) {
+    // All personal local data uses the authenticated tenant, including the
+    // same owner on the consumer host. No request-body owner/role is accepted.
+    const cap = personalLocalRead === "librarian" ? "memory.read" : personalLocalRead;
+    if (!ownerId || !filterCapabilityRequestsForIdentity([{ capability: cap }], toolIdentity).length) {
+      await auditPersonalRead("deny", "failed", "PERSONAL_READ_FORBIDDEN");
+      return res.status(403).json({ code: "PERSONAL_READ_FORBIDDEN", error: "Необходим е собствен удостоверен профил." });
+    }
+  }
+  if (personalLocalRead === "todos.read") {
+    let result;
+    try {
+      const off = await getToolSwitchService().capabilitiesOff(ownerId);
+      if (off.unavailable) {
+        await auditPersonalRead("deny", "failed", "TOOL_SWITCH_UNAVAILABLE");
+        return res.status(503).json({ error: "Няма достъп до настройките на инструментите.", code: "TOOL_SWITCH_UNAVAILABLE" });
+      }
+      if (off.has("todos.read")) {
+        await auditPersonalRead("deny", "failed", "TOOL_SWITCHED_OFF");
+        return res.status(403).json({ code: "TOOL_SWITCHED_OFF", error: "„Моите задачи“ е разкачен в „Инструменти“." });
+      }
+      result = await executeCapability("todos.read", { ownerId, identity: toolIdentity, message: cleanMessage, sessionId: cleanSessionId, language });
+    } catch (error) {
+      logSafeError("[Personal todo read] Request failed", error);
+      await auditPersonalRead("deny", "failed", "PERSONAL_READ_UNAVAILABLE");
+      return res.status(503).json({ code: "PERSONAL_READ_UNAVAILABLE", error: "Моите задачи временно не са достъпни." });
+    }
+    await auditPersonalRead(result.permission.decision, "succeeded");
+    const reply = result.output;
+    const persisted = await saveConversationTurnBestEffort(cleanSessionId, cleanMessage, reply, ownerId);
+    startEventStream(res, { noStore: true });
+    writeEvent(res, "token", { token: localReadLabel + reply });
+    writeEvent(res, "done", { ok: true, mode: "verified-tool-output", capabilities: ["todos.read"], ...getConversationPersistenceMetadata(persisted) });
+    res.end();
+    return;
+  }
+  // The Librarian's report may quote the person's own stored facts. Display
+  // once, like runtime logs; never copy those excerpts to conversation history.
+  if (personalLocalRead === "librarian") {
+    const english = useEnglishReplyFallback(language);
+    let reply, receipt;
+    let ok = false;
+    try {
+      const review = await getLibrarian().review(ownerId);
+      receipt = english
+        ? `Library review: ${review.total} checked; ${review.candidates.length} review suggestions shown. Private excerpts not saved.`
+        : `Преглед на Библиотеката: ${review.total} проверени; ${review.candidates.length} предложения за преглед. Личните откъси не са запазени.`;
+      // Already-open legacy clients do not know the transient protocol.
+      // Give them only safe counts rather than excerpt bytes they might save.
+      reply = req.body?.librarianTransientProtocol === 1
+        ? renderLibrarianReport(review, { english })
+        : `${receipt} ${english ? "Refresh the app to view the private review." : "Обнови приложението, за да видиш личния преглед."}`;
+      ok = true;
+    } catch (error) {
+      logSafeError("[Librarian] Review failed", error);
+      reply = english ? "I couldn't look over your Library right now." : "Не успях да прегледам Библиотеката сега.";
+    }
+    await auditPersonalRead(ok ? "allow" : "deny", ok ? "succeeded" : "failed", ok ? undefined : "LIBRARIAN_UNAVAILABLE");
+    const persisted = ok && await saveConversationTurnBestEffort(
+      cleanSessionId, cleanMessage, receipt, ownerId, { replySource: "avatar-librarian" },
+    );
+    res.setHeader("X-Novarium-Transient-Reply", "librarian");
+    startEventStream(res, { noStore: true });
+    writeEvent(res, "transient", { kind: "librarian" });
+    const label = ok ? localReadLabel : councilRequested
+      ? (english ? "Personal read not confirmed. No models called; 0 units.\n\n" : "Личната проверка не е потвърдена. Без заявки към модели; 0 единици.\n\n")
+      : "";
+    writeEvent(res, "token", { token: label + reply });
+    writeEvent(res, "done", {
+      ok, mode: "avatar-librarian", transientReply: "librarian", contextExcluded: true,
+      ...(ok ? { transientReceipt: receipt } : { errorCode: "LIBRARIAN_UNAVAILABLE" }),
+      ...getConversationPersistenceMetadata(persisted),
+    });
+    res.end();
+    return;
+  }
   // „zapomni che …“ in Latin letters is the same command (memoryCommandWords).
   const memoryWords = memoryCommandWords(cleanMessage);
   const avatarIsPrimary = primaryAvatar === true && interactionMode === "chat";
@@ -3974,43 +4096,6 @@ router.post("/chat", async (req, res) => {
     startEventStream(res);
     writeEvent(res, "token", { token: reply });
     writeEvent(res, "done", { ok: true, mode: "avatar-drive", ...getConversationPersistenceMetadata(driveConversationPersisted) });
-    res.end();
-    return;
-  }
-  // The Librarian's report may quote the person's own stored facts. Display
-  // once, like runtime logs; never copy those excerpts to conversation history.
-  if (interactionMode === "chat" && !image && !councilRequested && !councilIntentId && !rewrite &&
-      isLibrarianCommand(cleanMessage)) {
-    const english = useEnglishReplyFallback(language);
-    let reply, receipt;
-    let ok = false;
-    try {
-      const review = await getLibrarian().review(ownerId);
-      receipt = english
-        ? `Library review: ${review.total} checked; ${review.candidates.length} review suggestions shown. Private excerpts not saved.`
-        : `Преглед на Библиотеката: ${review.total} проверени; ${review.candidates.length} предложения за преглед. Личните откъси не са запазени.`;
-      // Already-open legacy clients do not know the transient protocol.
-      // Give them only safe counts rather than excerpt bytes they might save.
-      reply = req.body?.librarianTransientProtocol === 1
-        ? renderLibrarianReport(review, { english })
-        : `${receipt} ${english ? "Refresh the app to view the private review." : "Обнови приложението, за да видиш личния преглед."}`;
-      ok = true;
-    } catch (error) {
-      logSafeError("[Librarian] Review failed", error);
-      reply = english ? "I couldn't look over your Library right now." : "Не успях да прегледам Библиотеката сега.";
-    }
-    const persisted = ok && await saveConversationTurnBestEffort(
-      cleanSessionId, cleanMessage, receipt, ownerId, { replySource: "avatar-librarian" },
-    );
-    res.setHeader("X-Novarium-Transient-Reply", "librarian");
-    startEventStream(res, { noStore: true });
-    writeEvent(res, "transient", { kind: "librarian" });
-    writeEvent(res, "token", { token: reply });
-    writeEvent(res, "done", {
-      ok, mode: "avatar-librarian", transientReply: "librarian", contextExcluded: true,
-      ...(ok ? { transientReceipt: receipt } : { errorCode: "LIBRARIAN_UNAVAILABLE" }),
-      ...getConversationPersistenceMetadata(persisted),
-    });
     res.end();
     return;
   }

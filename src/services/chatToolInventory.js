@@ -43,6 +43,14 @@ const GOOGLE_NEEDS = Object.freeze({
   youtube: ["youtube", "youtube.readonly", "youtube.force-ssl"].map(scope),
 });
 
+// The direct personal-read gate uses exactly the same scope requirements
+// as the tool inventory, never requesting broader grants.
+export function allowsPersonalGoogleReadScope(capability, scopes) {
+  const needs = capability === "calendar.read" ? GOOGLE_NEEDS.calendar
+    : capability === "contacts.read" ? GOOGLE_NEEDS.contacts : [];
+  return needs.length > 0 && Array.isArray(scopes) && needs.some(scope => scopes.includes(scope));
+}
+
 // What the model may quote. Each example is a request the chat runs as it is
 // written (tests/chatToolInventory.test.js checks each one against the tool
 // detector); each button is the one the page or the answer shows.

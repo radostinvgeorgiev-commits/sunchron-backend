@@ -1360,7 +1360,7 @@ const executors = Object.freeze({
     return `Създадена е чернова на задача: ${task.title}.`;
   },
   "openai-web-search": async ({ input }) =>
-    formatWebSearchResult(await searchWeb(input.message)),
+    formatWebSearchResult(await searchWeb(input.message, { language: input.language }), { language: input.language }),
   "gemini-youtube": async ({ input }) =>
     formatGeminiToolResult(await summarizeYoutubeVideo(input.message)),
   "gemini-maps": async ({ input }) =>

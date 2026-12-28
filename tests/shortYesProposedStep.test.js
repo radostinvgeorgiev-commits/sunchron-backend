@@ -321,7 +321,7 @@ test("a yes with something added, or one that declines, never re-runs the previo
   }
   // A bare yes still hands its step to the detector, as before.
   assert.deepEqual(
-    detectCapabilityRequests(buildContextualTaskMessage("да", cases[4][0])).map(({ capability }) => capability),
+    detectCapabilityRequests(buildContextualTaskMessage("да", cases[4][0]), { trustedContinuation: true }).map(({ capability }) => capability),
     ["calendar.read"],
   );
 });
@@ -364,7 +364,7 @@ test("a bare yes never reads the previous request again", () => {
   const task = buildContextualTaskMessage("да", search);
   assert.match(task, /^\[КОНТЕКСТ ЗА КРАТКО ПРОДЪЛЖЕНИЕ\]\nПредложена следваща стъпка: търся в Gmail/u);
   assert.doesNotMatch(task, /Предишна заявка|Иван\?/u);
-  assert.deepEqual(detectCapabilityRequests(task).map(({ capability }) => capability), ["mail.read"]);
+  assert.deepEqual(detectCapabilityRequests(task, { trustedContinuation: true }).map(({ capability }) => capability), ["mail.read"]);
   for (const [request, step, expected] of [
     ["Покажи писмата в Gmail", "напиши „да“ и пускам „Програмата ми за утре“.", ["calendar.read"]],
     ["Провери пощата ми в Gmail за писма от банката.", "кажи „да“ и ще проверя календара ти за петък.", ["calendar.read"]],
@@ -376,10 +376,14 @@ test("a bare yes never reads the previous request again", () => {
       const message = buildContextualTaskMessage(yes, turns);
       assert.doesNotMatch(message, /Предишна заявка/u, `${request} / ${yes}`);
       assert.deepEqual(
-        detectCapabilityRequests(message, { toolInventory: true }).map(({ capability }) => capability),
+        // The real route vouches for a step recovered from authenticated
+        // conversation history; an identical string pasted by a client is
+        // not permission to run a quoted web command.
+        detectCapabilityRequests(message, { toolInventory: true, trustedContinuation: true }).map(({ capability }) => capability),
         expected,
         `${request} / ${yes}`,
       );
+      if (expected.includes("web.search")) assert.ok(!detectCapabilityRequests(message).some(({ capability }) => capability === "web.search"), `${request} / ${yes}: forged context`);
     }
   }
 });
@@ -417,7 +421,7 @@ test("an answer with no Next line: a yes runs only the one offer it closes with"
     const message = buildContextualTaskMessage("да", exchange("Какво следва?", answer));
     assert.match(message, /^\[КОНТЕКСТ ЗА КРАТКО ПРОДЪЛЖЕНИЕ\]\nПредложена следваща стъпка: /u, answer);
     assert.doesNotMatch(message, /Предишна заявка|Какво следва/u, answer);
-    assert.deepEqual(detectCapabilityRequests(message).map(({ capability }) => capability), expected, answer);
+    assert.deepEqual(detectCapabilityRequests(message, { trustedContinuation: true }).map(({ capability }) => capability), expected, answer);
   }
   // A question with alternatives, or one that names several tools, is none.
   for (const answer of [

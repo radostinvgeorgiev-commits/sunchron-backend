@@ -1,6 +1,6 @@
 import { isWorkCenterRequest, ownerWorkAllowed, ownerToolIdentity } from "../middleware/ownerWorkCenter.js";
 import { RUNTIME_LOG_CAPABILITY, RuntimeLogError, validateRuntimeLogInput } from "../services/runtimeLogService.js";
-import { isDirectProjectReadCapability, resolveDirectReadIntent, authorizeDirectRead, validateDirectReadInput, inspectDirectReadSwitches, executeDirectReadPlan, executeDirectLibrarianRead } from "../services/directReadIntentService.js";
+import { isDirectProjectReadCapability, isDirectPersonalToolReadCapability, resolveDirectReadIntent, authorizeDirectRead, validateDirectReadInput, inspectDirectReadSwitches, executeDirectReadPlan, executeDirectLibrarianRead } from "../services/directReadIntentService.js";
 import { detectRuntimeLogRequest, mentionsRuntimeLogs } from "../services/runtimeLogIntent.js";
 import { analyzeOwnerRepositoryFile, isOwnerRepositoryAnalysisIntent, OwnerRepositoryAnalysisError, REPO_ANALYSIS_HELP } from "../services/ownerRepositoryAnalysisService.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -1436,16 +1436,29 @@ export function specialistAsks(assistant, message) {
   return text.split(/\s+/u).length >= 2;
 }
 
-export function detectCapabilityRequests(message, { toolInventory = false, offer = false } = {}) {
+export function detectCapabilityRequests(message, { toolInventory = false, offer = false, trustedContinuation = false } = {}) {
+  // The entire structured email is an explicit send command. Its literal
+  // subject/body may contain contact instructions or conditional prose.
+  const emailSend = parseEmailSendRequest(message);
+  if (emailSend) return [{ capability: "mail.send", action: "mail.send", message, input: emailSend }];
+  if (toolIntentTextOnly(message, { trustedContinuation, offer })) return [];
+  const trustedStep = trustedContinuation ? shortYesStepText(message) : "";
+  const scopedWebCommand = (trustedStep && (quotedCommandFromTrustedStep(trustedStep) || trustedStep)) || message;
+  if (standaloneOuterWebQuery(scopedWebCommand)) return [{ capability: "web.search", action: "web.read", message: scopedWebCommand }];
+  // A quoted/contact instruction discussed as text is not consent for a
+  // private read. A real user's short yes to the authenticated preceding
+  // next-step may run that one quoted contact command; a magic text prefix
+  // typed by the client is not a trusted continuation.
+  const trustedContact = trustedContinuation ? contactQueryFromTrustedStep(shortYesStepText(message)) : "";
+  if (trustedContact) return [{ capability: "contacts.read", action: "contacts.read", message: trustedContact }];
+  if (isNonExecutableContactText(message)) return [];
   const runtimeLogRequest = detectRuntimeLogRequest(message);
   if (runtimeLogRequest && !hasExplicitNoToolBoundary(message)) return [runtimeLogRequest];
-  // The whole message is the email (its text may hold several sentences).
-  const emailSend = parseEmailSendRequest(message);
-  if (emailSend) {
-    return [
-      { capability: "mail.send", action: "mail.send", message, input: emailSend },
-    ];
-  }
+  // An authenticated short yes runs the saved offered step, whose actual
+  // command may be quoted. The same text pasted as a new message is not
+  // trusted and remains subject to current-turn guards.
+  const trustedWebStep = trustedContinuation && Boolean(webCommandFromTrustedStep(shortYesStepText(message)));
+  const webTextOnly = !trustedWebStep && isNonExecutableWebText(message);
   const contact = parseContactCreateRequest(message);
   if (contact) {
     return [
@@ -1696,7 +1709,7 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
         action: "web.read",
         message: subtask,
       });
-    } else if (!noPaidTools && isWebSearchRequest(subtask) && !asksForWeather(subtask)) {
+    } else if (!noPaidTools && !webTextOnly && (trustedWebStep || !isNonExecutableWebText(subtask)) && isWebSearchRequest(subtask) && !asksForWeather(subtask)) {
       // The weather is read from Open-Meteo alone: a web search next to it
       // gave other numbers for the same day (live 15.12, „потърси времето в
       // София утре“: Open-Meteo -5…1.4 °C, the search -9…4 °C).
@@ -1868,6 +1881,55 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
     ? requests.filter(({ capability }) => !broadLogSubstitutes.has(capability)) : requests);
 }
 
+// A standalone, explicitly requested read must use the authenticated
+// adapter even when Orchestra or an explicit chat model was selected. Do not
+// promote mixed, quoted, conditional, hypothetical or tool-inventory prompts
+// to this direct path. Existing parsers supply only the bounded read input.
+const PERSONAL_READ_COMMAND = /^(?:(?:моля|please)[,\s]+)?(?:(?:може\s+ли\s+да|можеш\s+ли\s+да|can\s+you|could\s+you)\s+)?(?:покажи|прочети|изброй|провери|дай|виж|намери|потърси|търси|read|show|list|check|get|find|search|look\s+up)\s+/iu;
+const OWN_CALENDAR_OBJECT = /^(?:(?:ми\s+(?:календара?|събитията?|срещите?|ангажиментите?|програмата|графика))|(?:календара?|събитията?|срещите?|ангажиментите?|програмата|графика)\s+ми|моя(?:т|та)?\s+(?:google\s+)?календар|(?:me\s+)?my\s+(?:google\s+)?(?:calendar|events|meetings|schedule|agenda))(?:(?:\s+(?:за|for))?\s+(?<day>днес|утре|вдругиден|другиден|след\s+утре|today|tomorrow|day\s+after\s+tomorrow))?[.!?\s]*$/iu;
+const PERSONAL_READ_DISCUSSION = /(?:как\s+(?:работи|да|може|можеш)|защо|пример(?:но|и)?|обясни|научи|ако\s+|дали\s+|how\s+(?:to|does|can)|why\s+|for\s+example|hypothetical|if\s+)/iu;
+const PERSONAL_READ_MIXED = /[;\n]|\s+(?:и|and)\s+(?:после|след\s+това|изпрати|напиши|създай|добави|запиши|запомни|промени|изтрий|публикувай|провери|покажи|прочети|намери|потърси|then|send|write|create|add|save|remember|edit|delete|publish|check|show|read|find|search)\s+/iu;
+const PERSONAL_TOOL_PREFIX = /^(?:(?:моля|please)[,\s]+)?(?:използвай|ползвай|use)\s+(?:(?:инструмента\s+за|the)\s+)?(?<tool>календара|контактите|интернет\s+търсенето|calendar(?:\s+tool)?|contacts(?:\s+tool)?|web\s+search(?:\s+tool)?)\s+(?:и|and)\s+/iu;
+export function detectExplicitPersonalToolReads(message) {
+  const clean = typeof message === "string" ? message.trim() : "";
+  const framed = clean.match(PERSONAL_TOOL_PREFIX);
+  const command = framed ? clean.slice(framed[0].length) : clean;
+  const outerCommand = maskIntentQuotes(command);
+  if (toolIntentTextOnly(clean) || !PERSONAL_READ_COMMAND.test(command) || PERSONAL_READ_MIXED.test(outerCommand) ||
+      splitCapabilitySubtasks(outerCommand).length !== 1 ||
+      hasExplicitNoToolBoundary(clean) || /(?:without\s+(?:using\s+)?tools|do\s+not\s+use\s+tools)/iu.test(clean) ||
+      isMultiEngineCouncilRequest(clean) || /```/u.test(clean) ||
+      isToolInventoryMessage(splitCapabilitySubtasks(clean))) return [];
+  // Only a single standalone read from the same existing detector. Mixed
+  // requests (including any write) keep their established confirmation flow.
+  const detected = detectCapabilityRequests(command, { toolInventory: true });
+  if (detected.length !== 1 || !isDirectPersonalToolReadCapability(detected[0].capability)) return [];
+  const capability = detected[0].capability;
+  if (capability !== "web.search" && PERSONAL_READ_DISCUSSION.test(clean)) return [];
+  // A web search can be an explicit request to research "why/how..." as
+  // its query, not a discussion about whether the assistant has the tool.
+  if (capability === "web.search" && /(?:ако\s+(?:можеш|имаш\s+достъп)|if\s+you\s+can)/iu.test(clean)) return [];
+  if (capability === "calendar.read") {
+    const object = command.slice(command.match(PERSONAL_READ_COMMAND)[0].length).match(OWN_CALENDAR_OBJECT);
+    if (!object) return [];
+    if (object.groups.day) {
+      // Reuse the calendar service's Sofia-relative-day parser. Do not
+      // silently turn "tomorrow" into its generic upcoming-events listing.
+      const dayWords = object.groups.day.toLowerCase();
+      const canonical = /[a-z]/u.test(dayWords) ? `What do I have ${dayWords}` : `Какво имам ${dayWords}`;
+      const days = myDaysAsked(canonical, sofiaNow().date);
+      if (days.length !== 1) return [];
+      detected[0] = { ...detected[0], input: { ...detected[0].input, date: days[0] } };
+    }
+  }
+  if (framed) {
+    const named = /(?:календар|calendar)/iu.test(framed.groups.tool) ? "calendar.read"
+      : /(?:контакт|contacts)/iu.test(framed.groups.tool) ? "contacts.read" : "web.search";
+    if (named !== capability) return [];
+  }
+  return detected;
+}
+
 // These are direct, current-turn project reads, not a planner suggestion or
 // permission to execute a "yes". Only the existing owner work-center may
 // run them. The generic detector remains available for mixed/user tools.
@@ -1929,15 +1991,27 @@ function splitOwnerReadCommands(text) {
 // quoted prompts, or a conditional tool call. All filter fields still use
 // the existing parser and validator; projection is not a build ID selector.
 function framedOwnerLogRead(message) {
-  const text = String(message || "").trim();
+  const raw = String(message || "").trim();
   const preamble = /^(?:не\s+искам\s+диагностика\s+или\s+статус|без\s+диагностика\s+и\s+статус|no\s+diagnostics\s+or\s+status)[.!]\s+/iu;
-  if (!preamble.test(text) || !/\bread_runtime_logs\b/iu.test(text)) return null;
+  // A copied Markdown-bold prompt is still the person's whole current
+  // command. Strip only one balanced outer pair, never quotes, code fences,
+  // nested markup or instructions surrounding a copied example.
+  const frameLike = /(?:не\s+искам\s+диагностика\s+или\s+статус|без\s+диагностика\s+и\s+статус|no\s+diagnostics\s+or\s+status)[.!]/iu.test(raw) &&
+    /\bread_runtime_logs\b/iu.test(raw);
+  let text = raw;
+  if (raw.startsWith("**") || raw.endsWith("**")) {
+    if (!raw.startsWith("**") || !raw.endsWith("**") || raw.slice(2, -2).includes("**"))
+      return frameLike ? { invalid: true } : null;
+    text = raw.slice(2, -2).trim();
+  }
+  if (!preamble.test(text) || !/\bread_runtime_logs\b/iu.test(text))
+    return frameLike ? { invalid: true } : null;
   const core = text.replace(preamble, "");
   const output = /[.!]\s+(?:върни|покажи|return|show)\s+(?:само|only)\s+buildId,\s*timestamp\s+(?:и|and)\s+severity\s+(?:за\s+всеки(?:\s+запис)?|for\s+each(?:\s+entry)?)[.!]?\s*/iu;
   const projection = core.match(output);
   if (!projection || hasExplicitNoToolBoundary(text)) return { invalid: true };
   const suffix = core.slice(projection.index + projection[0].length).trim();
-  const unavailable = /^(?:ако\s+този\s+инструмент\s+не\s+е\s+достъпен\s+в\s+чата,\s+кажи\s+[„"“]read_runtime_logs\s+не\s+е\s+достъпен[“”"]|if\s+this\s+tool\s+is\s+not\s+available\s+in\s+chat,\s+say\s+"read_runtime_logs\s+is\s+unavailable")[.!]?$/iu;
+  const unavailable = /^(?:ако\s+този\s+инструмент\s+не\s+(?:ти\s+)?е\s+достъпен\s+в\s+чата,\s+кажи\s+[„"“]read_runtime_logs\s+не\s+е\s+достъпен[“”"]|if\s+this\s+tool\s+is\s+not\s+available\s+in\s+chat,\s+say\s+"read_runtime_logs\s+is\s+unavailable")[.!]?$/iu;
   if (suffix && !unavailable.test(suffix)) return { invalid: true };
   const query = core.slice(0, projection.index).trim();
   // No additional command, regardless of what the log parser might ignore.
@@ -2361,7 +2435,7 @@ export async function readPlainWordsPlan({
   vertexReady = isVertexAiConfigured(),
 } = {}) {
   const text = typeof message === "string" ? message.trim() : "";
-  if (!text || (!apiKey && !geminiApiKey && !vertexReady)) return NO_PLAIN_WORDS;
+  if (!text || toolIntentTextOnly(text) || isNonExecutableContactText(text) || (!apiKey && !geminiApiKey && !vertexReady)) return NO_PLAIN_WORDS;
   // An exact command keeps its own path: the tool detector reads it.
   if (parseEmailSendRequest(task) || parseContactCreateRequest(task)) return NO_PLAIN_WORDS;
   const conversation = Array.isArray(turns) ? turns : [];
@@ -2637,10 +2711,132 @@ export function parseContactCreateRequest(message) {
 // Item 3, fix 4 (Team 2's live probes 28.11: „намери ми телефона на
 // счетоводителя в контактите“ and „потърси иван в контактите ми“ got „нямам
 // инструмент за контакти“): the name may come before „в контактите“ too.
-const CONTACT_ASK =
-  /(?:намери|намери|търси|потърси|покажи|дай|кажи|провери|имаш\s+ли|find|search|look\s+up|show|give|what(?:'s|\s+is))/iu;
+const CONTACT_ASK_PREFIX =
+  /^(?:(?:моля|please)[,\s]+)?(?:(?:може\s+ли\s+да|можеш\s+ли\s+да|can\s+you|could\s+you)\s+)?(?:намери|търси|потърси|покажи|дай|кажи|провери|имаш\s+ли|find|search(?:\s+for)?|look\s+up|show|give|what(?:'s|\s+is))\s+/iu;
 const CONTACT_WORD = /(?:контакт(?:а|ът|и|ите)?|contacts?)(?=[\s:,.!?-]|$)/iu;
 const CONTACT_QUOTES = /^[\s„“”«»"'‘’]+|[\s„“”«»"'‘’?.!,;:]+$/gu;
+const CONTACT_AFTER_HEAD = /^(?:(?:ми|ме|me)\s+)?(?:(?:в|във|от|сред|между|in|from|among)\s+)?(?:(?:моите|мои|my)\s+)?(?:google\s+)?(?:контакт(?:а|ът|и|ите)?|contacts?)(?=[\s:,.!?-]|$)/iu;
+const CONTACT_BEFORE_TAIL = /\s+(?:в|във|от|сред|между|in|from|among)\s+(?:(?:моите|мои|my)\s+)?(?:google\s+)?(?:контакт(?:а|ът|и|ите)?|contacts?)(?:\s+(?:ми|my))?[\s„“”«»"'‘’?.!,;:]*$/iu;
+const CAPABILITY_META_ACTION = /^(?:(?:моля|please)[,\s]+)?(?:преведи|цитирай|обясни|анализирай|резюмирай|translate|quote|explain|analy[sz]e|summari[sz]e)(?=[:\s])/iu;
+const CONTACT_QUERY_EMBEDDED_COMMAND = /(?<![\p{L}\p{N}])(?:намери|потърси|търси|покажи|прочети|изпрати|създай|изтрий|преведи|цитирай|find|search|show|read|send|create|delete|translate|quote)(?![\p{L}\p{N}])/iu;
+const CAPABILITY_META_TEXT = /^(?:(?:моля|please)[,\s]+)?(?:(?:покажи|дай|прочети|напиши|преведи|цитирай|обясни|анализирай|резюмирай|show|give|read|write|translate|quote|explain|analy[sz]e|summari[sz]e)\s+(?:(?:ми|ме|me|the|an?|another)\s+)*(?:текст(?:а|ът)?|думите|израз(?:а|ът)?|следното|пример(?:а|ен|на|но|и)?|фраз(?:а|ата)|цитат(?:а|ът)?|команд(?:а|ата)|инструкци(?:я|ята)|example|text|words|phrase|quote|command|instruction))(?!\p{L})/iu;
+const CAPABILITY_META_QUESTION = /^(?:(?:моля|please)[,\s]+)?(?:какво\s+означава|как\s+да\s+напиша|what\s+does|how\s+would\s+I\s+write|what\s+is\s+an\s+example)(?!\p{L})/iu;
+const CAPABILITY_QUOTED_TEXT = /„([^“”]*)[“”]|“([^”]*)”|«([^»]*)»|"([^"]*)"|‘([^’]*)’|'([^']*)'|`([^`]*)`/gu;
+const CONTACT_CONDITIONAL = /(?<![\p{L}\p{N}])(?:ако|if|unless|когато)(?![\p{L}\p{N}])/iu;
+
+// A tool request is an instruction for this turn, not a quoted example or
+// text copied from the server's continuation wrapper. The same boundary is
+// applied before both the deterministic detector and model-planned tools.
+// Structured email is opaque: its literal subject/body is not a command.
+function maskIntentQuotes(message) {
+  return String(message || "").replace(CAPABILITY_QUOTED_TEXT, match => " ".repeat(match.length));
+}
+
+function quotedIntentCommand(text) {
+  for (const match of text.matchAll(CAPABILITY_QUOTED_TEXT)) {
+    const quoted = match.slice(1).find(part => part !== undefined)?.trim() || "";
+    if (PERSONAL_READ_COMMAND.test(quoted)) return true;
+  }
+  return false;
+}
+
+function standaloneOuterWebQuery(message) {
+  const text = typeof message === "string" ? message.trim() : "";
+  const framed = text.match(PERSONAL_TOOL_PREFIX);
+  if (framed && !/(?:интернет|web)/iu.test(framed.groups.tool)) return false;
+  const command = framed ? text.slice(framed[0].length) : text;
+  if (!WEB_QUERY_HEAD.test(command)) return false;
+  const outer = maskIntentQuotes(command);
+  return isWebSearchRequest(outer) &&
+    !PERSONAL_READ_MIXED.test(outer) && splitCapabilitySubtasks(outer).length === 1 &&
+    !asksForWeather(outer) && !isMultiEngineCouncilRequest(outer) &&
+    !/(?:ако\s+(?:можеш|имаш\s+достъп)|if\s+you\s+can)/iu.test(outer);
+}
+
+function toolIntentTextOnly(message, { trustedContinuation = false, offer = false } = {}) {
+  const text = typeof message === "string" ? message.trim() : "";
+  if (!text || parseEmailSendRequest(text)) return false;
+  if (text.includes(SHORT_YES_CONTEXT)) {
+    const step = trustedContinuation ? shortYesStepText(text) : "";
+    if (!step) return true;
+    const actualCommand = quotedCommandFromTrustedStep(step) || step;
+    return toolIntentTextOnly(actualCommand);
+  }
+  const outer = maskIntentQuotes(text);
+  if (hasExplicitNoToolBoundary(outer) || /(?:without\s+(?:using\s+)?(?:any\s+)?tools|do\s+not\s+use\s+(?:any\s+)?tools|без\s+инструменти)/iu.test(outer)) return true;
+  const display = text.match(CAPABILITY_META_TEXT);
+  const meta = text.match(CAPABILITY_META_ACTION) || text.match(CAPABILITY_META_QUESTION);
+  const prefix = display || meta;
+  const quotedCommand = quotedIntentCommand(text);
+  if (prefix) {
+    const operand = text.slice(prefix[0].length).replace(/^[:\s]+/u, "");
+    // Displaying an example/phrase/command is text. A request to analyze,
+    // summarize or translate an actual resource is not: only a nested
+    // imperative (literal quoted or introduced after the text marker) is.
+    if (display && !/(?:текст(?:а|ът)?|text)$/iu.test(display[0])) return true;
+    const afterColon = operand.includes(":") ? operand.slice(operand.indexOf(":") + 1).trim() : "";
+    if (quotedCommand || PERSONAL_READ_COMMAND.test(operand) || PERSONAL_READ_COMMAND.test(afterColon)) return true;
+  }
+  if (quotedCommand && !offer) {
+    // A public search's quoted terms are data, even when they happen to
+    // spell a private tool command. A bare “show” with only such a quoted
+    // operand is not consent to execute it.
+    if (standaloneOuterWebQuery(text)) return false;
+    // Other command-like quoted operands are ambiguous; never let the
+    // generic planner turn them into a second private tool request.
+    return true;
+  }
+  return false;
+}
+
+// Quoting the entire instruction (not just quoting a name) and examples,
+// translation, or conditional contact commands are text, not tool consent.
+export function isNonExecutableContactText(message) {
+  const text = typeof message === "string" ? message.trim() : "";
+  if (!CONTACT_WORD.test(text) || parseEmailSendRequest(text)) return false;
+  if (CAPABILITY_META_ACTION.test(text) || CAPABILITY_META_TEXT.test(text) || CAPABILITY_META_QUESTION.test(text) || CONTACT_CONDITIONAL.test(text) ||
+      hasExplicitNoToolBoundary(text) || /(?:without\s+(?:using\s+)?tools|do\s+not\s+use\s+tools)/iu.test(text)) return true;
+  for (const match of text.matchAll(CAPABILITY_QUOTED_TEXT)) {
+    const quoted = match.slice(1).find(part => part !== undefined)?.trim() || "";
+    if (CONTACT_ASK_PREFIX.test(quoted) && CONTACT_WORD.test(quoted)) return true;
+  }
+  return false;
+}
+
+// Only a web command discussed as text is suppressed. A real search may
+// research “why/how” or use quoted query terms, including tool names.
+const WEB_QUERY_HEAD = /^(?:(?:моля|please)[,\s]+)?(?:(?:може\s+ли\s+да|можеш\s+ли\s+да|can\s+you|could\s+you)\s+)?(?:пот[ъа]рси|провери|намери|покажи)\s+(?:в\s+интернет|в\s+мрежата|онлайн)(?=[\s:,.!?]|$)|^(?:(?:please)[,\s]+)?(?:(?:can|could)\s+you\s+)?(?:search|look\s+up)\s+(?:the\s+)?(?:web|internet)(?=[\s:,.!?]|$)/iu;
+export function isNonExecutableWebText(message) {
+  const text = typeof message === "string" ? message.trim() : "";
+  if (!isWebSearchRequest(text) || parseEmailSendRequest(text)) return false;
+  if (CAPABILITY_META_ACTION.test(text) || CAPABILITY_META_TEXT.test(text) || CAPABILITY_META_QUESTION.test(text) ||
+      hasExplicitNoToolBoundary(text) || /(?:without\s+(?:using\s+)?tools|do\s+not\s+use\s+tools)/iu.test(text)) return true;
+  if (WEB_QUERY_HEAD.test(text)) return false;
+  for (const match of text.matchAll(CAPABILITY_QUOTED_TEXT)) {
+    const quoted = match.slice(1).find(part => part !== undefined)?.trim() || "";
+    if (PERSONAL_READ_COMMAND.test(quoted) && isWebSearchRequest(quoted)) return true;
+  }
+  return false;
+}
+
+function quotedCommandFromTrustedStep(step) {
+  const clean = typeof step === "string" ? step.trim() : "";
+  // Existing Next-line syntax: the user answered the offered step, not an
+  // illustrative command pasted in a new message.
+  const offered = clean.match(/^(?:напиши\s+[„"“]да[“"”]\s+и\s+(?:пускам|изпълнявам|търся)|(?:reply|say)\s+["“]yes["”]\s+and\s+(?:I\s+will\s+run|I.ll\s+run))\s+[„"“]([^"“”]+)[“"”][.!?\s]*$/iu);
+  if (offered) return offered[1];
+  const wholeQuote = [...clean.matchAll(CAPABILITY_QUOTED_TEXT)].find(match => match[0] === clean);
+  return wholeQuote?.slice(1).find(part => part !== undefined)?.trim() || "";
+}
+
+function contactQueryFromTrustedStep(step) {
+  return parseContactSearchQuery(step) || parseContactSearchQuery(quotedCommandFromTrustedStep(step));
+}
+
+function webCommandFromTrustedStep(step) {
+  const command = quotedCommandFromTrustedStep(step) || step;
+  return WEB_QUERY_HEAD.test(command) && isWebSearchRequest(command) && !isNonExecutableWebText(command) ? command : "";
+}
 
 // Google finds a contact by the start of a word, so the Bulgarian article
 // is dropped: „счетоводителя“ finds „Счетоводител“, „банката“ finds „Банка“.
@@ -2649,51 +2845,42 @@ function contactNameStem(word) {
   return word.replace(/(?:ът|ят|та|то|те|я)$/u, "");
 }
 
-function cleanContactQuery(value) {
+function cleanContactQuery(value, { stem = false } = {}) {
   const query = String(value || "")
     .replace(CONTACT_QUOTES, "")
     .replace(/\s+/gu, " ")
     .trim();
-  if (query.length < 2 || query.length > 100) return "";
-  return query
-    .split(" ")
-    .map(contactNameStem)
-    .join(" ");
+  if (query.length < 2 || query.length > 100 || CONTACT_CONDITIONAL.test(query) ||
+      CONTACT_ASK_PREFIX.test(query) || CONTACT_QUERY_EMBEDDED_COMMAND.test(query) || CAPABILITY_META_TEXT.test(query) || CAPABILITY_META_QUESTION.test(query) ||
+      PERSONAL_READ_MIXED.test(query) || /[;\n]/u.test(query)) return "";
+  return stem ? query.split(" ").map(contactNameStem).join(" ") : query;
 }
 
 export function parseContactSearchQuery(message) {
   const text = String(message || "").trim();
-  if (!CONTACT_ASK.test(text)) return "";
-  const parts = text.split(CONTACT_WORD);
-  if (parts.length < 2) return "";
-  // „Намери в контактите Иван“: the name after the word.
-  const after = parts[parts.length - 1]
-    .replace(/^\s*(?:ми|my)(?=[\s:,.!?-]|$)/iu, "")
-    .replace(/^[\s:,-]+/u, "")
-    .replace(/^(?:на|за|named|for)\s+/iu, "")
-    // The quotes of a step that gives the example („Намери в контактите
-    // Иван“, review r6: Google got „Иван“ with its closing quote and found
-    // no one) and the end punctuation, on both ends.
-    .replace(CONTACT_QUOTES, "")
-    .trim();
-  if (after) return after.length >= 2 && after.length <= 100 ? after : "";
-  // „Намери ми телефона на счетоводителя в контактите“, „потърси иван в
-  // контактите ми“: the name before it.
-  const before = parts
-    .slice(0, -1)
-    .join(" ")
-    .replace(CONTACT_QUOTES, "")
-    .replace(/\s+(?:в|във|от|сред|между|in|from|among)(?:\s+(?:моите|мои|my))?$/iu, "")
-    .replace(
-      /^(?:моля[,\s]+)?(?:намери|търси|потърси|покажи|дай|кажи|провери|имаш\s+ли|find|search(?:\s+for)?|look\s+up|show(?:\s+me)?|give\s+me|what(?:'s|\s+is))(?:\s+(?:ми|ме|me))?(?:\s+|$)/iu,
-      "",
-    )
+  const command = text.match(CONTACT_ASK_PREFIX);
+  if (!command || isNonExecutableContactText(text)) return "";
+  const operand = text.slice(command[0].length).trim();
+  // The contact collection is the actual grammatical object, not a word
+  // embedded somewhere in a displayed example. A quoted name is fine.
+  const after = operand.match(CONTACT_AFTER_HEAD);
+  if (after) {
+    const query = operand.slice(after[0].length)
+      .replace(/^\s*(?:ми|my)(?=[\s:,.!?-]|$)/iu, "")
+      .replace(/^[\s:,-]+/u, "")
+      .replace(/^(?:контакта|contact)\s+/iu, "")
+      .replace(/^(?:на|за|named|for)\s+/iu, "");
+    return cleanContactQuery(query);
+  }
+  const tail = operand.match(CONTACT_BEFORE_TAIL);
+  if (!tail) return "";
+  const before = operand.slice(0, tail.index)
+    .replace(/^(?:ми|ме|me)\s+/iu, "")
     .replace(
       /^(?:(?:мобилния|мобилният|телефона|телефонът|номера|номерът|имейла|имейлът|мейла|адреса|адресът|данните|контакта)\s+(?:на|за)|(?:the\s+)?(?:phone(?:\s+number)?|number|email|address|details)\s+(?:of|for))\s+/iu,
       "",
-    )
-    .replace(/^(?:ми|my)(?:\s+|$)/iu, "");
-  return cleanContactQuery(before);
+    );
+  return cleanContactQuery(before, { stem: true });
 }
 
 // "моят YouTube канал", "каналът ми в YouTube", "колко гледания имат видеата ми",
@@ -3689,6 +3876,12 @@ router.post("/chat", async (req, res) => {
   const mediaAvailable = mediaAvailability(process.env, { member: !isOwnerAccount });
   const cleanSessionId = typeof sessionId === "string" ? sessionId.trim() : "";
   const cleanMessage = typeof message === "string" ? message.trim() : "";
+  const toolTextOnly = toolIntentTextOnly(cleanMessage);
+  const explicitWebScope = !toolTextOnly && standaloneOuterWebQuery(cleanMessage);
+  const contactTextOnly = !explicitWebScope && isNonExecutableContactText(cleanMessage);
+  const webTextOnly = isNonExecutableWebText(cleanMessage);
+  const contactMentionWithoutCommand = CONTACT_WORD.test(cleanMessage) &&
+    !splitCapabilitySubtasks(cleanMessage).some(part => Boolean(parseContactSearchQuery(part)));
   const councilRequested =
     !councilIntentId &&
     // „Изключи Съвет и направи видеото“ sends the same words again.
@@ -3839,21 +4032,154 @@ router.post("/chat", async (req, res) => {
     res.end();
     return;
   }
+  let emitTaskRunEvent = () => {};
+  let durableTaskRunId = null;
+  const pendingTaskRunWrites = [];
+  let taskRunWriteChain = Promise.resolve();
+  const queueTaskRunCheckpoint = ({
+    status,
+    stepIndex = 0,
+    message,
+    source = "orchestrator",
+    verified = false,
+    verification = [],
+    verificationEvidence,
+    learningLane,
+  }) => {
+    if (!durableTaskRunId || !status || !message) return;
+    taskRunWriteChain = taskRunWriteChain
+      .then(() =>
+        recordTaskRunCheckpoint({
+          ownerId,
+          runId: durableTaskRunId,
+          status,
+          stepIndex,
+          message,
+          source,
+          verified,
+          verification,
+          learningLane,
+          ...(verificationEvidence !== undefined
+            ? { verificationEvidence }
+            : {}),
+        }),
+      )
+      .catch((error) => {
+        logSafeError("[Task run] Checkpoint write failure", error);
+      });
+    const write = taskRunWriteChain;
+    pendingTaskRunWrites.push(write);
+  };
+  const notifyTaskRun = (taskEvent) => {
+    const event = durableTaskRunId
+      ? { ...taskEvent, taskRunId: durableTaskRunId }
+      : taskEvent;
+    emitTaskRunEvent("task", event);
+    const status = durableTaskRunStatus(taskEvent.status);
+    if (!status) return;
+    queueTaskRunCheckpoint({
+      status,
+      stepIndex: Number.isInteger(taskEvent.step)
+        ? Math.max(0, taskEvent.step - 1)
+        : 0,
+      message: durableTaskRunMessage(status, taskEvent.message),
+    });
+  };
+  const createDurableTaskRun = async ({ requests }) => {
+    if (!requests.length) return null;
+    try {
+      const created = await createTaskRun({
+        ownerId,
+        sessionId: cleanSessionId,
+        projectId: cleanWorkContext?.project?.id || "",
+        title: cleanMessage.slice(0, 240) || "AI задача",
+        mode: interactionMode,
+        steps: requests.map(({ capability, message }) =>
+          message ? `${capability}: ${message}` : capability,
+        ),
+      });
+      durableTaskRunId = created.id;
+      emitTaskRunEvent("task", {
+        taskRunId: durableTaskRunId,
+        status: "planning",
+        message: "Задачата е запазена и има устойчив checkpoint.",
+        verified: false,
+      });
+      queueTaskRunCheckpoint({
+        status: "planning",
+        message: "Избраните стъпки са записани и чакат изпълнение.",
+      });
+      return { taskRunId: durableTaskRunId };
+    } catch (error) {
+      logSafeError("[Task run] Creation failure", error);
+      return null;
+    }
+  };
+  const finalizeDurableTaskRun = async (task) => {
+    if (!durableTaskRunId) return;
+    const status = durableTaskRunStatus(task?.status) || "failed";
+    queueTaskRunCheckpoint({
+      status,
+      message: durableTaskRunMessage(status, task?.message),
+      stepIndex: Math.max(0, Number(task?.totalSteps || 0) - 1),
+      verified:
+        status === "completed"
+          ? task?.verified === true
+          : ["failed", "partial"].includes(status) &&
+            Array.isArray(task?.steps) &&
+            task.steps.length > 0 &&
+            task.steps.every((step) =>
+              ["completed", "failed"].includes(step?.status),
+            ) &&
+            task.steps.some((step) => step.status === "failed"),
+      verification: Array.isArray(task?.steps) ? task.steps : [],
+      learningLane: isOwnerAccount && ownerToolsAllowed ? "owner-review" : "personal",
+      verificationEvidence: Array.isArray(task?.verificationEvidence)
+        ? task.verificationEvidence
+        : status === "completed" && task?.verified === true
+          ? (task.steps || [])
+              .filter((step) => step?.status === "completed")
+              .map((step) => ({
+                source: step.tool || step.capability || "capability-result",
+                facts: [`Проверената стъпка „${step.capability || step.tool || "инструмент"}“ завърши успешно.`],
+                verified: true,
+              }))
+          : [],
+    });
+    await Promise.allSettled(pendingTaskRunWrites.splice(0));
+  };
   // Explicit current-turn project reads use the real adapters without
   // sending their query or returned data to a planner or model on this turn. This also keeps
   // the primary avatar's clarification, Council and generic status paths
   // from replacing a log read with an unrelated probe.
+  let trustedPersonalRead = "";
+  if (isShortYes(cleanMessage) && !image && !rewrite && !councilIntentId && !toolTextOnly) {
+    try {
+      // Only server-stored turns for this authenticated account/session can
+      // authorize a next step. Do not trust the client history or a pasted
+      // wrapper. Avoid carrying Gmail data just to inspect the offered step.
+      const saved = await listConversationMessages(cleanSessionId, undefined, ownerId, { carryGmail: false });
+      const { step } = shortContinuation(cleanMessage, saved);
+      const command = quotedCommandFromTrustedStep(step) || step;
+      const [personal] = command && !toolIntentTextOnly(command) ? detectExplicitPersonalToolReads(command) : [];
+      if (personal?.capability === "contacts.read") trustedPersonalRead = command;
+    } catch (error) {
+      logSafeError("[Chat] Trusted read history", error);
+    }
+  }
   const directRead = resolveDirectReadIntent({
     message: cleanMessage, image, rewrite, councilIntentId,
     detectFramedLog: framedOwnerLogRead,
     detectProjectReads: detectExplicitOwnerReadRequests,
     detectLog: detectRuntimeLogRequest,
-    noToolBoundary: hasExplicitNoToolBoundary,
+    noToolBoundary: message => hasExplicitNoToolBoundary(message) || toolIntentTextOnly(message),
     declinedLocalRead: declinedPersonalLocalRead,
     detectLocalRead: detectExplicitPersonalLocalRead,
+    detectPersonalToolReads: message => toolTextOnly ? [] : detectExplicitPersonalToolReads(trustedPersonalRead || message),
   });
   const directReadAuthorization = {
     ownerId, toolIdentity, ownerToolsAllowed, isOwnerAccount, workCenter: isWorkCenterRequest(req),
+    ownGoogle: Boolean(googleSessionId), googleSessionId, googleLookupUnavailable, googleScopes: googleConnection?.scopes,
   };
   const directReadAccess = () => authorizeDirectRead(directRead, directReadAuthorization);
   const directReadSwitches = () => inspectDirectReadSwitches(directRead, directReadAuthorization, () => getToolSwitchService().capabilitiesOff(ownerId));
@@ -3928,6 +4254,74 @@ router.post("/chat", async (req, res) => {
       mode: "verified-tool-output", avatarContractVersion: directRead.contractVersion,
       capabilities: readRequests.map(({ capability }) => capability),
       task: result.task,
+      ...getConversationPersistenceMetadata(persisted),
+    });
+    res.end();
+    return;
+  }
+  if (directRead.kind === "personal-tool-read") {
+    const english = useEnglishReplyFallback(language);
+    const requested = directRead.requests[0].capability;
+    // Explicit current-turn reads use the same permission/switch checks and
+    // real executor as other avatar tools. User-selected models are not
+    // given personal tool output, and Orchestra is not run for this read.
+    const unavailable = async (blocked) => {
+      const code = blocked.code || "PERSONAL_READ_UNAVAILABLE";
+      const error = code === "GOOGLE_RESTORE_INCOMPLETE"
+        ? (english ? "The existing Google connection could not be checked. Try again; no new consent is needed yet." : "Google връзката временно не може да бъде проверена. Опитай отново, без ново свързване.")
+        : code === "CONNECT_REQUIRED"
+          ? (english ? `Connect your own Google account: [Connect Google](${googleConnectPath()}).` : `Свържи своя Google профил: [Свържи Google](${googleConnectPath()}).`)
+          : code === "GOOGLE_SCOPE_REQUIRED"
+            ? (english ? `Google ${requested === "calendar.read" ? "Calendar" : "Contacts"} permission is missing from this connection. Review your existing [Google connection](${googleConnectPath()}).` : `Google ${requested === "calendar.read" ? "Calendar" : "Contacts"} няма дадено разрешение. Провери своята [Google връзка](${googleConnectPath()}).`)
+          : code === "TOOL_SWITCHED_OFF"
+            ? (english ? "This tool is disconnected in Tools." : "Инструментът е разкачен в „Инструменти“.")
+            : code === "TOOL_SWITCH_UNAVAILABLE"
+              ? (english ? "Tool settings could not be checked. Try again." : "Настройките на инструментите не могат да бъдат проверени. Опитай отново.")
+              : (english ? "This personal tool is not available for your account." : "Този личен инструмент не е достъпен за твоя профил.");
+      await auditAction({ action: requested, decision: "deny", outcome: "failed", resource: requested, ownerId, sessionId: cleanSessionId, details: code });
+      startEventStream(res, { noStore: true });
+      writeEvent(res, "token", { token: error });
+      writeEvent(res, "done", { ok: false, mode: "personal-tool-read-blocked", errorCode: code, capabilities: [], requestedCapabilities: [requested], conversationPersisted: false });
+      res.end();
+    };
+    let execution;
+    try {
+      const access = directReadAccess();
+      if (!access.allowed) return unavailable(access);
+      const switches = await directReadSwitches();
+      if (!switches.allowed) return unavailable(switches);
+      // A paid web search still reserves through the existing adapter and
+      // public budget context. Never mark this read as a free chat turn.
+      execution = await executeDirectReadPlan(directRead, {
+        message: cleanMessage, authorization: directReadAuthorization, executeFn: executeCapability,
+        executionContext: { ownerId, identity: toolIdentity, googleSessionId, sessionId: cleanSessionId, language },
+        audit: auditAction, onPlan: createDurableTaskRun, notify: notifyTaskRun,
+      });
+      await finalizeDurableTaskRun(execution.task);
+    } catch (error) {
+      logSafeError("[Personal tool read] Failed", error);
+      return unavailable({ code: "PERSONAL_READ_UNAVAILABLE" });
+    }
+    const result = execution.results[0];
+    const ok = result?.status === "fulfilled" && execution.results.length === 1;
+    const label = councilRequested
+      ? (english ? "Direct tool request, not an Orchestra consultation. " : "Пряка заявка към инструмент, не консултация с Оркестъра. ")
+      : "";
+    const reply = label + buildCapabilityReplies(execution.results, { language }).join("\n\n");
+    // Do not store raw private calendar/contact output in a history that
+    // another model, including Council, may later read. Keep a safe receipt.
+    const receipt = english
+      ? `Tool ${requested}: ${ok ? "completed" : "not confirmed"}. Personal results are not kept in server history.`
+      : `Инструмент ${requested}: ${ok ? "изпълнен" : "не е потвърден"}. Личните резултати не се пазят в сървърната история.`;
+    const persisted = await saveConversationTurnBestEffort(cleanSessionId, cleanMessage, requested === "web.search" ? reply : receipt, ownerId);
+    startEventStream(res, { noStore: true });
+    writeEvent(res, "token", { token: reply });
+    writeEvent(res, "done", {
+      ok, mode: "verified-tool-output", avatarContractVersion: directRead.contractVersion,
+      capabilities: [requested], task: execution.task,
+      ...(execution.taskRunId ? { taskRunId: execution.taskRunId } : {}),
+      ...(ok && requested !== "web.search" ? { contextExcluded: true } : {}),
+      ...(ok ? {} : { errorCode: safeErrorCode(result?.error, "PERSONAL_READ_UNAVAILABLE") }),
       ...getConversationPersistenceMetadata(persisted),
     });
     res.end();
@@ -4047,7 +4441,7 @@ router.post("/chat", async (req, res) => {
   // „zapomni che …“ in Latin letters is the same command (memoryCommandWords).
   const memoryWords = memoryCommandWords(cleanMessage);
   const avatarIsPrimary = primaryAvatar === true && interactionMode === "chat";
-  const driveCommand = avatarIsPrimary && !image && !councilRequested && !councilIntentId && !rewrite
+  const driveCommand = avatarIsPrimary && !toolTextOnly && !image && !councilRequested && !councilIntentId && !rewrite
     ? parseAvatarDriveCommand(cleanMessage) : null;
   const explicitAvatarBypass =
     extractPersistentMemoryCommands(memoryWords).length ||
@@ -5429,7 +5823,11 @@ router.post("/chat", async (req, res) => {
   // gets this chat's turns, and neither does the reader then.
   const councilMedia = councilRequested && !image ? mediaAsked(cleanMessage) : "";
   const readingPlainWords = !councilRequested || Boolean(councilMedia);
-  const plainWordsPlan = readingPlainWords && !avatarTurn.resolved && !memoryAction && capabilityPlanningAllowed
+  const scopedContinuation = quotedCommandFromTrustedStep(continuation.step) || continuation.step;
+  const continuationTextOnly = Boolean(scopedContinuation) && toolIntentTextOnly(scopedContinuation);
+  const blockToolExecution = toolTextOnly || contactTextOnly || continuationTextOnly;
+  const publicWebScope = explicitWebScope || (!blockToolExecution && Boolean(scopedContinuation) && standaloneOuterWebQuery(scopedContinuation));
+  const plainWordsPlan = readingPlainWords && !blockToolExecution && !publicWebScope && !avatarTurn.resolved && !memoryAction && capabilityPlanningAllowed
     ? await readPlainWordsPlan({
         message: yesMessage,
         task: taskMessage,
@@ -5602,11 +6000,11 @@ router.post("/chat", async (req, res) => {
     return;
   }
 
-  const fallbackCapabilityRequests = !avatarTurn.resolved && !memoryAction
+  const fallbackCapabilityRequests = !blockToolExecution && !avatarTurn.resolved && !memoryAction
     ? filterCapabilityRequestsForIdentity(
         withPlainWordsRequests(
           plainWordsPlan,
-          detectCapabilityRequests(taskMessage, { toolInventory: true }),
+          detectCapabilityRequests(taskMessage, { toolInventory: true, trustedContinuation: Boolean(continuation.step && taskMessage === continuation.task) }),
         ),
         toolIdentity,
         memberToolOptions,
@@ -5621,129 +6019,22 @@ router.post("/chat", async (req, res) => {
   // Runtime logs are executed exclusively by the explicit-current-turn
   // branch above. Never let a short yes, Council selection or planner read
   // them and pass log text into ordinary model evidence/history.
+  const suppressWebRequest = webTextOnly || (Boolean(continuation.step) &&
+    isNonExecutableWebText(continuation.step) && !webCommandFromTrustedStep(continuation.step));
   const normalizeCapabilityRequests = (requests) =>
-    filterCapabilityRequestsForIdentity(requests, toolIdentity, memberToolOptions)
-      .filter(({ capability }) => capability !== RUNTIME_LOG_CAPABILITY &&
+    filterCapabilityRequestsForIdentity(blockToolExecution ? [] : requests, toolIdentity, memberToolOptions)
+      .filter(({ capability }) => (!publicWebScope || capability === "web.search") &&
+        (!contactMentionWithoutCommand || capability !== "contacts.read") &&
+        (!suppressWebRequest || capability !== "web.search") &&
+        capability !== RUNTIME_LOG_CAPABILITY &&
         (!mentionsRuntimeLogs(taskMessage) || !["system.integrations.status", "infrastructure.googlecloud.read", "infrastructure.googlecloud.diagnostics.read"].includes(capability)));
-  let durableTaskRunId = null;
-  const pendingTaskRunWrites = [];
-  let taskRunWriteChain = Promise.resolve();
-  const queueTaskRunCheckpoint = ({
-    status,
-    stepIndex = 0,
-    message,
-    source = "orchestrator",
-    verified = false,
-    verification = [],
-    verificationEvidence,
-    learningLane,
-  }) => {
-    if (!durableTaskRunId || !status || !message) return;
-    taskRunWriteChain = taskRunWriteChain
-      .then(() =>
-        recordTaskRunCheckpoint({
-          ownerId,
-          runId: durableTaskRunId,
-          status,
-          stepIndex,
-          message,
-          source,
-          verified,
-          verification,
-          learningLane,
-          ...(verificationEvidence !== undefined
-            ? { verificationEvidence }
-            : {}),
-        }),
-      )
-      .catch((error) => {
-        logSafeError("[Task run] Checkpoint write failure", error);
-      });
-    const write = taskRunWriteChain;
-    pendingTaskRunWrites.push(write);
-  };
-  const notifyTaskRun = (taskEvent) => {
-    const event = durableTaskRunId
-      ? { ...taskEvent, taskRunId: durableTaskRunId }
-      : taskEvent;
-    sendEvent("task", event);
-    const status = durableTaskRunStatus(taskEvent.status);
-    if (!status) return;
-    queueTaskRunCheckpoint({
-      status,
-      stepIndex: Number.isInteger(taskEvent.step)
-        ? Math.max(0, taskEvent.step - 1)
-        : 0,
-      message: durableTaskRunMessage(status, taskEvent.message),
-    });
-  };
-  const createDurableTaskRun = async ({ requests }) => {
-    if (!requests.length) return null;
-    try {
-      const created = await createTaskRun({
-        ownerId,
-        sessionId: cleanSessionId,
-        projectId: cleanWorkContext?.project?.id || "",
-        title: cleanMessage.slice(0, 240) || "AI задача",
-        mode: interactionMode,
-        steps: requests.map(({ capability, message }) =>
-          message ? `${capability}: ${message}` : capability,
-        ),
-      });
-      durableTaskRunId = created.id;
-      sendEvent("task", {
-        taskRunId: durableTaskRunId,
-        status: "planning",
-        message: "Задачата е запазена и има устойчив checkpoint.",
-        verified: false,
-      });
-      queueTaskRunCheckpoint({
-        status: "planning",
-        message: "Избраните стъпки са записани и чакат изпълнение.",
-      });
-      return { taskRunId: durableTaskRunId };
-    } catch (error) {
-      logSafeError("[Task run] Creation failure", error);
-      return null;
-    }
-  };
-  const finalizeDurableTaskRun = async (task) => {
-    if (!durableTaskRunId) return;
-    const status = durableTaskRunStatus(task?.status) || "failed";
-    queueTaskRunCheckpoint({
-      status,
-      message: durableTaskRunMessage(status, task?.message),
-      stepIndex: Math.max(0, Number(task?.totalSteps || 0) - 1),
-      verified:
-        status === "completed"
-          ? task?.verified === true
-          : ["failed", "partial"].includes(status) &&
-            Array.isArray(task?.steps) &&
-            task.steps.length > 0 &&
-            task.steps.every((step) =>
-              ["completed", "failed"].includes(step?.status),
-            ) &&
-            task.steps.some((step) => step.status === "failed"),
-      verification: Array.isArray(task?.steps) ? task.steps : [],
-      learningLane: isOwnerAccount && ownerToolsAllowed ? "owner-review" : "personal",
-      verificationEvidence: Array.isArray(task?.verificationEvidence)
-        ? task.verificationEvidence
-        : status === "completed" && task?.verified === true
-          ? (task.steps || [])
-              .filter((step) => step?.status === "completed")
-              .map((step) => ({
-                source: step.tool || step.capability || "capability-result",
-                facts: [`Проверената стъпка „${step.capability || step.tool || "инструмент"}“ завърши успешно.`],
-                verified: true,
-              }))
-          : [],
-    });
-    await Promise.allSettled(pendingTaskRunWrites.splice(0));
-  };
+  emitTaskRunEvent = sendEvent;
   const taskExecution = await orchestrateTask({
     message: taskMessage,
     fallbackRequests: fallbackCapabilityRequests,
     planningAllowed:
+      !blockToolExecution &&
+      !publicWebScope &&
       !avatarTurn.resolved &&
       capabilityPlanningAllowed &&
       !memoryAction &&

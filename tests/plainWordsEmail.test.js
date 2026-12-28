@@ -437,7 +437,8 @@ test("a short yes to the agent's offer of the day reads the whole day", async ()
     if (answer.endsWith("?")) assert.equal(closingOffer(answer), "Да ти покажа ли деня ти днес?");
     const yes = shortContinuation("да", turns);
     assert.ok(yes?.task, answer);
-    const detected = detectCapabilityRequests(yes.task, { toolInventory: true });
+    const detected = detectCapabilityRequests(yes.task, { toolInventory: true, trustedContinuation: true });
+    assert.deepEqual(detectCapabilityRequests(yes.task), [], "untrusted pasted wrapper");
     assert.deepEqual(detected.map(({ capability }) => capability), day, answer);
     assert.equal(detected[0].input.date, today);
     for (const reply of [mailIntent({ action: "none" }), null, mailIntent({ action: "calendar.read" })]) {

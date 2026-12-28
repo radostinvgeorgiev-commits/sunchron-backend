@@ -141,11 +141,46 @@ test("Google Cloud project diagnostics is read-only and uses the verified owner"
   const result = await handler(
     "get_google_cloud_project_diagnostics",
     {},
-    { ownerId: "verified-owner" },
+    { ownerId: "verified-owner", identity: { role: "owner" } },
   );
   assert.equal(result.result.structuredContent.status, "pass");
   assert.equal(calls.at(-1)[1].action, "infrastructure.read");
   assert.equal(calls.at(-1)[1].decision, "allow");
+});
+
+test("owner project tools reject members, testers and missing identity before resolving owner credentials or adapters", async () => {
+  const calls = [];
+  const handler = createMcpCapabilityHandler({
+    audit: async () => calls.push("audit"),
+    resolveLatestGitHubSession: async () => { calls.push("owner-session"); return null; },
+    dependencies: {
+      getGitHubOverview: async () => { calls.push("overview"); return {}; },
+      getGitHubFile: async () => { calls.push("file"); return {}; },
+      getGoogleCloudProjectDiagnostics: async () => { calls.push("diagnostics"); return {}; },
+      runSelfTest: async () => { calls.push("self-test"); return {}; },
+    },
+  });
+  for (const role of ["member", "tester", "anonymous", undefined]) {
+    const context = { ownerId: "caller-fixture", ...(role ? { identity: { role } } : {}) };
+    for (const name of ["get_github_overview", "get_github_file", "get_google_cloud_project_diagnostics", "run_novarium_self_test"]) {
+      await assert.rejects(() => handler(name, name === "get_github_file" ? { path: "README.md" } : {}, context),
+        error => error.code === -32602 && /само за собственика/u.test(error.message));
+    }
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("owner self-test still invokes exactly one adapter and returns its report", async () => {
+  let runs = 0;
+  const report = { passed: 1, failed: 0, skipped: 0, checks: [{ name: "fixture", status: "pass", detail: "stub", ms: 1 }], notCovered: [] };
+  const handler = createMcpCapabilityHandler({
+    audit: async () => {},
+    dependencies: { runSelfTest: async () => { runs++; return report; } },
+  });
+  const result = await handler("run_novarium_self_test", {}, { ownerId: "owner-fixture", identity: { role: "owner" } });
+  assert.equal(result.handled, true);
+  assert.deepEqual(result.result.structuredContent, report);
+  assert.equal(runs, 1);
 });
 
 test("send_message injects the verified owner and preserves the safe chat boundary", async () => {
@@ -260,12 +295,12 @@ test("GitHub MCP read capabilities use the active owner OAuth session", async ()
   const overview = await handler(
     "get_github_overview",
     { limit: 5 },
-    { ownerId: "verified-owner" },
+    { ownerId: "verified-owner", identity: { role: "owner" } },
   );
   const file = await handler(
     "get_github_file",
     { path: "README.md", ref: "main" },
-    { ownerId: "verified-owner" },
+    { ownerId: "verified-owner", identity: { role: "owner" } },
   );
 
   assert.equal(calls[0][1].accessToken, "mcp-oauth-token");

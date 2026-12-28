@@ -812,6 +812,16 @@ export const MCP_CAPABILITY_TOOLS = Object.freeze([
 ]);
 
 const TOOL_NAMES = new Set(MCP_CAPABILITY_TOOLS.map(({ name }) => name));
+// A general MCP read grant is also available to registered member clients.
+// These adapters target the configured owner project and latest owner GitHub
+// session, or run billable probes using owner project credentials. Keep them
+// behind the verified owner role without changing existing OAuth scopes.
+const OWNER_PROJECT_TOOLS = new Set([
+  "get_github_overview",
+  "get_github_file",
+  "get_google_cloud_project_diagnostics",
+  "run_novarium_self_test",
+]);
 
 const MAX_STRUCTURED_TEXT_LENGTH = 50_000;
 const MAX_AUDIT_FIELD_LENGTH = 240;
@@ -993,6 +1003,9 @@ export function createMcpCapabilityHandler({
       throw Object.assign(new Error("Липсва проверен MCP профил."), {
         code: -32602,
       });
+    }
+    if (OWNER_PROJECT_TOOLS.has(name) && context.identity?.role !== "owner") {
+      throw Object.assign(new Error("Този проектен инструмент е достъпен само за собственика."), { code: -32602 });
     }
     const sessionId = ownerId;
     let result;

@@ -253,7 +253,7 @@ test("the MCP tool runs the self-test for the verified owner", async () => {
       runSelfTest: async () => ({ status: "pass", passed: 1, failed: 0, skipped: 0, checks: [], notCovered: [] }),
     },
   });
-  const { result } = await handler("run_novarium_self_test", {}, { ownerId: "owner" });
+  const { result } = await handler("run_novarium_self_test", {}, { ownerId: "owner", identity: { role: "owner" } });
   assert.equal(result.structuredContent.status, "pass");
   assert.match(result.content[0].text, /Самопроверка: 1 минаха/u);
 });

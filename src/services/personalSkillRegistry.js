@@ -25,6 +25,10 @@ const schema = (properties, required) => ({
   required,
   additionalProperties: false,
 });
+// This local calculation supports only this reviewed set of currencies with
+// two-decimal minor units. No generic ISO-code inference or conversion.
+const UNIT_ECONOMICS_CURRENCIES = Object.freeze(["EUR", "BGN", "USD", "GBP"]);
+const unitEconomicsCurrenciesLabel = UNIT_ECONOMICS_CURRENCIES.join(", ");
 const inputSchemas = {
   "secretary/calendar-plan": schema(
     { note: field("Допълнителен приоритет", 500) },
@@ -57,6 +61,24 @@ const inputSchemas = {
       callToAction: field("Призив за действие", 200),
     },
     ["product", "audience", "benefit", "goal", "callToAction"],
+  ),
+  "business/unit-economics-report": schema(
+    {
+      currency: field(`Валута (само ${unitEconomicsCurrenciesLabel})`, 3),
+      price: field("Нетна продажна цена за брой", 13),
+      variableCost: field("Променлив разход за брой", 13),
+      fixedCosts: field("Месечни постоянни разходи", 13),
+      quantity: field("Планирани продажби (брой за месец)", 9),
+    },
+    ["currency", "price", "variableCost", "fixedCosts", "quantity"],
+  ),
+  "business/meeting-action-register": schema(
+    {
+      title: field("Име на срещата", 160),
+      decisions: field("Потвърдени решения (твои бележки)", 2000, { format: "textarea" }),
+      actions: field("По един ред: задача | отговорник | срок YYYY-MM-DD (може празен)", 12000, { format: "textarea" }),
+    },
+    ["title", "actions"],
   ),
 };
 
@@ -107,6 +129,28 @@ const definitions = [
     artifactType: "text/plain",
     tools: ["personal-campaign-draft"],
     recurring: true,
+  },
+  {
+    id: "business/unit-economics-report",
+    avatarIntake: "verified-preview",
+    specialist: "business",
+    title: "Сметка на цена, марж и рентабилност",
+    description: "Изчислява месечен резултат и минимален брой продажби по въведени цена, разходи и количество. Само EUR, BGN, USD, GBP; без превалутиране, данъчна или инвестиционна оценка.",
+    capabilities: [],
+    artifactType: "text/plain",
+    tools: ["personal-unit-economics"],
+    recurring: false,
+  },
+  {
+    id: "business/meeting-action-register",
+    avatarIntake: "verified-preview",
+    specialist: "business",
+    title: "Регистър на задачи от среща",
+    description: "Подрежда изрично въведени задачи, отговорници и срокове в CSV и четлив протокол; не извлича от свободен запис и не изпраща съобщения.",
+    capabilities: [],
+    artifactType: "text/plain",
+    tools: ["personal-meeting-register"],
+    recurring: false,
   },
 ];
 const registry = new Map(
@@ -204,6 +248,8 @@ export function validatePersonalSkillInput(skill, value) {
   if (input.subject && /[\r\n]/u.test(input.subject))
     throw invalid("Темата трябва да е на един ред.");
   if (skill.id === "accountant/reconcile-csv") reconcileRows(input.csv); // reject invalid files before storing a job
+  if (skill.id === "business/unit-economics-report") unitEconomics(input);
+  if (skill.id === "business/meeting-action-register") meetingRows(input.actions);
   return input;
 }
 
@@ -605,6 +651,92 @@ function marketingOutput(input, date, at) {
     ],
   };
 }
+// Exact integer minor units and counts; do not silently infer taxes, rates,
+// future sales or conversions. A nonpositive contribution has no finite
+// positive break-even volume (zero fixed cost is a separate edge case).
+function unitEconomics(input) {
+  if (!UNIT_ECONOMICS_CURRENCIES.includes(input.currency))
+    throw invalid(`Поддържани валути с два десетични знака: ${unitEconomicsCurrenciesLabel}. Без превалутиране.`);
+  if (!/^\d{1,9}$/u.test(input.quantity))
+    throw invalid("Посочи цял брой продажби.");
+  const price = cents(input.price), variable = cents(input.variableCost),
+    fixed = cents(input.fixedCosts), quantity = BigInt(input.quantity);
+  if (price <= 0n || variable < 0n || fixed < 0n)
+    throw invalid("Цената трябва да е положителна; разходите не могат да са отрицателни.");
+  const contribution = price - variable;
+  const breakEven = contribution > 0n ? (fixed + contribution - 1n) / contribution
+    : fixed === 0n && contribution === 0n ? 0n : null;
+  const revenue = quantity * price, variableTotal = quantity * variable;
+  // Ratio rounded to two percentage decimals using exact integer arithmetic.
+  const bp = (contribution < 0n ? -contribution : contribution) * 10000n;
+  const rounded = (bp + price / 2n) / price;
+  return { currency: input.currency, quantity: quantity.toString(),
+    price: decimal(price), variableCost: decimal(variable), fixedCosts: decimal(fixed),
+    contribution: decimal(contribution), contributionMarginPercent: decimal(contribution < 0n ? -rounded : rounded),
+    revenue: decimal(revenue), variableTotal: decimal(variableTotal),
+    operatingResult: decimal(revenue - variableTotal - fixed),
+    breakEvenUnits: breakEven === null ? null : breakEven.toString() };
+}
+function unitEconomicsOutput(input, at) {
+  const result = unitEconomics(input);
+  const proof = { ...result, inputSha256: sha(JSON.stringify(input)), checkedAt: at,
+    assumption: "Една валута от EUR, BGN, USD, GBP с два десетични знака; без превалутиране; планови количества; цена и разходи на еднаква нетна база; без данъци, финансиране, други приходи или прогноза." };
+  const labels = [
+    ["Месечни продажби (брой)", result.quantity],
+    ["Приходи", result.revenue], ["Променливи разходи общо", result.variableTotal],
+    ["Постоянни разходи", result.fixedCosts], ["Принос за брой", result.contribution],
+    ["Марж на приноса (%)", result.contributionMarginPercent],
+    ["Месечен оперативен резултат", result.operatingResult],
+    ["Минимални продажби за покриване на разходите (брой)", result.breakEvenUnits ?? "Няма положителен обем, който покрива разходите"],
+  ];
+  return {
+    artifacts: [textArtifact("report", "unit-economics.txt", [
+      "Планова бизнес сметка · " + result.currency,
+      ...labels.map(([label, value]) => `${label}: ${value}`), "", proof.assumption,
+      "Не е отчет за реализирани приходи или счетоводна заверка.",
+    ].join("\n")), jsonArtifact("evidence", "unit-economics-evidence.json", proof)],
+    evidence: [evidence("personal-unit-economics", at, [
+      `operating result=${result.operatingResult} ${result.currency}`,
+      `break-even units=${result.breakEvenUnits ?? "none"}`,
+      `input sha256=${proof.inputSha256}`, "exact integer minor units; scenario only",
+    ])],
+  };
+}
+function meetingRows(text) {
+  const rows = text.split(/\r?\n/u).filter(row => row.trim());
+  if (!rows.length || rows.length > 50) throw invalid("Посочи от 1 до 50 задачи.");
+  return rows.map((row) => {
+    const cells = row.split("|").map(cell => cell.trim());
+    if (cells.length !== 3 || !cells[0] || cells[0].length > 500 || cells[1].length > 120 || cells.some(cell => /[\u0000-\u001f\u007f]/u.test(cell)))
+      throw invalid("Всеки ред: задача | отговорник | срок; празни отговорник и срок са позволени.");
+    const [task, owner, dueDate] = cells;
+    if (dueDate) {
+      const ms = Date.parse(dueDate + "T00:00:00Z");
+      if (!/^\d{4}-\d{2}-\d{2}$/u.test(dueDate) || !Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== dueDate)
+        throw invalid("Срокът трябва да е действителна дата YYYY-MM-DD.");
+    }
+    return { task, owner: owner || "уточнява се", dueDate: dueDate || "уточнява се" };
+  });
+}
+function meetingOutput(input, at) {
+  const rows = meetingRows(input.actions);
+  const proof = { rows: rows.length, unresolvedOwners: rows.filter(row => row.owner === "уточнява се").length,
+    unresolvedDates: rows.filter(row => row.dueDate === "уточнява се").length,
+    inputSha256: sha(JSON.stringify(input)), checkedAt: at,
+    assumption: "Изрично въведени задачи и решения; няма автоматично извличане от запис, създаване на задачи или изпращане." };
+  const csv = ["task,owner,due_date", ...rows.map(row => [row.task, row.owner, row.dueDate].map(csvText).join(","))].join("\r\n") + "\r\n";
+  const report = [`Протокол: ${input.title}`, "Решения (въведени от потребителя):",
+    input.decisions || "Не са въведени.", "", "Задачи:",
+    ...rows.map((row, i) => `${i+1}. ${row.task} | ${row.owner} | ${row.dueDate}`), "", proof.assumption].join("\n");
+  return { artifacts: [
+    textArtifact("report", "meeting-register.txt", report),
+    artifact("csv", "meeting-register.csv", "text/csv; charset=utf-8", csv),
+    jsonArtifact("evidence", "meeting-register-evidence.json", proof),
+  ], evidence: [evidence("personal-meeting-register", at, [
+    `rows=${proof.rows}`, `unresolved owners=${proof.unresolvedOwners}`,
+    `unresolved dates=${proof.unresolvedDates}`, `input sha256=${proof.inputSha256}`, "not sent; no external tasks created",
+  ])] };
+}
 export async function executePersonalSkill(skill, input, context) {
   const at = context.at;
   switch (skill.id) {
@@ -616,6 +748,10 @@ export async function executePersonalSkill(skill, input, context) {
       return accountingOutput(input, at);
     case "marketing/campaign-file":
       return marketingOutput(input, context.date, at);
+    case "business/unit-economics-report":
+      return unitEconomicsOutput(input, at);
+    case "business/meeting-action-register":
+      return meetingOutput(input, at);
     default:
       throw new Error("Unknown registered workflow");
   }

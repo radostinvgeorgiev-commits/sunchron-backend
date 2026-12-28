@@ -1,10 +1,12 @@
 ---
-name: pr-bug-and-security-audit
-specialist: programmer
-title: Преглед на PR за бъгове и сигурност
-keywords: pr, pull request, code review, бъгове, сигурност, одит, регресия, тайни, xss, тестове
-summary: Проверява кодова промяна за скрити бъгове, регресии, изтичане на тайни и липсващи тестове преди сливане.
-tools: files.read, todos.read, web.search, video.read
+name: "pr-bug-and-security-audit"
+description: "Проверява кодова промяна за скрити бъгове, регресии, изтичане на тайни и липсващи тестове преди сливане. Подходящо при: pr, pull request, code review, бъгове, сигурност, одит, регресия, тайни, xss, тестове."
+metadata:
+  novarium-specialist: "programmer"
+  novarium-title: "Преглед на PR за бъгове и сигурност"
+  novarium-keywords: "pr, pull request, code review, бъгове, сигурност, одит, регресия, тайни, xss, тестове"
+  novarium-summary: "Проверява кодова промяна за скрити бъгове, регресии, изтичане на тайни и липсващи тестове преди сливане."
+  novarium-tools: "files.read, todos.read, web.search, video.read"
 ---
 1. Провери за изтичане на тайни, API ключове, липсваща валидация на входа, XSS или SSRF рискове.
 2. Потърси регресии в съществуващи маршрути, гранични случаи (празен вход, таймаут, 4xx/5xx) и race conditions.

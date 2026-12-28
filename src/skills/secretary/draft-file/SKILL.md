@@ -1,13 +1,15 @@
 ---
-name: draft-file
-specialist: secretary
-title: Чернова на имейл като файл
-keywords: чернова, писмо, имейл, draft, текст
-summary: Локален редактируем файл до един посочен получател, без запис в Gmail или изпращане.
-executor: secretary/draft-file
-version: 1
-source: Оригинален NovariumAI процес; без външен код
-license: Оригинален код; не се твърди външен лиценз
+name: "draft-file"
+description: "Локален редактируем файл до един посочен получател, без запис в Gmail или изпращане. Подходящо при: чернова, писмо, имейл, draft, текст."
+license: "Оригинален код; не се твърди външен лиценз"
+metadata:
+  novarium-specialist: "secretary"
+  novarium-title: "Чернова на имейл като файл"
+  novarium-keywords: "чернова, писмо, имейл, draft, текст"
+  novarium-summary: "Локален редактируем файл до един посочен получател, без запис в Gmail или изпращане."
+  novarium-executor: "secretary/draft-file"
+  novarium-version: "1"
+  novarium-source: "Оригинален NovariumAI процес; без външен код"
 ---
 1. Нужни са получател, тема и съдържание; подписът е по избор.
 2. Ползва контролирана локална процедура за текстова чернова, без достъп до пощата и без изпращане.

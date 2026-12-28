@@ -11,6 +11,19 @@ const DEFAULT_SKILLS_ROOT = fileURLToPath(new URL("../skills", import.meta.url))
 const MAX_SKILL_BODY_CHARS = 900;
 const MAX_SKILLS_CONTEXT_CHARS = 2200;
 
+// Our reviewed, bundled skills use standard Agent Skills string metadata.
+// This is intentionally a small flat-header reader, not a generic importer
+// for arbitrary YAML, third-party scripts or runtime permission proposals.
+const NOVARIUM_META_KEYS = new Set(["specialist", "title", "summary", "keywords", "tools", "executor", "version", "source"]);
+function scalarText(raw) {
+  const value = raw.trim();
+  if (value.startsWith('"') && value.endsWith('"')) {
+    try { const decoded = JSON.parse(value); if (typeof decoded === "string") return decoded; } catch { /* legacy plain text */ }
+  }
+  if (value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1).replace(/''/gu, "'");
+  return value;
+}
+
 export function parseSkillMarkdown(raw, fallbackMeta = {}) {
   const text = String(raw || "").replace(/\r\n/g, "\n").trim();
   const match = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/u);
@@ -19,11 +32,22 @@ export function parseSkillMarkdown(raw, fallbackMeta = {}) {
 
   if (match) {
     body = match[2].trim();
+    let inMetadata = false;
     for (const line of match[1].split("\n")) {
+      if (/^metadata:\s*$/u.test(line)) { inMetadata = true; continue; }
+      if (/^\S/u.test(line)) inMetadata = false;
+      const standard = inMetadata && line.match(/^ {2}novarium-([a-z-]+):\s*(.+)$/u);
+      if (standard) {
+        if (NOVARIUM_META_KEYS.has(standard[1])) meta[standard[1]] = scalarText(standard[2]);
+        continue;
+      }
+      // Legacy top-level scalar fields remain readable; ignore arbitrary
+      // nested data/allowed-tools, which never authorize tool execution.
+      if (!/^\S/u.test(line)) continue;
       const colon = line.indexOf(":");
       if (colon <= 0) continue;
       const key = line.slice(0, colon).trim().toLowerCase();
-      const value = line.slice(colon + 1).trim();
+      const value = scalarText(line.slice(colon + 1));
       if (key && value) meta[key] = value;
     }
   }
@@ -45,7 +69,8 @@ export function parseSkillMarkdown(raw, fallbackMeta = {}) {
     name: meta.name || fallbackMeta.name || "skill",
     specialist: meta.specialist || fallbackMeta.specialist || "",
     title: meta.title || meta.name || "",
-    summary: meta.summary || "",
+    summary: meta.summary || meta.description || "",
+    description: meta.description || meta.summary || "",
     keywords: Object.freeze(keywords),
     tools: Object.freeze(tools),
     // Descriptive link to a closed, server-registered workflow; metadata

@@ -83,3 +83,54 @@ test("buildSkillsContext formats cleanly and reaches buildAvatarMessages", () =>
   });
   assert.match(system.content, /Безопасен инженерен план/u);
 });
+
+test("standard Agent Skills string metadata preserves existing curated procedure semantics", () => {
+  const skill = parseSkillMarkdown(`---
+name: "sample-skill"
+description: "Standard description: when to use"
+license: MIT
+allowed-tools: Bash(*)
+metadata:
+  novarium-specialist: "secretary"
+  novarium-title: "Example title"
+  novarium-summary: "Same legacy summary: exact"
+  novarium-keywords: "draft, email, text"
+  novarium-tools: "mail.read"
+  novarium-executor: "secretary/draft-file"
+  novarium-version: "1"
+  arbitrary-tools: "code.write"
+---
+Procedure only.
+`);
+  assert.equal(skill.id, "secretary/sample-skill");
+  assert.equal(skill.description, "Standard description: when to use");
+  assert.equal(skill.summary, "Same legacy summary: exact");
+  assert.deepEqual(skill.tools, ["mail.read"]);
+  assert.equal(skill.executor, "secretary/draft-file");
+  assert.equal(skill.executionMode, "procedure");
+  const standardOnly = parseSkillMarkdown("corrupt"); // not an import API
+  assert.deepEqual(standardOnly.tools, []);
+  const descriptive = parseSkillMarkdown(`---
+name: plain-skill
+description: "Description without local authority"
+allowed-tools: code.write
+metadata:
+  tools: code.write
+  executor: code/write
+---
+Text.
+`);
+  assert.equal(descriptive.summary, "Description without local authority");
+  assert.deepEqual(descriptive.tools, []);
+  assert.equal(descriptive.executor, null);
+});
+
+test("curated avatar skills expose nonempty standard descriptions and match registered executable mappings", async () => {
+  const { listPersonalSkills } = await import("../src/services/personalSkillRegistry.js");
+  const catalog = getSkillCatalog();
+  for (const skill of catalog) {
+    assert.ok(skill.description.trim() && skill.description.length <= 1024, skill.id);
+    assert.ok(skill.executionMode === "procedure");
+  }
+  assert.deepEqual(listPersonalSkills().map(s => s.id).sort(), catalog.filter(s => s.executor).map(s => s.executor).sort());
+});

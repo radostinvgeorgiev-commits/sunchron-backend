@@ -518,3 +518,42 @@ test("avatar composer structured draft proposal is read-only, scope/price verifi
   }
   assert.equal(external.mock.callCount(),0);
 });
+
+test("owner and member prepare exact business and meeting workflow previews, run only manually, produce private evidence", async () => {
+  const {app, service} = fixture({ownerProfile:"alice"});
+  const api = request(app);
+  const items = [
+    ["alice", "business/unit-economics-report", {currency:"EUR", price:"12.30", variableCost:"5.10", fixedCosts:"100.01", quantity:"20"}, "report", /Месечен оперативен резултат: 43.99/u],
+    ["bob", "business/meeting-action-register", {title:"Synthetic meeting", actions:"=SUM(1,2) | Test | 2027-01-31\nCheck totals | |", decisions:"Approved fixture decision"}, "csv", /"'=SUM\(1,2\)","Test","2027-01-31"/u],
+  ];
+  for (const [owner, workflow, input, artifactId, pattern] of items) {
+    const other=owner==="alice"?"bob":"alice";
+    const payload={workflow,input,permissions:[],timezone:"Europe/Sofia",idempotencyKey:"new-fixture-unique-12345"};
+    const preview=(await write(api,"post","/api/personal-skills/assistant/preview",owner,payload).expect(200)).body.proposal;
+    assert.equal(preview.costUnits,0);
+    assert.deepEqual(preview.permissions,[]);
+    assert.deepEqual(await service.list(owner),[]);
+    await write(api,"post","/api/personal-skills/assistant/preview",owner,{...payload,permissions:["code.write"]}).expect(400);
+    await write(api,"post","/api/personal-skills/assistant/prepare",owner,{...payload,confirmed:false,previewDigest:preview.previewDigest}).expect(400);
+    await write(api,"post","/api/personal-skills/assistant/prepare",owner,{...payload,input:{...input,[workflow.includes("economics")?"quantity":"title"]:"2"},confirmed:true,previewDigest:preview.previewDigest}).expect(400);
+    await write(api,"post","/api/personal-skills/assistant/prepare",other,{...payload, confirmed:true,previewDigest:preview.previewDigest}).expect(400);
+    const prepared=(await write(api,"post","/api/personal-skills/assistant/prepare",owner,{...payload,confirmed:true,previewDigest:preview.previewDigest}).expect(201)).body.job;
+    assert.equal(prepared.status,"ready");
+    assert.equal((await service.runDue()).claimed,0);
+    await write(api,"post",`/api/personal-skills/${prepared.id}/run`,other).expect(404);
+    const done=(await write(api,"post",`/api/personal-skills/${prepared.id}/run`,owner).expect(200)).body.job;
+    assert.equal(done.status,"completed");
+    assert.equal(done.result.costUnits,0);
+    assert.equal(done.result.aiProviderCalled,false);
+    const path=`/api/personal-skills/${done.id}/artifacts/${artifactId}`;
+    const downloaded=await api.get(path).set("X-Test-Profile",owner).expect(200);
+    assert.match(downloaded.text,pattern);
+    assert.equal(downloaded.headers["x-artifact-sha256"],done.result.artifacts.find(a=>a.id===artifactId).sha256);
+    await api.get(path).set("X-Test-Profile",other).expect(404);
+  }
+  for(const [workflow,input] of [
+    ["business/unit-economics-report",{currency:"EUR",price:"0",variableCost:"0",fixedCosts:"0",quantity:"0"}],
+    ...["JPY","KWD","ZZZ"].map(currency=>["business/unit-economics-report",{currency,price:"5.00",variableCost:"2.00",fixedCosts:"3.00",quantity:"1"}]),
+    ["business/meeting-action-register",{title:"Bad date",actions:"Fixture | Test | 2027-02-29"}],
+  ]) await write(api,"post","/api/personal-skills/assistant/preview","alice",{workflow,input,permissions:[],timezone:"Europe/Sofia",idempotencyKey:"invalid-fixture-key-12345"}).expect(400);
+});

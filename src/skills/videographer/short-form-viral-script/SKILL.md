@@ -1,10 +1,12 @@
 ---
-name: short-form-viral-script
-specialist: videographer
-title: Сценарий за TikTok, Instagram Reels и YouTube Shorts
-keywords: tiktok, reels, shorts, сценарий, hook, клип, кратко видео, рекламно видео, субтитри
-summary: Пише динамичен 15–45 сек видео сценарий по секунди с 3-сек hook, визуални кадри, субтитри и силен финал.
-tools: video.read, files.read
+name: "short-form-viral-script"
+description: "Пише динамичен 15–45 сек видео сценарий по секунди с 3-сек hook, визуални кадри, субтитри и силен финал. Подходящо при: tiktok, reels, shorts, сценарий, hook, клип, кратко видео, рекламно видео, субтитри."
+metadata:
+  novarium-specialist: "videographer"
+  novarium-title: "Сценарий за TikTok, Instagram Reels и YouTube Shorts"
+  novarium-keywords: "tiktok, reels, shorts, сценарий, hook, клип, кратко видео, рекламно видео, субтитри"
+  novarium-summary: "Пише динамичен 15–45 сек видео сценарий по секунди с 3-сек hook, визуални кадри, субтитри и силен финал."
+  novarium-tools: "video.read, files.read"
 ---
 1. Започни с 3 варианта за силен hook в първите 3 секунди (визуален + устен), който спира скрола.
 2. Разпиши видеото по секунди (0–3с, 3–15с, 15–30с, 30–40с): какво се вижда на екрана, какво се казва и какви едри субтитри излизат.

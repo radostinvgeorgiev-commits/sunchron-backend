@@ -1,10 +1,12 @@
 ---
-name: paid-ads-campaigns
-specialist: marketing
-title: Платени рекламни кампании (Meta, Google, TikTok Ads)
-keywords: реклама, реклами, meta ads, facebook ads, google ads, tiktok ads, кампания, бюджет, аудитория, cpa, roas
-summary: Структурира платена рекламна кампания с аудитории, 3 варианта криейтиви, A/B тест, дневен бюджет и ясни KPI (CPA/ROAS).
-tools: web.search, video.read, files.read, todos.read
+name: "paid-ads-campaigns"
+description: "Структурира платена рекламна кампания с аудитории, 3 варианта криейтиви, A/B тест, дневен бюджет и ясни KPI (CPA/ROAS). Подходящо при: реклама, реклами, meta ads, facebook ads, google ads, tiktok ads, кампания, бюджет, аудитория, cpa, roas."
+metadata:
+  novarium-specialist: "marketing"
+  novarium-title: "Платени рекламни кампании (Meta, Google, TikTok Ads)"
+  novarium-keywords: "реклама, реклами, meta ads, facebook ads, google ads, tiktok ads, кампания, бюджет, аудитория, cpa, roas"
+  novarium-summary: "Структурира платена рекламна кампания с аудитории, 3 варианта криейтиви, A/B тест, дневен бюджет и ясни KPI (CPA/ROAS)."
+  novarium-tools: "web.search, video.read, files.read, todos.read"
 ---
 1. Определи ясна цел на кампанията (трафик, лийдове или продажби), целева аудитория и география.
 2. Напиши 3 различни рекламни варианта (болка, полза, социално доказателство) с заглавие, основен текст и CTA бутон.

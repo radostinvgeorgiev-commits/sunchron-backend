@@ -1,10 +1,12 @@
 ---
-name: seo-and-geo-copy
-specialist: marketing
-title: SEO и AI-търсачки (GEO) текстове
-keywords: seo, geo, google, трафик, статия, заглавия, ключови думи, landing page, мета описание, ai търсене
-summary: Пише ясни страници и статии, оптимизирани едновременно за Google и за AI отговори, с конкретни FAQ и CTA.
-tools: web.search, video.read, files.read, todos.read
+name: "seo-and-geo-copy"
+description: "Пише ясни страници и статии, оптимизирани едновременно за Google и за AI отговори, с конкретни FAQ и CTA. Подходящо при: seo, geo, google, трафик, статия, заглавия, ключови думи, landing page, мета описание, ai търсене."
+metadata:
+  novarium-specialist: "marketing"
+  novarium-title: "SEO и AI-търсачки (GEO) текстове"
+  novarium-keywords: "seo, geo, google, трафик, статия, заглавия, ключови думи, landing page, мета описание, ai търсене"
+  novarium-summary: "Пише ясни страници и статии, оптимизирани едновременно за Google и за AI отговори, с конкретни FAQ и CTA."
+  novarium-tools: "web.search, video.read, files.read, todos.read"
 ---
 1. Предложи 1 ясно H1 заглавие, мета описание до 155 символа и 3–5 подзаглавия с директни отговори.
 2. В началото на всеки раздел дай директен отговор в 2 изречения, за да може AI търсачките да го цитират точно.

@@ -71,12 +71,12 @@ const make = (extra = {}) =>
 const artifactText = async (service, owner, job, id) =>
   (await service.artifact(owner, job.id, id)).bytes.toString("utf8");
 
-test("four registered workflows are linked to curated text procedures, advisory catalogue is preserved", () => {
+test("six registered workflows are linked to curated text procedures, advisory catalogue is preserved", () => {
   const skills = listPersonalSkills();
-  assert.equal(skills.length, 4);
+  assert.equal(skills.length, 6);
   assert.deepEqual(
     new Set(skills.map((skill) => skill.specialist)),
-    new Set(["secretary", "accountant", "marketing"]),
+    new Set(["secretary", "accountant", "marketing", "business"]),
   );
   for (const skill of skills) {
     assert.equal(skill.procedure, skill.id);
@@ -779,4 +779,41 @@ test("create already in flight cannot commit after deletion changed quota versio
   });
   assert.deepEqual(await service.exportAll("alice"), []);
   assert.equal((await service.runDue()).claimed, 0);
+});
+
+test("unit economics uses bounded integer minor units, rounded margin and honest no-break-even scenario", async () => {
+  const service=make();
+  for (const [n, input, expected] of [
+    [1,{currency:"EUR",price:"12.30",variableCost:"5.10",fixedCosts:"100.01",quantity:"20"},["43.99","14","58.54"]],
+    [2,{currency:"EUR",price:"1.00",variableCost:"2.00",fixedCosts:"1",quantity:"3"},["-4.00",null,"-100.00"]],
+    [3,{currency:"EUR",price:"999999999.99",variableCost:"0",fixedCosts:"0",quantity:"999999999"},["999999998990000000.01","0","100.00"]],
+  ]) {
+    const job=await service.create("alice",{...base,skillId:"business/unit-economics-report",input,idempotencyKey:"business-unit-test-"+n});
+    const result=await service.run("alice",job.id);
+    assert.equal(result.status,"completed");
+    const proof=JSON.parse(await artifactText(service,"alice",result,"evidence"));
+    assert.deepEqual([proof.operatingResult,proof.breakEvenUnits,proof.contributionMarginPercent],expected);
+  }
+});
+
+test("unit economics accepts only explicit supported two-decimal currencies; unsupported codes never create jobs", async () => {
+  const service = make();
+  const input = { currency: "EUR", price: "1.01", variableCost: "0.01", fixedCosts: "0.01", quantity: "1" };
+  const makeRequest = currency => ({
+    ...base, skillId: "business/unit-economics-report", input: { ...input, currency },
+    idempotencyKey: "unit-currency-regression-" + currency,
+  });
+  for (const currency of ["EUR", "BGN", "USD", "GBP"]) {
+    const job = await service.create("alice", makeRequest(currency));
+    const completed = await service.run("alice", job.id);
+    assert.equal(completed.status, "completed");
+    const proof = JSON.parse(await artifactText(service, "alice", completed, "evidence"));
+    assert.deepEqual([proof.currency, proof.operatingResult, proof.breakEvenUnits], [currency, "0.99", "1"]);
+    assert.equal(completed.result.costUnits, 0);
+    assert.equal(completed.result.aiProviderCalled, false);
+  }
+  for (const currency of ["JPY", "KWD", "ZZZ", "eur"]) {
+    await assert.rejects(() => service.create("bob", makeRequest(currency)), { code: "PERSONAL_SKILL_INVALID" });
+  }
+  assert.deepEqual(await service.list("bob"), []);
 });

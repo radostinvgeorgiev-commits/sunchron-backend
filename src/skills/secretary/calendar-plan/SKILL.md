@@ -1,14 +1,16 @@
 ---
-name: calendar-plan
-specialist: secretary
-title: Проверим дневен план от календара
-keywords: календар, план, график, дневен, calendar
-summary: Отделна задача с разрешение за четене на собствения календар, създава редактируем дневен план и доказателство.
-tools: calendar.read
-executor: secretary/calendar-plan
-version: 1
-source: Оригинален NovariumAI процес; без външен код
-license: Оригинален код; не се твърди външен лиценз
+name: "calendar-plan"
+description: "Отделна задача с разрешение за четене на собствения календар, създава редактируем дневен план и доказателство. Подходящо при: календар, план, график, дневен, calendar."
+license: "Оригинален код; не се твърди външен лиценз"
+metadata:
+  novarium-specialist: "secretary"
+  novarium-title: "Проверим дневен план от календара"
+  novarium-keywords: "календар, план, график, дневен, calendar"
+  novarium-summary: "Отделна задача с разрешение за четене на собствения календар, създава редактируем дневен план и доказателство."
+  novarium-tools: "calendar.read"
+  novarium-executor: "secretary/calendar-plan"
+  novarium-version: "1"
+  novarium-source: "Оригинален NovariumAI процес; без външен код"
 ---
 1. Изисква изрично разрешено календарно четене и собствена Google връзка.
 2. Създава текстов план от реалните събития за конкретната дата и часова зона, с доказателство за инструмент и момент на четене.

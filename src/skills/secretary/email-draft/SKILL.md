@@ -1,12 +1,14 @@
 ---
-name: email-draft
-specialist: secretary
-title: Имейл в стила на човека
-keywords: имейл, мейл, мел, писмо, отговори, чернова, напиши, прати, imeil, meil, pismo
-summary: Пише кратък имейл в тона на човека и го праща само до него или до адрес, който той е написал.
-tools: mail.read
-source: адаптирано от github/awesome-copilot skills/email-drafter
-license: MIT (Copyright GitHub, Inc.)
+name: "email-draft"
+description: "Пише кратък имейл в тона на човека и го праща само до него или до адрес, който той е написал. Подходящо при: имейл, мейл, мел, писмо, отговори, чернова, напиши, прати, imeil, meil, pismo."
+license: "MIT (Copyright GitHub, Inc.)"
+metadata:
+  novarium-specialist: "secretary"
+  novarium-title: "Имейл в стила на човека"
+  novarium-keywords: "имейл, мейл, мел, писмо, отговори, чернова, напиши, прати, imeil, meil, pismo"
+  novarium-summary: "Пише кратък имейл в тона на човека и го праща само до него или до адрес, който той е написал."
+  novarium-tools: "mail.read"
+  novarium-source: "адаптирано от github/awesome-copilot skills/email-drafter"
 ---
 1. Нужни са: до кого, за какво, ключовите точки. Ако липсва нещо — до 2 кратки въпроса, не повече.
 2. Тонът е като на човека: кратко, директно, приятелски-професионално, на езика, на който пише на получателя.

@@ -1,12 +1,14 @@
 ---
-name: meeting-minutes
-specialist: secretary
-title: Протокол от среща със задачи
-keywords: протокол, бележки от среща, резюме на среща, решения, отговорник, срок, action items, protokol
-summary: Прави кратък протокол: решения, задачи с отговорник и срок, отворени въпроси; задачите стават „Моите задачи“.
-tools: todos.add
-source: адаптирано от github/awesome-copilot skills/meeting-minutes
-license: MIT (Copyright GitHub, Inc.)
+name: "meeting-minutes"
+description: "Прави кратък протокол: решения, задачи с отговорник и срок, отворени въпроси; задачите стават „Моите задачи“. Подходящо при: протокол, бележки от среща, резюме на среща, решения, отговорник, срок, action items, protokol."
+license: "MIT (Copyright GitHub, Inc.)"
+metadata:
+  novarium-specialist: "secretary"
+  novarium-title: "Протокол от среща със задачи"
+  novarium-keywords: "протокол, бележки от среща, резюме на среща, решения, отговорник, срок, action items, protokol"
+  novarium-summary: "Прави кратък протокол: решения, задачи с отговорник и срок, отворени въпроси; задачите стават „Моите задачи“."
+  novarium-tools: "todos.add"
+  novarium-source: "адаптирано от github/awesome-copilot skills/meeting-minutes"
 ---
 1. Заглавие, дата, участници (само от бележките на човека).
 2. Решения: по един ред с кратка причина.

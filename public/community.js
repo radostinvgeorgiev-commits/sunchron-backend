@@ -290,15 +290,22 @@
       osc.type = type;
       osc.frequency.setValueAtTime(start, ctx.currentTime);
       osc.frequency.exponentialRampToValueAtTime(end, ctx.currentTime + 0.09);
-      gain.gain.setValueAtTime(volume, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+      // Modest notification-only boost with a short, smooth onset and hold.
+      // No media-element/system volume changes; retain the bounded peak,
+      // trusted foreground interaction, and existing ring cadence.
+      const peak = Math.min(0.18, Math.max(0.001, Number.isFinite(volume) ? volume : 0.001));
+      const startedAt = ctx.currentTime;
+      gain.gain.setValueAtTime(0.001, startedAt);
+      gain.gain.exponentialRampToValueAtTime(peak, startedAt + 0.015);
+      gain.gain.setValueAtTime(peak, startedAt + 0.085);
+      gain.gain.exponentialRampToValueAtTime(0.001, startedAt + duration);
       osc.connect(gain); gain.connect(ctx.destination);
       osc.onended = () => { osc.disconnect(); gain.disconnect(); };
       osc.start(); osc.stop(ctx.currentTime + duration + 0.02);
       return true;
     } catch { return false; }
   };
-  const playPing = () => playTone({ start: 880, end: 1320, volume: 0.08, duration: 0.22 });
+  const playPing = () => playTone({ start: 880, end: 1320, volume: 0.12, duration: 0.22 });
 
   const prepareAttachment = async (file) => {
     if (!file) return null;
@@ -2078,7 +2085,7 @@
   };
   const closeBanner = () => { stopRing(); clearTimeout(bannerTimeout); hideBanner(); };
   const playRingtone = () => {
-    const tone = () => playTone({ start: 660, end: 880, volume: 0.12, duration: 0.45, type: "triangle" });
+    const tone = () => playTone({ start: 660, end: 880, volume: 0.18, duration: 0.45, type: "triangle" });
     stopRing();
     const played = tone();
     if (played) {

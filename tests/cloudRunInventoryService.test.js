@@ -28,7 +28,7 @@ test('exact configured project/region, four-resource inventory and bounded field
   const migration=result.jobs.resources[0];assert.equal(migration.condition,'CONDITION_SUCCEEDED');assert.equal(migration.latestExecution.completionStatus,'EXECUTION_FAILED');assert.equal(migration.canonical,false);
   assert.doesNotMatch(JSON.stringify(result),/fixture-private|projects\/123456789|next\+\//u);
   assert.equal(f.calls.length,3);
-  for(const {url,opts} of f.calls){assert.equal(url.origin,'https://run.googleapis.com');assert.match(url.pathname,/^\/v2\/projects\/fixture-project\/locations\/europe-west1\/(services|jobs)$/u);assert.equal(url.searchParams.get('pageSize'),'20');assert.ok(opts.timeoutMs>0&&opts.timeoutMs<=8000);assert.doesNotMatch(url.searchParams.get('fields'),/template|serviceAccount|env|uri|message|iam/i);assert.match(url.searchParams.get('fields'),/nextPageToken,unreachable$/u);}
+  for(const {url,opts} of f.calls){assert.equal(url.origin,'https://run.googleapis.com');assert.match(url.pathname,/^\/v2\/projects\/fixture-project\/locations\/europe-west1\/(services|jobs)$/u);assert.equal(url.searchParams.get('pageSize'),'20');assert.ok(opts.timeoutMs>0&&opts.timeoutMs<=8000);assert.doesNotMatch(url.searchParams.get('fields'),/template|serviceAccount|env|uri|message|iam/i);assert.equal(url.searchParams.get('fields'),url.pathname.endsWith('/services')?'services(name,createTime,updateTime,terminalCondition(state,lastTransitionTime),reconciling,generation,observedGeneration,latestReadyRevision,latestCreatedRevision,trafficStatuses(revision,percent)),nextPageToken,unreachable':'jobs(name,createTime,updateTime,terminalCondition(state,lastTransitionTime),reconciling,latestCreatedExecution(name,createTime,completionTime,completionStatus)),nextPageToken');}
   assert.equal(f.calls.find(x=>x.url.searchParams.has('pageToken')).url.searchParams.get('pageToken'),'next+/=');
 });
 test('desired allocation, unknown/invalid statuses or incomplete traffic never become observed percentages',async()=>{
@@ -65,4 +65,25 @@ test('same project numeric alias must be verified, malformed timestamps and fore
 test('expired shared owner-read deadline prevents both regional list calls',async()=>{
   const f=runner([],[]);const result=await f.run({readDeadline:performance.now()-1});
   assert.equal(result.status,'unavailable');assert.equal(result.services.errorCode,'CLOUD_RUN_INVENTORY_TIMEOUT');assert.equal(result.jobs.errorCode,'CLOUD_RUN_INVENTORY_TIMEOUT');assert.equal(f.calls.length,0);
+});
+
+
+test('jobs mask uses only documented jobs.list response fields; services retain unreachable guard', async()=>{
+  const check=async(raw,pick)=>{
+    const url=new URL(raw), mask=url.searchParams.get('fields');
+    if(url.pathname.endsWith('/jobs')){
+      // Google's list response has only jobs and nextPageToken. A mask
+      // requesting unreachable would cause a real INVALID_ARGUMENT/400.
+      if(mask.includes('unreachable')) return {status:'fail',httpStatus:400,errorCode:'GOOGLE_CLOUD_API_FAILED'};
+      assert.match(mask,/\),nextPageToken$/u);
+      return {status:'pass',...pick({jobs:[job('fixture-job')]})};
+    }
+    assert.match(mask,/\),nextPageToken,unreachable$/u);
+    return {status:'pass',...pick({services:[service('fixture-service')],unreachable:['europe-west1']})};
+  };
+  const result=await checkCloudRunInventory({...args,check});
+  assert.equal(result.status,'partial');
+  assert.equal(result.jobs.status,'pass');assert.equal(result.jobs.count,1);
+  assert.equal(result.services.status,'unavailable');assert.equal(result.services.errorCode,'CLOUD_RUN_INVENTORY_INCOMPLETE');
+  assert.equal(result.services.resources,undefined);
 });

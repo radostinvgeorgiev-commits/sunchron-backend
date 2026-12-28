@@ -8,7 +8,7 @@ const CONDITION_STATES = new Set(['CONDITION_PENDING','CONDITION_RECONCILING','C
 const EXECUTION_STATES = new Set(['EXECUTION_SUCCEEDED','EXECUTION_FAILED','EXECUTION_RUNNING','EXECUTION_PENDING','EXECUTION_CANCELLED']);
 const FIELDS = Object.freeze({
   services:'services(name,createTime,updateTime,terminalCondition(state,lastTransitionTime),reconciling,generation,observedGeneration,latestReadyRevision,latestCreatedRevision,trafficStatuses(revision,percent)),nextPageToken,unreachable',
-  jobs:'jobs(name,createTime,updateTime,terminalCondition(state,lastTransitionTime),reconciling,latestCreatedExecution(name,createTime,completionTime,completionStatus)),nextPageToken,unreachable',
+  jobs:'jobs(name,createTime,updateTime,terminalCondition(state,lastTransitionTime),reconciling,latestCreatedExecution(name,createTime,completionTime,completionStatus)),nextPageToken',
 });
 function object(v) { return v && typeof v === 'object' && !Array.isArray(v); }
 function id(v) { return typeof v === 'string' && /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(v) ? v : null; }

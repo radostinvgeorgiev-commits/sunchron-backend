@@ -9,3 +9,27 @@ The panel clears tabs/iframes, local-file DOM and private list results on close,
 **One canonical backend, optional future worker:** keep identity, permissions, confirmation, task/lease/occurrence and verified result/artifact persistence in the existing Core. Do not copy memory or grant project rights to public users. If a browser runner/runtime is approved later, Core invokes one isolated least-privilege worker per job (no secret/metadata access, arbitrary shell, shared profile or unrestricted network), verifies typed receipts against current lease and artifact digest, and handles cancel/deadline. Real browser or Codespaces activation requires separately approved runtime/credentials/budget and infrastructure egress enforcement (DNS/redirect/subresources/WebSocket/private addresses), cross-tenant negatives, explicit action consent and actual device/production evidence; no claim of activation in this patch.
 
 **Acceptance:** `tests/panelReadBinding.test.js` mounts the real two list routers and authenticated synthetic identities; `tests/ui/browser-panel-account.mjs` uses the real browser panel and those routers with fixture content, real same-origin second-tab identity change, stale-cookie A→B/role denial before reads, delayed result and logout cleanup, owner/member launch visibility and preserved draft. No remote site, actual private data, provider calls, spend or terminal is invoked.
+
+## Bounded owner computer action: syntax-only check
+
+The existing code-workspace panel has an explicit per-file syntax action,
+independent of AI plan preparation. It accepts only the configured repository
+and one bounded allowlisted ordinary JS/JSON source path. It reads the exact
+current main SHA, full non-truncated tree and exact blob (including root
+package mode for .js; nested package cases are refused). Path, size, mode,
+tree SHA, Git blob digest and UTF-8 bytes must agree. The existing parser runs
+with empty environment, no output/stderr exposure, a 5-second timeout and no
+project code execution, dependency installation or model. Unsupported or
+uncertain results fail closed; an invalid syntax is a real negative verdict.
+
+The existing owner/work-center and active authorized GitHub-session gates
+apply, with code.read/code.analyze switch revalidation before reading,
+checking and returning. The result is a short receipt containing configured
+repo, pinned main SHA, path, Git blob SHA, SHA-256, parser mode, verdict and
+timestamp; it is not a task completion, runtime test, autonomous browser or
+proof of deployed code. The receipt is shown only in the existing code
+workspace, discarded on close/account change, and not persisted as memory or
+task success. No GitHub write, AI model, browser runtime, new rights/service,
+resource or billing change. Real local Node parser tests use synthetic mocked
+GitHub reads and actual mounted owner/auth route; UI fixture uses jsdom, not
+a physical browser. Existing terminal/browser runtime boundary remains.

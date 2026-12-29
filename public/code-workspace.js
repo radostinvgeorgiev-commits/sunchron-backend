@@ -12,6 +12,8 @@
   const resultBox = byId("Result");
   const refreshChecks = byId("RefreshChecks");
   const checks = byId("Checks");
+  const syntaxPath=byId("SyntaxPath"), syntaxCheck=byId("SyntaxCheck"), syntaxReceipt=byId("SyntaxReceipt");
+  let syntaxEpoch=0;
   const checkLabels = {
     passed: "Минала",
     failed: "Неуспешна",
@@ -40,6 +42,7 @@
     confirm.hidden = !draft?.confirmationId;
     confirm.disabled = busy;
     reload.disabled = busy;
+    if(syntaxPath&&syntaxCheck){syntaxPath.disabled=busy;syntaxCheck.disabled=busy||!repository.value||!syntaxPath.value.trim();}
   }
 
   function clearDraft() {
@@ -275,6 +278,28 @@
     }
   }
 
+  // Contextual explicit read-only owner action, no inferred chat command.
+  if(syntaxPath&&syntaxCheck&&syntaxReceipt){
+    const resetSyntax=()=>{syntaxEpoch++;syntaxReceipt.textContent="";syntaxPath.value="";updateControls();};
+    dialog.addEventListener("close",resetSyntax);
+    document.addEventListener("novarium:signed-out",resetSyntax);
+    document.addEventListener("novarium:signed-in",resetSyntax);
+    syntaxPath.addEventListener("input",()=>{syntaxEpoch++;syntaxReceipt.textContent="";updateControls();});
+    syntaxCheck.addEventListener("click",async()=>{
+      if(syntaxCheck.disabled||globalThis.isOwnerWorkCenter?.()!==true)return;
+      const epoch=++syntaxEpoch,path=syntaxPath.value.trim();
+      busy=true;updateControls();syntaxReceipt.textContent="Проверка на точния файл…";
+      try{
+        const {receipt:r}=await request("syntax-check",{repository:repository.value,path});
+        if(epoch!==syntaxEpoch||!dialog.open||globalThis.isOwnerWorkCenter?.()!==true)return;
+        if(!r||r.path!==path||r.repository!==repository.value||r.validation!=="syntax-only"||
+          !["passed","failed"].includes(r.verdict)||!/^[a-f0-9]{40}$/u.test(r.baseSha||"")||
+          !/^[a-f0-9]{64}$/u.test(r.contentSha256||""))throw Error("Проверката не е потвърдена.");
+        syntaxReceipt.textContent=`${r.verdict==="passed"?"Валиден синтаксис":"Невалиден синтаксис"} · main ${r.baseSha} · SHA-256 ${r.contentSha256} · Само синтаксис, без изпълнение на код или тестове.`;
+      }catch(error){if(epoch===syntaxEpoch&&dialog.open)syntaxReceipt.textContent=error.message||"Проверката не е потвърдена.";}
+      finally{busy=false;updateControls();}
+    });
+  }
   byId("Btn").addEventListener("click", open);
   reload.addEventListener("click", loadRepository);
   byId("Form").addEventListener("submit", prepare);

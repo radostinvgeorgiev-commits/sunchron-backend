@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import express from "express";
 import test from "node:test";
 import request from "supertest";
 
@@ -7,6 +9,7 @@ const sha = "a".repeat(40);
 const newCommit = "c".repeat(40);
 const original = "export const number = 1;\n";
 const changed = "export const number = 2;\n";
+const blob = value=>createHash("sha1").update(`blob ${Buffer.byteLength(value)}\0`).update(value).digest("hex");
 const pkg = '{"type":"module"}';
 Object.assign(process.env, {
   NODE_ENV: "test",
@@ -38,7 +41,7 @@ const { setVertexCodeTaskRequesterForTests } =
 async function setup(
   t,
   proposal = changed,
-  { unavailable = [], badPlanners = [] } = {},
+  { unavailable = [], badPlanners = [], syntaxSource = original, corruptSyntax = false } = {},
 ) {
   const confirmations = new Map();
   const audits = [];
@@ -155,23 +158,27 @@ async function setup(
             path: "package.json",
             type: "blob",
             mode: "100644",
-            size: Buffer.byteLength(pkg),
+            size: Buffer.byteLength(pkg), sha:blob(pkg),
           },
+          {path:"src",type:"tree",mode:"040000"},
           {
             path: "src/example.js",
             type: "blob",
             mode: "100644",
-            size: Buffer.byteLength(original),
+            size: Buffer.byteLength(syntaxSource), sha:blob(syntaxSource),
           },
         ],
       });
     }
     if (path.startsWith("/contents/")) {
       assert.equal(parsed.searchParams.get("ref"), sha);
-      const file = path.endsWith("package.json") ? pkg : original;
+      const file = path.endsWith("package.json") ? pkg : syntaxSource;
       return Response.json({
         type: "file",
         content: Buffer.from(file).toString("base64"),
+        path:path.endsWith("package.json")?"package.json":"src/example.js",
+        sha:corruptSyntax&&!path.endsWith("package.json")?"f".repeat(40):blob(file),
+        size:Buffer.byteLength(file),
       });
     }
     if (path === `/git/commits/${sha}`)
@@ -324,4 +331,54 @@ test("Code keeps available advice when no engine can prepare a valid diff", asyn
   assert.deepEqual(draft.review, []);
   assert.equal(confirmations.size, 0);
   assert.deepEqual(writes, []);
+});
+
+test("explicit owner syntax action proves pinned blob parser verdict, no models or GitHub writes",async t=>{
+  const {setToolSwitchServiceForTests}=await import("../src/services/toolSwitchService.js");
+  let off=new Set();
+  setToolSwitchServiceForTests({capabilitiesOff:async()=>off});t.after(()=>setToolSwitchServiceForTests(null));
+  const fixture=await setup(t);
+  const syntax=(cookie,path="src/example.js")=>request(app).post("/api/code-workspace/syntax-check").set("Cookie",cookie).send({repository,path});
+  await request(app).post("/api/code-workspace/syntax-check").send({repository,path:"src/example.js"}).expect(401);
+  const {body}=await syntax(fixture.cookie).expect(200);
+  assert.deepEqual({...body.receipt,checkedAt:null},{repository,baseSha:sha,path:"src/example.js",blobSha:blob(original),contentSha256:createHash("sha256").update(original).digest("hex"),packageBlobSha:blob(pkg),mode:"module",verdict:"passed",validation:"syntax-only",checkedAt:null});
+  assert.ok(Number.isFinite(Date.parse(body.receipt.checkedAt)));
+  assert.doesNotMatch(JSON.stringify(body),/export const number|fake-owner-token/u);
+  for(const path of ["../src/example.js","src/secret.js","src/example.py","src/example.js/","src/missing.js"])await syntax(fixture.cookie,path).expect(400);
+  for(const capability of ["code.read","code.analyze"]){
+    off=new Set([capability]);await syntax(fixture.cookie).expect(403);
+  }
+  off=new Set();off.unavailable=true;await syntax(fixture.cookie).expect(403);
+  off=new Set();
+  const previousEnabled=process.env.CODEX_AGENT_ENABLED;
+  try{
+    for(const disabled of ["false"," false ","  FALSE\t"]){
+      process.env.CODEX_AGENT_ENABLED=disabled;
+      const denied=await syntax(fixture.cookie).expect(403);
+      assert.equal(denied.body.code,"CODE_SYNTAX_DISABLED");
+      assert.equal(denied.body.receipt,undefined);
+    }
+  }finally{if(previousEnabled===undefined)delete process.env.CODEX_AGENT_ENABLED;else process.env.CODEX_AGENT_ENABLED=previousEnabled;}
+  fixture.moveHead();await syntax(fixture.cookie).expect(503);
+  // Real router defense-in-depth: a synthetic member with a GitHub cookie
+  // cannot use the action even if an outer mount were misconfigured.
+  const {default:router}=await import("../src/routes/codeWorkspaceRouter.js");
+  const memberApp=express().use(express.json(),(req,_res,next)=>{req.owner={role:"member",memoryOwnerId:"member-fixture"};next();},router);
+  await request(memberApp).post("/syntax-check").set("Cookie",fixture.cookie).send({repository,path:"src/example.js"}).expect(403);
+  assert.deepEqual(fixture.calls,[]);assert.deepEqual(fixture.writes,[]);
+});
+
+test("syntax error is a real negative verdict; forged blob mismatch fails without receipt",async t=>{
+  const {setToolSwitchServiceForTests}=await import("../src/services/toolSwitchService.js");
+  setToolSwitchServiceForTests({capabilitiesOff:async()=>new Set()});t.after(()=>setToolSwitchServiceForTests(null));
+  const fixture=await setup(t,changed,{syntaxSource:"export const = ;\n"});
+  const result=await request(app).post("/api/code-workspace/syntax-check").set("Cookie",fixture.cookie).send({repository,path:"src/example.js"}).expect(200);
+  assert.equal(result.body.receipt.verdict,"failed");assert.equal(result.body.receipt.validation,"syntax-only");assert.deepEqual(fixture.calls,[]);assert.deepEqual(fixture.writes,[]);
+});
+test("syntax read response with mismatched pinned blob is denied",async t=>{
+  const {setToolSwitchServiceForTests}=await import("../src/services/toolSwitchService.js");
+  setToolSwitchServiceForTests({capabilitiesOff:async()=>new Set()});t.after(()=>setToolSwitchServiceForTests(null));
+  const fixture=await setup(t,changed,{corruptSyntax:true});
+  const result=await request(app).post("/api/code-workspace/syntax-check").set("Cookie",fixture.cookie).send({repository,path:"src/example.js"}).expect(502);
+  assert.equal(result.body.code,"CODE_SYNTAX_FILE_MISMATCH");assert.equal(result.body.receipt,undefined);assert.deepEqual(fixture.calls,[]);assert.deepEqual(fixture.writes,[]);
 });

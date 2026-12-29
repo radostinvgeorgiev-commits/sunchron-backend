@@ -1833,6 +1833,8 @@ Google Cloud Memory: постоянната памет на NovariumAI в Firest
 Търси с Google|Search Google
 Отвори файл|Open file
 Браузър|Browser
+Ръчен преглед в този браузър. Аватарът няма свързан виртуален компютър.|Manual preview in this browser. The avatar has no connected virtual computer.
+Терминал (външен Google Cloud Shell)|Terminal (external Google Cloud Shell)
 Терминал|Terminal
 Отваря Google Cloud Shell в нов раздел|Opens Google Cloud Shell in a new tab
 Страничен въпрос|Side question

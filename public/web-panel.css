@@ -118,3 +118,5 @@
 }
 .nv-web-tab-close { flex: 0 0 34px; }
 .nv-web-panel [data-web="new-tab"] { min-width: 40px; }
+
+.nv-web-boundary { margin: 0; padding: 4px 10px; font-size: .82rem; line-height: 1.35; }

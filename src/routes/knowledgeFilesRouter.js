@@ -1,4 +1,5 @@
 import express from "express";
+import { requirePanelReadBinding } from "../middleware/panelReadBinding.js";
 
 import { analyzeImage } from "../services/imageService.js";
 import { KNOWLEDGE_LIMITS, KnowledgeFilesError } from "../services/knowledgeFilesService.js";
@@ -11,7 +12,7 @@ export function createKnowledgeFilesRouter({ service, readDocument = analyzeImag
       ? res.status(error.status).json({ error: error.message, code: error.code })
       : res.status(503).json({ error: fallback, code: "KNOWLEDGE_UNAVAILABLE" });
 
-  router.get("/", async (req, res) => {
+  router.get("/", requirePanelReadBinding, async (req, res) => {
     try {
       res.json({ files: await service.list(owner(req)), limits: KNOWLEDGE_LIMITS });
     } catch (error) {

@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 export async function webPanel(browser, origin, viewport) {
   const page = await browser.newPage({ viewport, locale: "bg-BG" });
   try {
+    // All non-local navigation is synthetic; the exact external fixtures
+    // registered below take precedence over this deny-by-default route.
+    await page.route("**/*", route=>new URL(route.request().url()).origin===origin ? route.continue() : route.abort());
     await page.route("**/api/task-runs?limit=10", (route) =>
       route.fulfill({ json: { items: [{ title: "Тестова фонова задача", status: "running" }] } }));
     await page.route("**/api/knowledge-files", (route) =>
@@ -49,9 +52,11 @@ export async function webPanel(browser, origin, viewport) {
     if (viewport.width <= 653) await page.locator('.mobile-pane-switch [data-mobile-pane="chat"]').click();
     await compose.click();
     if (viewport.width <= 653) await page.locator('.mobile-pane-switch [data-mobile-pane="panel"]').click();
-    for (const id of ["file", "browser", "plugins", "tasks", "uploads"]) {
+    for (const id of ["file", "browser", "tasks", "uploads"]) {
       assert.equal(await panel.locator(`[data-web="${id}"]`).isVisible(), true);
     }
+    assert.equal(await panel.locator('[data-web="plugins"]').count(),0);
+    assert.equal(await page.locator("#toolsBtn").count(),1);
     const terminal = panel.locator("[data-web-terminal]");
     assert.equal(await terminal.isVisible(), true);
     assert.equal(await terminal.getAttribute("href"), "https://shell.cloud.google.com/");
@@ -100,6 +105,7 @@ export async function webPanel(browser, origin, viewport) {
     await home.click();
     await panel.locator('[data-web="uploads"]').click();
     await panel.getByText("тестов документ.txt").waitFor();
+    assert.equal(await panel.locator(".nv-web-data button, .nv-web-data a").count(),0);
     assert.equal(await panel.locator(".nv-web-browser iframe").count(), 1);
     for (let index = 1; index < 8; index++) await panel.locator('[data-web="new-tab"]').click();
     assert.equal(await panel.locator(".nv-web-tab").count(), 8);
@@ -114,9 +120,7 @@ export async function webPanel(browser, origin, viewport) {
     assert.equal(await panel.locator(".nv-web-browser iframe").count(), 0);
     assert.equal(await compose.inputValue(), "Незавършена чернова в чата");
     await openBrowser();
-    await panel.locator('[data-web="plugins"]').click();
-    await page.locator("#dataDrawer").waitFor();
-    await page.locator("#closeDataDrawerBtn").click();
+    await panel.locator('[data-web="close"]').click();
     assert.equal(await panel.isVisible(), false);
 
     await page.goto(new URL("/?avatar-preview=1", origin).href, { waitUntil: "domcontentloaded" });

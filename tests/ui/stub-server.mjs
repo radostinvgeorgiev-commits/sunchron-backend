@@ -2,6 +2,7 @@
 // through the real page (public/) without sign-in, secrets or AI cost.
 import http from "node:http";
 import { createHash } from "node:crypto";
+import { voiceRequestBinding } from "../../src/utils/voiceBinding.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -203,10 +204,11 @@ export function startStubServer(port = 0) {
     const url = new URL(req.url, "http://stub");
     let p = url.pathname;
     if (p === "/api/auth/session") {
+      const identity = { memoryOwnerId: memberSession ? "fixture:member" : "fixture:owner", authProvider: "identity-platform", role: memberSession ? "member" : "owner" };
       return json(res, {
         configured: true, registrationEnabled: true, registrationMode: "public",
         authProvider: "identity-platform", googleSignIn: true, authenticated: true,
-        user: { id: memberSession ? "u-member" : "u-owner", email: memberSession ? "member@example.test" : "robot@example.test", displayName: "Робот", role: memberSession ? "member" : "owner" },
+        user: { id: memberSession ? "u-member" : "u-owner", email: memberSession ? "member@example.test" : "robot@example.test", displayName: "Робот", role: identity.role, authProvider: identity.authProvider, voiceBinding: voiceRequestBinding(identity) },
       });
     }
     if (p === "/health/status") {

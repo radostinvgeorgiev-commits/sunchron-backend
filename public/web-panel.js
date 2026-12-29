@@ -24,16 +24,16 @@
       <button type="submit">${tr("Отвори")}</button>
       <button type="submit" value="search">${tr("Търси с Google")}</button>
     </form>
+    <p class="nv-web-boundary">${tr("Ръчен преглед в този браузър. Аватарът няма свързан виртуален компютър.")}</p>
     <p class="nv-web-note" role="status"></p>
     <section class="nv-web-links" aria-label="${tr("Действия")}">
       <button type="button" data-web="file"><i class="fa-regular fa-file" aria-hidden="true"></i>${tr("Отвори файл")}</button>
       <button type="button" data-web="browser"><i class="fa-solid fa-globe" aria-hidden="true"></i>${tr("Отвори NovariumAI")}</button>
       <a class="nv-web-terminal" data-web-terminal href="https://shell.cloud.google.com/" target="_blank" rel="noopener noreferrer"
         title="${tr("Отваря Google Cloud Shell в нов раздел")}" hidden>
-        <i class="fa-solid fa-terminal" aria-hidden="true"></i>${tr("Терминал")}
+        <i class="fa-solid fa-terminal" aria-hidden="true"></i>${tr("Терминал (външен Google Cloud Shell)")}
         <i class="fa-solid fa-arrow-up-right-from-square nv-web-terminal-out" aria-hidden="true"></i>
       </a>
-      <button type="button" data-web="plugins"><i class="fa-solid fa-puzzle-piece" aria-hidden="true"></i>${tr("Разрешения на инструментите")}</button>
       <button type="button" data-web="tasks"><i class="fa-solid fa-list-check" aria-hidden="true"></i>${tr("Фонови задачи")}</button>
       <button type="button" data-web="uploads"><i class="fa-regular fa-folder-open" aria-hidden="true"></i>${tr("Качени файлове")}</button>
       <a href="/" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i>${tr("Отвори целия сайт")}</a>
@@ -65,9 +65,35 @@
   const tabs = [];
   let activeTab;
   let dataRequest;
+  let fileReader;
+  let generation = 0;
+  let panelBinding = null;
+  let signedOut = false;
+  const BINDING_KEY = "novariumActiveVoiceBinding:v1";
+  // Reuse the server-issued identity comparison marker from the current
+  // authenticated shell. This marker is not a permission or credential.
+  function currentBinding() {
+    if (signedOut || shell.hidden) return null;
+    const options = globalThis.SynchronChat?.voiceOptions?.();
+    const binding = options?.binding;
+    if (!options?.authenticated || !/^[a-f0-9]{64}$/u.test(binding || "")) return null;
+    try { if (localStorage.getItem(BINDING_KEY) !== binding) return null; }
+    catch { /* the private list routes also verify the exact server identity */ }
+    return binding;
+  }
+  function isCurrent(expected = panelBinding, version = generation) {
+    return !panel.hidden && !!expected && expected === panelBinding &&
+      expected === currentBinding() && version === generation;
+  }
+  function requireCurrent() {
+    if (isCurrent()) return true;
+    if (!panel.hidden) close(false);
+    return false;
+  }
 
   function status(value) { $(".nv-web-note").textContent = value ? tr(value) : ""; }
   function section(name) {
+    generation += 1;
     selectedView = name;
     links.hidden = name !== "home";
     controls.hidden = name !== "browser";
@@ -76,6 +102,9 @@
     browserView.hidden = name !== "browser";
     view.replaceChildren();
     dataRequest?.abort();
+    dataRequest = null;
+    if (fileReader?.readyState === FileReader.LOADING) fileReader.abort();
+    fileReader = null;
     status("");
   }
 
@@ -149,6 +178,7 @@
   }
 
   function navigate(url, addToHistory = true) {
+    if (!requireCurrent()) return;
     const tab = activeTab || newTab();
     if (!tab) return;
     if (addToHistory) {
@@ -181,11 +211,16 @@
     tabs.length = 0;
     tabBar.replaceChildren();
     browserView.replaceChildren();
+    data.replaceChildren();
+    fileInput.value = "";
+    $(".nv-web-external").removeAttribute("href");
     showTab();
   }
 
   function open() {
-    if (shell.hidden) return;
+    const binding = currentBinding();
+    if (!binding) return false;
+    panelBinding = binding;
     if (document.getElementById("sidebar")?.classList.contains("mobile-visible")) {
       document.getElementById("mobileMenuBtn")?.click();
     }
@@ -201,10 +236,12 @@
     trigger.setAttribute("aria-expanded", "true");
     globalThis.NovariumWorkspace?.sync();
     address.focus();
+    return true;
   }
 
   function close(restoreFocus = true) {
     panel.hidden = true;
+    panelBinding = null;
     trigger.setAttribute("aria-expanded", "false");
     reset();
     data.replaceChildren();
@@ -213,14 +250,28 @@
   }
 
   trigger.addEventListener("click", () => panel.hidden ? open() : close());
-  new MutationObserver(() => { if (shell.hidden && !panel.hidden) close(false); })
-    .observe(shell, { attributes: true, attributeFilter: ["hidden"] });
+  new MutationObserver(() => { if (!panel.hidden && !isCurrent()) close(false); })
+    .observe(shell, { attributes: true, attributeFilter: ["hidden", "data-dm-handle"] });
+  document.addEventListener("novarium:signed-out", () => {
+    signedOut = true;
+    if (!panel.hidden) close(false);
+  });
+  document.addEventListener("novarium:signed-in", () => {
+    if (!panel.hidden) close(false);
+    signedOut = false;
+  });
+  globalThis.addEventListener("storage", (event) => {
+    if ((event.key === BINDING_KEY || event.key === null) && !panel.hidden && !isCurrent()) close(false);
+  });
+  globalThis.addEventListener("pagehide", () => { if (!panel.hidden) close(false); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && !panel.hidden) requireCurrent(); });
   panel.addEventListener("keydown", (event) => {
     if (event.key === "Escape") { event.stopPropagation(); close(); }
   });
 
   $(".nv-web-address").addEventListener("submit", (event) => {
     event.preventDefault();
+    if (!requireCurrent()) return;
     if (event.submitter?.value === "search") {
       const query = address.value.trim();
       if (!query) { status("Въведи дума за търсене."); return; }
@@ -237,8 +288,9 @@
   fileInput.addEventListener("change", async () => {
     const file = fileInput.files?.[0];
     fileInput.value = "";
-    if (!file || panel.hidden) return;
+    if (!file || !requireCurrent()) return;
     section("file");
+    const binding = panelBinding, version = generation;
     if (file.size > 10 * 1024 * 1024) { status("Файлът трябва да е до 10 MB."); return; }
     const title = document.createElement("strong");
     title.textContent = file.name;
@@ -249,19 +301,22 @@
       image.alt = file.name;
       view.append(image);
       const reader = new FileReader();
-      reader.onload = () => { if (image.isConnected) image.src = reader.result; };
-      reader.onerror = () => { if (image.isConnected) status("Файлът не можа да се прочете."); };
+      fileReader = reader;
+      reader.onload = () => { if (isCurrent(binding, version) && image.isConnected) image.src = reader.result; };
+      reader.onerror = () => { if (isCurrent(binding, version) && image.isConnected) status("Файлът не можа да се прочете."); };
       reader.readAsDataURL(file);
     } else if (/\.(?:txt|md|csv|json|log|html?|xml)$/i.test(file.name)) {
       const pre = document.createElement("pre");
       view.append(pre);
-      try { pre.textContent = await file.text(); }
-      catch { if (pre.isConnected) status("Файлът не можа да се прочете."); }
+      try { const content = await file.text(); if (isCurrent(binding, version) && pre.isConnected) pre.textContent = content; }
+      catch { if (isCurrent(binding, version) && pre.isConnected) status("Файлът не можа да се прочете."); }
     } else status("За преглед избери изображение или текстов файл.");
   });
 
   async function loadData(kind) {
+    if (!requireCurrent()) return;
     section(kind);
+    const binding = panelBinding, version = generation;
     data.replaceChildren();
     const controller = new AbortController();
     dataRequest = controller;
@@ -270,19 +325,17 @@
     heading.textContent = tr(kind === "tasks" ? "Фонови задачи" : "Качени файлове");
     const list = document.createElement("ul");
     data.append(heading, list);
-    if (kind === "uploads") {
-      const manage = document.createElement("button");
-      manage.type = "button";
-      manage.textContent = tr("Управление на файловете");
-      manage.onclick = () => document.dispatchEvent(new CustomEvent("novarium:knowledge-files"));
-      data.append(manage);
-    }
+    // This is a passive, account-bound listing. The dedicated Library/Files
+    // entry owns file management; do not hand off to an unbound dialog here.
     try {
       const response = await fetch(kind === "tasks" ? "/api/task-runs?limit=10" : "/api/knowledge-files",
-        { credentials: "same-origin", cache: "no-store", signal: controller.signal });
+        { credentials: "same-origin", cache: "no-store", signal: controller.signal,
+          headers: { "X-Novarium-Panel-Binding": binding } });
+      if (!isCurrent(binding, version)) return;
+      if ([401, 403, 409].includes(response.status)) { close(false); return; }
       if (!response.ok) throw new Error();
       const result = await response.json();
-      if (controller.signal.aborted || selectedView !== kind) return;
+      if (controller.signal.aborted || selectedView !== kind || !isCurrent(binding, version)) return;
       const rows = kind === "tasks" ? result.items : result.files;
       if (!Array.isArray(rows)) throw new Error();
       status(rows.length ? "" : kind === "tasks" ? "Няма фонови задачи." : "Няма качени файлове.");
@@ -295,13 +348,14 @@
         list.append(item);
       }
     } catch {
-      if (!controller.signal.aborted && selectedView === kind) status("Не можа да се зареди. Опитай отново.");
+      if (!controller.signal.aborted && selectedView === kind && isCurrent(binding, version)) status("Не можа да се зареди. Опитай отново.");
     }
   }
 
   panel.addEventListener("click", (event) => {
     const action = event.target.closest("[data-web]")?.dataset.web;
-    if (action === "close") close();
+    if (action === "close") { close(); return; }
+    if (!requireCurrent()) { event.preventDefault(); return; }
     if (action === "home") showTab(undefined, true);
     if (action === "new-tab") newTab(true);
     if (action === "browser") navigate(new URL("/", location.origin).href);
@@ -310,7 +364,6 @@
     if (action === "forward" && tab && tab.pointer + 1 < tab.history.length) navigate(tab.history[++tab.pointer], false);
     if (action === "reload" && tab?.pointer >= 0) navigate(tab.history[tab.pointer], false);
     if (action === "file") fileInput.click();
-    if (action === "plugins") document.getElementById("toolsBtn")?.click();
     if (action === "tasks" || action === "uploads") void loadData(action);
   });
 
@@ -319,15 +372,17 @@
   // used when one is already showing a page.
   function openUrl(raw) {
     const url = parseAddress(String(raw || ""));
-    if (!url || shell.hidden) return false;
-    if (panel.hidden) open();
+    if (!url || !currentBinding()) return false;
+    if (panel.hidden && !open()) return false;
+    if (!requireCurrent()) return false;
     if (activeTab && tabs.length < maxTabs) newTab();
     navigate(url);
     return true;
   }
   function openBrowser() {
-    if (shell.hidden) return false;
-    if (panel.hidden) open();
+    if (!currentBinding()) return false;
+    if (panel.hidden && !open()) return false;
+    if (!requireCurrent()) return false;
     if (!activeTab) newTab(true);
     else showTab(activeTab, true);
     return true;

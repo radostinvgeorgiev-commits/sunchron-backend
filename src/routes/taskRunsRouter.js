@@ -1,4 +1,5 @@
 import express from "express";
+import { requirePanelReadBinding } from "../middleware/panelReadBinding.js";
 
 import {
   cancelTaskRun,
@@ -41,7 +42,7 @@ export function createTaskRunsRouter({
 } = {}) {
   const router = express.Router();
 
-  router.get("/", async (req, res) => {
+  router.get("/", requirePanelReadBinding, async (req, res) => {
     try {
       const items = await list({
         ownerId: ownerId(req),

@@ -1790,16 +1790,22 @@ test("avatar chat produces one reviewed repeated-read suggestion through the aut
   for (let i = 0; i < 3; i++) {
     const created = (await request(app).post("/api/task-runs").send({ title: "Synthetic checkpoint " + i }).expect(201)).body.item;
     for (const status of ["planning", "running", "completed"]) {
-      await request(app).post("/api/task-runs/" + created.id + "/checkpoints").send({
-        status, message: "Synthetic reported result", verified: true, learningLane: "owner-review",
+      const checkpoint = await request(app).post("/api/task-runs/" + created.id + "/checkpoints").send({
+        status, source: "orchestrator", message: "Synthetic reported result", verified: true, learningLane: "owner-review",
         learningObservations: [{ lane: "personal", capability: "calendar.read", at: new Date().toISOString(), outcomeId: "fake" }],
         verification: [{ capability: "calendar.read", status: "completed", tool: "google-calendar-read" }],
         verificationEvidence: [{ source: "fixture", facts: ["Fixture"], verified: true }],
       }).expect(200);
+      if (status === "completed") {
+        assert.equal(checkpoint.body.item.status, "waiting_input");
+        assert.equal(checkpoint.body.item.latestVerifiedOutcome, null);
+        assert.equal(checkpoint.body.item.verificationEvidence[0].verified, false);
+      }
     }
   }
   assert.equal((await review(app)).length, 0);
-  assert.ok([...runs.values()].every((run) => !run.learningObservations));
+  assert.ok([...runs.values()].every((run) => !run.learningObservations && !run.outcomes?.length));
+  assert.equal((await request(app).get("/api/memory-inbox").expect(200)).body.items.length, 0);
   for (let i = 0; i < 6; i++) {
     await request(app).post("/chat/chat")
       .set("Cookie", "synchron_google_session=" + cookie)
@@ -1816,6 +1822,9 @@ test("avatar chat produces one reviewed repeated-read suggestion through the aut
     }
   }
   assert.equal(reads.length, 6);
+  const verifiedRuns = [...runs.values()].filter((run) => run.sessionId?.startsWith("learn-route-"));
+  assert.equal(verifiedRuns.length, 6);
+  assert.ok(verifiedRuns.every((run) => run.outcomes.at(-1).verificationAuthority === "runtime-finalizer"));
   const [proposal] = await review(app);
   assert.equal(proposal.status, "proposed");
   assert.equal(proposal.sourceRefs.length, 6);

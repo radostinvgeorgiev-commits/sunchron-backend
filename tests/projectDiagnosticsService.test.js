@@ -377,3 +377,41 @@ test('same owner diagnostic starts inventory during latency read and refuses mis
     assert.equal(inv.jobs.status,'pass');assert.equal(inv.jobs.count,0);
   }
 });
+
+test('owner diagnostic reads chat HTTP aggregate concurrently and keeps existing error/monitoring checks separate',async()=>{
+  const service='synchron-backend-google',revision=`${service}-0001-a`;
+  const env={GOOGLE_CLOUD_PROJECT:'fixture-project',K_SERVICE:service,K_REVISION:revision,GOOGLE_CLOUD_REGION:'europe-west1'};
+  const calls=[];let releaseMonitor;const chatStarted=new Promise(resolve=>{releaseMonitor=resolve});
+  const report=await getProjectDiagnostics({env,timeoutMs:1000,accessTokenProvider:async()=> 'fixture-token',inspectStorage:inspectHealthyStorage,now:()=> '2026-08-23T00:00:00.000Z',fetchImpl:async(url,opts={})=>{
+    const parsed=new URL(url);
+    if(parsed.hostname==='logging.googleapis.com'){
+      const body=JSON.parse(opts.body);calls.push({parsed,opts,body});
+      if(!parsed.searchParams.has('fields'))return response({entries:[{}]});
+      releaseMonitor();
+      return response({entries:[{logName:'projects/fixture-project/logs/run.googleapis.com%2Frequests',resource:{type:'cloud_run_revision',labels:{project_id:'fixture-project',service_name:service,location:'europe-west1',revision_name:revision}},timestamp:'2026-08-22T23:30:01.123456789Z',insertId:'fixture-private-id',httpRequest:{requestMethod:'POST',requestUrl:'https://cloudaicore.com/chat/chat?fixture-private-query',status:200,latency:'1.234s',remoteIp:'fixture-private-ip'},textPayload:'fixture-private-text'}]});
+    }
+    if(parsed.hostname==='monitoring.googleapis.com'){
+      if(parsed.searchParams.get('view')==='HEADERS')return response({timeSeries:[{}]});
+      await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('chat not concurrent')),500);chatStarted.then(()=>{clearTimeout(timer);resolve()});});
+      return response({unit:'ms',timeSeries:[{metric:{type:'run.googleapis.com/request_latencies'},resource:{type:'cloud_run_revision',labels:{project_id:'fixture-project',service_name:service,location:'europe-west1',revision_name:revision}},metricKind:'DELTA',valueType:'DISTRIBUTION',points:[{interval:{startTime:'2026-08-22T23:30:00Z',endTime:'2026-08-22T23:31:00Z'},value:{distributionValue:{count:'10',bucketOptions:{explicitBuckets:{bounds:[0,100,200]}},bucketCounts:['0','5','5']}}}]}]});
+    }
+    if(parsed.hostname==='run.googleapis.com')return response(parsed.pathname.endsWith('/services')||parsed.pathname.endsWith('/jobs')?{}:{name:service,latestReadyRevision:revision});
+    if(parsed.pathname==='/health'||parsed.pathname==='/health/ready')return response({status:'ok'});
+    if(parsed.pathname==='/mcp')return response({result:{tools:[{name:'safe_tool'}]}});
+    if(parsed.hostname==='cloudbuild.googleapis.com')return response({});
+    if(parsed.hostname==='cloudresourcemanager.googleapis.com')return response({name:'projects/123456789',projectId:'fixture-project',state:'ACTIVE'});
+    throw Error('unexpected fixture URL');
+  }});
+  assert.equal(calls.length,2);const chat=calls.find(x=>x.parsed.searchParams.has('fields'));assert.equal(chat.opts.method,'POST');assert.equal(chat.opts.redirect,'error');assert.equal(chat.opts.headers.Authorization,'Bearer fixture-token');
+  assert.equal(report.checks.logging.recentErrorFound,true);assert.equal(report.checks.monitoring.latency.status,'pass');assert.equal(report.checks.cloudRun.inventory.status,'pass');
+  assert.equal(report.checks.logging.chatLatency.status,'pass');assert.equal(report.checks.logging.chatLatency.http2xx.p95Ms,1234);assert.match(formatProjectDiagnostics(report),/HTTP 2xx n=1, p50=1234 ms, p95=1234 ms/u);
+  assert.doesNotMatch(JSON.stringify(report),/fixture-private|fixture-token/u);assert.doesNotMatch(formatProjectDiagnostics(report),/fixture-private|fixture-token/u);
+});
+
+test('chat HTTP formatter marks a small 2xx subset even when overall sample is adequate',()=>{
+  const report={status:'pass',checks:{logging:{status:'pass',chatLatency:{status:'pass',revision:'fixture-revision',windowStart:'start',windowEnd:'end',allHttp:{sampleCount:100,p50Ms:1,p95Ms:10,sampleAdequacy:'at-least-100-returned'},http2xx:{sampleCount:1,p50Ms:1234,p95Ms:1234,sampleAdequacy:'small-sample'},observedStartMinute:'start',observedEndMinute:'end'}}}};
+  assert.match(formatProjectDiagnostics(report),/HTTP 2xx n=1, p50=1234 ms, p95=1234 ms \(малка извадка 2xx\)/u);
+  report.checks.logging.chatLatency.http2xx={sampleCount:0};
+  const noSuccess=formatProjectDiagnostics(report);
+  assert.match(noSuccess,/HTTP 2xx n=0;/u);assert.doesNotMatch(noSuccess,/малка извадка 2xx|HTTP 2xx n=0, p50/u);
+});

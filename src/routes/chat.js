@@ -263,6 +263,7 @@ import {
 import {
   hasExplicitReadOnlyBoundary,
   isReadOnlyIntegrationStatusRequest,
+  asksForLatestProjectRevision,
   planCapabilities,
   shouldUseAgentPlanner,
 } from "../services/agentPlannerService.js";
@@ -5991,7 +5992,16 @@ router.post("/chat", async (req, res) => {
     res.end();
     return;
   }
-  if (councilRequested) {
+  const councilProjectReadCandidate =
+    councilRequested &&
+    isOwnerAccount &&
+    ownerToolsAllowed &&
+    !image &&
+    !rewrite &&
+    !blockToolExecution &&
+    !hasExplicitNoAdditionalToolsBoundary(cleanMessage) &&
+    asksForLatestProjectRevision(cleanMessage);
+  const respondWithCouncil = async () => {
     // A picture or a video was asked for, but not as an order the reader
     // recognised: the answer says so, and the page shows the button that
     // sends the same words without „Съвет“.
@@ -6059,6 +6069,9 @@ router.post("/chat", async (req, res) => {
       });
     }
     res.end();
+  };
+  if (councilRequested && !councilProjectReadCandidate) {
+    await respondWithCouncil();
     return;
   }
 
@@ -6149,6 +6162,13 @@ router.post("/chat", async (req, res) => {
     audit: auditAction,
     onPlannerError: (error) => logSafeError("[AgentPlanner] Failure", error),
   });
+  if (
+    councilProjectReadCandidate &&
+    !taskExecution.requests.some(({ capability }) => capability === "code.read")
+  ) {
+    await respondWithCouncil();
+    return;
+  }
   const taskRunId = taskExecution.taskRunId || durableTaskRunId;
   await finalizeDurableTaskRun(taskExecution.task);
   const detectedCapabilityRequests = taskExecution.requests;

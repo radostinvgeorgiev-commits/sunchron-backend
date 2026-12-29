@@ -2,12 +2,28 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  asksForLatestProjectRevision,
   hasExplicitReadOnlyBoundary,
   isReadOnlyIntegrationStatusRequest,
   planCapabilities,
   sanitizeCapabilityPlan,
   shouldUseAgentPlanner,
 } from "../src/services/agentPlannerService.js";
+
+test("latest project revision read intent excludes discussion, quotes, and extra instructions", () => {
+  for (const message of [
+    "Коя ревизия беше добавена най-скоро в нашия проект?",
+    "Коя е най-новата ревизия на проекта.",
+    "What is the latest revision of our project?",
+  ]) assert.equal(asksForLatestProjectRevision(message), true, message);
+
+  for (const message of [
+    "Обсъди дали „Коя ревизия беше добавена най-скоро в нашия проект?“ е добър въпрос.",
+    "Не изпълнявай: Коя ревизия беше добавена най-скоро в нашия проект?",
+    "Коя ревизия беше добавена най-скоро в нашия проект? Идея за обсъждане.",
+    "Напиши пример: Коя ревизия беше добавена най-скоро в нашия проект?",
+  ]) assert.equal(asksForLatestProjectRevision(message), false, message);
+});
 
 test("planner keeps temporary calendar text inside a memory request out of tools", async () => {
   const requests = await planCapabilities({

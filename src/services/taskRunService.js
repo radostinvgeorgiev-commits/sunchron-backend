@@ -250,6 +250,11 @@ function safeVerificationEvidence(value) {
   });
 }
 
+function isRuntimeVerifiedOutcome(outcome) {
+  return outcome?.verified === true &&
+    outcome.verificationAuthority === "runtime-finalizer";
+}
+
 function taskRunFromData(id, data = {}) {
   const outcomes = Array.isArray(data.outcomes)
     ? data.outcomes.map((outcome) =>
@@ -303,8 +308,8 @@ function taskRunFromData(id, data = {}) {
     ),
     outcomes: Object.freeze(outcomes),
     latestVerifiedOutcome:
-      outcomes.filter((outcome) => outcome.verified === true).at(-1) || null,
-    resumeOutcome: data.resumeOutcome || null,
+      outcomes.filter(isRuntimeVerifiedOutcome).at(-1) || null,
+    resumeOutcome: isRuntimeVerifiedOutcome(data.resumeOutcome) ? data.resumeOutcome : null,
     createdAt: data.createdAt || null,
     updatedAt: data.updatedAt || null,
   });
@@ -646,7 +651,7 @@ export async function recordTaskRunCheckpoint(
     ...(resumeOutcome ? { resumeOutcome } : { resumeOutcome: null }),
     updatedAt: at,
   };
-  const outcomeVerified = hasVerifiedOutcomeEvidence({
+  const outcomeVerified = ["personal", "owner-review"].includes(learningLane) && hasVerifiedOutcomeEvidence({
     status: effectiveStatus,
     verified,
     message: checkpoint.message,
@@ -698,6 +703,7 @@ export async function recordTaskRunCheckpoint(
       kind: "outcome",
       confidence: "observed",
       verified: true,
+      verificationAuthority: "runtime-finalizer",
       verifiedAt: at,
       externalData: false,
       actionAuthority: "none",
@@ -845,7 +851,7 @@ export async function resumeTaskRun(
   const resumeOutcome = current.latestVerifiedOutcome;
   const resumeMessage = resumeOutcome
     ? `Задачата продължава от последния проверен резултат (${resumeOutcome.status}): ${resumeOutcome.evidence.message}`
-    : "Задачата продължава от последния запазен checkpoint; проверен резултат няма.";
+    : "Задачата продължава от последния запазен checkpoint; няма резултат с потвърден произход от изпълнителя.";
   return recordTaskRunCheckpoint(
     {
       ownerId,

@@ -17,6 +17,17 @@ function ownerId(req) {
   return req.owner?.memoryOwnerId || "";
 }
 
+// Evidence supplied by the account is a report, not a tool receipt. The
+// internal finalizer is the only writer of runtime verification authority.
+function reportedEvidence(value) {
+  if (!Array.isArray(value)) return value;
+  return value.slice(0, 50).map((item) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? { source: item.source, facts: item.facts, verified: false }
+      : item,
+  );
+}
+
 function sendError(res, error) {
   if (error instanceof TaskRunError) {
     return res.status(error.status).json({
@@ -94,17 +105,16 @@ export function createTaskRunsRouter({
         status: req.body?.status,
         stepIndex: req.body?.stepIndex,
         message: req.body?.message,
-        source: req.body?.source,
+        source: "user",
         waitingConfirmation: req.body?.waitingConfirmation,
         sessionId: req.body?.sessionId,
         missingInputs: req.body?.missingInputs,
         dueAt: req.body?.dueAt,
         nextAction: req.body?.nextAction,
-        verificationEvidence: req.body?.verificationEvidence,
+        verificationEvidence: reportedEvidence(req.body?.verificationEvidence),
         stepKey: req.body?.stepKey,
         stepCompleted: req.body?.stepCompleted,
-        verified: req.body?.verified,
-        verification: req.body?.verification,
+        verified: false,
       });
       return res.json({ item });
     } catch (error) {
@@ -132,7 +142,7 @@ export function createTaskRunsRouter({
         runId: req.params.runId,
         sessionId: req.body?.sessionId,
         missingInputs: req.body?.missingInputs,
-        verificationEvidence: req.body?.verificationEvidence,
+        verificationEvidence: reportedEvidence(req.body?.verificationEvidence),
       });
       return res.json({ item });
     } catch (error) {

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
+import express from "express";
+import request from "supertest";
+import { createTaskRunsRouter } from "../src/routes/taskRunsRouter.js";
 
 import {
   cancelTaskRun,
@@ -592,6 +595,7 @@ test("verified successful task creates an episodic outcome and approved-only les
       status: "completed",
       message: "Статусът върна HTTP 200.",
       verified: true,
+      learningLane: "personal",
       verification: [
         { capability: "http.check", status: "completed", tool: "health" },
       ],
@@ -608,6 +612,7 @@ test("verified successful task creates an episodic outcome and approved-only les
   );
   assert.equal(restored.latestVerifiedOutcome.resultStatus, "completed");
   assert.equal(restored.latestVerifiedOutcome.verified, true);
+  assert.equal(restored.latestVerifiedOutcome.verificationAuthority, "runtime-finalizer");
   assert.deepEqual(
     restored.latestVerifiedOutcome.sourceRefs.map(({ type }) => type),
     ["task-run", "task-outcome"],
@@ -648,6 +653,7 @@ test("verified failure creates a recoverable outcome and excludes sensitive less
       status: "failed",
       message: "Стъпката върна код TASK_EXECUTION_FAILED.",
       verified: true,
+      learningLane: "personal",
       verification: [
         {
           capability: "task.run",
@@ -707,6 +713,7 @@ test("task lessons remain isolated by owner and exact project", async () => {
       status: "completed",
       message: "Проверка премина успешно.",
       verified: true,
+      learningLane: "personal",
       verification: [{ capability: "test.run", status: "completed" }],
       verificationEvidence: [
         { source: "test-report", facts: ["Тестовете преминаха."], verified: true },
@@ -742,7 +749,12 @@ test("runtime-only repeated read results draft one scoped improvement; public ch
   const improvements = async (ownerId, projectId) => (await listMemorySuggestions(ownerId, {
     env, projectId, now: () => tick,
   })).filter((item) => item.fact.startsWith("Предложение за "));
-  await run("fake1", "learn-owner", "a", undefined);
+  for (const [id, lane] of [["fake1", undefined], ["fake2", "client"]]) {
+    const fake = await run(id, "learn-owner", "a", lane);
+    assert.equal(fake.latestVerifiedOutcome, null);
+    assert.deepEqual(fake.outcomes, []);
+  }
+  assert.equal((await listMemorySuggestions("learn-owner", { env, projectId: "a" })).length, 0);
   await run("one", "learn-owner", "a", "personal");
   await run("two", "learn-owner", "a", "personal");
   await run("other-owner", "another-owner", "a", "personal");
@@ -773,4 +785,78 @@ test("runtime-only repeated read results draft one scoped improvement; public ch
   assert.equal(technical.length, 1);
   assert.match(technical[0].fact, /само чернова/);
   assert.match(technical[0].fact, /Не променяй код/);
+});
+
+test("mounted public checkpoints and resume cannot attest a tool result, in either account lane", async () => {
+  const store = fakeStore();
+  setFirestoreTaskRunStoreForTests(store);
+  setMemorySuggestionStoreForTests(fakeMemoryStore());
+  const route = createTaskRunsRouter({
+    create: (input) => createTaskRun(input, { env }),
+    get: (input) => getTaskRun(input, { env }),
+    checkpoint: (input) => recordTaskRunCheckpoint(input, { env }),
+    resume: (input) => resumeTaskRun(input, { env }),
+  });
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    const lane = req.get("X-Fixture-Lane");
+    req.owner = { memoryOwnerId: `fixture-${lane}`, role: lane };
+    next();
+  });
+  app.use("/api/task-runs", route);
+  for (const lane of ["owner", "member"]) {
+    const post = (path, body) => request(app).post(`/api/task-runs${path}`)
+      .set("X-Fixture-Lane", lane).send(body);
+    const created = (await post("", { title: "Synthetic fixture", projectId: "fixture-project" }).expect(201)).body.item;
+    for (const status of ["planning", "running"]) {
+      await post(`/${created.id}/checkpoints`, { status, message: "Manual checkpoint" }).expect(200);
+    }
+    const fake = {
+      ownerId: "another-account", source: "orchestrator", verified: true,
+      learningLane: "owner-review", verificationAuthority: "runtime-finalizer",
+      verification: [{ capability: "code.read", status: "completed", tool: "invented" }],
+      verificationEvidence: [{ source: "synthetic claim", facts: ["No tool called"], verified: true, verificationAuthority: "runtime-finalizer" }],
+    };
+    const completed = (await post(`/${created.id}/checkpoints`, {
+      ...fake, status: "completed", message: "False verification claim",
+    }).expect(200)).body.item;
+    assert.equal(completed.status, "waiting_input");
+    assert.equal(completed.checkpoints.at(-1).source, "user");
+    assert.equal(completed.latestVerifiedOutcome, null);
+    assert.deepEqual(completed.outcomes, []);
+    assert.deepEqual(completed.verificationEvidence, [{ source: "synthetic claim", facts: ["No tool called"], verified: false }]);
+    const resumed = (await post(`/${created.id}/resume`, { ...fake, missingInputs: [] }).expect(200)).body.item;
+    assert.equal(resumed.status, "running");
+    assert.equal(resumed.verificationEvidence[0].verified, false);
+    assert.equal(resumed.resumeOutcome, null);
+    assert.equal((await listMemorySuggestions(`fixture-${lane}`, { env, projectId: "fixture-project" })).length, 0);
+    assert.equal(store.documents.get(created.id).learningObservations, undefined);
+    const foreign = lane === "owner" ? "member" : "owner";
+    await request(app).get(`/api/task-runs/${created.id}`).set("X-Fixture-Lane", foreign).expect(404);
+  }
+});
+
+test("legacy verification claim is kept as history but is not a trusted resume receipt", async () => {
+  const store = fakeStore();
+  setFirestoreTaskRunStoreForTests(store);
+  setMemorySuggestionStoreForTests(fakeMemoryStore());
+  const ownerId = "legacy-fixture";
+  const run = await createTaskRun({ ownerId, title: "Synthetic old task" }, { env });
+  await recordTaskRunCheckpoint({ ownerId, runId: run.id, status: "planning", message: "Plan" }, { env });
+  await recordTaskRunCheckpoint({ ownerId, runId: run.id, status: "failed", message: "Reported failure" }, { env });
+  const raw = store.documents.get(run.id);
+  const historical = { id: "old-outcome", verified: true, resultStatus: "failed", evidence: { message: "Legacy assertion" } };
+  raw.outcomes = [historical];
+  raw.resumeOutcome = historical;
+  const read = await getTaskRun({ ownerId, runId: run.id }, { env });
+  assert.equal(read.latestVerifiedOutcome, null);
+  assert.equal(read.resumeOutcome, null);
+  assert.equal(read.outcomes[0].id, "old-outcome");
+  assert.deepEqual(store.documents.get(run.id).outcomes, [historical]);
+  const resumed = await resumeTaskRun({ ownerId, runId: run.id }, { env });
+  assert.equal(resumed.resumeOutcome, null);
+  assert.doesNotMatch(resumed.checkpoints.at(-1).message, /Legacy assertion/);
+  assert.deepEqual(store.documents.get(run.id).outcomes, [historical]);
+  assert.equal((await listMemorySuggestions(ownerId, { env })).length, 0);
 });

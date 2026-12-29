@@ -892,3 +892,57 @@ test("owner and member accountant previews bind exact CSV bytes; only explicit m
   }
   assert.equal(external.mock.callCount(), 0);
 });
+
+test("owner and member marketing preview from existing avatar is manual, exact, and returns a real local draft only after run",async t=>{
+  const {app,service}=fixture({ownerProfile:"alice"});const api=request(app);
+  const external=t.mock.method(globalThis,"fetch",async()=>{throw Error("No external calls");});
+  const previewPath="/api/personal-skills/assistant/preview",preparePath="/api/personal-skills/assistant/prepare";
+  const send=(host,who,path,body)=>api.post(path).set("X-Test-Profile",who).set("Host",host).set("X-Forwarded-Proto","https").set("Origin","https://"+host).set("Sec-Fetch-Site","same-origin").send(body);
+  const base={workflow:"marketing/campaign-file",input:{product:"Synthetic product",audience:"Fixture audience",benefit:"Unverified fixture claim",goal:"Draft only",callToAction:"Read more"},permissions:[],timezone:"Europe/Sofia",idempotencyKey:"marketing-preview-fixture-001"};
+  await api.post(previewPath).send(base).expect(401);
+  for(const [host,who] of [["cloudaicore.com","alice"],["novariumai.com","bob"]]) {
+    const other=who==="alice"?"bob":"alice";
+    await send(host,who,previewPath,{...base,permissions:["calendar.read"]}).expect(400);
+    await send(host,who,previewPath,{...base,schedule:"daily"}).expect(400);
+    const response=await send(host,who,previewPath,base).expect(200);
+    const p=response.body.proposal;
+    assert.equal(response.headers["cache-control"],"no-store");
+    assert.equal(p.workflow,base.workflow); assert.equal(p.artifactType,"text/plain"); assert.equal(p.schedule,"manual");
+    assert.equal(p.requiresConfirmation,true); assert.equal(p.status,"awaiting-confirmation");
+    assert.equal(p.costUnits,0); assert.equal(p.maximumUnits,0); assert.deepEqual(p.permissions,[]);
+    assert.match(p.previewDigest,/^[a-f0-9]{64}$/u);
+    assert.doesNotMatch(response.text,/Synthetic product|Unverified fixture claim|Fixture audience/u);
+    assert.deepEqual(await service.list(who),[]);
+    const prepared={...base,confirmed:true,previewDigest:p.previewDigest};
+    await send(host,who,preparePath,{...prepared,confirmed:false}).expect(400);
+    for(const [profile,payload] of [[other,prepared],[who,{...prepared,idempotencyKey:"marketing-preview-fixture-002"}],[who,{...prepared,input:{...base.input,benefit:"Changed after preview"}}],[who,{...prepared,previewDigest:"f".repeat(64)}]]) {
+      const denied=await send(host,profile,preparePath,payload).expect(400);
+      assert.equal(denied.body.code,"CONSUMER_ASSISTANT_PREVIEW_MISMATCH");
+    }
+    assert.deepEqual(await service.list(who),[]);
+    const job=(await send(host,who,preparePath,prepared).expect(201)).body.job;
+    assert.equal(job.status,"ready");assert.equal(job.schedule,"manual");assert.equal(job.nextRunAt,null);assert.equal(job.result,null);
+    assert.equal((await send(host,who,preparePath,prepared).expect(201)).body.job.id,job.id);
+    assert.equal((await service.list(who)).length,1);assert.equal((await service.runDue()).claimed,0);
+    const runPath=`/api/personal-skills/${job.id}/run`;
+    await send(host,other,runPath,{}).expect(404);
+    const done=(await send(host,who,runPath,{}).expect(200)).body.job;
+    assert.equal(done.status,"completed");assert.equal(done.result.costUnits,0);assert.equal(done.result.aiProviderCalled,false);
+    assert.equal(done.result.artifacts.length,1);
+    const file=done.result.artifacts[0];assert.equal(file.id,"campaign");assert.equal(file.filename,"campaign-calendar.txt");
+    const path=`/api/personal-skills/${job.id}/artifacts/campaign?occurrenceId=${done.result.occurrenceId}&sha256=${file.sha256}`;
+    const get=profile=>api.get(path).set("Host",host).set("X-Test-Profile",profile);
+    await get(other).expect(404);
+    const downloaded=await get(who).expect(200);
+    assert.equal(downloaded.headers["x-artifact-sha256"],file.sha256);
+    assert.equal(createHash("sha256").update(downloaded.text,"utf8").digest("hex"),file.sha256);
+    assert.match(downloaded.text,/Заявена полза \(вход от потребителя, непроверена\): Unverified fixture claim/u);
+    assert.match(downloaded.text,/Цел \(не постигнат резултат\): Draft only/u);
+    assert.equal(downloaded.text.split("\n").filter(line=>/^[123]\. /u.test(line)).length,3);
+    const calendar=downloaded.text.split("\n").filter(line=>/^\d{4}-\d{2}-\d{2} \| /u.test(line));
+    assert.equal(calendar.length,7);assert.match(calendar[0],/^2026-12-27 \| Представяне/u);assert.match(calendar[6],/^2027-01-02 \| Седмичен преглед/u);
+    assert.match(downloaded.text,/Визуален бриф/u);assert.match(downloaded.text,/Няма публикуване, покупка или изразходван рекламен бюджет/u);
+    assert.ok(done.result.evidence.some(e=>e.facts.includes("not published; spend=0")));
+  }
+  assert.equal(external.mock.callCount(),0);
+});

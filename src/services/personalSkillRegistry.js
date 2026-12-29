@@ -56,7 +56,7 @@ const inputSchemas = {
     {
       product: field("Продукт или услуга", 160),
       audience: field("Аудитория", 240),
-      benefit: field("Проверена полза", 300),
+      benefit: field("Заявена полза (не е проверена от аватара)", 300),
       goal: field("Цел", 200),
       callToAction: field("Призив за действие", 200),
     },
@@ -122,6 +122,7 @@ const definitions = [
   },
   {
     id: "marketing/campaign-file",
+    avatarIntake: "verified-preview",
     specialist: "marketing",
     title: "Кампания и визуален бриф",
     description:

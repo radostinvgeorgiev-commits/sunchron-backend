@@ -13,6 +13,9 @@ for (const [workflow, fixtureInput, artifactType] of [
     sourceName: "synthetic.csv",
     csv: "reference,expected,actual,currency\nFixture-A,47.31,46.01,EUR\n",
   }, "text/csv"],
+  ["marketing/campaign-file", {
+    product: "Synthetic product", audience: "Fixture audience", benefit: "User supplied claim", goal: "Draft only", callToAction: "Read more",
+  }, "text/plain"],
 ]) test(`visible avatar composer ${workflow} previews exact inputs then prepares no automatic run`, async () => {
   const { open } = await import(`../public/v2/specialists.mjs?fixture=${encodeURIComponent(workflow)}`);
   const dom = new JSDOM(
@@ -110,6 +113,11 @@ for (const [workflow, fixtureInput, artifactType] of [
       .find((x) => x.textContent === "Подготви лична задача")
       .click();
     const form = sheet.querySelector("form");
+    if (workflow === "marketing/campaign-file") {
+      assert.equal(task.recurring, true);
+      assert.equal(form.querySelector('select'), null, "avatar intake is manual-only");
+      assert.match(form.elements.benefit.closest("label").textContent, /не е проверена от аватара/u);
+    }
     assert.match(form.querySelector('button[type="submit"]').textContent, /Прегледай предложение · 0 единици/u);
     for (const [name, value] of Object.entries(fixtureInput))
       form.elements[name].value = value;

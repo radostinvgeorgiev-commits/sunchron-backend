@@ -3399,10 +3399,24 @@ function removeTypingIndicator() {
   document.getElementById("typingIndicator")?.remove();
 }
 
+// This fixed, explicit owner action is a project metadata read, not a
+// model prompt or authority to read a caller-supplied repository or ref.
+function canCheckGitHubHead() {
+  return isOwnerWorkCenter() && state.authenticatedUser?.role === "owner" &&
+    !elements.appShell.hidden && !state.chatBusy;
+}
+
+function checkGitHubHead() {
+  if (!canCheckGitHubHead()) return false;
+  void sendMessage({ ownerGitHubHeadRead: true });
+  return true;
+}
+
 globalThis.SynchronChat = {
   ...(globalThis.SynchronChat || {}),
   sessionId: () => state.sessionId,
   busy: () => state.chatBusy,
+  checkGitHubHead,
   // The visible voice menu uses the same device preference as the existing
   // dictation flow, rather than silently opening a paid Live conversation.
   voiceOptions: () => ({
@@ -5467,7 +5481,13 @@ async function sendMessage({
   withoutCouncil = false,
   manualSubmit = false,
   automaticSpeech = false,
+  ownerGitHubHeadRead = false,
 } = {}) {
+  if (ownerGitHubHeadRead) {
+    if (!canCheckGitHubHead()) return;
+    // The existing server direct-read path accepts precisely this command.
+    say = "Провери GitHub и кажи последния слят PR и SHA на main.";
+  }
   const text = resend ? String(resend.text || "").trim() : say || elements.chatInput.value.trim();
   const image = resend ? resend.image || null : say ? null : state.pendingImage;
   if ((!text && !image) || state.chatBusy) return;
@@ -5497,15 +5517,17 @@ async function sendMessage({
     alert("Избери поне един AI двигател.");
     return;
   }
-  setCouncilMode(false);
-  const recentHistory = conversationWindow(state.recentConversationMessages);
-  const interaction = globalThis.SynchronWorkMode?.getRequestPayload();
+  if (!ownerGitHubHeadRead) setCouncilMode(false);
+  const recentHistory = ownerGitHubHeadRead ? [] : conversationWindow(state.recentConversationMessages);
+  // The card is independent of the currently selected project and model;
+  // do not flush a work draft or change the next typed turn's Council choice.
+  const interaction = ownerGitHubHeadRead ? { mode: "chat" } : globalThis.SynchronWorkMode?.getRequestPayload();
   const sentSessionId = state.sessionId;
   const primaryAvatar = !interaction?.mode || interaction.mode === "chat";
   let talkReply = "";
   // The card under the answer this message replies to: the server starts
   // only the items it has not queued or made when the message is a short yes.
-  const answeredCard = latestMediaCard();
+  const answeredCard = ownerGitHubHeadRead ? null : latestMediaCard();
   const sentTurn = appendMessage("user", messageText, image, { remember: false }).closest(".user-turn");
   preserveUnresolvedVideoTurn(sentTurn, uncertainBefore);
   // Explicit scoped GitHub analysis is transient. Do not send its question or
@@ -5554,12 +5576,12 @@ async function sendMessage({
         ...(councilIntentId ? { councilIntentId } : {}),
         recentHistory,
         ...(answeredCard ? { mediaCard: { made: busyMediaKeys(answeredCard) } } : {}),
-        model: modelOverride || globalThis.SynchronUi?.chatModel?.() || "auto",
+        model: ownerGitHubHeadRead ? "auto" : modelOverride || globalThis.SynchronUi?.chatModel?.() || "auto",
         ...(resend ? { rewrite: true } : {}),
-        ...(globalThis.SynchronUi?.assistant?.()
+        ...(!ownerGitHubHeadRead && globalThis.SynchronUi?.assistant?.()
           ? { assistant: globalThis.SynchronUi.assistant() }
           : {}),
-        ...(globalThis.NovariumWorkspace?.getContext?.()?.open
+        ...(!ownerGitHubHeadRead && globalThis.NovariumWorkspace?.getContext?.()?.open
           ? { workspaceContext: globalThis.NovariumWorkspace.getContext() }
           : {}),
         ...interaction,
@@ -5637,7 +5659,7 @@ async function sendMessage({
           typeof parsed.data?.message === "string"
         ) {
           updateTaskIndicator(parsed.data);
-          globalThis.SynchronWorkMode?.onTask(parsed.data);
+          if (!ownerGitHubHeadRead) globalThis.SynchronWorkMode?.onTask(parsed.data);
           logAction(parsed.data.message);
         } else if (parsed.event === "done") {
           completed = true;
@@ -5801,7 +5823,7 @@ async function sendMessage({
       return;
     }
     console.error(error);
-    globalThis.SynchronWorkMode?.onError();
+    if (!ownerGitHubHeadRead) globalThis.SynchronWorkMode?.onError();
     const message = `❌ ${error?.message || chatText("Сървърна грешка. Опитай отново.")}`;
     // The question got no answer, and the error is no answer: neither goes to
     // the AI with the next message, so a „да“ typed again answers the answer

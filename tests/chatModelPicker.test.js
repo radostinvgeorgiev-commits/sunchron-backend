@@ -52,7 +52,7 @@ test("chat route reads the picked model, keeps Work mode on its agent and falls 
   assert.match(source, /if \(chatModelChoice\) \{/);
 });
 
-test("the header has a model picker and each message sends the choice", () => {
+test("the header has a model picker and ordinary messages send the choice", () => {
   const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   const ui = readFileSync(new URL("../public/ui-refresh.js", import.meta.url), "utf8");
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");
@@ -61,5 +61,5 @@ test("the header has a model picker and each message sends the choice", () => {
   assert.match(ui, /load\("\/chat\/models"/);
   assert.match(ui, /fetch\(path, \{ credentials: "same-origin" \}\)/);
   assert.match(ui, /novariumChatModel/);
-  assert.match(app, /model: modelOverride \|\| globalThis\.SynchronUi\?\.chatModel\?\.\(\) \|\| "auto"/);
+  assert.match(app, /model: ownerGitHubHeadRead \? "auto" : modelOverride \|\| globalThis\.SynchronUi\?\.chatModel\?\.\(\) \|\| "auto"/);
 });

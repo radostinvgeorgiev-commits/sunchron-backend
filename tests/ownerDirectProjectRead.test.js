@@ -66,7 +66,10 @@ function fake(t, overrides = {}) {
 }
 test("owner explicit latest merged PR/main SHA uses only exact real read adapters, no planner", async t => {
   const calls = fake(t);
-  const r = await post("cloudaicore.com", prompt, "fixture-owner-main").expect(200);
+  // Exact standalone request shape used by the existing owner work-center action.
+  const r = await post("cloudaicore.com", prompt, "fixture-owner-main", "owner", {
+    mode: "chat", model: "auto", council: false, image: null, recentHistory: [], librarianTransientProtocol: 1,
+  }).expect(200);
   assert.match(r.text, /"mode":"verified-tool-output"/u);
   assert.match(r.text, /"avatarContractVersion":1/u);
   assert.match(r.text, /"ok":true/u);

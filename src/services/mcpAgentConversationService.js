@@ -1,3 +1,4 @@
+import { copilotExistingIssueIntent } from "./copilotIssueIntent.js";
 import { detectRuntimeLogRequest, mentionsRuntimeLogs } from "./runtimeLogIntent.js";
 import { RUNTIME_LOG_CAPABILITY, RuntimeLogError } from "./runtimeLogService.js";
 import { isVertexAiConfigured } from "./vertexAiGeminiService.js";
@@ -245,6 +246,17 @@ async function sendMcpAgentMessageInScope(
     role: "member",
     displayName: "Потребител",
   };
+  // Chat-only OAuth does not authorize an external GitHub write. The
+  // numbered assignment route reuses the already-defined github.write scope.
+  const existingIssueIntent = copilotExistingIssueIntent(cleanMessage);
+  if (existingIssueIntent?.kind === "existing" &&
+      (safeIdentity.role !== "owner" || !Array.isArray(safeIdentity.scopes) ||
+        !safeIdentity.scopes.includes("synchron:github.write"))) {
+    throw new McpAgentConversationError(
+      "Възлагането на съществуващ Issue изисква проверен собственик и разрешение github.write.",
+      -32003,
+    );
+  }
   const runtimeLogRequest = !hasExplicitNoToolBoundary(cleanMessage) && detectRuntimeLogRequest(cleanMessage);
   if (runtimeLogRequest && (safeIdentity.role !== "owner" ||
       (safeIdentity.mode !== "legacy-static-bearer" && !(Array.isArray(safeIdentity.scopes) && safeIdentity.scopes.includes("synchron:audit.read"))))) {
@@ -363,6 +375,7 @@ async function sendMcpAgentMessageInScope(
   const planningAllowed =
     !noToolBoundary &&
     !runtimeLogRequest &&
+    existingIssueIntent?.kind !== "existing" &&
     plainWordsPlan.type !== "requests" &&
     canPlanCapabilities(safeIdentity) &&
     Boolean(process.env.OPENAI_API_KEY || process.env.GEMINI_API_KEY || isVertexAiConfigured());
@@ -386,9 +399,8 @@ async function sendMcpAgentMessageInScope(
   }
   if (
     safeIdentity?.role === "owner" &&
-    /(?:github|ги[тд][\s-]*хъб|репозитор|хранилищ|код|branch|клон|commit|комит|pull\s*request|\bpr\b)/iu.test(
-      cleanMessage,
-    )
+    (fallbackRequests.some(({ capability }) => capability === "code.copilot-task") ||
+      /(?:github|ги[тд][\s-]*хъб|репозитор|хранилищ|код|branch|клон|commit|комит|pull\s*request|\bpr\b)/iu.test(cleanMessage))
   ) {
     try {
       githubSession = await getGitHubSession();
@@ -556,7 +568,10 @@ async function sendMcpAgentMessageInScope(
     task: taskExecution?.task || null,
     plannerUsed: taskExecution?.plannerUsed === true,
     plannerErrorCode: taskExecution?.plannerErrorCode || null,
-    externalActionsExecuted: false,
+    externalActionsExecuted: capabilityResults.some((item) =>
+      item.status === "fulfilled" && item.request?.capability === "code.copilot-task" &&
+      item.result?.metadata?.issueId && item.result.metadata.assigned === true &&
+      item.result.metadata.alreadyAssigned === false),
     codeChanged: false,
     turnNumber: previousQuestions + 1,
     turnsRemaining: MAX_SESSION_QUESTIONS - previousQuestions - 1,

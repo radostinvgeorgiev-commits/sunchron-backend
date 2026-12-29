@@ -285,6 +285,7 @@ import {
   formatTaskConfirmation,
 } from "../services/taskConfirmationService.js";
 import { createTaskConfirmation } from "../services/confirmationService.js";
+import { copilotExistingIssueIntent } from "../services/copilotIssueIntent.js";
 import { isVagueCodeChangeAsk, isVagueCodeTask } from "../services/vagueCodeTask.js";
 import { buildCodeReadExecutionReceipt, orchestrateTask } from "../services/taskOrchestratorService.js";
 import {
@@ -1300,7 +1301,8 @@ const GITHUB_WRITES = new Set([
 // the route merged a planned code.write unchecked, and „С кои инструменти
 // можеш да промениш кода в GitHub?“ prepared a change).
 export function withoutUnaskedGitHubWrites(requests, message) {
-  const list = Array.isArray(requests) ? requests : [];
+  const list = (Array.isArray(requests) ? requests : []).filter(({ capability } = {}) =>
+    !GITHUB_WRITES.has(capability) || copilotExistingIssueIntent(message)?.kind !== "ambiguous");
   const subtasks = splitCapabilitySubtasks(message);
   const unasked =
     isToolInventoryMessage(subtasks) || (isGitHubWriteRequest(message) && !gitHubWriteIntent(message, subtasks, true));
@@ -1332,6 +1334,7 @@ export function splitCapabilitySubtasks(message) {
 }
 
 function isCopilotDelegationRequest(message) {
+  if (copilotExistingIssueIntent(message)) return true;
   const text = typeof message === "string" ? message.trim() : "";
   return /(?:copilot|копилот).{0,100}(?:възлож|предай|дай.{0,24}задач|изпълн|направи|assign|delegate|send|hand\s+off)|(?:възлож|предай|дай.{0,24}задач|assign|delegate|send|hand\s+off).{0,100}(?:copilot|копилот)/iu.test(
     text,
@@ -1343,6 +1346,8 @@ export function isGitHubWriteRequest(message) {
   if (!text) return false;
   if (hasExplicitReadOnlyBoundary(text)) return false;
 
+  const existing = copilotExistingIssueIntent(text);
+  if (existing) return existing.kind === "existing";
   const copilotDelegation = isCopilotDelegationRequest(text);
   const englishCodeChange =
     /(?:^|[.!?]\s+|,\s+)(?:(?:please|could you|can you|i want you to)\s+)?(?:add|change|edit|fix|implement|improve|refactor|update|remove|build)\b/iu.test(
@@ -1443,6 +1448,9 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
   const emailSend = parseEmailSendRequest(message);
   if (emailSend) return [{ capability: "mail.send", action: "mail.send", message, input: emailSend }];
   if (toolIntentTextOnly(message, { trustedContinuation, offer })) return [];
+  if (!offer && copilotExistingIssueIntent(message)?.kind === "existing") {
+    return [{ capability: "code.copilot-task", action: "github.copilot.assignment", message }];
+  }
   const trustedStep = trustedContinuation ? shortYesStepText(message) : "";
   const scopedWebCommand = (trustedStep && (quotedCommandFromTrustedStep(trustedStep) || trustedStep)) || message;
   if (standaloneOuterWebQuery(scopedWebCommand)) return [{ capability: "web.search", action: "web.read", message: scopedWebCommand }];
@@ -2492,7 +2500,8 @@ export async function readPlainWordsPlan({
   const text = typeof message === "string" ? message.trim() : "";
   if (!text || toolIntentTextOnly(text) || isNonExecutableContactText(text) || (!apiKey && !geminiApiKey && !vertexReady)) return NO_PLAIN_WORDS;
   // An exact command keeps its own path: the tool detector reads it.
-  if (parseEmailSendRequest(task) || parseContactCreateRequest(task)) return NO_PLAIN_WORDS;
+  if (parseEmailSendRequest(task) || parseContactCreateRequest(task) ||
+      copilotExistingIssueIntent(text)?.kind === "existing") return NO_PLAIN_WORDS;
   const conversation = Array.isArray(turns) ? turns : [];
   const previousAnswer =
     [...conversation].reverse().find((turn) => turn?.role === "assistant")?.content || "";
@@ -6118,6 +6127,7 @@ router.post("/chat", async (req, res) => {
       capabilityPlanningAllowed &&
       !memoryAction &&
       Boolean(openAiApiKey || geminiApiKey || isVertexAiConfigured()) &&
+      copilotExistingIssueIntent(taskMessage)?.kind !== "existing" &&
       !hasExplicitNoAdditionalToolsBoundary(taskMessage) &&
       plainWordsPlan.type !== "requests" &&
       !ownCommandWrite,

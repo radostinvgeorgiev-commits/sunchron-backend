@@ -1,3 +1,4 @@
+import { copilotExistingIssueIntent } from "./copilotIssueIntent.js";
 const WORK_MODES = new Set(["chat", "work"]);
 const AGENT_ROLES = Object.freeze({
   general: {
@@ -322,6 +323,11 @@ export function routeSelectedWorkAgentCapabilities(requests, value, message, { t
   );
   if (hasExplicitNoToolBoundary(message)) return [];
   if (toolQuestion) return nonCodeRequests;
+  // A direct owner command to assign an existing issue to Copilot doesn't
+  // become a local Google-code analysis because the work engine differs.
+  if (copilotExistingIssueIntent(message)?.kind === "existing") {
+    return safeRequests.filter(({ capability }) => capability === "code.copilot-task");
+  }
   if (isRuntimeAiIdentityRequest(message)) return nonCodeRequests;
   if (
     /^(?:добър ден|добро утро|добър вечер|здравей(?:те)?|здрасти|hi|hello)[.!?\s]*$/iu.test(

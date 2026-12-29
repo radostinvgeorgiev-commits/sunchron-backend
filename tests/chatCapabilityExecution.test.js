@@ -1369,3 +1369,34 @@ test("an English request gets the tool results framed in English", () => {
   assert.match(english, /Write the answer in the language of the latest request/u);
   assert.match(bulgarian, /Отговори на езика на последната заявка/u);
 });
+
+test("numbered existing Copilot task resolves the exact current command once and never exposes owner assignment to a member", () => {
+  for (const message of [
+    "Възложи съществуваща задача #968 на Copilot.",
+    "Възложи на Copilot задачата №968!",
+    "Дай на пилота задача #968",
+    "възложи задача #968 на копилота",
+    "Моля, предай задача номер 968 на копилота.",
+    "Please assign existing issue #968 to Copilot cloud agent.",
+    "Assign Copilot issue 968.",
+  ]) {
+    const requests = detectCapabilityRequests(message, { toolInventory: true });
+    assert.deepEqual(requests, [{ capability: "code.copilot-task", action: "github.copilot.assignment", message }], message);
+    assert.deepEqual(filterCapabilityRequestsForIdentity(requests, { role: "member" }), [], message);
+  }
+  for (const message of [
+    "Не възлагай съществуваща задача #968 на Copilot!",
+    "Как да възложа задача #968 на Copilot?",
+    "Възложи задача #968 на Copilot?",
+    "Обсъди „Възложи задача #968 на Copilot“",
+    "Възложи задача #968 на Copilot. Само за четене.",
+    "Възложи PR #968 на Copilot.",
+    "Възложи задача other/repo#968 на Copilot.",
+    "Възложи задачи #968 и #969 на Copilot.",
+    "Дай на пилота задача #968 и #969.",
+    "Не давай на пилота задача #968.",
+    "Как да дам на пилота задача #968?",
+  ]) {
+    assert.equal(detectCapabilityRequests(message).some(({ capability }) => capability === "code.copilot-task"), false, message);
+  }
+});

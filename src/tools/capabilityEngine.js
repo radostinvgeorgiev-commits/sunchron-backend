@@ -88,6 +88,7 @@ import {
   isCodeTaskConfigured,
   prepareCodeTask,
 } from "../services/codeTaskService.js";
+import { copilotExistingIssueIntent } from "../services/copilotIssueIntent.js";
 import {
   assignCopilotIssue,
   formatCopilotIssueResult,
@@ -809,6 +810,11 @@ const executors = Object.freeze({
     };
   },
   "github-copilot-agent": async ({ input }) => {
+    if (copilotExistingIssueIntent(input.message)?.kind === "existing" &&
+        (input.identity?.role !== "owner" ||
+          (input.mcpRequest === true && (!Array.isArray(input.identity.scopes) || !input.identity.scopes.includes("synchron:github.write"))))) {
+      throw new CapabilityError("Възлагането на съществуващ Issue изисква проверен собственик и, през MCP, разрешение github.write.", "COPILOT_EXISTING_ASSIGNMENT_FORBIDDEN", 403);
+    }
     const githubSession =
       input.githubSession || (await getGitHubSession(input.githubSessionId));
     const issue = await assignCopilotIssue({
@@ -823,6 +829,12 @@ const executors = Object.freeze({
       metadata: {
         issueNumber: issue.number,
         issueUrl: issue.url,
+        ...(issue.existing ? {
+          issueId: issue.id,
+          issueState: issue.state,
+          alreadyAssigned: issue.alreadyAssigned,
+          assigned: issue.assigned,
+        } : {}),
       },
     };
   },

@@ -1896,8 +1896,22 @@ const YOUTUBE_CHANNEL_READ_COMMAND = /^(?:(?:моля|please)[,\s]+)?(?:(?:мо�
 // Protect familiar alternate object order in explicit refusals without
 // admitting any additional positive command to the direct read path.
 const NEGATED_YOUTUBE_ALTERNATE_OBJECT = /^(?:(?:ми\s+)?мо(?:я|ят)\s+канал\s+в\s+(?:youtube|ютюб|ютуб)|(?:me\s+)?my\s+(?:own\s+)?channel\s+(?:on|in)\s+youtube)[.!?\s]*$/iu;
-function isExactNegatedOwnYoutubeChannelRead(message) {
-  const text = typeof message === "string" ? message.trim().replace(/(?:,\s*|\s+)(?:моля|please)[.!?\s]*$/iu, "").trim() : "";
+// Examine the suffix once from the end. An unanchored whitespace-run
+// regex here can retry at every tab in a long user-controlled message.
+function stripYoutubePoliteSuffix(message) {
+  const text = typeof message === "string" ? message.trim() : "";
+  let end = text.length;
+  while (end > 0 && /[.!?\s]/u.test(text[end - 1])) end--;
+  const suffix = ["моля", "please"].find(word => end >= word.length && text.slice(end - word.length, end).toLowerCase() === word);
+  if (!suffix) return text;
+  let start = end - suffix.length;
+  if (start === 0 || !/[,\s]/u.test(text[start - 1])) return text;
+  while (start > 0 && /\s/u.test(text[start - 1])) start--;
+  if (start > 0 && text[start - 1] === ",") start--;
+  return text.slice(0, start).trimEnd();
+}
+export function isExactNegatedOwnYoutubeChannelRead(message) {
+  const text = stripYoutubePoliteSuffix(message);
   const prefix = text.match(/^(?:(?:моля|please)[,\s]+)?(?:не\s+(?:показвай|чети|прочитай|проверявай|давай|гледай)|(?:do\s+not|don['’]t)\s+(?:show|read|check|get))\s+/iu);
   const object = prefix ? text.slice(prefix[0].length) : "";
   return Boolean(prefix && (OWN_YOUTUBE_CHANNEL_OBJECT.test(object) || NEGATED_YOUTUBE_ALTERNATE_OBJECT.test(object)));
@@ -1906,7 +1920,11 @@ function isExactNegatedOwnYoutubeChannelRead(message) {
 // negated own-channel clause at a command boundary. Quoted examples are data.
 const YOUTUBE_COMMAND_JOIN = /(?:,\s+(?:(?:и|and|но|but)\s+)?|\s+(?:и|and|но|but)\s+)(?=(?:(?:моля|please)[,\s]+)?(?:(?:не|do\s+not|don['’]t|после|след\s+това|then)\s+)?(?:показвай|покажи|чети|прочитай|прочети|проверявай|провери|давай|дай|гледай|виж|изброй|намери|потърси|търси|изпрати|напиши|създай|show|read|check|get|list|find|search|send|write|create)\s+)/iu;
 function ownYoutubeCommandClauses(text) {
-  return splitCapabilitySubtasks(text).flatMap(part => part.split(YOUTUBE_COMMAND_JOIN));
+  // This local intent detector does not need whitespace-run lengths. Keep
+  // newlines for the existing subtask splitter; collapse other whitespace
+  // before searching for command boundaries so it cannot backtrack per tab.
+  const normalized = String(text || "").replace(/[^\S\r\n]+/gu, " ");
+  return splitCapabilitySubtasks(normalized).flatMap(part => part.replace(/\s+/gu, " ").split(YOUTUBE_COMMAND_JOIN));
 }
 function explicitlyNegatesOwnYoutubeChannelRead(message) {
   return ownYoutubeCommandClauses(maskIntentQuotes(message)).some(isExactNegatedOwnYoutubeChannelRead);

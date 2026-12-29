@@ -11,7 +11,7 @@ Object.assign(process.env, {
   GOOGLE_CLIENT_ID:"fixture-google-client", GOOGLE_CLIENT_SECRET:"fixture-not-a-secret",
   GOOGLE_REDIRECT_URI:"https://novarium.test/api/google/callback",
 });
-const { default: router, detectExplicitPersonalToolReads, detectCapabilityRequests, parseContactSearchQuery } = await import("../src/routes/chat.js");
+const { default: router, detectExplicitPersonalToolReads, detectCapabilityRequests, parseContactSearchQuery, isExactNegatedOwnYoutubeChannelRead } = await import("../src/routes/chat.js");
 const { createSession, GOOGLE_MEMBER_SCOPES, GOOGLE_EXTRA_SCOPES, resetGoogleSessionsForTests, encryptGoogleSession, googleAccountKey, setFirestoreGoogleSessionStoreForTests } = await import("../src/services/googleDriveService.js");
 const { getProductPlansService, ProductError } = await import("../src/services/productPlansService.js");
 const { createPublicAiBudgetContext } = await import("../src/services/publicAiBudget.js");
@@ -623,6 +623,15 @@ test("quoted, explicit negative and no-tools YouTube channel commands never read
   assert.deepEqual(detectCapabilityRequests(publicVideo).map(x=>x.capability),["video.read"]);assert.deepEqual(detectExplicitPersonalToolReads(publicVideo),[]);
 });
 
+test("YouTube polite suffix uses bounded linear end scan on long repeated tabs",()=>{
+  const tabs="\t".repeat(100_000),started=performance.now();
+  assert.equal(isExactNegatedOwnYoutubeChannelRead("Не показвай моя YouTube канал,"+tabs+"моля!?"+tabs),true);
+  assert.equal(isExactNegatedOwnYoutubeChannelRead("Do not show my YouTube channel"+tabs+"please."),true);
+  assert.equal(isExactNegatedOwnYoutubeChannelRead("Не показвай моя YouTube канал"+tabs+"непозната дума"),false);
+  assert.equal(isExactNegatedOwnYoutubeChannelRead("Don’t show my YouTube channelplease"),false);
+  assert.equal(isExactNegatedOwnYoutubeChannelRead("Не показвай моя YouTube канал"+tabs),true);
+  assert.ok(performance.now()-started<2000,"long repeated whitespace must not cause quadratic retry");
+});
 test("explicitly declined YouTube clause cannot reappear through a mixed fallback or planner; requested calendar remains executable",async t=>{
   const f=fixture(t,{plannerCalls:[{capability:"youtube.channel",request:"Show my YouTube channel"}]});
   const messages=[
@@ -635,6 +644,7 @@ test("explicitly declined YouTube clause cannot reappear through a mixed fallbac
     'Не показвай моя YouTube канал, но покажи календара ми',
     'Не показвай ми моя канал в YouTube и покажи календара ми',
     'Please do not show me my channel on YouTube and show my calendar',
+    'Не показвай моя YouTube канал,'+'\t'.repeat(64)+'моля; Покажи календара ми',
   ];
   for(const [user,host] of [[owner,"cloudaicore.com"],[member,"novariumai.com"]]){
     const cookie=await cookieFor(user,youtubeScopes);

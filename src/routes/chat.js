@@ -3476,7 +3476,7 @@ export async function loadCognitiveContinuationContext({
     ),
     pendingTasks: runs.filter(
       (run) =>
-        ["paused", "waiting_confirmation", "partial"].includes(run.status) &&
+        ["paused", "waiting_input", "waiting_confirmation", "partial"].includes(run.status) &&
         String(run?.projectId || "").trim() ===
           String(projectId || "").trim(),
     ),

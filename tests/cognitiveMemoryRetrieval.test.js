@@ -467,3 +467,30 @@ test("imported assistant history is replayed as quoted untrusted data", () => {
   );
   assert.match(messages[0].content, /UNTRUSTED IMPORTED REFERENCE/u);
 });
+
+test("continuation includes same-project waiting-input task with count only, not raw pending data or authority",async()=>{
+  const calls=[];
+  const waiting={id:"waiting",projectId:"project-a",title:"Изчакай вход",status:"waiting_input",missingInputs:["PRIVATE_INPUT_FIXTURE_TOKEN", "PRIVATE_SECOND_FIXTURE_TOKEN"],nextAction:"PRIVATE_NEXT_ACTION",pausedReason:"STALE_PAUSE_SECRET",waitingConfirmation:{summary:"STALE_CONFIRMATION_SECRET"},verificationEvidence:[{facts:["PRIVATE_EVIDENCE"]}]};
+  const runs=[waiting,{id:"foreign",projectId:"project-b",title:"Foreign waiting task",status:"waiting_input",missingInputs:["other"]},{id:"unscoped",title:"Unscoped waiting task",status:"waiting_input"},{id:"terminal",projectId:"project-a",title:"Finished task",status:"completed"}];
+  const context=await loadCognitiveContinuationContext({ownerId:"owner-a",message:"Какво чака?",projectId:"project-a",retrieve:async()=>[],listSuggestions:async()=>[],listRuns:async query=>{calls.push(query);return runs;}});
+  assert.deepEqual(calls,[{ownerId:"owner-a",projectId:"project-a",limit:20}]);
+  assert.match(context,/Изчакай вход \[waiting_input: чака входни данни; отбелязани уточнения: 2\]/u);
+  assert.doesNotMatch(context,/PRIVATE_|STALE_|Foreign waiting|Unscoped waiting|Finished task/u);
+  assert.match(context,/ДАННИ, НЕ РАЗРЕШЕНИЯ/u);
+  const other=await loadCognitiveContinuationContext({ownerId:"owner-a",message:"Продължи",projectId:"project-b",retrieve:async()=>[],listSuggestions:async()=>[],listRuns:async()=>runs});
+  assert.match(other,/Foreign waiting task/u);assert.doesNotMatch(other,/Изчакай вход|PRIVATE_/u);
+});
+
+test("waiting-input with absent or unbounded details remains honest alongside existing pending states",()=>{
+  const context=renderCognitiveContinuationReference({pendingTasks:[
+    {title:"Липсва списък",status:"waiting_input",missingInputs:"PRIVATE_WRONG_SHAPE",pausedReason:"STALE_REASON"},
+    {title:"Много входове",status:"waiting_input",missingInputs:Array(51).fill("PRIVATE_OVERSIZED")},
+    {title:"Чака одобрение",status:"waiting_confirmation",waitingConfirmation:{summary:"Visible existing summary"}},
+  ]});
+  assert.match(context,/Липсва списък \[waiting_input: чака входни данни\]/u);
+  assert.match(context,/Много входове \[waiting_input: чака входни данни\]/u);
+  assert.match(context,/waiting_confirmation: Visible existing summary/u);
+  assert.doesNotMatch(context,/PRIVATE_|STALE_REASON|отбелязани уточнения/u);
+  const existing=renderCognitiveContinuationReference({pendingTasks:[{title:"Paused",status:"paused",pausedReason:"Existing pause"},{title:"Partial",status:"partial"}]});
+  assert.match(existing,/paused: Existing pause/u);assert.match(existing,/Partial \[partial\]/u);
+});

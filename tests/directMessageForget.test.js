@@ -161,7 +161,8 @@ test("forgetPerson works without a store and reports what it removed", async () 
   await service.listPeople(alice);
   await service.listPeople(bob);
   assert.equal(await service.forgetPerson(identityOf(alice)), true);
-  await service.listThreads(alice);
+  await assert.rejects(service.listThreads(alice), { code: "DM_STORAGE_UNAVAILABLE" });
+  await service.listPeople(alice);
   assert.deepEqual((await service.listPeople(bob)).map((person) => person.id), []);
   assert.equal(await service.forgetPerson(identityOf(alice)), false);
 });
@@ -237,10 +238,10 @@ test("when the list cannot be read nothing is written or shown from memory, and 
   failReads = true;
   writes = 0;
   assert.deepEqual(await carolsServer.listPeople(carol), []);
-  assert.deepEqual(await carolsServer.listThreads(carol), []);
+  await assert.rejects(() => carolsServer.listThreads(carol), { code: "DM_STORAGE_UNAVAILABLE" });
   assert.equal(writes, 0);
   await assert.rejects(() => carolsServer.forgetPerson(identityOf(carol)), /down/u);
-  await assert.rejects(() => carolsServer.exportPerson(carol), /down/u);
+  await assert.rejects(() => carolsServer.exportPerson(carol), { code: "DM_STORAGE_UNAVAILABLE" });
   assert.equal(writes, 0);
 });
 

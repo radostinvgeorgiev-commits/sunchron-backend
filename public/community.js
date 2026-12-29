@@ -1732,20 +1732,90 @@
   $(".dm-voice-call-btn")?.addEventListener("click", () => void startCall(false));
   $(".dm-video-call-btn")?.addEventListener("click", () => void startCall(true));
   $(".dm-back-btn").addEventListener("click", closeRoom);
+  // The actual server projection is shared by sends and reaction toggles.
+  // Legacy target IDs need not be UUIDs, but never accept partial messages.
+  const validDmReceipt = (message, me) => {
+    const handle = (value) => typeof value === "string" && /^u_[a-f0-9]{12}$/u.test(value);
+    const record = (value) => value && typeof value === "object" && !Array.isArray(value);
+    if (!record(message) || typeof message.id !== "string" || !message.id ||
+        !handle(me) || !handle(message.from) || !handle(message.to) || message.from === message.to ||
+        (me !== message.from && me !== message.to) || message.isMine !== (message.from === me) ||
+        !Array.isArray(message.participants) || message.participants.length !== 2 ||
+        !message.participants.every((id, i) => id === [message.from, message.to].sort()[i]) ||
+        typeof message.threadId !== "string" || !/^[a-f0-9]{32}$/u.test(message.threadId) ||
+        typeof message.fromName !== "string" || typeof message.body !== "string" ||
+        typeof message.createdAt !== "string" || !Number.isFinite(Date.parse(message.createdAt)) ||
+        new Date(Date.parse(message.createdAt)).toISOString() !== message.createdAt ||
+        !record(message.reactions) || !Object.entries(message.reactions).every(([emoji, ids]) =>
+          ["❤️", "👍", "😂", "🔥"].includes(emoji) && Array.isArray(ids) &&
+          ids.every(id => message.participants.includes(id)) && new Set(ids).size === ids.length)) return false;
+    const att = message.attachment;
+    if (att === null) return Boolean(message.body);
+    return record(att) && typeof att.name === "string" && att.name.length <= 120 && att.name === att.name.trim() &&
+      ["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "text/plain", "text/csv"].includes(att.mimeType) &&
+      typeof att.dataUrl === "string" && att.dataUrl.startsWith(`data:${att.mimeType};base64,`) &&
+      att.dataUrl.length <= 480_000 && att.dataUrl === att.dataUrl.trim();
+  };
+
   const dmCall = async (path, body) => {
-    const res = await fetch(`/api/dm${path}`, {
-      method: body ? "POST" : "GET",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: body ? { "Content-Type": "application/json" } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-      signal: body ? undefined : AbortSignal.timeout(10000),
-    });
-    const data = await res.json().catch(() => ({}));
+    const sending = Boolean(body) && path === "";
+    const reacting = Boolean(body) && path.endsWith("/react");
+    const messageMutation = sending || reacting;
+    const senderHandle = messageMutation ? appShell?.dataset.dmHandle : null;
+    const uncertain = () => Object.assign(new Error(text("Записът не е потвърден. Провери разговора, преди да повториш.")), { code: "DM_COMMIT_UNCERTAIN" });
+    let res;
+    try {
+      res = await fetch(`/api/dm${path}`, {
+        method: body ? "POST" : "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: body ? { "Content-Type": "application/json" } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+        signal: body ? undefined : AbortSignal.timeout(10000),
+      });
+    } catch (error) {
+      if (messageMutation) throw uncertain();
+      throw error;
+    }
+    const parsed = await res.json().catch(() => null);
+    const data = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
     if (!res.ok) {
+      // A transport timeout, non-JSON response or unknown gateway error
+      // does not prove that the mutation failed. Preserve typed rejections.
+      if (messageMutation) {
+        const typedFailure = res.status === 503 && ["DM_STORAGE_UNAVAILABLE", "DM_WRITE_BUSY"].includes(data.code);
+        const validationFailure = [400, 401, 403, 404, 409, 413, 422, 429].includes(res.status);
+        if (typeof data.error !== "string" || !data.error || (!typedFailure && !validationFailure)) throw uncertain();
+      }
       const error = new Error(data.error || text("Неуспешно зареждане."));
       error.status = res.status;
+      error.code = data.code;
       throw error;
+    }
+    if (messageMutation) {
+      const message = data.message;
+      if (!validDmReceipt(message, senderHandle) || senderHandle !== appShell?.dataset.dmHandle) throw uncertain();
+      if (sending) {
+        // Match the server's normalized immutable projection to the exact
+        // pending payload; a bare ID, wrong account or other message is not
+        // evidence that this draft was durably sent.
+        const to = String(body.to || "").trim().toLowerCase();
+        const expected = body.attachment ? {
+          name: String(body.attachment.name || "file").trim().slice(0, 120),
+          mimeType: String(body.attachment.mimeType || "").trim().toLowerCase(),
+          dataUrl: String(body.attachment.dataUrl || "").trim(),
+        } : null;
+        const actual = message.attachment;
+        const attachmentMatches = expected === null ? actual === null :
+          actual && typeof actual === "object" && !Array.isArray(actual) &&
+          actual.name === expected.name && actual.mimeType === expected.mimeType && actual.dataUrl === expected.dataUrl;
+        if (res.status !== 201 || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(message.id) ||
+            message.isMine !== true || message.from !== senderHandle || message.to !== to ||
+            message.body !== String(body.body || "").trim() || !attachmentMatches) throw uncertain();
+      } else if (res.status !== 200 || message.id !== decodeURIComponent(path.slice(1, -"/react".length)) ||
+          !Array.isArray(message.reactions[body.emoji])) {
+        throw uncertain();
+      }
     }
     return data;
   };

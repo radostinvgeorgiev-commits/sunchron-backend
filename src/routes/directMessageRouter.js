@@ -218,12 +218,15 @@ export function createDirectMessageRouter({
       // Message persistence and push provider acceptance are separate.
       // No urgency based on untrusted chat text; no sender, body, or room
       // identifier leaves the application in the generic lockscreen alert.
-      if (message.durableCommitConfirmed === true) try { await pushService.notifyUser(message.to); } catch {}
+      if (message?.durableCommitConfirmed !== true || typeof message.id !== "string" || !message.id) return res.status(503).json({
+        code: "DM_COMMIT_UNCERTAIN", error: "Записът не е потвърден. Провери разговора, преди да повториш."
+      });
+      try { await pushService.notifyUser(message.to); } catch {}
       // Do not disclose whether the recipient has registered devices or
       // received a lockscreen alert to the sender.
       res.status(201).json({ message, push: {status:"not_verified"} });
     } catch (error) {
-      res.status(error.status || 500).json({ error: error.message || "Неуспешно изпращане." });
+      res.status(error.status || 500).json({ error: error.message || "Неуспешно изпращане.", ...(/^DM_(?:STORAGE_UNAVAILABLE|WRITE_BUSY|COMMIT_UNCERTAIN)$/u.test(error.code || "") ? { code: error.code } : {}) });
     }
   });
 
@@ -469,7 +472,7 @@ export function createDirectMessageRouter({
       const message = await service.toggleReaction(req.owner, req.params.id, req.body?.emoji);
       res.json({ message });
     } catch (error) {
-      res.status(error.status || 500).json({ error: error.message || "Неуспешна реакция." });
+      res.status(error.status || 500).json({ error: error.message || "Неуспешна реакция.", ...(/^DM_(?:STORAGE_UNAVAILABLE|WRITE_BUSY|COMMIT_UNCERTAIN)$/u.test(error.code || "") ? { code: error.code } : {}) });
     }
   });
 

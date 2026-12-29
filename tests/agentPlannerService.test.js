@@ -449,3 +449,27 @@ test("when Vertex fails the planner still tries OpenAI", async () => {
   assert.deepEqual(order, ["vertex", "openai"]);
   assert.deepEqual(requests.map(({ capability }) => capability), ["calendar.read"]);
 });
+
+test("planner receipt reports only actual upstream metadata without changing requests or errors", async () => {
+  const receipts = [];
+  const bodies = [];
+  const input = { openAiApiKey: "fixture-key", geminiApiKey: "", vertexReady: false, message: "Покажи последния commit в GitHub." };
+  const fetchWith = (model) => async (_url, options) => {
+    bodies.push(options.body);
+    return Response.json({ ...(model ? { model } : {}), output: [{ type: "message", content: [{ type: "output_text", text: '{"calls":[{"capability":"code.read","request":"Покажи последния commit в GitHub."}]}' }] }] });
+  };
+  const old = await planCapabilities({ ...input, fetchImpl: fetchWith("fixture-model") });
+  const actual = await planCapabilities({ ...input, fetchImpl: fetchWith("fixture-model"), onPlannerReceipt: (meta) => receipts.push(meta) });
+  const missing = await planCapabilities({ ...input, fetchImpl: fetchWith(null), onPlannerReceipt: (meta) => receipts.push(meta) });
+  const untrusted = await planCapabilities({ ...input, fetchImpl: fetchWith("private text with spaces"), onPlannerReceipt: (meta) => receipts.push(meta) });
+  assert.deepEqual(actual, old);
+  assert.deepEqual(missing, old);
+  assert.deepEqual(untrusted, old);
+  assert.ok(bodies.every((body) => body === bodies[0]));
+  assert.deepEqual(receipts, [
+    { provider: "openai", reportedModel: "fixture-model", adapterAttempts: 1 },
+    { provider: "openai", reportedModel: null, adapterAttempts: 1 },
+    { provider: "openai", reportedModel: null, adapterAttempts: 1 },
+  ]);
+  assert.deepEqual(await planCapabilities({ ...input, fetchImpl: fetchWith(null), onPlannerReceipt: () => { throw new Error("audit failure"); } }), old);
+});

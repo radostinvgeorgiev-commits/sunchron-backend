@@ -38,6 +38,33 @@ export function mergeOrchestratorRequests(
   return merged;
 }
 
+// One bounded, owner code.read acceptance receipt. The caller only exposes
+// this for an authorized owner project read. It contains no prompts, paths,
+// arguments, identities, or tool content; provider-reported is not proof of
+// model identity beyond what the upstream response declares.
+export function buildCodeReadExecutionReceipt(execution, { origin = "routing_or_unknown", planner = { status: "not_used" } } = {}) {
+  const item = execution?.results?.length === 1 ? execution.results[0] : null;
+  if (item?.request?.capability !== "code.read" || typeof execution?.task?.id !== "string") return null;
+  const rawModel = planner.reportedModel;
+  const reportedModel = typeof rawModel === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u.test(rawModel) ? rawModel : null;
+  const provider = ["vertex-gemini", "gemini", "openai"].includes(planner.provider) ? planner.provider : null;
+  return Object.freeze({
+    version: 1,
+    taskId: execution.task.id,
+    capability: "code.read",
+    origin: ["direct", "preplanner_fallback", "capability_planner"].includes(origin) ? origin : "routing_or_unknown",
+    planner: Object.freeze({
+      status: ["not_used", "completed", "failed"].includes(planner.status) ? planner.status : "unknown",
+      provider,
+      reportedModel: provider ? reportedModel : null,
+      modelReported: Boolean(provider && reportedModel),
+      adapterAttempts: Number.isInteger(planner.adapterAttempts) && planner.adapterAttempts >= 1 && planner.adapterAttempts <= 4 ? planner.adapterAttempts : null,
+    }),
+    tool: item.status === "fulfilled" && item.result?.tool?.id === "github-read" ? "github-read" : null,
+    outcome: item.status !== "fulfilled" ? "failed" : item.result?.requiresConfirmation === true ? "waiting_confirmation" : "completed",
+  });
+}
+
 export async function orchestrateTask({
   message,
   fallbackRequests = [],
@@ -58,6 +85,10 @@ export async function orchestrateTask({
   let requests = fallback;
   let plannerUsed = false;
   let plannerErrorCode = null;
+  let plannerAttempted = false;
+  let plannerMetadata = null;
+  const origins = new WeakMap();
+  for (const item of fallback) if (item && typeof item === "object") origins.set(item, "preplanner_fallback");
 
   notify?.({
     status: "planning",
@@ -67,11 +98,15 @@ export async function orchestrateTask({
   // An explicit log query already carries its exact source, ID and limit.
   // A second AI plan could broaden it into diagnostics or a different read.
   if (planningAllowed && !fallback.some(({ capability }) => capability === RUNTIME_LOG_CAPABILITY) && shouldPlanFn(message, fallback)) {
+    plannerAttempted = true;
     try {
       const planned = normalizeRequests(
-        await planFn({ ...plannerContext, message }),
+        await planFn({ ...plannerContext, message, onPlannerReceipt: (meta) => { plannerMetadata = meta; } }),
       );
       requests = mergeOrchestratorRequests(fallback, planned);
+      // Record only distinct planner objects surviving the merge. A fallback
+      // that independently selected the same capability retains its origin.
+      for (const item of requests) if (item && typeof item === "object" && !origins.has(item)) origins.set(item, "capability_planner");
       plannerUsed = true;
     } catch (error) {
       plannerErrorCode = error?.code || "TASK_PLANNER_FAILED";
@@ -104,6 +139,11 @@ export async function orchestrateTask({
     audit,
   });
 
+  const firstResult = execution.results[0];
+  const receipt = buildCodeReadExecutionReceipt(execution, {
+    origin: firstResult?.request && origins.get(firstResult.request),
+    planner: plannerUsed ? { ...plannerMetadata, status: "completed" } : { status: plannerAttempted ? "failed" : "not_used" },
+  });
   return Object.freeze({
     ...execution,
     requests: Object.freeze([...requests]),
@@ -112,5 +152,6 @@ export async function orchestrateTask({
     ...(taskRunContext && typeof taskRunContext === "object"
       ? taskRunContext
       : {}),
+    ...(receipt ? { executionReceipt: receipt } : {}),
   });
 }

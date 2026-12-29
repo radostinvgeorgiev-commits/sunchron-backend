@@ -351,6 +351,7 @@ test("verified GitHub results bypass AI rewriting", async () => {
         validPlannerCalls += 1;
         return new Response(
           JSON.stringify({
+            model: "gpt-fixture-reported",
             output: [
               {
                 type: "message",
@@ -412,6 +413,10 @@ test("verified GitHub results bypass AI rewriting", async () => {
     assert.match(response.text, /Последната реална промяна в GitHub е/u);
     assert.match(response.text, /abc1234 — Agentic result/u);
     assert.match(response.text, /"mode":"verified-tool-output"/u);
+    const directDone = JSON.parse(response.text.match(/event: done\ndata: (\{[^\n]*\})/u)[1]);
+    assert.equal(directDone.executionReceipt.origin, "direct");
+    assert.equal(directDone.executionReceipt.planner.status, "not_used");
+    assert.equal(directDone.executionReceipt.taskId, directDone.task.id);
 
     // Non-direct wording takes the existing planner path. Verified tool
     // output must still bypass any second model call.
@@ -429,6 +434,29 @@ test("verified GitHub results bypass AI rewriting", async () => {
     assert.match(planned.text, /Последната реална промяна в GitHub е/u);
     assert.match(planned.text, /abc1234 — Agentic result/u);
     assert.match(planned.text, /"mode":"verified-tool-output"/u);
+    const overlapDone = JSON.parse(planned.text.match(/event: done\ndata: (\{[^\n]*\})/u)[1]);
+    assert.equal(overlapDone.executionReceipt.origin, "preplanner_fallback");
+    assert.equal(overlapDone.executionReceipt.planner.reportedModel, "gpt-fixture-reported");
+    const prompt = "Коя ревизия беше добавена най-скоро в нашия проект?";
+    const { detectCapabilityRequests } = await import("../src/routes/chat.js");
+    assert.deepEqual(detectCapabilityRequests(prompt, { toolInventory: true }), []);
+    const mediated = await request(app)
+      .post("/chat/chat")
+      .set("Cookie", OWNER_COOKIE)
+      .send({ sessionId: "agentic-tool-mediated-test", message: prompt })
+      .expect(200);
+    assert.equal(openAiCalls, 2);
+    assert.equal(githubCalls, 3);
+    assert.match(mediated.text, /abc1234 — Agentic result/u);
+    const done = JSON.parse(mediated.text.match(/event: done\ndata: (\{[^\n]*\})/u)[1]);
+    assert.equal(done.executionReceipt.origin, "capability_planner");
+    assert.equal(done.executionReceipt.planner.provider, "openai");
+    assert.equal(done.executionReceipt.planner.reportedModel, "gpt-fixture-reported");
+    assert.equal(done.executionReceipt.planner.modelReported, true);
+    assert.equal(done.executionReceipt.taskId, done.task.id);
+    assert.equal(done.executionReceipt.tool, "github-read");
+    assert.equal(done.executionReceipt.outcome, "completed");
+    assert.doesNotMatch(JSON.stringify(done.executionReceipt), /abc1234|Agentic result|test-owner-token|Коя ревизия/u);
   } finally {
     globalThis.fetch = originalFetch;
   }

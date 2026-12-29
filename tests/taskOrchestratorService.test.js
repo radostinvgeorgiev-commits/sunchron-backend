@@ -68,3 +68,35 @@ test("orchestrator exposes the durable run context after planning", async () => 
   assert.equal(execution.taskRunId, "run-123");
   assert.deepEqual(events[1], { phase: "planned", count: 1 });
 });
+
+test("single GitHub read receipt distinguishes overlap, planner selection and routed clones", async () => {
+  const request = { capability: "code.read", action: "github.read", message: "fixture" };
+  const model = { provider: "openai", reportedModel: "gpt-fixture", adapterAttempts: 1 };
+  const planFn = async ({ onPlannerReceipt }) => { onPlannerReceipt(model); return [{ ...request }]; };
+  const executeFn = async () => ({ tool: { id: "github-read" }, permission: { decision: "allow" }, requiresConfirmation: false, output: "synthetic private output" });
+  const common = { message: "fixture private query", planningAllowed: true, shouldPlanFn: () => true, planFn, executeFn };
+  const planned = await orchestrateTask(common);
+  assert.equal(planned.executionReceipt.origin, "capability_planner");
+  assert.equal(planned.executionReceipt.planner.reportedModel, "gpt-fixture");
+  assert.equal(planned.executionReceipt.planner.modelReported, true);
+  assert.equal(planned.executionReceipt.tool, "github-read");
+  assert.equal(planned.executionReceipt.outcome, "completed");
+  assert.doesNotMatch(JSON.stringify(planned.executionReceipt), /private output|private query|github\.read/);
+  const overlap = await orchestrateTask({ ...common, fallbackRequests: [{ ...request, origin: "capability_planner" }] });
+  assert.equal(overlap.executionReceipt.origin, "preplanner_fallback");
+  assert.equal(overlap.executionReceipt.planner.status, "completed");
+  const cloned = await orchestrateTask({ ...common, routeRequests: (requests) => requests.map((r) => ({ ...r, origin: "capability_planner" })) });
+  assert.equal(cloned.executionReceipt.origin, "routing_or_unknown");
+  const failed = await orchestrateTask({ ...common, executeFn: async () => { throw new Error("fixture"); } });
+  assert.equal(failed.executionReceipt.outcome, "failed");
+  assert.equal(failed.executionReceipt.tool, null);
+  const denied = await orchestrateTask({ ...common, normalizeRequests: () => [] });
+  assert.equal(denied.executionReceipt, undefined);
+  const missing = await orchestrateTask({ ...common, planFn: async () => [request] });
+  assert.equal(missing.executionReceipt.origin, "capability_planner");
+  assert.equal(missing.executionReceipt.planner.modelReported, false);
+  assert.equal(missing.executionReceipt.planner.reportedModel, null);
+  const noPlan = await orchestrateTask({ ...common, planningAllowed: false, fallbackRequests: [request] });
+  assert.equal(noPlan.executionReceipt.origin, "preplanner_fallback");
+  assert.equal(noPlan.executionReceipt.planner.status, "not_used");
+});

@@ -4,7 +4,7 @@ import {
   DEFAULT_GEMINI_CHAT_MODEL,
   DEFAULT_OPENAI_PLANNER_MODEL,
   requestGeminiResponse,
-  requestOpenAIText,
+  requestOpenAIResponse,
 } from "./novariumService.js";
 import {
   isVertexAiConfigured,
@@ -329,6 +329,7 @@ export async function planCapabilities({
   // task, a calendar entry or a memory planned nothing.
   vertexReady = isVertexAiConfigured(),
   vertexRequest = requestVertexAiGeminiResponse,
+  onPlannerReceipt,
 }) {
   const providers = [
     vertexReady && {
@@ -348,7 +349,7 @@ export async function planCapabilities({
       name: "openai",
       apiKey: openAiApiKey,
       model: openAiModel,
-      request: requestOpenAIText,
+      request: requestOpenAIResponse,
     },
   ].filter(Boolean);
 
@@ -374,6 +375,7 @@ export async function planCapabilities({
       : raw;
     const plannerInput = `${PLANNER_INSTRUCTIONS}\n\n[ЗАЯВКА]\n${request}`;
     let timedOut = false;
+    let adapterAttempts = 0;
     for (const provider of providers) {
       const remaining = totalMs - (Date.now() - startedAt);
       if (remaining <= 0 || controller.signal.aborted) {
@@ -389,8 +391,10 @@ export async function planCapabilities({
       );
       const providerStart = Date.now();
       try {
+        adapterAttempts += 1;
         const response = await provider.request({
           apiKey: provider.apiKey,
+          requireReportedModel: true,
           input: [{ role: "user", content: plannerInput }],
           model: provider.model,
           fetchImpl,
@@ -403,7 +407,9 @@ export async function planCapabilities({
           // A model that does not take the thinking setting is asked once
           // more without it, rather than losing the plan.
           if (provider.thinkingLevel && error?.status === 400 && !own.signal.aborted) {
+            adapterAttempts += 1;
             return provider.request({
+              requireReportedModel: true,
               input: [{ role: "user", content: plannerInput }],
               fetchImpl,
               signal: own.signal,
@@ -416,7 +422,20 @@ export async function planCapabilities({
         const content =
           typeof response === "string" ? response : response?.text || "";
         const plan = extractJsonObject(content);
-        if (plan) return sanitizeCapabilityPlan(plan, message);
+        if (plan) {
+          const requests = sanitizeCapabilityPlan(plan, message);
+          const rawModel = response?.reportedModel;
+          const reportedModel = typeof rawModel === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u.test(rawModel) ? rawModel : null;
+          // Optional evidence only. Missing upstream model metadata must not
+          // reject a usable plan or trigger another provider request.
+          try {
+            onPlannerReceipt?.(Object.freeze({
+              provider: provider.name === "vertex" ? "vertex-gemini" : provider.name,
+              reportedModel, adapterAttempts,
+            }));
+          } catch { /* evidence collection must not alter execution */ }
+          return requests;
+        }
         console.warn(`[Planner] ${provider.name} no-plan ${Date.now() - providerStart}ms`);
       } catch (error) {
         const code = error?.name === "AbortError" || own.signal.aborted

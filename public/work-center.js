@@ -314,6 +314,7 @@
       },
       {
         label: "GitHub Read",
+        action: "check-github-head",
         state: resolveCapabilityState(integrations, "github-read", {
           connected: Boolean(sessions.githubConnected),
           liveCheck: liveChecks.github,
@@ -410,7 +411,21 @@
       );
       const list = document.createElement("ul");
       if (items.length) {
-        items.forEach((item) => addText(list, "li", item.label));
+        items.forEach((item) => {
+          const row = addText(list, "li", item.label);
+          if (item.action === "check-github-head" && globalThis.isOwnerWorkCenter?.() === true &&
+              typeof globalThis.SynchronChat?.checkGitHubHead === "function") {
+            const actions = document.createElement("div");
+            actions.className = "chatgpt-app-actions";
+            row.appendChild(actions);
+            const check = addText(actions, "button", "Провери main и последния слят PR в аватара", "chatgpt-app-copy secondary");
+            check.type = "button";
+            check.dataset.workCenterAction = item.action;
+            check.title = "Само четене с GitHub Read, без AI модел";
+            const status = addText(actions, "span", "", "work-center-description");
+            status.setAttribute("role", "status");
+          }
+        });
       } else {
         addText(list, "li", "Няма", "work-center-capability-empty");
       }
@@ -1028,6 +1043,15 @@
       return;
     }
     const actionCard = event.target.closest("[data-work-center-action]");
+    if (actionCard?.dataset.workCenterAction === "check-github-head") {
+      if (globalThis.isOwnerWorkCenter?.() !== true || drawer.hidden) return;
+      if (globalThis.SynchronChat?.checkGitHubHead?.() === true) closeWorkCenter();
+      else {
+        const status = actionCard.nextElementSibling;
+        if (status) status.textContent = "Чатът не е достъпен или е зает. Опитай отново след малко.";
+      }
+      return;
+    }
     if (actionCard?.dataset.workCenterAction === "show-chatgpt-app-setup") {
       showChatGptAppSetup(actionCard);
       return;

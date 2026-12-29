@@ -14,8 +14,8 @@ const DIRECT_PROJECT_READS = new Set([
 
 // Only existing, read-only adapters are admitted. Each has a bounded explicit
 // current-turn recognizer in the chat; this is not a new planner.
-const DIRECT_PERSONAL_TOOL_READS = new Set(["calendar.read", "contacts.read", "web.search"]);
-const GOOGLE_PERSONAL_TOOL_READS = new Set(["calendar.read", "contacts.read"]);
+const DIRECT_PERSONAL_TOOL_READS = new Set(["calendar.read", "contacts.read", "youtube.channel", "web.search"]);
+const GOOGLE_PERSONAL_TOOL_READS = new Set(["calendar.read", "contacts.read", "youtube.channel"]);
 export const isDirectPersonalToolReadCapability = capability => DIRECT_PERSONAL_TOOL_READS.has(capability);
 
 export const isDirectProjectReadCapability = capability => DIRECT_PROJECT_READS.has(capability);

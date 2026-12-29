@@ -2726,7 +2726,7 @@ function renderKnowledgeImportCard() {
           .map(
             (item, index) => `
           <label class="memory-card knowledge-preview-item">
-            <input type="checkbox" data-knowledge-select="${escapeHtml(item.id)}" checked />
+            <input type="checkbox" data-knowledge-select="${escapeHtml(item.id)}"${pending ? " checked disabled" : ""} />
             <span>
               <span class="memory-badge">${escapeHtml(item.category)}/${escapeHtml(item.scope)}</span>
               <p>${escapeHtml(item.text)}</p>
@@ -2735,9 +2735,11 @@ function renderKnowledgeImportCard() {
           </label>`,
           )
           .join("")}
+        ${pending ? "" : `<p>Произходът на текста от архива не е потвърден. Може да включва автоматично генерирани, системни или инструментални съобщения. Прочети и отметни само бележките, които искаш да запазиш като знание.</p>
         <div class="memory-policy-actions">
           <button type="button" data-knowledge-prepare>Подготви избраните</button>
         </div>
+        <small role="status" data-knowledge-selection-status></small>`}
       </div>`
     : "";
   const pendingMarkup = pending
@@ -4772,6 +4774,7 @@ async function previewKnowledgeArchive() {
 }
 
 async function prepareKnowledgeArchiveImport() {
+  if (state.knowledgeImportConfirmation) return;
   const selectedIds = new Set(
     [...document.querySelectorAll("[data-knowledge-select]:checked")].map(
       (element) => element.dataset.knowledgeSelect,
@@ -4781,7 +4784,9 @@ async function prepareKnowledgeArchiveImport() {
     selectedIds.has(item.id),
   );
   if (!items.length) {
-    renderDrawerError("Избери поне един кандидат за импорт.");
+    const selectionStatus = elements.dataDrawerBody.querySelector("[data-knowledge-selection-status]");
+    if (selectionStatus) selectionStatus.textContent = "Избери поне един кандидат за импорт.";
+    else renderDrawerError("Избери поне един кандидат за импорт.");
     return;
   }
   try {

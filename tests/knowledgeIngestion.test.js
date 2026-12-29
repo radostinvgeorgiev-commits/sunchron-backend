@@ -95,3 +95,13 @@ test("invalid archive input is a safe client error", () => {
     (error) => error.code === "INVALID_KNOWLEDGE" && error.status === 400,
   );
 });
+
+test("a long source identifier cannot make two preview checkboxes share a candidate ID", () => {
+  const id = "a".repeat(200);
+  const preview=buildKnowledgePreview([{id,text:"First unique observation. Second unique observation."},{id:id.slice(0,199)+"b",text:"Third unique observation."}]);
+  assert.equal(preview.candidateCount,3);
+  const ids=preview.candidates.map(c=>c.id);
+  assert.equal(new Set(ids).size,ids.length);
+  assert.ok(ids.every(id=>id.length<=180));
+  assert.deepEqual(ids.map(id=>id.split("-").at(-1)),["1","2","3"]);
+});

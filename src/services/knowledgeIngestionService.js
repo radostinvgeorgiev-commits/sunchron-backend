@@ -201,9 +201,9 @@ function candidateFromText(text, document, index) {
   const category = classifyKnowledgeText(clean);
   const scope = inferScope(clean);
   return Object.freeze({
-    id: `${document.sourceId}-${index + 1}`
-      .replace(/[^A-Za-z0-9_-]/gu, "-")
-      .slice(0, 180),
+    // Keep the unique position suffix even when the source ID is very long;
+    // otherwise selecting one checkbox could select several candidates.
+    id: `${document.sourceId.replace(/[^A-Za-z0-9_-]/gu, "-").slice(0, 170)}-${index + 1}`,
     text: clean,
     category,
     scope,

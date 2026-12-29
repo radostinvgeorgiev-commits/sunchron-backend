@@ -1734,6 +1734,53 @@ test("„нарисувай ми котка“ starts the picture at once: free 
   }
 });
 
+test("plain chat does not create a verified tool outcome for owner or member", async (t) => {
+  const { setMemorySuggestionStoreForTests } = await import("../src/services/memorySuggestionService.js");
+  const { createTaskRunsRouter } = await import("../src/routes/taskRunsRouter.js");
+  const runs = new Map(), suggestions = new Map();
+  setFirestoreTaskRunStoreForTests({
+    get: async (id) => runs.has(id) ? { id, data: structuredClone(runs.get(id)) } : null,
+    set: async (id, data) => void runs.set(id, structuredClone(data)),
+    listByOwner: async (hash) => [...runs].filter(([, data]) => data.ownerHash === hash).map(([id, data]) => ({ id, data: structuredClone(data) })),
+  });
+  setMemorySuggestionStoreForTests({
+    get: async (collection, id) => suggestions.has(collection + "/" + id) ? { id, data: structuredClone(suggestions.get(collection + "/" + id)) } : null,
+    set: async (collection, id, data) => void suggestions.set(collection + "/" + id, structuredClone(data)),
+    queryEqual: async (collection, field, value) => [...suggestions].filter(([key, data]) => key.startsWith(collection + "/") && data[field] === value).map(([key, data]) => ({ id: key.split("/").at(-1), data: structuredClone(data) })),
+    delete: async (collection, id) => void suggestions.delete(collection + "/" + id),
+  });
+  const priorVertex = process.env.VERTEX_AI_ENABLED;
+  process.env.VERTEX_AI_ENABLED = "false";
+  t.after(() => {
+    process.env.VERTEX_AI_ENABLED = priorVertex;
+    setFirestoreTaskRunStoreForTests(null);
+    setMemorySuggestionStoreForTests(null);
+  });
+  const services = stubClaude(t);
+  for (const identity of [
+    { ...owner, id: "plain-owner-fixture", memoryOwnerId: "plain-owner-fixture" },
+    { ...member, id: "plain-member-fixture", memoryOwnerId: "plain-member-fixture" },
+  ]) {
+    const app = chatApp(identity);
+    app.use((req, _res, next) => { req.owner = identity; next(); });
+    app.use("/api/task-runs", createTaskRunsRouter());
+    const response = await request(app).post("/chat/chat")
+      .send({ sessionId: `plain-zero-${identity.role}`, message: "Здравей, как си?" })
+      .expect(200);
+    const done = JSON.parse(response.text.match(/event: done\ndata: ([^\n]+)/u)[1]);
+    assert.equal(done.task.status, "completed");
+    assert.equal(done.task.verified, false);
+    assert.equal(done.task.totalSteps, 0);
+    assert.deepEqual(done.task.steps, []);
+    assert.equal(done.executionReceipt, undefined);
+    assert.equal(done.taskRunId, undefined);
+    assert.deepEqual((await request(app).get("/api/task-runs").expect(200)).body.items, []);
+  }
+  assert.deepEqual(services.others.filter((url) => !url.includes("generativelanguage.googleapis.com")), []);
+  assert.equal(runs.size, 0);
+  assert.equal(suggestions.size, 0);
+});
+
 test("avatar chat produces one reviewed repeated-read suggestion through the authenticated inbox", async (t) => {
   const { setMemorySuggestionStoreForTests, approveMemorySuggestion } = await import("../src/services/memorySuggestionService.js");
   const { createMemoryInboxRouter } = await import("../src/routes/memoryInboxRouter.js");

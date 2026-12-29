@@ -1330,3 +1330,98 @@ test("the consent token names its callback for the retry page only while it is g
   assert.equal(peekMcpConsentCallback("sx-consent.not-ours", ENV, now), null);
   assert.equal(peekMcpConsentCallback(token, {}, now), null);
 });
+
+test("synchron-antigravity refuses codes and tokens issued earlier to a member or tester", async () => {
+  const env = ENV;
+  const clientId = "synchron-antigravity";
+  const redirectUri = "https://antigravity.google/oauth-callback";
+  const resource = env.MCP_RESOURCE_URL;
+  const now = Math.floor(Date.now() / 1_000);
+  for (const role of ["owner", "member", "tester"]) {
+    const base = {
+      grantId: `earlier-antigravity-${role}`,
+      iss: new URL(resource).origin,
+      aud: resource,
+      clientId,
+      scopes: [MCP_READ_SCOPE, MCP_OFFLINE_ACCESS_SCOPE],
+      subject: `earlier-${role}`,
+      memoryOwnerId: `earlier-${role}-memory`,
+      role,
+      iat: now,
+      exp: now + 300,
+    };
+    const code = encryptLegacyToken(
+      "sx-code",
+      {
+        ...base,
+        typ: "authorization_code",
+        jti: `code-${role}`,
+        redirectUri,
+        codeChallenge: createHash("sha256").update(VERIFIER).digest("base64url"),
+      },
+      legacyGrantKey(env),
+    );
+    const refresh = encryptLegacyToken(
+      "sx-refresh",
+      {
+        ...base,
+        grantId: undefined,
+        typ: "refresh_token",
+        jti: `refresh-${role}`,
+      },
+      legacyGrantKey(env),
+    );
+    const access = encryptLegacyToken(
+      "sx-token",
+      {
+        ...base,
+        typ: "access_token",
+        nbf: now - 5,
+      },
+      legacyOAuthKey(env),
+    );
+    const steps = [
+      [
+        "invalid_grant",
+        async () =>
+          exchangeMcpAuthorizationCode(
+            {
+              grant_type: "authorization_code",
+              code,
+              client_id: clientId,
+              redirect_uri: redirectUri,
+              code_verifier: VERIFIER,
+              resource,
+            },
+            env,
+          ),
+      ],
+      [
+        "invalid_grant",
+        async () =>
+          exchangeMcpRefreshToken(
+            {
+              grant_type: "refresh_token",
+              refresh_token: refresh,
+              client_id: clientId,
+              resource,
+            },
+            env,
+          ),
+      ],
+      [
+        "access_denied",
+        async () =>
+          verifyMcpAccessToken(`Bearer ${access}`, [MCP_READ_SCOPE], env),
+      ],
+    ];
+    for (const [errorCode, step] of steps) {
+      if (role === "owner") assert.ok(await step());
+      else
+        await assert.rejects(
+          step,
+          (error) => error.status === 403 && error.code === errorCode,
+        );
+    }
+  }
+});

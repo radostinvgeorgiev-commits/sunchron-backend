@@ -1776,7 +1776,7 @@ test("plain chat does not create a verified tool outcome for owner or member", a
     assert.equal(done.taskRunId, undefined);
     assert.deepEqual((await request(app).get("/api/task-runs").expect(200)).body.items, []);
   }
-  assert.deepEqual(services.others.filter((url) => !url.includes("generativelanguage.googleapis.com")), []);
+  assert.deepEqual(services.others.filter((url) => new URL(url).hostname !== "generativelanguage.googleapis.com"), []);
   assert.equal(runs.size, 0);
   assert.equal(suggestions.size, 0);
 });

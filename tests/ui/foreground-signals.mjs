@@ -29,7 +29,14 @@ function preloadFixtureAsset(url) {
 const communityJs = preloadFixtureAsset(new URL("../../public/community.js", import.meta.url));
 const communityCss = preloadFixtureAsset(new URL("../../public/community.css", import.meta.url));
 const store = createLocalDocumentStore();
-const service = new DirectMessageService({ store });
+let failNextMessageCommit = false, failedMessageCommits = 0;
+const service = new DirectMessageService({ store: { ...store, commitOperations: async operations => {
+  if (failNextMessageCommit && operations.some(op => op.collection === "synchron-direct-messages-v1" && op.id === "messages")) {
+    failNextMessageCommit = false; failedMessageCommits++;
+    throw Error("synthetic transport uncertainty before commit");
+  }
+  return store.commitOperations(operations);
+} } });
 const users = {
   sender: { email: "sender@synthetic.invalid", displayName: "Sender fixture", role: "member" },
   recipient: { email: "recipient@synthetic.invalid", displayName: "Recipient fixture", role: "member" },
@@ -174,6 +181,117 @@ try {
   await receiver.locator("#chat").click();
   await receiver.locator(`.dm-directory-row[data-peer="${h("sender")}"]`).click({timeout:8000});
   await receiver.locator(".dm-room-view").waitFor({state:"visible"});
+  // Actual composer, actual CAS service and a deliberately uncertain write.
+  // The pending draft stays; no fake sent status, provider or repeat attempt.
+  const beforeFailedPush = pushCalls;
+  failNextMessageCommit = true;
+  await receiver.locator(".dm-composer [name=body]").fill("Synthetic uncertain draft");
+  await receiver.locator(".dm-composer .dm-send").click();
+  await receiver.locator(".dm-status").getByText("Записът не е потвърден. Провери разговора, преди да повториш.", { exact:true }).waitFor({timeout:8000});
+  assert.equal(await receiver.locator(".dm-composer [name=body]").inputValue(),"Synthetic uncertain draft");
+  assert.equal(failedMessageCommits,1); assert.equal(pushCalls,beforeFailedPush);
+  assert.equal((await service.listMessages(users.recipient,h("sender"))).some(m=>m.body==="Synthetic uncertain draft"),false);
+  await receiver.locator(".dm-composer [name=body]").fill("");
+  console.log("PASS uncertain DM commit preserves actual composer draft and warning; no repeat or push");
+  // A malformed success response also cannot clear the draft or claim sent.
+  const malformedResponse = async route => route.request().method() === "POST"
+    ? route.fulfill({ status:201, contentType:"application/json", body:"null" }) : route.fallback();
+  await receiver.route("**/api/dm", malformedResponse);
+  await receiver.locator(".dm-composer [name=body]").fill("Synthetic malformed receipt draft");
+  await receiver.locator(".dm-composer .dm-send").click();
+  await receiver.locator(".dm-status").getByText("Записът не е потвърден. Провери разговора, преди да повториш.", { exact:true }).waitFor({timeout:8000});
+  assert.equal(await receiver.locator(".dm-composer [name=body]").inputValue(),"Synthetic malformed receipt draft");
+  assert.equal(pushCalls,beforeFailedPush);
+  await receiver.unroute("**/api/dm",malformedResponse);
+  await receiver.locator(".dm-composer [name=body]").fill("");
+  console.log("PASS malformed successful HTTP DM response cannot claim sent or clear draft");
+  const composerBody = receiver.locator(".dm-composer [name=body]");
+  const composerFile = receiver.locator(".dm-composer [name=file]");
+  const uncertainStatus = receiver.locator(".dm-status").getByText("Записът не е потвърден. Провери разговора, преди да повториш.", {exact:true});
+  // Use the actual mounted server projection as the schema reference, but
+  // fabricate only the response locally; no extra send/commit/provider occurs.
+  const baseline = (await service.listMessages(users.recipient,h("sender"))).find(m=>m.isMine);
+  assert.ok(baseline);
+  const draftText = "Synthetic exact receipt draft";
+  const fileFixture = {name:"  fixture.txt",mimeType:"text/plain",buffer:Buffer.from("synthetic attachment")};
+  const attachment = {name:"fixture.txt",mimeType:"text/plain",dataUrl:"data:text/plain;base64,"+fileFixture.buffer.toString("base64")};
+  const nominal = {...baseline,body:draftText,attachment};
+  const invalidReceipts = [
+    {label:"id-only",status:201, json:{message:{id:"unverified"}}},
+    {label:"wrong recipient",status:201,json:{message:{...nominal,to:h("other")}}},
+    {label:"wrong body",status:201,json:{message:{...nominal,body:"different"}}},
+    {label:"wrong attachment",status:201,json:{message:{...nominal,attachment:{...attachment,dataUrl:"data:text/plain;base64,ZmFrZQ=="}}}},
+    {label:"wrong sender",status:201,json:{message:{...nominal,from:h("other")}}},
+    {label:"wrong isMine",status:201,json:{message:{...nominal,isMine:false}}},
+    {label:"wrong success status",status:200,json:{message:nominal}},
+    {label:"408 non-JSON",status:408,contentType:"text/plain",body:"timeout"},
+    {label:"502 non-JSON",status:502,contentType:"text/plain",body:"gateway"},
+  ];
+  await composerBody.fill(draftText);
+  await composerFile.setInputFiles(fileFixture);
+  for (const {label,...receipt} of invalidReceipts) {
+    let calls=0;
+    const intercept = async route => {
+      if(route.request().method()!=="POST")return route.fallback();
+      calls++;return route.fulfill(receipt);
+    };
+    await receiver.route("**/api/dm",intercept);
+    await receiver.locator(".dm-composer .dm-send").click();
+    await uncertainStatus.waitFor({timeout:8000});
+    assert.equal(await composerBody.inputValue(),draftText,label);
+    assert.equal(await receiver.locator(".dm-file-name").innerText(),fileFixture.name.trim(),label);
+    assert.equal(calls,1,label);assert.equal(pushCalls,beforeFailedPush,label);
+    await receiver.unroute("**/api/dm",intercept);
+  }
+  console.log("PASS id-only, wrong account/body/attachment/status and transport-like HTTP receipts preserve actual text and attachment draft without repeat");
+  // The actual normalized attachment (leading spaces in filename) must
+  // still send and clear the draft with a genuine HTTP201.
+  await receiver.locator(".dm-composer .dm-send").click();
+  await receiver.waitForFunction(()=>document.querySelector(".dm-composer [name=body]").value==="" && document.querySelector(".dm-attachment-preview").hidden);
+  assert.equal(pushCalls,beforeFailedPush+1);
+  const actualSent=(await service.listMessages(users.recipient,h("sender"))).find(m=>m.body===draftText);
+  assert.deepEqual(actualSent.attachment,attachment);
+  console.log("PASS actual mounted HTTP201 matches normalized attachment and exact draft, clears only verified send");
+  const reactButton=receiver.locator(`[data-message-id="${actualSent.id}"] button[data-emoji="❤️"]`);
+  await reactButton.waitFor({timeout:8000});
+  for (const badReaction of [
+    {...actualSent,id:baseline.id},
+    {id:actualSent.id},
+    {id:actualSent.id,participants:[h("recipient")],isMine:false,reactions:{"❤️":[h("recipient")]}},
+    {...actualSent,participants:[h("recipient")],reactions:{"❤️":[h("recipient")]}},
+    {...actualSent,reactions:{"❤️":[h("other")]}},
+    {...actualSent,attachment:{name:"invalid",mimeType:"text/plain",dataUrl:"not-a-data-url"},reactions:{"❤️":[h("recipient")]}},
+  ]) {
+    let reactionRequests=0;
+    const wrongReaction= async route=>{
+      reactionRequests++;return route.fulfill({status:200,json:{message:badReaction}});
+    };
+    await receiver.route(`**/api/dm/${actualSent.id}/react`,wrongReaction);
+    // Reset only the fixture's already-observed warning so this click
+    // must independently render a new uncertainty warning.
+    await receiver.locator(".dm-status").evaluate(node=>node.textContent="");
+    const reactionResponse=receiver.waitForResponse(response=>response.url().endsWith(`/api/dm/${actualSent.id}/react`)&&response.request().method()==="POST");
+    await reactButton.click();
+    await reactionResponse;
+    await uncertainStatus.waitFor({timeout:8000});
+    assert.equal(reactionRequests,1);
+    assert.deepEqual((await service.listMessages(users.recipient,h("sender"))).find(m=>m.id===actualSent.id).reactions,{});
+    await receiver.unroute(`**/api/dm/${actualSent.id}/react`,wrongReaction);
+  }
+  console.log("PASS malformed or mismatched reaction receipt is uncertain and never repeated");
+  await reactButton.click();
+  await receiver.waitForFunction(id=>document.querySelector(`[data-message-id="${id}"] button[data-emoji="❤️"]`)?.textContent==="❤️ 1",actualSent.id);
+  assert.deepEqual((await service.listMessages(users.recipient,h("sender"))).find(m=>m.id===actualSent.id).reactions["❤️"],[h("recipient")]);
+  console.log("PASS actual mounted HTTP200 exact reaction still succeeds");
+  const legacyRecord = await store.get("synchron-direct-messages-v1","messages");
+  await store.set("synchron-direct-messages-v1","messages",{...legacyRecord.data,items:[...legacyRecord.data.items,{
+    ...legacyRecord.data.items.find(m=>m.id===actualSent.id),id:"legacy-fixture-id",body:"Synthetic legacy receipt",reactions:{},
+  }]});
+  const legacyReaction=receiver.locator('[data-message-id="legacy-fixture-id"] button[data-emoji="👍"]');
+  await legacyReaction.click({timeout:12000});
+  await receiver.waitForFunction(()=>document.querySelector('[data-message-id="legacy-fixture-id"] button[data-emoji="👍"]')?.textContent==="👍 1");
+  assert.deepEqual((await service.listMessages(users.recipient,h("sender"))).find(m=>m.id==="legacy-fixture-id").reactions["👍"],[h("recipient")]);
+  console.log("PASS actual legacy non-UUID target with full server projection still reacts");
   const activeRoom = "nv2_foreground_active_thread";
   const beforeRoomRing = (await receiver.evaluate(()=>window.audioEvidence)).played;
   assert.equal((await post(sender,`/api/dm/rtc/${activeRoom}`,{type:"offer",payload:{type:"offer",sdp:"v=0\r\nsynthetic-only\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"},peer:h("recipient")})).status,200);

@@ -19,3 +19,31 @@ Reproducible local synthetic test: `tests/ui/foreground-signals.mjs`, existing P
 
 ### Foreground alert audibility follow-up
 The original synthesised ring and ping peaks were 0.12 and 0.08 respectively, with immediate exponential decay. This local candidate raises only those foreground peaks modestly to 0.18 and 0.12 (1.5× amplitude, about +3.5 dB peak), adds a 15 ms smooth attack and 70 ms hold, and caps the oscillator gain at 0.18. Tone durations, call cadence/timeout, trusted interaction requirement, and authentication/teardown fences are unchanged. No device, media-element volume, microphone, background/closed-app notification provider, or account storage changes. Actual phone/physical speaker loudness remains a device test; interlocutor voice uses a separate WebRTC media element and the device's media volume/route.
+
+### Stage8A1: durable direct-message foundation (not background enrollment)
+
+The existing shared 400-row DM document retains its schema and retention rule.
+Append and reaction use snapshot update-time/create-only CAS, with at most five
+attempts on matching HTTP/canonical provider write-conflict statuses (409 with
+ABORTED or ALREADY_EXISTS, 400 with FAILED_PRECONDITION). A contradictory or
+missing status is uncertain, not safe to retry. Missing, unreadable or unversioned
+storage does not become an empty/local cached thread or a successful write.
+After an ambiguous append response, only a durable read-back of the exact
+server-generated message ID and immutable payload from that same request can
+confirm it. No blind retry on uncertainty; a reaction toggle has no such
+operation ID and is never retried after an ambiguous response. This is not a
+cross-HTTP-request idempotency guarantee: the client must check the conversation
+before manually repeating an unconfirmed send. 201 and a separate generic
+push attempt require a verified stored message. An unconfirmed write is 503,
+never a push or fake success. The existing composer retains its draft and shows
+an explicit check-before-repeat warning on uncertain transport or receipt.
+The successful send receipt must be HTTP201 and match the actual pending body,
+normalized attachment, current authenticated sender/recipient and message shape;
+reaction receipts must be HTTP200 with the requested message ID and the same
+complete valid server projection (legacy non-UUID target IDs remain valid). A malformed
+receipt, timeout or unknown gateway response does not clear a draft or trigger
+a blind retry. This is a consistency check, not an independent provider proof.
+Shared attachment/400-row limits remain; no new DB, schema migration, account
+binding, durable unread/missed ledger, background scheduler, push enrollment,
+device badge or FCM/APNs activation is included. Those require separate verified
+lifecycle/retention/account-isolation work and real-device acceptance.

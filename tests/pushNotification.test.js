@@ -236,6 +236,7 @@ test("mounted token route requires actual authenticated HTTPS JSON origin and op
       pushService: service,
       service: {
         sendMessage: async (owner, { to, body }) => ({
+          id: "fixture-message",
           to,
           body,
           from: owner.email,
@@ -558,8 +559,9 @@ test("mounted real DM service never invokes push after an unverified durable mes
   const failed = await api
     .post("/api/dm")
     .send({ to: b.email, body: "unverified fixture" })
-    .expect(201);
-  assert.equal(failed.body.push.status, "not_verified");
+    .expect(503);
+  assert.equal(failed.body.code, "DM_COMMIT_UNCERTAIN");
   assert.equal(pushCalls.length, 1);
-  assert.equal(failed.body.message.durableCommitConfirmed, undefined);
+  assert.equal(failed.body.message, undefined);
+  assert.equal(failed.body.push, undefined);
 });

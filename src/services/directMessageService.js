@@ -7,6 +7,7 @@ const DOC_ID = "messages";
 const PEOPLE_DOC_ID = "people";
 const MAX_BODY = 1000;
 const MAX_STORED = 400;
+const MESSAGE_WRITE_ATTEMPTS = 5;
 const MAX_ATTACHMENT_DATA_URL_LEN = 480_000; // ~350 KB binary
 const ALLOWED_MIME = new Set([
   "image/jpeg",
@@ -31,6 +32,14 @@ const SEEN_REFRESH_MS = 60 * 1000;
 // cannot add them back before their sign-in is gone. Any change of the list
 // after that, and removeExpiredPeopleHolds, drops it.
 const REMOVAL_HOLD_MS = 10 * 60 * 1000;
+
+function validMessageVersion(value) {
+  const match = typeof value === "string" && /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z$/u.exec(value);
+  if (!match) return false;
+  const normalized = `${match[1]}.${(match[2] || "").padEnd(3, "0").slice(0, 3)}Z`;
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) && new Date(parsed).toISOString() === normalized;
+}
 
 function normalizeKey(value) {
   return String(value || "").trim().toLowerCase();
@@ -112,7 +121,6 @@ export class DirectMessageService {
   constructor({ store = null, now = Date.now } = {}) {
     this._store = store;
     this._now = now;
-    this._mem = [];
     this._memPeople = {};
     this._memHolds = {};
   }
@@ -127,33 +135,67 @@ export class DirectMessageService {
     }
   }
 
-  async _readAll() {
-    const store = this._docStore();
-    if (!store) return [...this._mem];
-    try {
-      const row = await store.get(COLLECTION, DOC_ID);
-      const data = row?.data || row;
-      return Array.isArray(data?.items) ? data.items : [];
-    } catch {
-      return [...this._mem];
-    }
+  _messageError(code) {
+    const messages = {
+      DM_STORAGE_UNAVAILABLE: "Съобщенията временно не са достъпни. Няма потвърден запис.",
+      DM_WRITE_BUSY: "Разговорът е зает. Записът не е направен. Опитай отново след малко.",
+      DM_COMMIT_UNCERTAIN: "Записът не е потвърден. Провери разговора, преди да повториш.",
+    };
+    return Object.assign(new Error(messages[code]), { status: 503, code });
   }
 
-  async _writeAll(items) {
-    const trimmed = items.slice(-MAX_STORED);
-    this._mem = trimmed;
+  async _readMessageRecord(store) {
+    if (!store || typeof store.get !== "function") throw this._messageError("DM_STORAGE_UNAVAILABLE");
+    let row;
+    try { row = await store.get(COLLECTION, DOC_ID, { includeMetadata: true }); }
+    catch { throw this._messageError("DM_STORAGE_UNAVAILABLE"); }
+    if (row === null) return { items: [], precondition: { createOnly: true } };
+    // A missing/unversioned/corrupt snapshot is not an empty conversation.
+    // Never overwrite durable data from unversioned or process-local state.
+    if (!row || !validMessageVersion(row.updateTime) || !Array.isArray(row.data?.items) || row.data.items.some(item => !item || typeof item !== "object" || Array.isArray(item))) {
+      throw this._messageError("DM_STORAGE_UNAVAILABLE");
+    }
+    return { items: structuredClone(row.data.items), precondition: { updateTime: row.updateTime } };
+  }
+
+  async _readAll() {
+    return (await this._readMessageRecord(this._docStore())).items;
+  }
+
+  // Serialize all mutations to the existing shared message document, keeping
+  // its schema and 400-item retention. Only a documented CAS rejection can
+  // retry the mutation. An ambiguous response must never toggle/reappend.
+  async _changeMessages(change, { readBack } = {}) {
     const store = this._docStore();
-    if (!store) return false;
-    try {
-      if (typeof store.commitOperations === "function") {
-        await store.commitOperations([
-          { type: "set", collection: COLLECTION, id: DOC_ID, data: { items: trimmed, updatedAt: new Date().toISOString() } },
+    if (!store || typeof store.commitOperations !== "function") throw this._messageError("DM_STORAGE_UNAVAILABLE");
+    for (let attempt = 0; attempt < MESSAGE_WRITE_ATTEMPTS; attempt += 1) {
+      const { items, precondition } = await this._readMessageRecord(store);
+      const value = change(items);
+      const trimmed = items.slice(-MAX_STORED);
+      try {
+        const receipt = await store.commitOperations([
+          { type: "set", collection: COLLECTION, id: DOC_ID, data: { items: trimmed, updatedAt: new Date().toISOString() }, ...precondition },
         ]);
-      } else if (typeof store.set === "function") {
-        await store.set(DOC_ID, { items: trimmed, updatedAt: new Date().toISOString() });
-      } else return false;
-      return true;
-    } catch { return false; }
+        if (Array.isArray(receipt?.writeResults) && receipt.writeResults.length === 1 &&
+            receipt.writeResults[0] && typeof receipt.writeResults[0] === "object" && !Array.isArray(receipt.writeResults[0]) &&
+            (store.backend !== "firestore" || validMessageVersion(receipt.writeResults[0].updateTime))) {
+          return value;
+        }
+      } catch (error) {
+        // The HTTP and canonical provider status must agree. A stray
+        // clash label on a transport/5xx response is not a rejected write.
+        if ((error?.upstreamStatus === 409 && ["ABORTED", "ALREADY_EXISTS"].includes(error.upstreamErrorStatus)) ||
+            (error?.upstreamStatus === 400 && error.upstreamErrorStatus === "FAILED_PRECONDITION")) continue;
+        // A timeout/transport failure can follow a successful commit.
+        // Only the already-generated, exact message ID permits read-back.
+      }
+      if (typeof readBack === "function") try {
+        const confirmed = readBack((await this._readMessageRecord(store)).items);
+        if (confirmed) return confirmed;
+      } catch { /* No verified result; do not retry an uncertain operation. */ }
+      throw this._messageError("DM_COMMIT_UNCERTAIN");
+    }
+    throw this._messageError("DM_WRITE_BUSY");
   }
 
   async _readPeople() {
@@ -295,17 +337,11 @@ export class DirectMessageService {
     const me = normalizeUser(owner);
     if (!me.id) return { handle: null, person: null, messages: [] };
     const store = this._docStore();
-    let items = [...this._mem];
-    let people = { ...this._memPeople };
-    if (store) {
-      const [messagesRow, peopleRow] = await Promise.all([
-        store.get(COLLECTION, DOC_ID),
-        store.get(COLLECTION, PEOPLE_DOC_ID),
-      ]);
-      const messagesData = messagesRow?.data || messagesRow;
-      items = Array.isArray(messagesData?.items) ? messagesData.items : [];
-      people = peopleOf(peopleRow?.data || peopleRow);
-    }
+    const { items } = await this._readMessageRecord(store);
+    let peopleRow;
+    try { peopleRow = await store.get(COLLECTION, PEOPLE_DOC_ID); }
+    catch { throw this._messageError("DM_STORAGE_UNAVAILABLE"); }
+    const people = peopleOf(peopleRow?.data || peopleRow);
     const entry = people[me.id];
     const messages = items
       .filter((m) => Array.isArray(m?.participants) && m.participants.includes(me.id))
@@ -387,12 +423,24 @@ export class DirectMessageService {
       createdAt: new Date().toISOString(),
     };
 
-    const all = await this._readAll();
-    all.push(message);
-    const committed = await this._writeAll(all);
-    const result = { ...message, isMine: true };
-    // Internal receipt only; do not extend the public message schema.
-    Object.defineProperty(result, "durableCommitConfirmed", { value: committed === true });
+    const committed = await this._changeMessages((items) => {
+      if (items.some(item => item.id === message.id)) throw this._messageError("DM_COMMIT_UNCERTAIN");
+      items.push(message);
+      return message;
+    }, { readBack: (items) => items.find((stored) => {
+      // ID was generated once for this request, not supplied by a caller.
+      // Confirm its immutable fields, not mutable reactions, after lost ACK.
+      return stored?.id === message.id && stored.threadId === message.threadId &&
+        stored.from === message.from && stored.to === message.to && stored.fromName === message.fromName &&
+        stored.body === message.body && stored.createdAt === message.createdAt &&
+        Array.isArray(stored.participants) && stored.participants.length === 2 &&
+        stored.participants.every((id, index) => id === message.participants[index]) &&
+        (message.attachment === null ? stored.attachment === null :
+          stored.attachment?.name === message.attachment.name && stored.attachment?.mimeType === message.attachment.mimeType && stored.attachment?.dataUrl === message.attachment.dataUrl);
+    }) });
+    const result = { ...committed, isMine: true };
+    // Internal receipt only; public message schema is unchanged.
+    Object.defineProperty(result, "durableCommitConfirmed", { value: true });
     return result;
   }
 
@@ -408,21 +456,23 @@ export class DirectMessageService {
       err.status = 400;
       throw err;
     }
-    const all = await this._readAll();
-    const msg = all.find((m) => m.id === messageId && m.participants?.includes(me.id));
-    if (!msg) {
-      const err = new Error("Съобщението не е намерено.");
-      err.status = 404;
-      throw err;
-    }
-    msg.reactions = msg.reactions || {};
-    const list = Array.isArray(msg.reactions[emoji]) ? msg.reactions[emoji] : [];
-    const idx = list.indexOf(me.id);
-    if (idx >= 0) list.splice(idx, 1);
-    else list.push(me.id);
-    msg.reactions[emoji] = list;
-    await this._writeAll(all);
-    return { ...msg, isMine: msg.from === me.id };
+    // A toggle has no unique durable operation ID, so a lost response must
+    // return uncertainty, even when the current emoji happens to match.
+    return this._changeMessages((items) => {
+      const msg = items.find((m) => m.id === messageId && m.participants?.includes(me.id));
+      if (!msg) {
+        const err = new Error("Съобщението не е намерено.");
+        err.status = 404;
+        throw err;
+      }
+      msg.reactions = msg.reactions || {};
+      const list = Array.isArray(msg.reactions[emoji]) ? msg.reactions[emoji] : [];
+      const idx = list.indexOf(me.id);
+      if (idx >= 0) list.splice(idx, 1);
+      else list.push(me.id);
+      msg.reactions[emoji] = list;
+      return { ...msg, isMine: msg.from === me.id };
+    });
   }
 
   async listThreads(owner) {

@@ -7,13 +7,7 @@ import { createLocalDocumentStore } from "../src/services/localDocumentStore.js"
 import { DirectMessageService, directMessageHandleForOwner, userHandleFor } from "../src/services/directMessageService.js";
 
 test("direct messages support people directory (no emails), handle-based DM, attachments, and reactions", async () => {
-  const docs = new Map();
-  const store = {
-    get: async (_col, id) => (docs.has(id) ? { data: docs.get(id) } : null),
-    commitOperations: async (ops) => {
-      for (const op of ops) docs.set(op.id, op.data);
-    },
-  };
+  const store = createLocalDocumentStore();
   const service = new DirectMessageService({ store });
   const alice = { email: "alice@example.com", displayName: "Алис" };
   const bob = { email: "bob@example.com", displayName: "Боб" };

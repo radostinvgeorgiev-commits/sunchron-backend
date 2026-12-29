@@ -255,10 +255,24 @@ async function verifyViewport(page, origin, viewport) {
     assert.equal(await browserPanel.locator(".nv-web-browser iframe").count(), 0);
     await browserPanel.locator('[data-web="home"]').click();
     assert.equal(await browserPanel.getByRole("button",{name:"Отвори NovariumAI",exact:true}).isVisible(),true);
-    assert.equal(await browserPanel.getByRole("button",{name:"Разрешения на инструментите",exact:true}).isVisible(),true);
+    // No duplicate Tools handoff from a browser panel bound to an account.
+    // The dedicated account menu remains the functional entry to permissions.
+    assert.equal(await browserPanel.getByRole("button",{name:"Разрешения на инструментите",exact:true}).count(),0);
     assert.equal(await browserPanel.getByRole("button",{name:"Плъгини",exact:true}).count(),0);
+    assert.equal(await browserPanel.locator('[data-web="plugins"]').count(),0);
     await browserPanel.locator('[data-web="close"]').click();
     await browserPanel.waitFor({ state: "hidden", timeout: 5000 });
+    await page.locator("#brandAccountBtn").click();
+    let dedicatedToolProbes=0;
+    const observeDedicatedProbe=req=>{if(new URL(req.url()).pathname==="/api/tools/check")dedicatedToolProbes++;};
+    page.on("request",observeDedicatedProbe);
+    try {
+      await page.locator("#profileToolsBtn").click();
+      await page.locator("#dataDrawer [data-tool-card]").first().waitFor({state:"visible",timeout:8000});
+      assert.equal(dedicatedToolProbes,0);
+    } finally { page.off("request",observeDedicatedProbe); }
+    await page.locator("#closeDataDrawerBtn").click();
+    await page.locator("#dataDrawer").waitFor({state:"hidden"});
 
     await page.evaluate(() => { document.getElementById("projectsMenuBtn").hidden = true; });
     await page.locator("#nvRailMore").click();

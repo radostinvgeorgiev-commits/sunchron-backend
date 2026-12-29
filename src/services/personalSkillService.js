@@ -769,14 +769,22 @@ export function createPersonalSkillService({
     });
     let claimed = 0,
       committed = 0,
-      completed = 0;
+      completed = 0,
+      workerErrors = 0;
     for (const { id } of rows) {
-      const job = await claim(id);
-      if (!job) continue;
-      claimed++;
-      const outcome = await runClaimed(job, "due_worker");
-      if (outcome) committed++;
-      if (outcome === "completed") completed++;
+      try {
+        const job = await claim(id);
+        if (!job) continue;
+        claimed++;
+        const outcome = await runClaimed(job, "due_worker");
+        if (outcome) committed++;
+        if (outcome === "completed") completed++;
+      } catch {
+        // A store/worker failure in one row must not stop later due rows.
+        // Leave the original lease/occurrence recovery intact; no extra
+        // claim, replay, error details or synthetic completion here.
+        workerErrors++;
+      }
     }
     // Internal cron response reveals no job IDs, owner IDs or artifact data.
     return {
@@ -785,11 +793,37 @@ export function createPersonalSkillService({
       committed,
       completed,
       checkedAt: timestamp(),
+      ...(workerErrors ? { workerErrors } : {}),
     };
   }
-  async function artifact(ownerId, id, artifactId) {
+  async function artifact(ownerId, id, artifactId, rawSearch = "") {
+    // Ownership is checked before inspecting any receipt. Only a genuinely
+    // unpinned legacy URL (zero query keys) may return the latest file.
     const { data } = await getOwned(ownerId, id);
+    if (typeof rawSearch !== "string") throw invalid("Невалидно доказателство за файла.");
+    // Parse the original search, not Express's configurable nested parser:
+    // bracket aliases, duplicate keys and unknown keys must never turn into
+    // a legacy request by being dropped or interpreted as objects.
+    const receipt = new URLSearchParams(rawSearch);
+    const keys = [...receipt.keys()];
+    const pinned = keys.length !== 0;
+    const occurrenceId = receipt.get("occurrenceId");
+    const sha256 = receipt.get("sha256");
+    if (pinned && (
+      keys.length !== 2 || receipt.getAll("occurrenceId").length !== 1 || receipt.getAll("sha256").length !== 1 ||
+      !/^[a-f0-9]{64}$/u.test(occurrenceId || "") || !/^[a-f0-9]{64}$/u.test(sha256 || "")
+    )) throw invalid("Невалидно доказателство за файла.");
     const item = data.result?.artifacts?.find((part) => part.id === artifactId);
+    // Compare the exact occurrence and digest from the displayed manifest
+    // against the same owned snapshot from which bytes will be returned.
+    // A recurring skill can reuse artifact IDs; never silently serve a newer
+    // occurrence instead of the displayed one.
+    if (pinned && (data.result?.occurrenceId !== occurrenceId || item?.sha256 !== sha256))
+      throw new PersonalSkillError(
+        "Файлът е от друго изпълнение. Обнови задачата и прегледай новия резултат.",
+        409,
+        "PERSONAL_SKILL_ARTIFACT_STALE",
+      );
     if (!item) throw notFound();
     const bytes = Buffer.from(item.base64, "base64");
     if (bytes.length !== item.bytes || hash(bytes) !== item.sha256)

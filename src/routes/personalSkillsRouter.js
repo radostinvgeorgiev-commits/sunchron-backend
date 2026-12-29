@@ -132,10 +132,12 @@ export function createPersonalSkillsRouter({
   router.get(
     "/:id/artifacts/:artifactId",
     handle(async (ownerId, req, res) => {
+      const queryIndex = req.originalUrl.indexOf("?");
       const artifact = await service.artifact(
         ownerId,
         req.params.id,
         req.params.artifactId,
+        queryIndex === -1 ? "" : req.originalUrl.slice(queryIndex),
       );
       res.setHeader("Content-Type", artifact.contentType);
       res.setHeader(
@@ -173,7 +175,16 @@ export function createPersonalSkillWorkerRouter({
         code: "PERSONAL_SKILL_WORKER_AUTH_REQUIRED",
       });
     try {
-      res.json(await service.runDue({ maxBatch: req.body?.maxBatch }));
+      const receipt = await service.runDue({ maxBatch: req.body?.maxBatch });
+      if (receipt.workerErrors > 0) {
+        // A partial receipt is not a successful scheduler tick. The usual
+        // retry/lease path can recover failed rows without replaying commits.
+        return res.status(503).json({
+          ...receipt,
+          code: "PERSONAL_SKILL_WORKER_PARTIAL_FAILURE",
+        });
+      }
+      res.json(receipt);
     } catch (error) {
       sendError(res, error);
     }

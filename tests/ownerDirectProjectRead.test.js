@@ -41,9 +41,15 @@ function fake(t, overrides = {}) {
     calls.push({ host: u.hostname, path: u.pathname + u.search, method: options.method || "GET", body: options.body ? JSON.parse(options.body) : null });
     if (u.hostname === "api.openai.com") {
       const plan = overrides.plan?.(calls.at(-1).body) || '{"calls":[{"capability":"code.read","request":"Покажи SHA на последния commit в main."}]}';
+      if (overrides.enableCouncilAfterPlan) process.env.VERTEX_AI_ENABLED = "true";
       return Response.json({
         model: "gpt-fixture-reported",
         output: [{ type: "message", content: [{ type: "output_text", text: plan }] }],
+      });
+    }
+    if (u.hostname === "generativelanguage.googleapis.com") {
+      return Response.json({
+        candidates: [{ content: { parts: [{ text: "Синтетичен отговор на Съвета." }] } }],
       });
     }
     if (u.hostname === "github.test") {
@@ -72,14 +78,43 @@ function fake(t, overrides = {}) {
   });
   return calls;
 }
+function enableCouncilFixture(t, { afterPlan = false } = {}) {
+  const previousVertex = process.env.VERTEX_AI_ENABLED;
+  const previousGemini = process.env.GEMINI_API_KEY;
+  process.env.VERTEX_AI_ENABLED = afterPlan ? "false" : "true";
+  process.env.GEMINI_API_KEY = "fixture-only";
+  t.after(() => {
+    if (previousVertex === undefined) delete process.env.VERTEX_AI_ENABLED;
+    else process.env.VERTEX_AI_ENABLED = previousVertex;
+    if (previousGemini === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = previousGemini;
+  });
+}
 test("Council routes the owner's latest project revision question through the planner and one GitHub read", async t => {
-  const calls = fake(t);
+  const calls = fake(t, {
+    plan: () => JSON.stringify({
+      calls: [
+        { capability: "code.read", request: "Покажи SHA на последния commit в main." },
+        { capability: "code.write", request: "Промени файла." },
+        { capability: "web.search", request: "Потърси в интернет." },
+        { capability: "not-a-real-capability", request: "Невалиден инструмент." },
+        { capability: "code.read", request: "Повтори четенето." },
+      ],
+    }),
+  });
   const r = await post(
     "cloudaicore.com",
     "Коя ревизия беше добавена най-скоро в нашия проект?",
     "fixture-council-latest-revision",
     "owner",
-    { council: true },
+    {
+      mode: "work",
+      council: true,
+      workContext: {
+        project: { name: "NovariumAI", objective: "Провери актуалната ревизия." },
+        agent: { name: "Codex", role: "coder", model: "openai", engine: "codex" },
+      },
+    },
   ).expect(200);
   assert.match(r.text, /"mode":"verified-tool-output"/u);
   assert.ok(r.text.includes(fullSha));
@@ -87,11 +122,16 @@ test("Council routes the owner's latest project revision question through the pl
   assert.equal(done.executionReceipt.origin, "capability_planner");
   assert.equal(done.executionReceipt.tool, "github-read");
   assert.equal(done.executionReceipt.outcome, "completed");
+  assert.deepEqual(done.capabilities, ["code.read"]);
+  assert.equal((r.text.match(/"executionReceipt":/gu) || []).length, 1);
+  assert.doesNotMatch(r.text, /confirmationId|code\.write|code\.analyze|web\.search/u);
   assert.equal(calls.filter(({ host }) => host === "api.openai.com").length, 1);
   const githubCalls = calls.filter(({ host }) => host === "github.test");
   assert.equal(githubCalls.length, 1);
   assert.ok(githubCalls[0].path.includes("commits?sha=main"));
   assert.equal(githubCalls[0].method, "GET");
+  const planCall = calls.find(({ host }) => host === "api.openai.com");
+  assert.match(planCall.body.input[0].content, /Коя ревизия беше добавена най-скоро/u);
 
   const autoCalls = fake(t);
   const auto = await post(
@@ -124,6 +164,7 @@ test("explicit GitHub SHA read stays direct in Council without a planner", async
 });
 
 test("Council discussions, non-owner identities and empty plans never read project GitHub", async t => {
+  enableCouncilFixture(t);
   const cases = [
     ["cloudaicore.com", "owner", "Обсъди дали „Коя ревизия беше добавена най-скоро в нашия проект?“ е полезен въпрос."],
     ["cloudaicore.com", "owner", "Не изпълнявай: Коя ревизия беше добавена най-скоро в нашия проект?"],
@@ -132,24 +173,33 @@ test("Council discussions, non-owner identities and empty plans never read proje
   ];
   for (const [index, [host, role, message]] of cases.entries()) {
     const calls = fake(t);
-    await post(host, message, `fixture-council-no-read-${index}`, role, { council: true }).expect(200);
+    await post(host, message, `fixture-council-no-read-${index}`, role, {
+      council: true,
+      councilProviders: ["gemini-api"],
+    }).expect(200);
     assert.equal(calls.some(({ host: calledHost }) => calledHost === "github.test" || calledHost === "api.openai.com"), false);
   }
 
-  const calls = fake(t, { plan: () => '{"calls":[]}' });
-  const empty = await post(
-    "cloudaicore.com",
-    "Коя ревизия беше добавена най-скоро в нашия проект?",
-    "fixture-council-empty-plan",
-    "owner",
-    { council: true },
-  ).expect(200);
-  assert.doesNotMatch(empty.text, /verified-tool-output|executionReceipt/u);
-  assert.equal(calls.filter(({ host }) => host === "github.test").length, 0);
+  process.env.VERTEX_AI_ENABLED = "false";
+  for (const [index, plan] of ['{"calls":[]}', "not valid JSON"].entries()) {
+    const calls = fake(t, { plan: () => plan, enableCouncilAfterPlan: true });
+    const fallback = await post(
+      "cloudaicore.com",
+      "Коя ревизия беше добавена най-скоро в нашия проект?",
+      `fixture-council-no-plan-${index}`,
+      "owner",
+      { council: true, councilProviders: ["gemini-api"] },
+    ).expect(200);
+    assert.match(fallback.text, /"mode":"council"/u);
+    assert.match(fallback.text, /Синтетичен отговор на Съвета/u);
+    assert.doesNotMatch(fallback.text, /verified-tool-output|executionReceipt/u);
+    assert.equal(calls.filter(({ host }) => host === "github.test").length, 0);
+  }
 });
 
 test("Council planner read honors the owner's disabled GitHub tool switch", async t => {
-  const calls = fake(t);
+  enableCouncilFixture(t, { afterPlan: true });
+  const calls = fake(t, { enableCouncilAfterPlan: true });
   const { getToolSwitchService } = await import("../src/services/toolSwitchService.js");
   const service = getToolSwitchService();
   const identity = { role: "owner", memoryOwnerId: "fixture-direct-owner" };
@@ -160,7 +210,7 @@ test("Council planner read honors the owner's disabled GitHub tool switch", asyn
       "Коя ревизия беше добавена най-скоро в нашия проект?",
       "fixture-council-github-disabled",
       "owner",
-      { council: true },
+      { council: true, councilProviders: ["gemini-api"] },
     ).expect(200);
     assert.equal(calls.filter(({ host }) => host === "api.openai.com").length, 1);
     assert.equal(calls.filter(({ host }) => host === "github.test").length, 0);

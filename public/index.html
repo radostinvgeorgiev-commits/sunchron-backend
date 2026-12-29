@@ -964,6 +964,10 @@
               Зареди отново
             </button>
           </div>
+          <label for="codeWorkspaceSyntaxPath">Файл за проверка на синтаксиса (без AI)</label>
+          <input id="codeWorkspaceSyntaxPath" type="text" maxlength="240" placeholder="src/example.js" autocomplete="off" />
+          <button id="codeWorkspaceSyntaxCheck" type="button" disabled>Провери синтаксиса</button>
+          <p id="codeWorkspaceSyntaxReceipt" role="status"></p>
           <label for="codeWorkspaceMessage">Задача</label>
           <textarea
             id="codeWorkspaceMessage"
@@ -1027,7 +1031,7 @@
     <script src="/workspace-refresh.js?v=20261121-menu" defer></script>
     <script src="/markdown-renderer.js?v=20260728-xss"></script>
     <script src="/work-mode.js?v=20261201-compact-header"></script>
-    <script src="/code-workspace.js"></script>
+    <script src="/code-workspace.js?v=20261229-syntax-check"></script>
     <script src="/dot-bridge.js"></script>
     <script src="/assets/20261127-media-v4/app.js"></script>
     <script src="/accessibility.js?v=20260728-font-stepper"></script>

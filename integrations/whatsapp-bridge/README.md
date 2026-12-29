@@ -59,7 +59,7 @@ stateless Cloud Run service без отделно проектирано съх�
 | `WHATSAPP_STATE_DIRECTORY` | Абсолютна папка на постоянен частен диск, права 0700 |
 | `WHATSAPP_STATE_KEY` | Secret Manager: 32 произволни байта като canonical base64 |
 | `WHATSAPP_BRIDGE_TOKEN` | Secret Manager: отделен силен bearer token, минимум 32 знака |
-| `WHATSAPP_CHAT_ID` | Точният проверен ID на разговора с Бейза, `…@c.us` или `…@lid` |
+| `WHATSAPP_CHAT_ID` | Точният проверен ID на избрания разговор, `…@c.us` или `…@lid` |
 | `WHATSAPP_CALLBACK_HOSTS` | Точните HTTPS hostnames на callback услугата, без wildcards |
 | `WHATSAPP_CHROME_PATH` | По избор: път до инсталирания Chrome |
 | `WHATSAPP_BRIDGE_PORT` | По избор: локален порт, по подразбиране 8787 |
@@ -77,7 +77,7 @@ stateless Cloud Run service без отделно проектирано съх�
 2. Подготвят се private disk, Chrome и горните secrets на хоста.
 3. В тази папка: `npm ci`. Lockfile фиксира зависимостите. При системен Chrome
    може `PUPPETEER_SKIP_DOWNLOAD=true npm ci` плюс `WHATSAPP_CHROME_PATH`.
-4. На хоста с private display: `WHATSAPP_CHAT_NAME=Beyza npm run pair`.
+4. На хоста с private display: `WHATSAPP_CHAT_NAME="Име на контакта" npm run pair`.
    Човекът свързва новото устройство в видимия WhatsApp browser прозорец.
    Pairing кодове и QR payload-и не се печатат в логове и не се изпращат в чат.
 5. Човекът проверява кандидата, задава `WHATSAPP_CHAT_ID` и спира pairing с Ctrl+C.
@@ -89,7 +89,7 @@ stateless Cloud Run service без отделно проектирано съх�
    Текущото приложение NovariumAI няма тези нови инструменти, докато няма отделна
    проверена интеграция; кодът не ги добавя тихомълком в production каталога.
 9. В поддържан ChatGPT Work клиент се прави rescan и реално subscribe за
-   `whatsapp.message.created`, `conversation_id=beyza` с инструкция: преведи на
+   `whatsapp.message.created`, `conversation_id=selected-contact` с инструкция: преведи на
    български, предложи отговор, но изпрати само след изрично одобрение.
 
 Callback allowlist се попълва от проверения реален callback адрес. Изходящите
@@ -110,7 +110,7 @@ verification cache. Не се твърди пълна MCP Events conformance п�
 1. Реално pairing и статус ready; рестарт без ново pairing.
 2. История от правилния разговор и липса на други разговори в резултатите.
 3. Реално `events/subscribe`, успешна challenge verification и трайно съхранение.
-4. Съобщение от Бейза → подписан webhook 2xx → видим превод в избрания Work чат.
+4. Съобщение от избрания човек → подписан webhook 2xx → видим превод в избрания Work чат.
 5. Одобрен точен отговор → едно изпращане; повторно confirm не изпраща втори път.
 6. Прекъсване на мрежата, рестарт, expiry/refresh, unsubscribe и `410` callback.
 7. Отделна проверка дали и как iPhone показва резултатите/известията.

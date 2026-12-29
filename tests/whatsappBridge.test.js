@@ -20,7 +20,7 @@ const token = "a-test-only-bearer-token-with-at-least-32-characters";
 const secret = `whsec_${Buffer.alloc(32, 7).toString("base64")}`;
 const eventParams = () => ({
   name: "whatsapp.message.created",
-  arguments: { conversation_id: "beyza" },
+  arguments: { conversation_id: "selected-contact" },
   delivery: { mode: "webhook", url: "https://callback.example/events", secret },
 });
 const message = (id, overrides = {}) => ({
@@ -142,7 +142,7 @@ test("only incoming messages from the exact allowed chat trigger deduplicated ev
   assert.equal(s.store.read().outbox.length, 1);
   await s.bridge.pump();
   assert.equal(s.store.read().outbox.length, 0);
-  assert.equal(s.delivered.at(-1).payload.data.conversation_id, "beyza");
+  assert.equal(s.delivered.at(-1).payload.data.conversation_id, "selected-contact");
   assert.equal(s.delivered.at(-1).payload.data.text, "Merhaba");
   assert.equal(s.sent.length, 0);
 });

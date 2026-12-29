@@ -197,6 +197,7 @@ export async function executeTaskPlan({
     status,
     verified:
       status === "completed" &&
+      results.length > 0 &&
       results.every(
         (item) =>
           item.status === "fulfilled" &&

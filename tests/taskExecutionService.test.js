@@ -13,6 +13,25 @@ function result(overrides = {}) {
   };
 }
 
+test("a conversation without tools completes without verified execution", async () => {
+  let calls = 0;
+  const audits = [];
+  const execution = await executeTaskPlan({
+    message: "Здравей",
+    requests: [],
+    executeFn: async () => { calls += 1; return result(); },
+    audit: async (event) => audits.push(event),
+  });
+
+  assert.equal(calls, 0);
+  assert.equal(execution.task.status, "completed");
+  assert.equal(execution.task.verified, false);
+  assert.equal(execution.task.totalSteps, 0);
+  assert.deepEqual(execution.task.steps, []);
+  assert.deepEqual(execution.results, []);
+  assert.deepEqual(audits, []);
+});
+
 test("task execution completes safe steps and reports verified status", async () => {
   const events = [];
   const audits = [];

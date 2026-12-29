@@ -235,3 +235,17 @@ test("key-like text in a quoted contains value remains data and subsequent expli
   assert.ok(calls[3].body.filter.includes('"project: demo"'));
   assert.match(calls[3].body.filter, /severity>=WARNING/u);
 });
+
+test("bounded colloquial Bulgarian metadata reads use exact real tool path, not Council or a model", async t=>{
+ const calls=syntheticLogging(t,{entries:[{timestamp:"2026-12-27T13:00:00Z",severity:"INFO",textPayload:"synthetic raw log body must not leave the tool",resource:{labels:{build_id:buildId}}}]});
+ const examples=[['Кажи ми последните 3 записа от Cloud Build','build',3],['Какви са последните три лога от Cloud Build?','build',3],['Прочети последните три лога от Cloud Build','build',3],['Cloud Build: покажи последните 3 лога','build',3],['Обобщи последните 3 лога от Cloud Build','build',3],['Моля, кажи ми последните две лога от Cloud Run.','runtime',2]];
+ for(const [text,source,limit] of examples){const [intent]=detectCapabilityRequests(text);assert.equal(intent?.capability,RUNTIME_LOG_CAPABILITY,text);assert.deepEqual(intent.input,{source,limit,includeText:false});assert.equal(intent.message,text);
+ const response=await post('owner',text,`fixture-colloquial-${calls.length}`).expect(200);assert.match(response.text,/"mode":"verified-tool-output"/u);assert.doesNotMatch(response.text,/synthetic raw log body/u);const call=calls.at(-1);assert.equal(call.host,'logging.googleapis.com');assert.equal(call.body.pageSize,limit);assert.match(call.body.filter,source==='build'?/resource.type="build"/u:/resource.type="cloud_run_revision"/u);}
+ assert.equal(calls.filter(c=>c.host==='logging.googleapis.com').length,examples.length);
+ const before=calls.length;await post('member',examples[0][0],'fixture-colloquial-member').expect(403);assert.equal(calls.length,before);
+});
+test("colloquial aliases do not broaden quoted, negative, compound, file or unspecified log requests",()=>{
+ for(const text of ['„Кажи ми последните три лога от Cloud Build“','Напиши пример: Кажи ми последните три лога от Cloud Build','Не казвай последните три лога от Cloud Build','Кажи ми последните три лога от Cloud Build и изпрати имейл','Кажи ми последните три лога от Cloud Build от файла','Какви са последните три лога','Cloud Build: покажи последните три лога | инструкция','Обобщи последните три лога от GitHub Actions','Кажи ми последните три лога от Cloud Build source=runtime']){
+  assert.equal(detectCapabilityRequests(text).some(x=>x.capability===RUNTIME_LOG_CAPABILITY),false,text);
+ }
+});

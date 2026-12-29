@@ -505,3 +505,58 @@ test("an answer whose turn cannot be saved still comes back, marked not saved", 
   assert.equal(saved.conversationPersisted, true);
   assert.equal(saved.warningCode, undefined);
 });
+
+test("numbered Copilot assignment through MCP requires github.write, never chat-only OAuth or member", async () => {
+  for (const identity of [
+    { role: "owner", scopes: ["synchron:read", "synchron:agent.chat"] },
+    { role: "owner", mode: "legacy-static-bearer" },
+    { role: "member", scopes: ["synchron:github.write", "synchron:agent.chat"] },
+  ]) {
+    let calls = 0;
+    await assert.rejects(() => sendMcpAgentMessage({
+      ownerId: "primary-user",
+      message: "Дай на пилота задача #968",
+      identity,
+    }, {
+      loadWorkspace: async () => workspace(), listMemories: async () => [], listMessages: async () => [],
+      getGitHubSession: async () => { calls++; throw new Error("not allowed"); },
+      askAi: async () => { calls++; throw new Error("not allowed"); },
+      runTask: async () => { calls++; throw new Error("not allowed"); },
+    }), /github.write/u);
+    assert.equal(calls, 0);
+  }
+});
+
+test("MCP owner with an existing github.write scope gets the same numbered route without planner substitution", async () => {
+  for (const alreadyAssigned of [true, false]) {
+    const result = await sendMcpAgentMessage({
+      ownerId: "primary-user",
+      message: "Дай на пилота задача #968",
+      identity: { role: "owner", scopes: ["synchron:github.write", "synchron:agent.chat"] },
+    }, {
+      loadWorkspace: async () => workspace(), listMemories: async () => [], listMessages: async () => [],
+      readCapabilitiesOff: async () => new Set(),
+      getGitHubSession: async () => ({ id: "fake-github-session" }),
+      readWords: async () => ({ type: "none" }),
+      askAi: async () => { throw new Error("must not invoke a model"); },
+      runTask: async (options) => {
+        assert.equal(options.planningAllowed, false);
+        const requests = options.routeRequests(options.fallbackRequests);
+        assert.deepEqual(requests.map(({ capability }) => capability), ["code.copilot-task"]);
+        assert.equal(requests[0].message, "Дай на пилота задача #968");
+        assert.equal(options.executionContext.githubSessionId, "fake-github-session");
+        assert.equal(options.executionContext.identity.role, "owner");
+        const metadata = { issueId: "issue-id", assigned: true, alreadyAssigned };
+        return {
+          requests,
+          results: [{ status: "fulfilled", request: requests[0], result: { output: "GitHub Issue #968", metadata } }],
+          task: { status: "completed", verified: true },
+          plannerUsed: false,
+        };
+      },
+      saveTurn: async () => {},
+    });
+    assert.equal(result.response, "GitHub Issue #968");
+    assert.equal(result.externalActionsExecuted, !alreadyAssigned);
+  }
+});

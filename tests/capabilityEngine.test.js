@@ -816,3 +816,23 @@ test("an older letter shows its year, this year's letters do not", async () => {
     global.fetch = originalFetch;
   }
 });
+
+test("numbered existing Issue cannot reach the GitHub adapter with member or chat-only scope", async (t) => {
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => { throw new Error("forbidden fetch"); });
+  for (const [identity, mcpRequest] of [
+    [{ role: "member", scopes: ["synchron:github.write"] }, false],
+    [{ role: "owner", scopes: ["synchron:read", "synchron:agent.chat"] }, true],
+    [{ role: "owner", mode: "legacy-static-bearer" }, true],
+    [{ role: "owner", scopes: "synchron:github.write" }, true],
+  ]) {
+    await assert.rejects(() => executeCapability("code.copilot-task", {
+      ownerId: "owner",
+      identity,
+      mcpRequest,
+      githubSession: { login: "radostinvgeorgiev-commits", accessToken: "fixture-token" },
+      message: "Дай на пилота задача #968",
+    }, { env: { GITHUB_CLIENT_ID: "fixture-id", GITHUB_CLIENT_SECRET: "fixture-secret" } }),
+    { code: "COPILOT_EXISTING_ASSIGNMENT_FORBIDDEN" });
+  }
+  assert.equal(fetchMock.mock.callCount(), 0);
+});

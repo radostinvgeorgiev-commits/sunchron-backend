@@ -290,3 +290,12 @@ test("active work context questions use verified state instead of chat history",
     ].join("\n"),
   );
 });
+
+test("selected legacy Google-code work engine does not override an explicit numbered Copilot assignment", () => {
+  const message = "Дай на пилота задача #968";
+  const request = { capability: "code.copilot-task", action: "github.copilot.assignment", message };
+  assert.deepEqual(routeSelectedWorkAgentCapabilities([request], {
+    project: { name: "NovariumAI" },
+    agent: { name: "Code", role: "coder", model: "auto", engine: "codex" },
+  }, message), [request]);
+});

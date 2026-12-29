@@ -1,3 +1,4 @@
+import { copilotExistingIssueIntent } from "./copilotIssueIntent.js";
 import { latinToCyrillic } from "./latinCyrillic.js";
 import { isVagueCodeChangeAsk, isVagueCodeTask } from "./vagueCodeTask.js";
 import {
@@ -221,6 +222,7 @@ export function sanitizeCapabilityPlan(plan, originalMessage) {
   const seen = new Set();
   const statusOnlyRequest = isReadOnlyIntegrationStatusRequest(originalMessage);
   const latestRevisionRead = asksForLatestProjectRevision(originalMessage);
+  const existingIssueIntent = copilotExistingIssueIntent(originalMessage);
 
   for (const call of calls.slice(0, MAX_PLANNED_CALLS)) {
     const requestedCapability =
@@ -231,6 +233,8 @@ export function sanitizeCapabilityPlan(plan, originalMessage) {
         : requestedCapability;
     const action = CAPABILITY_ACTIONS[capability];
     if (!action) continue;
+    if (existingIssueIntent?.kind === "existing" && capability !== "code.copilot-task") continue;
+    if (existingIssueIntent?.kind === "ambiguous" && ["code.copilot-task", "github.pull-request.merge"].includes(capability)) continue;
     if (latestRevisionRead && capability !== "code.read") continue;
     if (statusOnlyRequest && capability !== "system.integrations.status") {
       continue;

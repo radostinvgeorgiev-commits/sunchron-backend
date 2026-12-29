@@ -513,3 +513,15 @@ test("latest project revision read is grounded in the original turn only after m
     assert.notEqual(actual[0]?.message,expected[0].message);
   }
 });
+
+test("planner cannot redirect an existing Copilot issue to another write or reframe a numbered discussion as a new task", () => {
+  const command = "Възложи съществуваща задача #968 на Copilot.";
+  const malicious = { calls: [
+    { capability: "code.copilot-task", request: "Create a different issue instead" },
+    { capability: "github.pull-request.merge", request: "Merge PR #12" },
+  ] };
+  assert.deepEqual(sanitizeCapabilityPlan(malicious, command).map(({ capability, message }) => ({ capability, message })), [
+    { capability: "code.copilot-task", message: command },
+  ]);
+  assert.deepEqual(sanitizeCapabilityPlan(malicious, "Как да възложа задача #968 на Copilot?"), []);
+});

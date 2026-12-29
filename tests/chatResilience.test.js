@@ -890,3 +890,74 @@ test("Google fence read failure with a valid cookie does not break unrelated cha
   assert.equal(calls.length,count);
   assert.ok(fenceReads>=2);
 });
+
+test("owner chat assigns an existing Copilot issue once then reads the same issue without paid model or duplicate", async (t) => {
+  const prior = {
+    GITHUB_CLIENT_ID: process.env.GITHUB_CLIENT_ID,
+    GITHUB_CLIENT_SECRET: process.env.GITHUB_CLIENT_SECRET,
+    SYNCHRON_OWNER_GITHUB_LOGIN: process.env.SYNCHRON_OWNER_GITHUB_LOGIN,
+  };
+  Object.assign(process.env, {
+    GITHUB_CLIENT_ID: "fixture-github-id",
+    GITHUB_CLIENT_SECRET: "fixture-github-secret",
+    SYNCHRON_OWNER_GITHUB_LOGIN: "radostinvgeorgiev-commits",
+  });
+  t.after(() => {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const repo = { id: "repo-node-id", nameWithOwner: "radostinvgeorgiev-commits/sunchron-backend" };
+  const bot = { id: "bot-id", login: "copilot-swe-agent", __typename: "Bot" };
+  const maintainer = { id: "maintainer-id", login: "maintainer" };
+  let assigned = false;
+  const calls = [];
+  const issue = () => ({
+    id: "issue-id",
+    number: 968,
+    state: "OPEN",
+    title: "Existing task",
+    body: "Existing task description",
+    url: `https://github.com/${repo.nameWithOwner}/issues/968`,
+    repository: repo,
+    assignees: { nodes: assigned ? [maintainer, bot] : [maintainer], pageInfo: { hasNextPage: false } },
+  });
+  t.mock.method(globalThis, "fetch", async (url, opts = {}) => {
+    assert.equal(String(url), "https://api.github.com/graphql", "no external model or other provider call");
+    assert.equal(opts.headers.Authorization, "Bearer test-owner-token");
+    const { query, variables } = JSON.parse(opts.body);
+    assert.doesNotMatch(query, /createIssue|updateIssue|replaceActorsForAssignable/u);
+    if (query.includes("query ExistingCopilotIssue")) {
+      assert.equal(variables.number, 968);
+      calls.push("read");
+      return Response.json({ data: { repository: { ...repo, issue: issue(), suggestedActors: { nodes: [bot] } } } });
+    }
+    assert.match(query, /addAssigneesToAssignable/u);
+    assert.equal(assigned, false);
+    assert.equal(variables.input.assignableId, "issue-id");
+    assert.deepEqual(variables.input.assigneeIds, ["bot-id"]);
+    assert.equal(variables.input.agentAssignment.targetRepositoryId, "repo-node-id");
+    calls.push("assign-existing");
+    assigned = true;
+    return Response.json({ data: { addAssigneesToAssignable: { assignable: issue() } } });
+  });
+
+  for (const [sessionId, expected] of [
+    ["copilot-existing-first", /Възложих съществуващия GitHub Issue #968/u],
+    ["copilot-existing-repeat", /вече е възложен на Copilot cloud agent/u],
+  ]) {
+    const response = await request(app)
+      .post("/chat/chat")
+      .set("Cookie", OWNER_COOKIE)
+      .send({ sessionId, message: "Дай на пилота задача #968" })
+      .expect(200);
+    assert.match(response.text, expected);
+    assert.match(response.text, /https:\/\/github\.com\/radostinvgeorgiev-commits\/sunchron-backend\/issues\/968/u);
+    const done = JSON.parse(response.text.match(/event: done\ndata: (\{[^\n]*\})/u)[1]);
+    assert.deepEqual(done.capabilities, ["code.copilot-task"]);
+    assert.equal(done.mode, "verified-tool-output");
+    assert.equal(done.task.verified, true);
+  }
+  assert.deepEqual(calls, ["read", "assign-existing", "read"]);
+});

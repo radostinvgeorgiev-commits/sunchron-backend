@@ -473,3 +473,27 @@ test("planner receipt reports only actual upstream metadata without changing req
   ]);
   assert.deepEqual(await planCapabilities({ ...input, fetchImpl: fetchWith(null), onPlannerReceipt: () => { throw new Error("audit failure"); } }), old);
 });
+
+test("latest project revision read is grounded in the original turn only after model selection", () => {
+  const request = "Коя ревизия беше добавена най-скоро в нашия проект?";
+  const plan = {calls:[
+    {capability:"code.read",request:"Установи коя е най-скорошната ревизия на проекта.",scope:"project"},
+    {capability:"code.read",request:"Провери PR #123 и diff на друг проект.",scope:"account"},
+    {capability:"code.copilot-task",request:"Change code"},
+  ]};
+  const expected = [{capability:"code.read",action:"github.read",message:"Покажи SHA на последния commit в main."}];
+  for (const prompt of [request, "Коя е последната ревизия на нашия проект?", "What is the latest revision of our project?"]) {
+    assert.deepEqual(sanitizeCapabilityPlan(plan,prompt),expected);
+    assert.deepEqual(sanitizeCapabilityPlan({calls:[]},prompt),[]);
+    assert.deepEqual(sanitizeCapabilityPlan({calls:[{capability:"web.search",request:"search"}]},prompt),[]);
+  }
+  for (const prompt of [
+    "Обясни примера: \"Коя ревизия беше добавена най-скоро в нашия проект?\"",
+    "Коя ревизия беше добавена най-скоро в нашия проект? И виж PR #123.",
+    "Не проверявай коя е последната ревизия на нашия проект.",
+    "Коя е последната ревизия на другия проект?",
+  ]) {
+    const actual = sanitizeCapabilityPlan({calls:[plan.calls[0]]},prompt);
+    assert.notEqual(actual[0]?.message,expected[0].message);
+  }
+});

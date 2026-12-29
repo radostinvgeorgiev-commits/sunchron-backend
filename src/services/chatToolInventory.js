@@ -47,7 +47,8 @@ const GOOGLE_NEEDS = Object.freeze({
 // as the tool inventory, never requesting broader grants.
 export function allowsPersonalGoogleReadScope(capability, scopes) {
   const needs = capability === "calendar.read" ? GOOGLE_NEEDS.calendar
-    : capability === "contacts.read" ? GOOGLE_NEEDS.contacts : [];
+    : capability === "contacts.read" ? GOOGLE_NEEDS.contacts
+    : capability === "youtube.channel" ? GOOGLE_NEEDS.youtube : [];
   return needs.length > 0 && Array.isArray(scopes) && needs.some(scope => scopes.includes(scope));
 }
 

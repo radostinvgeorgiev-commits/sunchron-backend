@@ -11,8 +11,8 @@ Object.assign(process.env, {
   GOOGLE_CLIENT_ID:"fixture-google-client", GOOGLE_CLIENT_SECRET:"fixture-not-a-secret",
   GOOGLE_REDIRECT_URI:"https://novarium.test/api/google/callback",
 });
-const { default: router, detectExplicitPersonalToolReads, detectCapabilityRequests, parseContactSearchQuery } = await import("../src/routes/chat.js");
-const { createSession, GOOGLE_MEMBER_SCOPES, resetGoogleSessionsForTests, encryptGoogleSession, googleAccountKey, setFirestoreGoogleSessionStoreForTests } = await import("../src/services/googleDriveService.js");
+const { default: router, detectExplicitPersonalToolReads, detectCapabilityRequests, parseContactSearchQuery, isExactNegatedOwnYoutubeChannelRead } = await import("../src/routes/chat.js");
+const { createSession, GOOGLE_MEMBER_SCOPES, GOOGLE_EXTRA_SCOPES, resetGoogleSessionsForTests, encryptGoogleSession, googleAccountKey, setFirestoreGoogleSessionStoreForTests } = await import("../src/services/googleDriveService.js");
 const { getProductPlansService, ProductError } = await import("../src/services/productPlansService.js");
 const { createPublicAiBudgetContext } = await import("../src/services/publicAiBudget.js");
 const { listConversationMessages, saveConversationTurn } = await import("../src/services/memoryService.js");
@@ -28,7 +28,7 @@ async function cookieFor(user, scopes = GOOGLE_MEMBER_SCOPES) {
   const claims=Buffer.from(JSON.stringify({sub:user.id+"-sub",email:user.id+"@example.test",email_verified:true,aud:process.env.GOOGLE_CLIENT_ID,iss:"accounts.google.com"})).toString("base64url");
   return createSession({access_token:"fixture-"+user.id,expires_in:3600,scope:scopes.join(" "),id_token:`e30.${claims}.signature`}, user);
 }
-function fixture(t, { blockBudget = false, switched = false, plannerCalls = [] } = {}) {
+function fixture(t, { blockBudget = false, switched = false, plannerCalls = [], youtubeEmpty = false } = {}) {
   const calls=[], reserves=[], prechecks=[];
   t.mock.method(GoogleAuth.prototype,"getClient",async()=>({getRequestHeaders:async()=>({Authorization:"Bearer fixture"})}));
   t.mock.method(getProductPlansService(),"usage",async()=>{prechecks.push("usage");return{remaining:100}});
@@ -58,6 +58,33 @@ function fixture(t, { blockBudget = false, switched = false, plannerCalls = [] }
       calls.push({type:"contacts",marker,query});
       return Response.json({results:query?[{person:{resourceName:"people/fixture",names:[{displayName:"Private contact "+marker}],emailAddresses:[{value:marker+"@example.test"}]}}]:[]});
     }
+    if(url.origin==="https://www.googleapis.com" && url.pathname.startsWith("/youtube/v3/")){
+      const marker=new Headers(opts.headers).get("authorization");
+      assert.match(marker||"",/^Bearer fixture-(?:owner|member)$/u);
+      assert.equal(opts.method||"GET","GET");
+      const identity=marker.slice("Bearer fixture-".length);
+      if(url.pathname==="/youtube/v3/channels"){
+        assert.equal(url.searchParams.get("mine"),"true");
+        assert.equal(url.searchParams.get("part"),"snippet,statistics,contentDetails");
+        assert.equal(url.searchParams.has("id"),false);
+        calls.push({type:"youtube-channel",marker});
+        return Response.json({items:youtubeEmpty?[]:[{id:"fixture-channel-"+identity,snippet:{title:"Private YouTube channel "+identity},statistics:{subscriberCount:"42",viewCount:"123",videoCount:"7"},contentDetails:{relatedPlaylists:{uploads:"fixture-playlist-"+identity}}}]});
+      }
+      if(url.pathname==="/youtube/v3/playlistItems"){
+        assert.equal(url.searchParams.get("part"),"contentDetails");
+        assert.equal(url.searchParams.get("playlistId"),"fixture-playlist-"+identity);
+        assert.equal(url.searchParams.get("maxResults"),"5");
+        calls.push({type:"youtube-playlist",marker});
+        return Response.json({items:[{contentDetails:{videoId:"fixture-"+identity}}]});
+      }
+      if(url.pathname==="/youtube/v3/videos"){
+        assert.equal(url.searchParams.get("part"),"snippet,statistics");
+        assert.equal(url.searchParams.get("id"),"fixture-"+identity);
+        calls.push({type:"youtube-videos",marker});
+        return Response.json({items:[{id:"fixture-"+identity,snippet:{title:"Private YouTube video "+identity,publishedAt:"2026-09-01T10:00:00Z"},statistics:{viewCount:"9",likeCount:"2",commentCount:"1"}}]});
+      }
+      throw new Error("Unexpected synthetic YouTube read path");
+    }
     if(url.origin==="https://www.googleapis.com" && url.pathname==="/drive/v3/files"){
       calls.push({type:"drive",query:url.searchParams.get("q")});
       return Response.json({files:[{id:"fixture-drive",name:"Private drive fixture.pdf",mimeType:"application/pdf",modifiedTime:"2026-09-01T10:00:00Z"}]});
@@ -81,8 +108,8 @@ function fixture(t, { blockBudget = false, switched = false, plannerCalls = [] }
       reserves.push({credits,provider:detail?.provider});
       if(blockBudget) throw new ProductError("Нямаш достатъчно AI единици.","AI_CREDITS_EXHAUSTED",402);
       return "fixture";
-    }}),router);
-    const req=request(app).post("/chat").set("Host",host);
+    }})).use("/chat",router);
+    const req=request(app).post("/chat/chat").set("Host",host);
     if(cookie) req.set("Cookie","synchron_google_session="+cookie);
     return req.send({message,sessionId,primaryAvatar:true,model:"auto",...extra});
   };
@@ -185,6 +212,8 @@ test("unknown Google restore remains distinct from disconnected account, no new 
   assert.equal(result.status,503);
   assert.equal(result.body.code,"GOOGLE_RESTORE_INCOMPLETE");
   assert.doesNotMatch(result.text,/\/api\/google\/connect/u);
+  const youtube=await f.post(owner,"cloudaicore.com","Покажи моя YouTube канал","fixture-youtube-restore",{council:true,councilProviders:["gemini"]},"fixture-google");
+  assert.equal(youtube.status,200,youtube.text);const youtubeDone=event(youtube,"done");assert.equal(youtubeDone.ok,false);assert.equal(youtubeDone.mode,"personal-tool-read-blocked");assert.equal(youtubeDone.errorCode,"GOOGLE_RESTORE_INCOMPLETE");assert.deepEqual(youtubeDone.capabilities,[]);assert.doesNotMatch(youtube.text,/\/api\/google\/connect/u);
   assert.deepEqual(f.calls,[]);assert.deepEqual(f.reserves,[]);assert.deepEqual(f.prechecks,[]);
 });
 
@@ -532,4 +561,106 @@ test("pure Orchestra deliberation remains Council; no personal-tool evidence sen
   const modelCalls=f.calls.slice(before);
   assert.ok(modelCalls.length>0&&modelCalls.every(x=>x.type==="model"));
   assert.doesNotMatch(JSON.stringify(modelCalls),/Private calendar|Private contact/);
+});
+
+const youtubeChannel = "Покажи моя YouTube канал";
+const youtubeScopes = [...GOOGLE_MEMBER_SCOPES, GOOGLE_EXTRA_SCOPES.youtube];
+test("explicit own YouTube channel uses existing own-account adapter across Auto, manual and Orchestra without model or budget", async t=>{
+  const f=fixture(t);
+  for(const [user,host] of [[owner,"cloudaicore.com"],[member,"novariumai.com"]]){
+    const cookie=await cookieFor(user,youtubeScopes);
+    for(const [i,[msg,extra]] of [[youtubeChannel,{}],["Show my YouTube channel",{model:"vertex-gemini-3.8-flash",language:"en"}],["Покажи ми канала ми в YouTube",{council:true,councilProviders:["gemini"]}],["Покажи YouTube канала ми",{council:true,councilProviders:["gemini"]}]].entries()){
+      const before=f.calls.length,id=`fixture-youtube-${user.id}-${i}`;
+      assert.deepEqual(detectExplicitPersonalToolReads(msg).map(x=>x.capability),["youtube.channel"]);
+      const r=await f.post(user,host,msg,id,extra,cookie);
+      assert.equal(r.status,200,r.text);const done=event(r,"done");assert.equal(done.ok,true,r.text);
+      assert.equal(done.mode,"verified-tool-output");assert.deepEqual(done.capabilities,["youtube.channel"]);
+      assert.equal(done.task.verified,true);assert.ok(done.taskRunId);assert.equal(done.contextExcluded,true);assert.equal(done.council,undefined);
+      const token=event(r,"token").token;assert.match(token,new RegExp("Private YouTube channel "+user.id));assert.match(token,new RegExp("Private YouTube video "+user.id));assert.match(token,extra.language==="en"?/42 subscribers/u:/42 абонати/u);
+      if(extra.council)assert.match(token,/не консултация с Оркестъра/u);
+      const called=f.calls.slice(before);assert.deepEqual(called.map(x=>x.type),["youtube-channel","youtube-playlist","youtube-videos"]);assert.ok(called.every(x=>x.marker===`Bearer fixture-${user.id}`));
+      const stored=await listConversationMessages(id,undefined,user.memoryOwnerId);assert.doesNotMatch(JSON.stringify(stored),/Private YouTube channel|Private YouTube video|fixture-playlist/u);
+    }
+  }
+  assert.deepEqual(f.reserves,[]);assert.deepEqual(f.prechecks,[]);assert.ok(f.calls.every(x=>!['model','web'].includes(x.type)));
+});
+
+test("own YouTube channel missing scope, disconnected or foreign cookie, and switch denial are honest and free",async t=>{
+  const f=fixture(t);const ownerCookie=await cookieFor(owner,youtubeScopes);
+  for(const [i,cookie] of ["",ownerCookie].entries()){
+    const r=await f.post(other,"novariumai.com",youtubeChannel,`youtube-connect-${i}`,{council:true,councilProviders:["gemini"]},cookie);
+    const done=event(r,"done");assert.equal(done.ok,false);assert.equal(done.errorCode,"CONNECT_REQUIRED");assert.deepEqual(done.capabilities,[]);assert.match(r.text,/Свържи Google/u);
+  }
+  const memberCookie=await cookieFor(member,GOOGLE_MEMBER_SCOPES.filter(scope=>scope!==GOOGLE_EXTRA_SCOPES.youtube));
+  for(const [i,[msg,extra]] of [[youtubeChannel,{council:true,councilProviders:["gemini"]}],["Show my YouTube channel",{language:"en",model:"vertex-gemini-3.8-flash"}]].entries()){
+    const r=await f.post(member,"novariumai.com",msg,`youtube-scope-${i}`,extra,memberCookie);const done=event(r,"done");assert.equal(done.ok,false);assert.equal(done.errorCode,"GOOGLE_SCOPE_REQUIRED");assert.match(r.text,/Google YouTube/u);assert.match(r.text,/\/api\/google\/connect\?add=youtube/u);assert.doesNotMatch(r.text,/Google Contacts/u);
+  }
+  setToolSwitchServiceForTests({capabilitiesOff:async()=>new Set(["youtube.channel"])});
+  const blocked=await f.post(owner,"cloudaicore.com",youtubeChannel,"youtube-off",{council:true},ownerCookie);assert.equal(event(blocked,"done").errorCode,"TOOL_SWITCHED_OFF");
+  setToolSwitchServiceForTests({capabilitiesOff:async()=>Object.assign(new Set(),{unavailable:true})});
+  const unknown=await f.post(owner,"cloudaicore.com",youtubeChannel,"youtube-switch-unknown",{},ownerCookie);assert.equal(event(unknown,"done").errorCode,"TOOL_SWITCH_UNAVAILABLE");
+  assert.deepEqual(f.calls,[]);assert.deepEqual(f.reserves,[]);assert.deepEqual(f.prechecks,[]);
+});
+
+test("verified YouTube account with no channel returns no-channel result, not fabricated statistics",async t=>{
+  const f=fixture(t,{youtubeEmpty:true});const cookie=await cookieFor(member,youtubeScopes);
+  const r=await f.post(member,"novariumai.com",youtubeChannel,"youtube-empty",{council:true,councilProviders:["gemini"]},cookie);
+  assert.equal(event(r,"done").ok,true);assert.match(event(r,"token").token,/няма YouTube канал/u);assert.deepEqual(f.calls.map(x=>x.type),["youtube-channel"]);assert.deepEqual(f.reserves,[]);assert.deepEqual(f.prechecks,[]);
+});
+
+test("quoted, explicit negative and no-tools YouTube channel commands never read the account; public video and compound stay non-direct",async t=>{
+  const f=fixture(t,{plannerCalls:[{capability:"youtube.channel",request:"Show my YouTube channel"}]});
+  const cookie=await cookieFor(member,youtubeScopes);
+  const negatives=['Покажи пример: „Покажи моя YouTube канал“','„Покажи моя YouTube канал“','Не показвай моя YouTube канал','Моля, не показвай моя YouTube канал','Не показвай моя YouTube канал, моля','Покажи моя YouTube канал, без инструменти','Show an example: "Show my YouTube channel"','Do not show my YouTube channel','Please do not show my YouTube channel','Do not show my YouTube channel, please','Не показвай ми моя канал в YouTube','Моля, не показвай моя канал в YouTube','Please do not show me my channel on YouTube','Do not show my own channel in YouTube, please'];
+  for(const [i,msg] of negatives.entries()){
+    assert.deepEqual(detectExplicitPersonalToolReads(msg),[]);assert.deepEqual(detectCapabilityRequests(msg,{toolInventory:true}),[]);
+    for(const [j,extra] of [{},{council:true,councilProviders:["gemini"]}].entries()){
+      const before=f.calls.length;const r=await f.post(member,"novariumai.com",msg,`youtube-inert-${i}-${j}`,extra,cookie);assert.equal(r.status,200,r.text);assert.notEqual(event(r,"done").mode,"verified-tool-output");assert.ok(f.calls.slice(before).every(x=>x.type==="model"),msg);assert.doesNotMatch(r.text,/Private YouTube/u);
+    }
+  }
+  for(const msg of ["Покажи моя YouTube канал и изпрати имейл","Дай идеи за моя YouTube канал", "Покажи YouTube канал на друг човек", "Потърси моя YouTube канал","Покажи ми моя канал в YouTube","Show me my channel on YouTube"]){assert.deepEqual(detectExplicitPersonalToolReads(msg),[],msg);}
+  const publicVideo="Покажи видео от YouTube https://www.youtube.com/watch?v=fixture1";
+  assert.deepEqual(detectCapabilityRequests(publicVideo).map(x=>x.capability),["video.read"]);assert.deepEqual(detectExplicitPersonalToolReads(publicVideo),[]);
+});
+
+test("YouTube polite suffix uses bounded linear end scan on long repeated tabs",()=>{
+  const tabs="\t".repeat(100_000),started=performance.now();
+  assert.equal(isExactNegatedOwnYoutubeChannelRead("Не показвай моя YouTube канал,"+tabs+"моля!?"+tabs),true);
+  assert.equal(isExactNegatedOwnYoutubeChannelRead("Do not show my YouTube channel"+tabs+"please."),true);
+  assert.equal(isExactNegatedOwnYoutubeChannelRead("Не показвай моя YouTube канал"+tabs+"непозната дума"),false);
+  assert.equal(isExactNegatedOwnYoutubeChannelRead("Don’t show my YouTube channelplease"),false);
+  assert.equal(isExactNegatedOwnYoutubeChannelRead("Не показвай моя YouTube канал"+tabs),true);
+  assert.ok(performance.now()-started<2000,"long repeated whitespace must not cause quadratic retry");
+});
+test("explicitly declined YouTube clause cannot reappear through a mixed fallback or planner; requested calendar remains executable",async t=>{
+  const f=fixture(t,{plannerCalls:[{capability:"youtube.channel",request:"Show my YouTube channel"}]});
+  const messages=[
+    'Не показвай моя YouTube канал и покажи календара ми',
+    'Покажи календара ми и не показвай моя YouTube канал',
+    'Моля, не показвай моя YouTube канал, моля; Покажи календара ми',
+    'Please do not show my YouTube channel and show my calendar',
+    'Show my calendar, do not show my YouTube channel, please',
+    'Please do not show my YouTube channel, and show my calendar',
+    'Не показвай моя YouTube канал, но покажи календара ми',
+    'Не показвай ми моя канал в YouTube и покажи календара ми',
+    'Please do not show me my channel on YouTube and show my calendar',
+    'Не показвай моя YouTube канал,'+'\t'.repeat(64)+'моля; Покажи календара ми',
+  ];
+  for(const [user,host] of [[owner,"cloudaicore.com"],[member,"novariumai.com"]]){
+    const cookie=await cookieFor(user,youtubeScopes);
+    for(const [i,msg] of messages.entries()){
+      assert.deepEqual(detectCapabilityRequests(msg,{toolInventory:true}).map(x=>x.capability),["calendar.read"],msg);
+      assert.deepEqual(detectExplicitPersonalToolReads(msg),[],msg);
+      for(const [j,extra] of [{},{model:"vertex-gemini-3.8-flash"},{council:true,councilProviders:["gemini"]}].entries()){
+        const before=f.calls.length;const r=await f.post(user,host,msg,`youtube-mixed-negative-${user.id}-${i}-${j}`,extra,cookie);
+        assert.equal(r.status,200,r.text);const called=f.calls.slice(before);
+        assert.ok(called.every(x=>!x.type.startsWith("youtube")),msg);
+        assert.doesNotMatch(JSON.stringify(called),/Private YouTube/u);assert.doesNotMatch(r.text,/Private YouTube/u);
+        if(!extra.council){assert.equal(called.filter(x=>x.type==="calendar").length,1,msg);assert.ok(called.some(x=>x.type==="model"&&JSON.stringify(x.body).includes("Ти си планировчикът на NovariumAI")),"synthetic planner actually attempted to restore declined capability: "+msg);}
+      }
+    }
+  }
+  // Suppress only the expressly declined own-channel capability, not a
+  // separately requested public video using the existing public detector.
+  for(const negative of ["Не показвай моя YouTube канал","Не показвай ми моя канал в YouTube"]){for(const join of ["; "," и "]){const msg=`${negative}${join}Покажи видео от YouTube https://www.youtube.com/watch?v=fixture1`;const requests=detectCapabilityRequests(msg);assert.deepEqual(requests.map(x=>x.capability),["video.read"]);assert.match(requests[0].message,/youtube.com\/watch/u);assert.doesNotMatch(requests[0].message,/Не показвай/u);}}
 });

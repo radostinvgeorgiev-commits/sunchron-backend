@@ -1466,6 +1466,7 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
     ];
   }
   const requests = [];
+  const suppressOwnYoutubeRead = explicitlyNegatesOwnYoutubeChannelRead(message);
   // "Не използвай инструменти" anywhere in the message keeps the paid Gemini
   // tools out, even when the sentence is split into separate subtasks.
   const noPaidTools = hasExplicitNoToolBoundary(message);
@@ -1691,17 +1692,18 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
           : undefined,
       });
     }
-    if (!integrationStatusOnlyRequest && isOwnYoutubeChannelRequest(subtask)) {
-      requests.push({
+    const youtubeIntentText = suppressOwnYoutubeRead ? youtubeIntentWithoutNegatedChannel(subtask) : subtask;
+    if (!integrationStatusOnlyRequest && isOwnYoutubeChannelRequest(youtubeIntentText)) {
+      if (!suppressOwnYoutubeRead) requests.push({
         capability: "youtube.channel",
         action: "youtube.read",
         message: subtask,
       });
-    } else if (!noPaidTools && isYoutubeRequest(subtask)) {
+    } else if (!noPaidTools && isYoutubeRequest(youtubeIntentText)) {
       requests.push({
         capability: "video.read",
         action: "web.read",
-        message: subtask,
+        message: youtubeIntentText,
       });
     } else if (!noPaidTools && isPlacesRequest(subtask)) {
       requests.push({
@@ -1887,6 +1889,54 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
 // to this direct path. Existing parsers supply only the bounded read input.
 const PERSONAL_READ_COMMAND = /^(?:(?:моля|please)[,\s]+)?(?:(?:може\s+ли\s+да|можеш\s+ли\s+да|can\s+you|could\s+you)\s+)?(?:покажи|прочети|изброй|провери|дай|виж|намери|потърси|търси|read|show|list|check|get|find|search|look\s+up)\s+/iu;
 const OWN_CALENDAR_OBJECT = /^(?:(?:ми\s+(?:календара?|събитията?|срещите?|ангажиментите?|програмата|графика))|(?:календара?|събитията?|срещите?|ангажиментите?|програмата|графика)\s+ми|моя(?:т|та)?\s+(?:google\s+)?календар|(?:me\s+)?my\s+(?:google\s+)?(?:calendar|events|meetings|schedule|agenda))(?:(?:\s+(?:за|for))?\s+(?<day>днес|утре|вдругиден|другиден|след\s+утре|today|tomorrow|day\s+after\s+tomorrow))?[.!?\s]*$/iu;
+// Own-channel summary only, never an arbitrary channel/video or creative
+// request. Keep the existing generic route for other YouTube work.
+const OWN_YOUTUBE_CHANNEL_OBJECT = /^(?:(?:ми\s+)?мо(?:я|ят)\s+(?:youtube|ютюб|ютуб)\s+канал|(?:ми\s+)?канал(?:а|ът)\s+ми\s+в\s+(?:youtube|ютюб|ютуб)|(?:ми\s+)?(?:youtube|ютюб|ютуб)\s+канал(?:а|ът)\s+ми|(?:me\s+)?my\s+(?:own\s+)?youtube\s+channel)[.!?\s]*$/iu;
+const YOUTUBE_CHANNEL_READ_COMMAND = /^(?:(?:моля|please)[,\s]+)?(?:(?:може\s+ли\s+да|можеш\s+ли\s+да|can\s+you|could\s+you)\s+)?(?:покажи|прочети|провери|дай|виж|read|show|check|get)\s+/iu;
+// Protect familiar alternate object order in explicit refusals without
+// admitting any additional positive command to the direct read path.
+const NEGATED_YOUTUBE_ALTERNATE_OBJECT = /^(?:(?:ми\s+)?мо(?:я|ят)\s+канал\s+в\s+(?:youtube|ютюб|ютуб)|(?:me\s+)?my\s+(?:own\s+)?channel\s+(?:on|in)\s+youtube)[.!?\s]*$/iu;
+// Examine the suffix once from the end. An unanchored whitespace-run
+// regex here can retry at every tab in a long user-controlled message.
+function stripYoutubePoliteSuffix(message) {
+  const text = typeof message === "string" ? message.trim() : "";
+  let end = text.length;
+  while (end > 0 && /[.!?\s]/u.test(text[end - 1])) end--;
+  const suffix = ["моля", "please"].find(word => end >= word.length && text.slice(end - word.length, end).toLowerCase() === word);
+  if (!suffix) return text;
+  let start = end - suffix.length;
+  if (start === 0 || !/[,\s]/u.test(text[start - 1])) return text;
+  while (start > 0 && /\s/u.test(text[start - 1])) start--;
+  if (start > 0 && text[start - 1] === ",") start--;
+  return text.slice(0, start).trimEnd();
+}
+export function isExactNegatedOwnYoutubeChannelRead(message) {
+  const text = stripYoutubePoliteSuffix(message);
+  const prefix = text.match(/^(?:(?:моля|please)[,\s]+)?(?:не\s+(?:показвай|чети|прочитай|проверявай|давай|гледай)|(?:do\s+not|don['’]t)\s+(?:show|read|check|get))\s+/iu);
+  const object = prefix ? text.slice(prefix[0].length) : "";
+  return Boolean(prefix && (OWN_YOUTUBE_CHANNEL_OBJECT.test(object) || NEGATED_YOUTUBE_ALTERNATE_OBJECT.test(object)));
+}
+// Do not change the generic subtask splitter; only recognize a separate
+// negated own-channel clause at a command boundary. Quoted examples are data.
+const YOUTUBE_COMMAND_JOIN = /(?:,\s+(?:(?:и|and|но|but)\s+)?|\s+(?:и|and|но|but)\s+)(?=(?:(?:моля|please)[,\s]+)?(?:(?:не|do\s+not|don['’]t|после|след\s+това|then)\s+)?(?:показвай|покажи|чети|прочитай|прочети|проверявай|провери|давай|дай|гледай|виж|изброй|намери|потърси|търси|изпрати|напиши|създай|show|read|check|get|list|find|search|send|write|create)\s+)/iu;
+function ownYoutubeCommandClauses(text) {
+  // This local intent detector does not need whitespace-run lengths. Keep
+  // newlines for the existing subtask splitter; collapse other whitespace
+  // before searching for command boundaries so it cannot backtrack per tab.
+  const normalized = String(text || "").replace(/[^\S\r\n]+/gu, " ");
+  return splitCapabilitySubtasks(normalized).flatMap(part => part.replace(/\s+/gu, " ").split(YOUTUBE_COMMAND_JOIN));
+}
+function explicitlyNegatesOwnYoutubeChannelRead(message) {
+  return ownYoutubeCommandClauses(maskIntentQuotes(message)).some(isExactNegatedOwnYoutubeChannelRead);
+}
+function youtubeIntentWithoutNegatedChannel(subtask) {
+  if (!explicitlyNegatesOwnYoutubeChannelRead(subtask)) return subtask;
+  // Retain a separate genuine public video clause as data for its existing
+  // detector; only the recognized negative own-channel clause is removed.
+  return ownYoutubeCommandClauses(subtask)
+    .filter(part => !isExactNegatedOwnYoutubeChannelRead(maskIntentQuotes(part)))
+    .join(" ");
+}
 const PERSONAL_READ_DISCUSSION = /(?:как\s+(?:работи|да|може|можеш)|защо|пример(?:но|и)?|обясни|научи|ако\s+|дали\s+|how\s+(?:to|does|can)|why\s+|for\s+example|hypothetical|if\s+)/iu;
 const PERSONAL_READ_MIXED = /[;\n]|\s+(?:и|and)\s+(?:после|след\s+това|изпрати|напиши|създай|добави|запиши|запомни|промени|изтрий|публикувай|провери|покажи|прочети|намери|потърси|then|send|write|create|add|save|remember|edit|delete|publish|check|show|read|find|search)\s+/iu;
 const PERSONAL_TOOL_PREFIX = /^(?:(?:моля|please)[,\s]+)?(?:използвай|ползвай|use)\s+(?:(?:инструмента\s+за|the)\s+)?(?<tool>календара|контактите|интернет\s+търсенето|calendar(?:\s+tool)?|contacts(?:\s+tool)?|web\s+search(?:\s+tool)?)\s+(?:и|and)\s+/iu;
@@ -1921,6 +1971,10 @@ export function detectExplicitPersonalToolReads(message) {
       if (days.length !== 1) return [];
       detected[0] = { ...detected[0], input: { ...detected[0].input, date: days[0] } };
     }
+  }
+  if (capability === "youtube.channel") {
+    const prefix = command.match(YOUTUBE_CHANNEL_READ_COMMAND);
+    if (!prefix || !OWN_YOUTUBE_CHANNEL_OBJECT.test(command.slice(prefix[0].length))) return [];
   }
   if (framed) {
     const named = /(?:календар|calendar)/iu.test(framed.groups.tool) ? "calendar.read"
@@ -2756,6 +2810,7 @@ function standaloneOuterWebQuery(message) {
 function toolIntentTextOnly(message, { trustedContinuation = false, offer = false } = {}) {
   const text = typeof message === "string" ? message.trim() : "";
   if (!text || parseEmailSendRequest(text)) return false;
+  if (isExactNegatedOwnYoutubeChannelRead(text)) return true;
   if (text.includes(SHORT_YES_CONTEXT)) {
     const step = trustedContinuation ? shortYesStepText(text) : "";
     if (!step) return true;
@@ -4273,6 +4328,8 @@ router.post("/chat", async (req, res) => {
   if (directRead.kind === "personal-tool-read") {
     const english = useEnglishReplyFallback(language);
     const requested = directRead.requests[0].capability;
+    const googleScopeLabel = requested === "calendar.read" ? "Calendar" : requested === "youtube.channel" ? "YouTube" : "Contacts";
+    const scopeConnectionPath = requested === "youtube.channel" ? googleConnectPath("youtube") : googleConnectPath();
     // Explicit current-turn reads use the same permission/switch checks and
     // real executor as other avatar tools. User-selected models are not
     // given personal tool output, and Orchestra is not run for this read.
@@ -4283,7 +4340,7 @@ router.post("/chat", async (req, res) => {
         : code === "CONNECT_REQUIRED"
           ? (english ? `Connect your own Google account: [Connect Google](${googleConnectPath()}).` : `Свържи своя Google профил: [Свържи Google](${googleConnectPath()}).`)
           : code === "GOOGLE_SCOPE_REQUIRED"
-            ? (english ? `Google ${requested === "calendar.read" ? "Calendar" : "Contacts"} permission is missing from this connection. Review your existing [Google connection](${googleConnectPath()}).` : `Google ${requested === "calendar.read" ? "Calendar" : "Contacts"} няма дадено разрешение. Провери своята [Google връзка](${googleConnectPath()}).`)
+            ? (english ? `Google ${googleScopeLabel} permission is missing from this connection. Review your existing [Google connection](${scopeConnectionPath}).` : `Google ${googleScopeLabel} няма дадено разрешение. Провери своята [Google връзка](${scopeConnectionPath}).`)
           : code === "TOOL_SWITCHED_OFF"
             ? (english ? "This tool is disconnected in Tools." : "Инструментът е разкачен в „Инструменти“.")
             : code === "TOOL_SWITCH_UNAVAILABLE"
@@ -4319,7 +4376,7 @@ router.post("/chat", async (req, res) => {
       ? (english ? "Direct tool request, not an Orchestra consultation. " : "Пряка заявка към инструмент, не консултация с Оркестъра. ")
       : "";
     const reply = label + buildCapabilityReplies(execution.results, { language }).join("\n\n");
-    // Do not store raw private calendar/contact output in a history that
+    // Do not store raw private Google output in a history that
     // another model, including Council, may later read. Keep a safe receipt.
     const receipt = english
       ? `Tool ${requested}: ${ok ? "completed" : "not confirmed"}. Personal results are not kept in server history.`
@@ -6024,11 +6081,15 @@ router.post("/chat", async (req, res) => {
   // them and pass log text into ordinary model evidence/history.
   const suppressWebRequest = webTextOnly || (Boolean(continuation.step) &&
     isNonExecutableWebText(continuation.step) && !webCommandFromTrustedStep(continuation.step));
+  // A planner or a plain-words plan cannot restore a specifically declined
+  // own-channel read. Other explicit requests keep their existing route.
+  const suppressOwnYoutubeRead = [cleanMessage, taskMessage, scopedContinuation].some(explicitlyNegatesOwnYoutubeChannelRead);
   const normalizeCapabilityRequests = (requests) =>
     filterCapabilityRequestsForIdentity(blockToolExecution ? [] : requests, toolIdentity, memberToolOptions)
       .filter(({ capability }) => (!publicWebScope || capability === "web.search") &&
         (!contactMentionWithoutCommand || capability !== "contacts.read") &&
         (!suppressWebRequest || capability !== "web.search") &&
+        (!suppressOwnYoutubeRead || capability !== "youtube.channel") &&
         capability !== RUNTIME_LOG_CAPABILITY &&
         (!mentionsRuntimeLogs(taskMessage) || !["system.integrations.status", "infrastructure.googlecloud.read", "infrastructure.googlecloud.diagnostics.read"].includes(capability)));
   emitTaskRunEvent = sendEvent;

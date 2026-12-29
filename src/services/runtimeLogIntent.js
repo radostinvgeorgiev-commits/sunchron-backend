@@ -11,8 +11,30 @@ export function mentionsRuntimeLogs(message) {
   );
 }
 
+// Only complete, narrowly phrased colloquial metadata reads are normalized.
+// This does not broaden the general read-verb grammar or infer an omitted
+// source/count: quotes, compound actions, file/mail references, negative
+// instructions and extra clauses never qualify for these aliases.
+const BG_LOG_COUNTS = Object.freeze({ един:1, едно:1, една:1, два:2, две:2, три:3, четири:4, пет:5, шест:6, седем:7, осем:8, девет:9, десет:10 });
+function normalizeColloquialRuntimeLogRead(text) {
+  const count = "(?:[0-9]{1,2}|един|едно|една|два|две|три|четири|пет|шест|седем|осем|девет|десет)";
+  const noun = "(?:лог(?:овете|ове|а|ът|и)?|запис(?:ите|а|и)?)";
+  const prefix = "(?:(?:моля)[,\\s]+)?";
+  const source = "cloud\\s+(?:build|run)";
+  const forward = new RegExp(`^${prefix}(?:кажи(?:\\s+ми)?|какви\\s+са|прочети|покажи(?:\\s+ми)?|обобщи)\\s+последните\\s+(${count})\\s+${noun}\\s+от\\s+(${source})[.!?]?$`, "iu");
+  const sourceFirst = new RegExp(`^${prefix}(${source})\\s*:\\s*(?:покажи(?:\\s+ми)?|прочети|кажи(?:\\s+ми)?)\\s+последните\\s+(${count})\\s+${noun}[.!?]?$`, "iu");
+  let match = forward.exec(text), rawCount, rawSource;
+  if (match) [, rawCount, rawSource] = match;
+  else if ((match = sourceFirst.exec(text))) [, rawSource, rawCount] = match;
+  else return null;
+  const limit = /^\d+$/u.test(rawCount) ? Number(rawCount) : BG_LOG_COUNTS[rawCount.toLowerCase()];
+  const canonicalSource = /build$/iu.test(rawSource) ? "Cloud Build" : "Cloud Run";
+  return `Прочети последните ${limit} записа от ${canonicalSource}`;
+}
+
 export function detectRuntimeLogRequest(message) {
-  const text = String(message || "").trim();
+  const original = String(message || "").trim();
+  const text = normalizeColloquialRuntimeLogRead(original) || original;
   // Recognize a read whose *object* is actual log records, not merely a
   // leading read verb plus a later mention in a title, file, mail or example.
   // Bare tool syntax and the explicit call/invoke command are the only
@@ -135,5 +157,5 @@ export function detectRuntimeLogRequest(message) {
       input.includeText = value === "true";
     }
   }
-  return { capability: RUNTIME_LOG_CAPABILITY, action: "infrastructure.read", message: text, input };
+  return { capability: RUNTIME_LOG_CAPABILITY, action: "infrastructure.read", message: original, input };
 }

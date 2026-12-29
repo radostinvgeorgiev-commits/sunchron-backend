@@ -18,8 +18,10 @@ import { MAX_CLIP_SECONDS, MAX_SCENES, SCENE_SECONDS, requestedClipSeconds, scen
 // languages), and ends with a Next line that offers to make them. The page
 // shows a card with a button for each and makes them, on a press or on the
 // person's short yes to that offer, with the same code as the "+" menu (POST
-// /api/images and /api/videos), whose routes reserve the units and refund a
-// failed video. Nothing here makes a picture or a video or moves units.
+// /api/images and /api/videos), whose routes reserve the units. A video
+// refund is confirmed only for a proven pre-dispatch/initial rejection and
+// successful refund; an accepted or uncertain attempt must be checked first.
+// Nothing here makes a picture or a video or moves units.
 
 export const MAX_CHAT_IMAGES = 4;
 export const MAX_CHAT_VIDEOS = 1;
@@ -927,14 +929,14 @@ export function longClipReply({ scenes, seconds, images = 0, member = false, eng
       capped ? `The longest clip I can make is ${MAX_CLIP_SECONDS} seconds.` : "",
       `I'm making ${images ? `${images === 1 ? "the picture" : `${images} pictures`} and ` : ""}a clip of ${scenes} scenes, ${SCENE_SECONDS} seconds each, about ${total} seconds in all.`,
       `The scenes are made one after another, one to four minutes each; then I join them into one video. Keep this page open.`,
-      member ? `It costs ${units} units (${PUBLIC_VIDEO_CREDITS} a scene; the units of a scene that fails come back).` : "",
+      member ? `It costs ${units} units (${PUBLIC_VIDEO_CREDITS} a scene). Units are refunded only when the request was not dispatched or was explicitly rejected at the start and the refund is confirmed. Do not retry an accepted or uncertain attempt before checking.` : "",
     ].filter(Boolean).join(" ");
   }
   return [
     capped ? `Най-дългият клип, който мога да направя, е ${MAX_CLIP_SECONDS} секунди.` : "",
     `Правя ${images ? `${images === 1 ? "картинката" : `${images} картинки`} и ` : ""}клип от ${scenes} сцени по ${SCENE_SECONDS} секунди, общо около ${total} секунди.`,
     "Сцените се правят една след друга, всяка за една до четири минути, и накрая ги слепвам в едно видео. Не затваряй страницата.",
-    member ? `Струва ${units} единици (по ${PUBLIC_VIDEO_CREDITS} на сцена; ако сцена не стане, единиците ѝ се връщат).` : "",
+    member ? `Струва ${units} единици (по ${PUBLIC_VIDEO_CREDITS} на сцена). Единиците се връщат само при доказано неизпратена или изрично отхвърлена в началото заявка и потвърдено възстановяване. Не повтаряй приета или неясна заявка преди проверка.` : "",
   ].filter(Boolean).join(" ");
 }
 
@@ -1619,7 +1621,7 @@ export function mediaToolsRule({ images = false, video = false, member = false, 
     member
       ? [
           images ? `Картинка струва ${PUBLIC_IMAGE_CREDITS} единици.` : "",
-          video ? `Видео струва ${PUBLIC_VIDEO_CREDITS} единици (връщат се, ако видеото не стане); клип над ${SCENE_SECONDS} секунди — по ${PUBLIC_VIDEO_CREDITS} за всяка сцена.` : "",
+          video ? `Видео струва ${PUBLIC_VIDEO_CREDITS} единици; клип над ${SCENE_SECONDS} секунди — по ${PUBLIC_VIDEO_CREDITS} за всяка сцена. Не обещавай връщане на единици: то е потвърдено само при доказано неизпратена или изрично отхвърлена в началото заявка и успешно възстановяване. При приета или неясна заявка не предлагай повторение преди проверка.` : "",
         ]
           .filter(Boolean)
           .join(" ")

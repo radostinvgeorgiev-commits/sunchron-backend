@@ -262,6 +262,11 @@
       `${place ? `${place}. ` : ""}${text("🎬 Правя видеото… това отнема от една до четири минути. Не затваряй страницата.")}`,
       { remember: false, media: true },
     );
+    const uncertainNotice = () => text("Крайният резултат от видеото не е потвърден. Не повтаряй опита, преди да бъде проверен. Връщането на единиците не е потвърдено.");
+    const showUncertain = (message = "") => {
+      render(bubble, `❌ ${message || uncertainNotice()}`);
+      return "uncertain"; // the media card must not offer a blind repeat
+    };
     try {
       const response = await fetch("/api/videos", {
         method: "POST",
@@ -273,8 +278,22 @@
         }),
       });
       if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || text("Видеото не стана. Опитай пак."));
+        const data = await response.json().catch(() => null);
+        // A proxy 502/504, transport loss, missing JSON or an old server's
+        // generic error is not proof that the submitted work did not run.
+        // Only a typed pre-dispatch/initial-rejection receipt is retryable.
+        const safePreflight = ["AUTH_REQUIRED", "OWNER_ONLY", "VIDEO_NOT_YET_OPEN", "VIDEO_PROMPT_EMPTY", "VIDEO_NOT_CONFIGURED", "AI_CREDITS_EXHAUSTED", "AI_CAPACITY_LIMIT", "AI_ATTEMPT_LIMIT"];
+        const rejected = data?.outcome === "not-accepted" && typeof data.refundConfirmed === "boolean";
+        if (rejected && !data.refundConfirmed && data.reservationRequired !== false) {
+          return showUncertain(`${data.error || ""} ${text("Връщането на единиците не е потвърдено. Не повтаряй преди проверка.")}`.trim());
+        }
+        if (rejected || (!data?.outcome && safePreflight.includes(data?.code))) {
+          render(bubble, `❌ ${data.error || text("Видеото не стана. Опитай пак.")}`);
+          return false;
+        }
+        const typedUncertain = data?.code === "VIDEO_OUTCOME_UNCERTAIN" || data?.outcome === "refused";
+        return showUncertain(typedUncertain && typeof data.error === "string" && data.error.trim()
+          ? `${data.error}\n\n${text("Връщането на единиците не е потвърдено. Не повтаряй преди проверка.")}` : "");
       }
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
@@ -313,8 +332,7 @@
       chat.remember?.("assistant", made, { typed });
       return true;
     } catch (error) {
-      render(bubble, `❌ ${error.message}`);
-      return false;
+      return showUncertain();
     } finally {
       chat.setBusy(false);
       list.scrollTop = list.scrollHeight;

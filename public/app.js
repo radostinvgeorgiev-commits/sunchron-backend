@@ -4209,7 +4209,7 @@ function taskConfirmationCommand(replyText) {
 // queued, running, made, failed), so a new card always starts fresh, also
 // with a description an earlier card made. One queue for the whole page
 // makes them one after another; „Спри“ cancels what has not started.
-const MEDIA_BUSY_STATES = new Set(["queued", "running", "made"]);
+const MEDIA_BUSY_STATES = new Set(["queued", "running", "made", "uncertain"]);
 let mediaQueue = Promise.resolve();
 // The queued items that have not started yet: { card, key, cancelled }.
 const waitingMedia = new Set();
@@ -4252,12 +4252,17 @@ function mediaKey(item) {
 // button says which: made when all its items are made, being made when one
 // of them is, waiting otherwise (review r5), so a queued picture does not
 // look made.
-const MEDIA_STATE_WORDS = { queued: "чака", running: "прави се", made: "готово" };
+const MEDIA_STATE_WORDS = { queued: "чака", running: "прави се", made: "готово", uncertain: "резултатът не е потвърден" };
+
+const hasUncertainVideo = (card) => card.__unresolvedVideo === true ||
+  [...card.__mediaState].some(([key, value]) => key.startsWith("video:") && value === "uncertain");
 
 function mediaButtonState(card, keys) {
   const states = keys.map((key) => card.__mediaState.get(key));
+  if (states.length && states.every((value) => value === "made")) return "made";
+  if (hasUncertainVideo(card) && keys.some((key) => key.startsWith("video:"))) return "uncertain";
+  if (states.includes("uncertain")) return "uncertain";
   if (!states.length || !states.every((value) => MEDIA_BUSY_STATES.has(value))) return "";
-  if (states.every((value) => value === "made")) return "made";
   return states.includes("running") ? "running" : "queued";
 }
 
@@ -4281,6 +4286,11 @@ function refreshMediaCard(card) {
 
 function setMediaState(card, key, value) {
   card.__mediaState.set(key, value);
+  if (value === "uncertain" && key.startsWith("video:")) {
+    card.__unresolvedVideo = true;
+    const turn = card.closest(".assistant-turn");
+    if (turn) turn.__unresolvedVideo = true;
+  }
   refreshMediaCard(card);
 }
 
@@ -4316,6 +4326,10 @@ async function waitForFreeChat(entry) {
 }
 
 function queueMedia(card, items) {
+  // A regenerated plan can have new scene UUIDs or changed descriptions.
+  // The same originating card must not dispatch any additional video group
+  // before its unresolved attempt is checked. Independent image actions stay.
+  if (hasUncertainVideo(card)) items = items.filter((item) => item.kind !== "video");
   for (const item of items) {
     const key = mediaKey(item);
     if (MEDIA_BUSY_STATES.has(card.__mediaState.get(key))) continue;
@@ -4349,6 +4363,12 @@ async function finishClip(card, scenes) {
   note.textContent = chatText("Готови са {made} от {count} сцени.")
     .replace("{made}", String(made))
     .replace("{count}", String(count));
+  if (scenes.some((item) => card.__mediaState.get(mediaKey(item)) === "uncertain")) {
+    note.textContent += ` ${chatText("Резултатът от сцена не е потвърден. Не повтаряй преди проверка.")}`;
+    again.append(note);
+    elements.chatMessages.append(again);
+    return;
+  }
   const button = document.createElement("button");
   button.type = "button";
   button.className = "next-step-confirm";
@@ -4375,14 +4395,14 @@ async function makeMediaItem(entry, item) {
   // nothing.
   if (!free || !entry.card.isConnected) return;
   setMediaState(entry.card, entry.key, "running");
-  let made = false;
+  let result = false;
   try {
     const make = globalThis.SynchronMedia?.[item.kind === "video" ? "makeVideo" : "drawImage"];
-    made = typeof make === "function" && (await make(item.prompt, { fromChat: true, ...(item.scene ? { scene: item.scene } : {}) })) === true;
+    result = typeof make === "function" && await make(item.prompt, { fromChat: true, ...(item.scene ? { scene: item.scene } : {}) });
   } catch {
-    made = false;
+    result = item.kind === "video" ? "uncertain" : false;
   }
-  setMediaState(entry.card, entry.key, made ? "made" : "failed");
+  setMediaState(entry.card, entry.key, result === true ? "made" : result === "uncertain" && item.kind === "video" ? "uncertain" : "failed");
 }
 
 // „Спри“: the queued items that have not started go back to idle and their
@@ -4407,7 +4427,7 @@ function mediaDescriptionStart(prompt) {
 // (resendFrom); their pictures and clips stay on screen, so the card of the
 // answer that replaces them shows them made and „Направи всичко“ makes only
 // the rest (review r5). Any other card starts fresh.
-function showMediaProposals(message, media, made = []) {
+function showMediaProposals(message, media, made = [], uncertain = []) {
   const turn = message?.closest(".assistant-turn");
   const items = mediaItems(media);
   if (!turn || !items.length || turn.querySelector(":scope > .media-proposals")) return null;
@@ -4416,8 +4436,12 @@ function showMediaProposals(message, media, made = []) {
   card.className = "media-proposals";
   card.tabIndex = -1;
   const madeBefore = new Set(made);
+  const uncertainBefore = new Set(uncertain);
+  card.__unresolvedVideo = [...uncertainBefore].some((key) => key.startsWith("video:"));
+  if (card.__unresolvedVideo) turn.__unresolvedVideo = true;
   card.__mediaState = new Map(
-    items.map((item) => [mediaKey(item), madeBefore.has(mediaKey(item)) ? "made" : "idle"]),
+    items.map((item) => [mediaKey(item), madeBefore.has(mediaKey(item)) ? "made" :
+      card.__unresolvedVideo && item.kind === "video" ? "uncertain" : "idle"]),
   );
   card.setAttribute("aria-label", chatText("Картинки и видео"));
   const label = document.createElement("strong");
@@ -4988,26 +5012,42 @@ function isPageMediaLine(item) {
 // page's own pictures and clips stay, on the screen and in the history: they
 // are made and paid for, and their card keeps them as made, so a yes sent
 // again never makes them again.
+function preserveUnresolvedVideoTurn(turn, uncertainBefore) {
+  // This is local turn state, not a provider receipt or a new conversation
+  // store. Keep it even if the request fails or the answer has no media card.
+  if (turn && uncertainBefore.some((key) => key.startsWith("video:"))) turn.__unresolvedVideo = true;
+}
+
 function resendFrom(userTurn, request, modelOverride = "") {
   if (userTurn?.classList.contains("context-excluded")) return;
   let removedUserTurns = 0;
   // What the removed cards made: those pictures and clips stay on screen.
   const madeBefore = new Set();
+  const uncertainBefore = new Set();
+  let unresolvedTurn = false;
   let node = userTurn;
   while (node) {
     const next = node.nextElementSibling;
     if (!node.classList.contains("media-turn")) {
+      if (node.__unresolvedVideo === true) unresolvedTurn = true;
       // A question that got no answer left the history when it failed.
       if (node.classList.contains("user-turn") && !node.classList.contains("unsent-turn") && !node.classList.contains("context-excluded")) {
         removedUserTurns += 1;
       }
       for (const card of node.querySelectorAll(":scope > .media-proposals")) {
-        for (const [key, value] of card.__mediaState || []) if (value === "made") madeBefore.add(key);
+        // Even a replacement card containing only pictures retains the
+        // unresolved video barrier for a later regenerated plan on it.
+        if (card.__unresolvedVideo) unresolvedTurn = true;
+        for (const [key, value] of card.__mediaState || []) {
+          if (value === "made") madeBefore.add(key);
+          if (value === "uncertain") uncertainBefore.add(key);
+        }
       }
       node.remove();
     }
     node = next;
   }
+  if (unresolvedTurn && ![...uncertainBefore].some((key) => key.startsWith("video:"))) uncertainBefore.add("video:");
   const history = state.recentConversationMessages;
   let cut = history.length;
   for (let seen = 0; cut > 0 && seen < removedUserTurns; ) {
@@ -5019,7 +5059,7 @@ function resendFrom(userTurn, request, modelOverride = "") {
     ...history.slice(cut).filter(isPageMediaLine),
   ];
   logAction(modelOverride ? "Нов опит с друг модел" : "Нов опит");
-  return sendMessage({ resend: request, modelOverride, madeBefore: [...madeBefore] });
+  return sendMessage({ resend: request, modelOverride, madeBefore: [...madeBefore], ...(uncertainBefore.size ? { uncertainBefore: [...uncertainBefore] } : {}) });
 }
 
 function openRetryModelMenu(button, onPick) {
@@ -5421,6 +5461,7 @@ async function sendMessage({
   resend = null,
   modelOverride = "",
   madeBefore = [],
+  uncertainBefore = [],
   // Words a button sends for the person; what they are writing stays in the box.
   say = "",
   withoutCouncil = false,
@@ -5466,6 +5507,7 @@ async function sendMessage({
   // only the items it has not queued or made when the message is a short yes.
   const answeredCard = latestMediaCard();
   const sentTurn = appendMessage("user", messageText, image, { remember: false }).closest(".user-turn");
+  preserveUnresolvedVideoTurn(sentTurn, uncertainBefore);
   // Explicit scoped GitHub analysis is transient. Do not send its question or
   // result to another AI on any following turn, including partial responses.
   let privateRepositoryTurn = /^(?:анализирай\s+github|analy[sz]e\s+github)(?:\s|$)/iu.test(messageText.trim());
@@ -5663,10 +5705,10 @@ async function sendMessage({
           // started are queued on the card they came from and made once the
           // chat is free, after this turn.
           if (parsed.data?.media?.start === true) {
-            const card = answeredCard || showMediaProposals(responseBubble, parsed.data.media, madeBefore);
+            const card = answeredCard || showMediaProposals(responseBubble, parsed.data.media, madeBefore, uncertainBefore);
             if (card) void queueMedia(card, mediaItems(parsed.data.media));
           } else {
-            showMediaProposals(responseBubble, parsed.data?.media, madeBefore);
+            showMediaProposals(responseBubble, parsed.data?.media, madeBefore, uncertainBefore);
           }
           if (
             parsed.data?.conversationPersisted === false &&

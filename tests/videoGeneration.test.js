@@ -61,7 +61,7 @@ test("an unfinished answer is waited for and a file link is downloaded with the 
   assert.ok(!calls.includes("refund"));
 });
 
-test("failures and refusals give the units back; missing key and empty text are clear", async () => {
+test("only known initial refusal gives units back; uncertain failures retain reservation", async () => {
   let refunds = 0;
   const reserve = async () => async () => refunds++;
   const refusedService = createVideoGenerationService({
@@ -75,14 +75,14 @@ test("failures and refusals give the units back; missing key and empty text are 
     reserve,
     fetchImpl: async () => ({ ok: false, status: 500, json: async () => ({}) }),
   });
-  await assert.rejects(() => brokenService.generate("нещо"), { code: "VIDEO_GENERATION_FAILED" });
+  await assert.rejects(() => brokenService.generate("нещо"), { code: "VIDEO_OUTCOME_UNCERTAIN", outcome: "unknown" });
   const foreignLink = createVideoGenerationService({
     env: { GEMINI_API_KEY: "k" },
     reserve,
     fetchImpl: async () => ok(videoStep({ uri: "https://evil.example/v.mp4" })),
   });
-  await assert.rejects(() => foreignLink.generate("нещо"), { code: "VIDEO_GENERATION_FAILED" });
-  assert.equal(refunds, 3);
+  await assert.rejects(() => foreignLink.generate("нещо"), { code: "VIDEO_OUTCOME_UNCERTAIN", outcome: "unknown" });
+  assert.equal(refunds, 1);
   assert.throws(() => cleanVideoPrompt(" "), { code: "VIDEO_PROMPT_EMPTY" });
   await assert.rejects(() => createVideoGenerationService({ env: {} }).generate("котка"), { code: "VIDEO_NOT_CONFIGURED" });
 });
@@ -259,7 +259,7 @@ test("when the Gemini key has no video quota, Vertex AI Veo makes the clip", asy
   assert.ok(!calls.includes("refund"));
 });
 
-test("a Vertex safety filter is a refusal and gives the units back", async () => {
+test("a Vertex safety filter after job acceptance is a refusal without unverified refund", async () => {
   let refunds = 0;
   const service = createVideoGenerationService({
     env: { VERTEX_AI_PROJECT_ID: "handy-project-123" },
@@ -269,8 +269,133 @@ test("a Vertex safety filter is a refusal and gives the units back", async () =>
     fetchImpl: async (url) =>
       url.endsWith(":predictLongRunning") ? ok({ name: "op" }) : ok({ done: true, response: { raiMediaFilteredCount: 1, videos: [] } }),
   });
-  await assert.rejects(() => service.generate("нещо"), { code: "VIDEO_REFUSED" });
-  assert.equal(refunds, 1);
+  await assert.rejects(() => service.generate("нещо"), { code: "VIDEO_REFUSED", outcome: "refused", operationReference: "op" });
+  assert.equal(refunds, 0);
+});
+
+test("accepted Gemini operation followed by a poll error never starts Vertex or refunds", async () => {
+  for (const status of [404, 429, 503]) {
+    const calls = [];
+    let refunds = 0, reserves = 0;
+    const service = createVideoGenerationService({
+      env: { GEMINI_API_KEY: "synthetic", VERTEX_AI_PROJECT_ID: "fixture-project" },
+      reserve: async () => { reserves++; return async () => { refunds++; return true; }; },
+      sleep: async () => {},
+      vertexAuthorization: async () => assert.fail("fallback OAuth must not run"),
+      fetchImpl: async (url, opts = {}) => {
+        calls.push([opts.method || "GET", new URL(url).pathname]);
+        if (url.endsWith("/interactions")) return ok({ id: "accepted-op", status: "in_progress" });
+        return { ok: false, status, json: async () => ({}) };
+      },
+    });
+    await assert.rejects(() => service.generate("Synthetic video"), error => {
+      assert.equal(error.code, "VIDEO_OUTCOME_UNCERTAIN");
+      assert.equal(error.outcome, "unknown");
+      assert.equal(error.operationReference, "accepted-op");
+      assert.doesNotMatch(error.message, /Единиците са върнати|Опитай пак/u);
+      return true;
+    });
+    assert.deepEqual(calls, [["POST", "/v1beta/interactions"], ["GET", "/v1beta/interactions/accepted-op"]]);
+    assert.equal(reserves, 1);
+    assert.equal(refunds, 0);
+  }
+});
+
+test("a completed Gemini job with failed download, lost initial response or initial 503 is not repeated/refunded", async () => {
+  for (const mode of ["download", "transport", "initial-503", "malformed-success"]) {
+    let posts = 0, downloads = 0, refunds = 0;
+    const service = createVideoGenerationService({
+      env: { GEMINI_API_KEY: "synthetic", VERTEX_AI_PROJECT_ID: "fixture-project" },
+      reserve: async () => async () => { refunds++; return true; },
+      vertexAuthorization: async () => assert.fail("fallback OAuth must not run"),
+      fetchImpl: async (url, options = {}) => {
+        if (options.method === "POST") {
+          posts++;
+          if (mode === "transport") throw new Error("accepted response lost");
+          if (mode === "initial-503") return { ok: false, status: 503, json: async () => ({}) };
+          if (mode === "malformed-success") return { ok: true, status: 200, json: async () => { throw Error("bad JSON"); } };
+          return ok({ id: "completed", ...videoStep({ uri: "https://generativelanguage.googleapis.com/v1beta/files/fixture" }) });
+        }
+        downloads++;
+        return { ok: false, status: 503 };
+      },
+    });
+    await assert.rejects(() => service.generate("Synthetic video"), { code: "VIDEO_OUTCOME_UNCERTAIN", outcome: "unknown" });
+    assert.equal(posts, 1);
+    assert.equal(downloads, mode === "download" ? 1 : 0);
+    assert.equal(refunds, 0);
+  }
+});
+
+test("accepted Vertex job poll error cannot start another model or refund; only opaque operation suffix is returned", async () => {
+  const calls = [];
+  let refunds = 0;
+  const service = createVideoGenerationService({
+    env: { VERTEX_AI_PROJECT_ID: "fixture-project" },
+    reserve: async () => async () => { refunds++; return true; },
+    sleep: async () => {}, vertexAuthorization: async () => "Bearer synthetic",
+    fetchImpl: async (url) => {
+      calls.push(url);
+      if (url.endsWith(":predictLongRunning")) return ok({ name: "projects/private-project/operations/opaque-op" });
+      return { ok: false, status: 404, json: async () => ({}) };
+    },
+  });
+  await assert.rejects(() => service.generate("Synthetic video"), error => {
+    assert.equal(error.code, "VIDEO_OUTCOME_UNCERTAIN");
+    assert.equal(error.operationReference, "opaque-op");
+    assert.doesNotMatch(error.message, /private-project/u);
+    return true;
+  });
+  assert.equal(calls.filter(url => url.endsWith(":predictLongRunning")).length, 1);
+  assert.equal(calls.filter(url => url.endsWith(":fetchPredictOperation")).length, 1);
+  assert.equal(refunds, 0);
+});
+
+test("pre-dispatch authentication failure and explicit initial rejection may refund, but only confirmed refund is stated", async () => {
+  let refunds = 0, dispatches = 0;
+  const service = createVideoGenerationService({
+    env: { VERTEX_AI_PROJECT_ID: "fixture-project" },
+    reserve: async () => async () => { refunds++; return true; },
+    vertexAuthorization: async () => { throw Error("synthetic auth denied"); },
+    fetchImpl: async () => { dispatches++; assert.fail("no dispatch"); },
+  });
+  await assert.rejects(() => service.generate("Synthetic video"), error => /Единиците са върнати/u.test(error.message));
+  assert.equal(refunds, 1); assert.equal(dispatches, 0);
+  const denied = createVideoGenerationService({
+    env: { GEMINI_API_KEY: "synthetic" },
+    reserve: async () => async () => false,
+    fetchImpl: async () => ({ ok: false, status: 404, json: async () => ({}) }),
+  });
+  await assert.rejects(() => denied.generate("Synthetic video"), error => !/Единиците са върнати/u.test(error.message));
+});
+
+test("mounted authenticated video API returns private uncertain receipt rather than retry advice", async () => {
+  const { createVideoGenerationRouter } = await import("../src/routes/videoGenerationRouter.js");
+  const express = (await import("express")).default;
+  const request = (await import("supertest")).default;
+  let refunds = 0;
+  const service = createVideoGenerationService({
+    env: { GEMINI_API_KEY: "synthetic", VERTEX_AI_PROJECT_ID: "fixture-project" },
+    reserve: async () => async () => { refunds++; return true; },
+    sleep: async () => {}, vertexAuthorization: async () => assert.fail("no fallback"),
+    fetchImpl: async (url) => url.endsWith("/interactions")
+      ? ok({ id: "fixture-operation", status: "in_progress" })
+      : { ok: false, status: 503, json: async () => ({}) },
+  });
+  const app = express().use(express.json(), (req, res, next) => {
+    if (req.get("x-synthetic-account") !== "member-a") return res.sendStatus(401);
+    req.owner = { role: "member", memoryOwnerId: "member-a" }; next();
+  }, createVideoGenerationRouter({ service }));
+  const api = request(app);
+  await api.post("/").send({ prompt: "Synthetic video" }).expect(401);
+  const result = await api.post("/").set("x-synthetic-account", "member-a").send({ prompt: "Synthetic video" }).expect(502);
+  assert.equal(result.headers["cache-control"], "no-store");
+  assert.equal(result.body.code, "VIDEO_OUTCOME_UNCERTAIN");
+  assert.equal(result.body.outcome, "unknown");
+  assert.equal(result.body.provider, "gemini");
+  assert.equal(result.body.operationReference, "fixture-operation");
+  assert.match(result.body.error, /Не повтаряй/u);
+  assert.equal(refunds, 0);
 });
 
 test("no video is made (and paid for) when it cannot be saved to Drive", async () => {

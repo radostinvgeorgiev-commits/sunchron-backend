@@ -65,7 +65,7 @@ function snapVertexDuration(seconds) {
 // "404 NOT_FOUND"), never a key or the provider's free text.
 const failed = (reason = "", provider = "Gemini", upstreamStatus = 0) =>
   Object.assign(
-    new VideoGenerationError(`Видеото не стана${reason ? ` (${provider}: ${reason})` : ""}. Опитай пак. Единиците са върнати.`),
+    new VideoGenerationError(`Видеото не стана${reason ? ` (${provider}: ${reason})` : ""}.`),
     { upstreamStatus },
   );
 // Vertex AI Veo through the Cloud Run service identity (the same billing as
@@ -73,9 +73,35 @@ const failed = (reason = "", provider = "Gemini", upstreamStatus = 0) =>
 // (429 on 2026-11-27) or the model is not open for it.
 export const DEFAULT_VERTEX_VIDEO_MODELS = Object.freeze(["veo-3.1-fast-generate-001", "veo-3.1-lite-generate-001"]);
 const VERTEX_VIDEO_LOCATION = "us-central1";
-const FALL_BACK_STATUSES = new Set([401, 403, 404, 429, 503]);
+// Only an explicit rejection of the initial generation request establishes
+// that another generation attempt is safe. A later polling/download error,
+// an initial 5xx or a lost transport response may already have incurred cost.
+const INITIAL_REJECTION_STATUSES = new Set([400, 401, 403, 404, 429]);
+const FALL_BACK_STATUSES = new Set([401, 403, 404, 429]);
 const refused = () =>
-  new VideoGenerationError("Не мога да направя такова видео. Опитай с друго описание. Единиците са върнати.", 400, "VIDEO_REFUSED");
+  new VideoGenerationError("Не мога да направя такова видео.", 400, "VIDEO_REFUSED");
+
+function beginAttempt(attempt, provider, model) {
+  Object.assign(attempt, { phase: "not-started", provider, model, operationReference: null });
+}
+function receivedInitialResponse(attempt, response) {
+  if (response?.ok === true) attempt.phase = "accepted";
+  else if (response?.ok === false && INITIAL_REJECTION_STATUSES.has(response.status)) attempt.phase = "rejected";
+}
+function rememberOperation(attempt, value) {
+  // Only an opaque final identifier, never the project path, credential,
+  // provider error body or arbitrary text, is exposed in the error receipt.
+  const reference = typeof value === "string" ? value.split("/").at(-1) : "";
+  if (/^[A-Za-z0-9._-]{1,128}$/u.test(reference)) attempt.operationReference = reference;
+}
+function uncertainVideoOutcome(attempt) {
+  return Object.assign(new VideoGenerationError(
+    `Крайният резултат от видеото не е потвърден. Не повтаряй опита, преди да бъде проверен.${attempt.operationReference ? ` Референция: ${attempt.operationReference}.` : ""} При платен опит единиците не се връщат автоматично при неясен резултат.`,
+    502, "VIDEO_OUTCOME_UNCERTAIN"), {
+    outcome: "unknown", provider: attempt.provider,
+    ...(attempt.operationReference ? { operationReference: attempt.operationReference } : {}),
+  });
+}
 
 function findVideo(interaction) {
   for (const step of interaction?.steps || []) {
@@ -137,8 +163,9 @@ export function createVideoGenerationService({
     return bytes;
   }
 
-  async function generateWithGemini(prompt, aspectRatio, durationSeconds = null) {
+  async function generateWithGemini(prompt, aspectRatio, durationSeconds, attempt) {
     const model = env.GEMINI_OMNI_VIDEO_MODEL || DEFAULT_VIDEO_MODEL;
+    beginAttempt(attempt, "gemini", model);
     const started = now();
     const responseFormat = {
       type: "video",
@@ -146,17 +173,19 @@ export function createVideoGenerationService({
       resolution: "720p",
       ...(durationSeconds ? { duration: `${durationSeconds}s` } : {}),
     };
-    let interaction = await readJson(
-      await fetchImpl(`${API_BASE}/interactions`, {
-        method: "POST",
-        headers: headers(),
-        body: JSON.stringify({
-          model,
-          input: prompt,
-          response_format: responseFormat,
-        }),
+    attempt.phase = "unknown"; // a transport failure cannot prove non-acceptance
+    const response = await fetchImpl(`${API_BASE}/interactions`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({
+        model,
+        input: prompt,
+        response_format: responseFormat,
       }),
-    );
+    });
+    receivedInitialResponse(attempt, response);
+    let interaction = await readJson(response);
+    rememberOperation(attempt, interaction?.id);
     // The answer is usually complete; if not, wait for it.
     while (!findVideo(interaction) && !["failed", "cancelled", "error"].includes(interaction?.status)) {
       if (interaction?.status === "completed" || !interaction?.id) break;
@@ -176,13 +205,15 @@ export function createVideoGenerationService({
     return { video: await download(part), model, durationSeconds: durationSeconds || 10 };
   }
 
-  async function vertexJson(url, body) {
+  async function vertexJson(url, body, initialAttempt = null) {
     const authorization = await vertexAuthorization(url);
+    if (initialAttempt) initialAttempt.phase = "unknown";
     const response = await fetchImpl(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: authorization },
       body: JSON.stringify(body),
     });
+    if (initialAttempt) receivedInitialResponse(initialAttempt, response);
     const data = await response.json().catch(() => ({}));
     if (response.ok) return data;
     const upstream = String(data?.error?.status || "").match(/^[A-Z][A-Z0-9_]{1,63}$/u)?.[0] || "";
@@ -194,26 +225,28 @@ export function createVideoGenerationService({
     throw failed(`${response.status}${upstream ? ` ${upstream}` : ""}`, "Vertex", response.status);
   }
 
-  async function generateWithVertex(prompt, aspectRatio, projectId, durationSeconds = null) {
+  async function generateWithVertex(prompt, aspectRatio, projectId, durationSeconds, attempt) {
     const vertexDuration = snapVertexDuration(durationSeconds);
     const models = String(env.VERTEX_VIDEO_MODELS || "").split(",").map((item) => item.trim()).filter((item) => /^[a-z][a-z0-9.-]{0,127}$/u.test(item));
     let lastError;
     for (const model of models.length ? models : DEFAULT_VERTEX_VIDEO_MODELS) {
+      beginAttempt(attempt, "vertex", model);
       const base = `https://${VERTEX_VIDEO_LOCATION}-aiplatform.googleapis.com/v1/projects/${projectId}/locations/${VERTEX_VIDEO_LOCATION}/publishers/google/models/${model}`;
       let operation;
       try {
         operation = await vertexJson(`${base}:predictLongRunning`, {
           instances: [{ prompt }],
           parameters: { aspectRatio, durationSeconds: vertexDuration, resolution: "720p", generateAudio: true, sampleCount: 1 },
-        });
+        }, attempt);
       } catch (error) {
         // A model that is not open for the project: try the next one.
-        if (error?.upstreamStatus === 404) {
+        if (attempt.phase === "rejected" && error?.upstreamStatus === 404) {
           lastError = error;
           continue;
         }
         throw error;
       }
+      rememberOperation(attempt, operation?.name);
       if (!operation?.name) throw failed("no operation", "Vertex");
       const started = now();
       let result = operation;
@@ -246,17 +279,18 @@ export function createVideoGenerationService({
     const aspectRatio = pickAspectRatio(prompt, options.aspectRatio);
     const requestedDuration = pickDurationSeconds(prompt, options.durationSeconds);
     const giveBack = await reserve(env.GEMINI_API_KEY ? "gemini" : "vertex", env.GEMINI_OMNI_VIDEO_MODEL || DEFAULT_VIDEO_MODEL);
+    const attempt = { phase: "not-started" };
     try {
       let made;
       if (env.GEMINI_API_KEY) {
         try {
-          made = await generateWithGemini(prompt, aspectRatio, requestedDuration);
+          made = await generateWithGemini(prompt, aspectRatio, requestedDuration, attempt);
         } catch (error) {
           // No video quota or access on the key: Vertex AI, when it is set up.
-          if (!vertexProject || !FALL_BACK_STATUSES.has(error?.upstreamStatus)) throw error;
+          if (!vertexProject || attempt.phase !== "rejected" || !FALL_BACK_STATUSES.has(error?.upstreamStatus)) throw error;
         }
       }
-      made ||= await generateWithVertex(prompt, aspectRatio, vertexProject, requestedDuration);
+      made ||= await generateWithVertex(prompt, aspectRatio, vertexProject, requestedDuration, attempt);
       const sound = addSound
         ? await addSound(made.video, prompt, options).catch(() => null)
         : null;
@@ -272,10 +306,25 @@ export function createVideoGenerationService({
       };
     } catch (error) {
       if (!(error instanceof VideoGenerationError)) logSafeError("[Video generation]", error);
-      await giveBack().catch(() => false);
-      throw error instanceof VideoGenerationError
+      if (attempt.phase === "accepted" || attempt.phase === "unknown") {
+        // Even a later safety/content refusal confirms the submitted work
+        // may have incurred cost. Keep the reservation pending reconciliation.
+        if (error?.code === "VIDEO_REFUSED") {
+          throw Object.assign(new VideoGenerationError(
+            "Доставчикът отказа видеото след приемане на заявката. Не повтаряй опита, преди да бъде проверен. При платен опит връщането на единиците изисква проверка.",
+            400, "VIDEO_REFUSED"), { outcome: "refused", provider: attempt.provider,
+            ...(attempt.operationReference ? { operationReference: attempt.operationReference } : {}) });
+        }
+        throw uncertainVideoOutcome(attempt);
+      }
+      const refunded = await giveBack().catch(() => false);
+      const safeError = error instanceof VideoGenerationError
         ? error
         : failed(String(error?.name || "Error").replace(/[^A-Za-z]/gu, "").slice(0, 40));
+      if (refunded === true) safeError.message += " Единиците са върнати.";
+      safeError.outcome = "not-accepted";
+      safeError.refundConfirmed = refunded === true;
+      throw safeError;
     }
   }
   return { generate };

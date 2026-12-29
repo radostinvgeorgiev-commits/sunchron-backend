@@ -96,6 +96,14 @@ test("the text of a long clip says how many scenes, how long and what it costs a
   const member = longClipReply({ scenes: 5, seconds: 39, member: true });
   assert.match(member, /клип от 5 сцени по 8 секунди, общо около 40 секунди/u);
   assert.match(member, /Струва 500 единици \(по 100 на сцена/u);
+  assert.match(member, /доказано неизпратена или изрично отхвърлена в началото заявка и потвърдено възстановяване/u);
+  assert.match(member, /Не повтаряй приета или неясна заявка преди проверка/u);
+  assert.doesNotMatch(member, /ако сцена не стане, единиците ѝ се връщат/u);
+  const memberEnglish = longClipReply({ scenes: 5, seconds: 39, member: true, english: true });
+  assert.match(memberEnglish, /500 units \(100 a scene\)/u);
+  assert.match(memberEnglish, /not dispatched or was explicitly rejected at the start and the refund is confirmed/u);
+  assert.match(memberEnglish, /Do not retry an accepted or uncertain attempt before checking/u);
+  assert.doesNotMatch(memberEnglish, /units of a scene that fails come back/u);
   assert.doesNotMatch(longClipReply({ scenes: 5, seconds: 39 }), /единици/u);
   assert.match(longClipReply({ scenes: 6, seconds: 90 }), /^Най-дългият клип, който мога да направя, е 48 секунди\./u);
   // The next „да“ must not start the whole clip again.

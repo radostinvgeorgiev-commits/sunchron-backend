@@ -159,7 +159,9 @@ export async function runPublicAiMediaAdapter(kind, provider, model, input, run)
 }
 // A generated video (Gemini Omni Flash, up to 10 seconds at 720p with sound):
 // about 1 US dollar at cost, so 100 units. Units are given back when the
-// video could not be made. Returns a function that does that refund.
+// request was proved not to have been dispatched or explicitly rejected
+// at the start. Accepted/uncertain attempts are not automatically refunded.
+// Returns a function that attempts the refund when that proof exists.
 export const PUBLIC_VIDEO_CREDITS = 100;
 export async function reservePublicAiVideo(provider = "", model = "") {
   const scope = context.getStore();

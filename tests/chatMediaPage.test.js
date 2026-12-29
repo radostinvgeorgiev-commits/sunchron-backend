@@ -297,6 +297,43 @@ test("a pressed button says whether its items wait, are being made or are made",
   assert.deepEqual(english.labels(), ["🎨 Picture 1 · 2 units · done", "🎨 Picture 2 · 2 units", "🎬 Video · 100 units", "Make them all · 104 units"]);
 });
 
+test("an unresolved video disables its item and group even on direct queue retry; never claims it is made", async (t) => {
+  let requests = 0;
+  const page = cardPage(t, { media: { makeVideo: async () => { requests++; return "uncertain"; }, drawImage: async () => true } });
+  const proposals = { items: items([2, 2, 100]) };
+  const card = page.show(proposals);
+  page.buttons()[2].click();
+  await page.queueMedia(card, []);
+  assert.equal(card.__mediaState.get(`video:${VIDEO}`), "uncertain");
+  assert.equal(page.buttons()[2].disabled, true);
+  assert.equal(page.buttons().at(-1).disabled, true);
+  assert.match(page.buttons()[2].textContent, /резултатът не е потвърден/u);
+  assert.ok(page.busyMediaKeys(card).includes(`video:${VIDEO}`));
+  assert.equal(page.buttons()[0].disabled, false);
+  page.buttons()[2].click();
+  await page.queueMedia(card, proposals.items);
+  assert.equal(requests, 1);
+  assert.equal(page.buttons()[0].disabled, true, "independent image action is still allowed");
+});
+
+test("editing/retrying the originating answer preserves the unresolved video as unresolved", async (t) => {
+  const page = resendPage(t);
+  const question = page.add("user-turn", "Направи видео", true);
+  const reply = page.add("assistant-turn chat-answer", "Описание");
+  const card = reply.ownerDocument.createElement("section");
+  card.className = "media-proposals";
+  card.__mediaState = new Map([[`video:${VIDEO}`, "uncertain"]]);
+  reply.append(card);
+  page.resendFrom(question, question.__request);
+  assert.deepEqual(page.sent.at(-1).uncertainBefore, [`video:${VIDEO}`]);
+  const next = cardPage(t, { media: { makeVideo: async () => assert.fail("must not retry unresolved video") } });
+  const replacementVideo = { kind: "video", prompt: "Changed description for the same answer", units: 100, scene: { clip: "new-fixture-uuid", index: 1, count: 1 } };
+  const replacement = next.showMediaProposals(next.turn.querySelector(".message"), { items: [replacementVideo] }, [], page.sent.at(-1).uncertainBefore);
+  assert.equal(replacement.__mediaState.get("video:new-fixture-uuid:1"), "uncertain");
+  assert.equal(next.buttons()[0].disabled, true);
+  await next.queueMedia(replacement, [replacementVideo]);
+});
+
 test("an edited or retried question keeps what its removed cards made: the card that replaces them shows it made", async (t) => {
   // Review r5 (page-1): after a reload „да“ brought a card, one picture was
   // made from it, and the „да“ was edited. That removed the card, and
@@ -339,9 +376,9 @@ test("an edited or retried question keeps what its removed cards made: the card 
   const other = cardPage(t);
   other.show({ start: false, items: items() });
   assert.deepEqual(other.pressed(), [false, false, false, false]);
-  assert.match(app, /function showMediaProposals\(message, media, made = \[\]\)/u);
-  assert.match(app, /answeredCard \|\| showMediaProposals\(responseBubble, parsed\.data\.media, madeBefore\)/u);
-  assert.match(app, /\} else \{\n\s*showMediaProposals\(responseBubble, parsed\.data\?\.media, madeBefore\);/u);
+  assert.match(app, /function showMediaProposals\(message, media, made = \[\], uncertain = \[\]\)/u);
+  assert.match(app, /answeredCard \|\| showMediaProposals\(responseBubble, parsed\.data\.media, madeBefore, uncertainBefore\)/u);
+  assert.match(app, /\} else \{\n\s*showMediaProposals\(responseBubble, parsed\.data\?\.media, madeBefore, uncertainBefore\);/u);
 });
 
 test("„Спри“ cancels the queued items that have not started; the one being made finishes", async (t) => {
@@ -452,7 +489,7 @@ test("the next message carries the latest answer's card: what it has queued, is 
   assert.match(send, /\.\.\.\(answeredCard \? \{ mediaCard: \{ made: busyMediaKeys\(answeredCard\) \} \} : \{\}\),/u);
   assert.match(
     send,
-    /if \(parsed\.data\?\.media\?\.start === true\) \{\n\s*const card = answeredCard \|\| showMediaProposals\(responseBubble, parsed\.data\.media, madeBefore\);\n\s*if \(card\) void queueMedia\(card, mediaItems\(parsed\.data\.media\)\);\n\s*\} else \{\n\s*showMediaProposals\(responseBubble, parsed\.data\?\.media, madeBefore\);\n\s*\}/u,
+    /if \(parsed\.data\?\.media\?\.start === true\) \{\n\s*const card = answeredCard \|\| showMediaProposals\(responseBubble, parsed\.data\.media, madeBefore, uncertainBefore\);\n\s*if \(card\) void queueMedia\(card, mediaItems\(parsed\.data\.media\)\);\n\s*\} else \{\n\s*showMediaProposals\(responseBubble, parsed\.data\?\.media, madeBefore, uncertainBefore\);\n\s*\}/u,
   );
   assert.match(send, /const assistantTurn = createAssistantTurn\("", false\);\n\s*if \(!transientRuntimeLogs\) assistantTurn\.turn\.classList\.add\("chat-answer"\);/u);
   // The server's own reply to a yes is marked, so the next yes looks past it.
@@ -676,6 +713,7 @@ function sendPage(t, respond) {
   const sendMessage = new Function(
     ...Object.keys(helpers),
     `${slice("function restrictPrivateRepositoryTurn(", "function markAvatarChatTurn(")}
+    ${slice("function preserveUnresolvedVideoTurn(", "function resendFrom(")}
     ${slice("function parseSseEvent(", "async function sendMessage(")}
     ${slice("async function sendMessage(", "// The history sent to the AI:")}
     return sendMessage;`,
@@ -685,7 +723,7 @@ function sendPage(t, respond) {
     await sendMessage();
   };
   const turns = () => [...elements.chatMessages.children].map((node) => `${node.className}: ${node.querySelector(".message")?.textContent}`);
-  return { say, sent, state, turns, chat: elements.chatMessages };
+  return { say, sendMessage, sent, state, turns, chat: elements.chatMessages };
 }
 
 // A server answer as an event stream with these events.
@@ -698,6 +736,20 @@ const stream = (...events) => {
     body: { getReader: () => ({ read: async () => (chunks.length ? { done: false, value: chunks.shift() } : { done: true }) }) },
   };
 };
+
+test("actual sendMessage marks an inherited unresolved video before either text-only response or transport loss", async t => {
+  const page = sendPage(t, count => count === 1
+    ? stream(["token", { token: "Only text" }], ["done", { ok: true }])
+    : Promise.reject(new TypeError("synthetic response lost")));
+  for (const text of ["Retry one", "Retry two"]) {
+    await page.sendMessage({ resend: { text, image: null }, uncertainBefore: ["video:"] });
+    const userTurn = [...page.chat.querySelectorAll(".user-turn")].at(-1);
+    assert.equal(userTurn.__unresolvedVideo, true);
+  }
+  assert.equal(page.chat.querySelectorAll(".media-proposals").length, 0);
+  assert.equal(page.sent.length, 2);
+  assert.ok(page.sent.every(body => !Object.hasOwn(body, "uncertainBefore")), "local marker never becomes server/model data");
+});
 
 test("a question that got no answer leaves the history, so the next „да“ answers the offer above it", async (t) => {
   // Review r2 (page F3): after a failed „да“ the error line was remembered as
@@ -812,10 +864,50 @@ function resendPage(t) {
     "logAction",
     "sendMessage",
     `${slice("function previousUserTurn(", "function openRetryModelMenu(")}
-    return { previousUserTurn, resendFrom };`,
+    return { previousUserTurn, resendFrom, preserveUnresolvedVideoTurn };`,
   )(state, () => {}, (options) => sent.push(options));
   return { ...page, add, chat, state, sent };
 }
+
+test("two retries through a text-only answer preserve the original unresolved video barrier", async t => {
+  const page = resendPage(t);
+  const firstUser = page.add("user-turn", "Направи видео", true);
+  const firstReply = page.add("assistant-turn chat-answer", "Описание");
+  const firstCard = firstReply.ownerDocument.createElement("section");
+  firstCard.className = "media-proposals";
+  firstCard.__mediaState = new Map([[`video:${VIDEO}`, "uncertain"]]);
+  firstReply.append(firstCard);
+  page.resendFrom(firstUser, firstUser.__request);
+  const firstRetry = page.sent.at(-1);
+  const secondUser = page.add("user-turn", firstRetry.resend.text, true);
+  // The actual sendMessage helper marks the user turn before the request;
+  // the response contains only text and therefore has no media card.
+  page.preserveUnresolvedVideoTurn(secondUser, firstRetry.uncertainBefore);
+  page.add("assistant-turn chat-answer", "Мога да предложа описание по-късно.");
+  assert.equal(page.chat.querySelector(".media-proposals"), null);
+  page.resendFrom(secondUser, secondUser.__request);
+  const secondRetry = page.sent.at(-1);
+  assert.deepEqual(secondRetry.uncertainBefore, ["video:"]);
+  const thirdUser = page.add("user-turn", secondRetry.resend.text, true);
+  page.preserveUnresolvedVideoTurn(thirdUser, secondRetry.uncertainBefore);
+  // The next transmission fails before any assistant turn is rendered.
+  page.resendFrom(thirdUser, thirdUser.__request);
+  const thirdRetry = page.sent.at(-1);
+  assert.deepEqual(thirdRetry.uncertainBefore, ["video:"]);
+  let dispatches = 0;
+  const replacement = cardPage(t, { media: { makeVideo: async () => { dispatches++; return true; } } });
+  const regenerated = { kind: "video", prompt: VIDEO, scene: { clip: "new-fixture-uuid", index: 1, count: 1 } };
+  const card = replacement.showMediaProposals(replacement.turn.querySelector(".message"), { items: [regenerated] }, [], thirdRetry.uncertainBefore);
+  assert.equal(card.__mediaState.get("video:new-fixture-uuid:1"), "uncertain");
+  await replacement.queueMedia(card, [regenerated]);
+  assert.equal(dispatches, 0);
+  // An unrelated fresh request has no marker or inherited lock.
+  const fresh = cardPage(t, { media: { makeVideo: async () => { dispatches++; return true; } } });
+  const freshCard = fresh.show({ items: [regenerated] });
+  await fresh.queueMedia(freshCard, [regenerated]);
+  assert.equal(dispatches, 1);
+  assert.match(app, /const sentTurn = appendMessage\([^\n]+\n\s*preserveUnresolvedVideoTurn\(sentTurn, uncertainBefore\);[\s\S]*?const response = await fetch\("\/chat\/chat"/u);
+});
 
 test("retry and edit keep the page's own pictures and clips, on the screen and in the history", (t) => {
   // Review r1 (page): editing the yes after its pictures and clip were made
@@ -1134,6 +1226,37 @@ test("a clip from the chat keeps Download and Upload to YouTube, and its file is
   assert.deepEqual(page.revoked, ["blob:https://cloudaicore.com/clip"]);
 });
 
+test("actual video page treats lost response, non-JSON and generic 5xx as uncertain, and preserves typed warnings", async (t) => {
+  const cases = [
+    [async () => { throw Error("synthetic response lost after provider acceptance"); }, /Не повтаряй/u],
+    [async () => ({ ok: false, status: 504, json: async () => { throw Error("proxy HTML"); } }), /Не повтаряй/u],
+    [async () => ({ ok: false, status: 502, json: async () => ({ error: "Опитай пак." }) }), /Не повтаряй/u],
+    [async () => ({ ok: false, status: 502, json: async () => ({ code: "VIDEO_OUTCOME_UNCERTAIN", outcome: "unknown", error: "Не повтаряй. Референция: fixture-op." }) }), /fixture-op/u],
+    [async () => ({ ok: false, status: 400, json: async () => ({ code: "VIDEO_REFUSED", outcome: "refused", error: "Доставчикът отказа след приемане." }) }), /Доставчикът отказа след приемане/u],
+  ];
+  for (const [respond, expected] of cases) {
+    const page = generatorPage(t, { respond });
+    assert.equal(await page.media.makeVideo(VIDEO, { fromChat: true }), "uncertain");
+    assert.equal(page.posts.length, 1);
+    assert.match(page.bubbles().at(-1), expected);
+    assert.match(page.bubbles().at(-1), /Връщането на единиците не е потвърдено/u);
+    assert.doesNotMatch(page.bubbles().at(-1), /Опитай пак/u);
+    assert.equal(page.chat.busy(), false);
+    assert.equal(page.window.document.querySelector(".generated-video"), null);
+  }
+});
+
+test("typed initial rejection with confirmed refund is retryable; unconfirmed refund is not", async (t) => {
+  for (const [confirmed, reservationRequired, expected] of [[true, true, false], [false, false, false], [false, true, "uncertain"]]) {
+    const page = generatorPage(t, { respond: async () => ({ ok: false, status: 502, json: async () => ({ code: "VIDEO_GENERATION_FAILED", outcome: "not-accepted", refundConfirmed: confirmed, reservationRequired, error: "Отказ преди приемане." }) }) });
+    assert.equal(await page.media.makeVideo(VIDEO, { fromChat: true }), expected);
+    assert.match(page.bubbles().at(-1), /Отказ преди приемане/u);
+    assert.equal(page.posts.length, 1);
+    if (expected === "uncertain") assert.match(page.bubbles().at(-1), /Не повтаряй/u);
+    else assert.doesNotMatch(page.bubbles().at(-1), /Не повтаряй/u);
+  }
+});
+
 test("a failure stays visible and adds only the person's line to the history; a long description is cut to 200 characters", async (t) => {
   const page = generatorPage(t, {
     respond: async () => ({ ok: false, json: async () => ({ error: "Нямаш достатъчно единици." }) }),
@@ -1266,6 +1389,52 @@ test("when a scene fails one button makes only that scene and joins them all", a
   await until(() => calls.length === 5, "the missing scene was not made and joined");
   assert.deepEqual(calls.slice(3), ["Сцена 2", "join"]);
   assert.equal(page.window.document.querySelector(".clip-again"), null);
+});
+
+test("an unresolved scene prevents automatic join and the retry-remaining-scenes button", async (t) => {
+  const calls = [];
+  const page = cardPage(t, { media: {
+    makeVideo: async prompt => { calls.push(prompt); return prompt === "Сцена 2" ? "uncertain" : true; },
+    joinScenes: async () => assert.fail("cannot join unconfirmed scene"),
+  } });
+  const event = { start: true, items: scenes(100) };
+  const card = page.show(event);
+  await page.queueMedia(card, page.mediaItems(event));
+  assert.deepEqual(calls, ["Сцена 1", "Сцена 2", "Сцена 3"]);
+  const again = page.window.document.querySelector(".clip-again");
+  assert.match(again.textContent, /Не повтаряй преди проверка/u);
+  assert.equal(again.querySelector("button"), null);
+  await page.queueMedia(card, page.mediaItems(event));
+  assert.equal(calls.length, 3);
+});
+
+test("new scene UUIDs and changed descriptions cannot redispatch the same unresolved card, independent images still run", async (t) => {
+  const calls = [];
+  const page = cardPage(t, { media: {
+    makeVideo: async prompt => { calls.push(prompt); return prompt === "Сцена 2" ? "uncertain" : true; },
+    drawImage: async prompt => { calls.push(prompt); return true; },
+    joinScenes: async () => assert.fail("cannot join unconfirmed scene"),
+  } });
+  const event = { start: true, items: scenes(100) };
+  const card = page.show(event);
+  await page.queueMedia(card, page.mediaItems(event));
+  assert.deepEqual(calls, ["Сцена 1", "Сцена 2", "Сцена 3"]);
+  const regenerated = scenes(100).map(item => ({ ...item, prompt: `changed ${item.prompt}`, scene: { ...item.scene, clip: "regenerated-uuid" } }));
+  await page.queueMedia(card, regenerated);
+  assert.equal(calls.length, 3);
+  await page.queueMedia(card, [...regenerated, { kind: "image", prompt: "Independent fixture picture" }]);
+  assert.deepEqual(calls, ["Сцена 1", "Сцена 2", "Сцена 3", "Independent fixture picture"]);
+});
+
+test("replacement picture-only card retains the video barrier for a later regenerated group", async t => {
+  let pictures = 0;
+  const page = cardPage(t, { media: { makeVideo: async () => assert.fail("must not dispatch regenerated video"), drawImage: async () => { pictures++; return true; } } });
+  const image = { kind: "image", prompt: "Independent fixture picture" };
+  const card = page.showMediaProposals(page.turn.querySelector(".message"), { items: [image] }, [], ["video:previous-uuid:2"]);
+  assert.equal(card.__unresolvedVideo, true);
+  await page.queueMedia(card, [image, ...scenes(100).map(item => ({ ...item, scene: { ...item.scene, clip: "new-uuid" } }))]);
+  assert.equal(pictures, 1);
+  assert.equal(page.buttons()[0].dataset.mediaState, "made");
 });
 
 test("a scene goes with its length and shape, and the scenes are joined in their order", async (t) => {

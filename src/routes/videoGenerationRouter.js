@@ -14,6 +14,7 @@ export const VIDEOS_FOR_MEMBERS = true;
 export function createVideoGenerationRouter({ service, forMembers = VIDEOS_FOR_MEMBERS }) {
   const router = express.Router();
   router.post("/", publicAiBudgetContext, async (req, res) => {
+    res.set("Cache-Control", "no-store");
     if (!forMembers && req.owner?.role !== "owner") {
       return res.status(403).json({ error: "Видеата скоро ще са достъпни за всички.", code: "VIDEO_NOT_YET_OPEN" });
     }
@@ -35,10 +36,19 @@ export function createVideoGenerationRouter({ service, forMembers = VIDEOS_FOR_M
       return res.send(result.video);
     } catch (error) {
       if (error instanceof VideoGenerationError || error instanceof ProductError) {
-        return res.status(error.status).json({ error: error.message, code: error.code });
+        return res.status(error.status).json({ error: error.message, code: error.code,
+          ...(error instanceof VideoGenerationError && error.outcome ? {
+            outcome: error.outcome,
+            ...(error.provider ? { provider: error.provider } : {}),
+            ...(error.operationReference ? { operationReference: error.operationReference } : {}),
+            ...(typeof error.refundConfirmed === "boolean" ? {
+              refundConfirmed: error.refundConfirmed, reservationRequired: req.owner?.role !== "owner",
+            } : {}),
+          } : {}),
+        });
       }
       logSafeError("[Video generation]", error);
-      return res.status(503).json({ error: "Видеото не стана. Опитай пак.", code: "VIDEO_GENERATION_FAILED" });
+      return res.status(503).json({ error: "Крайният резултат от видеото не е потвърден. Не повтаряй опита, преди да бъде проверен. Връщането на единиците не е потвърдено.", code: "VIDEO_OUTCOME_UNCERTAIN", outcome: "unknown" });
     }
   });
   return router;

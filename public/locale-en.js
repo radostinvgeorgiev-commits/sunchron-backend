@@ -945,6 +945,7 @@ YouTube не прие видеото. Опитай пак.|YouTube did not accep
 Изключи Съвет и направи картинката|Turn the Council off and make the picture
 Сцена {index} от {count}|Scene {index} of {count}
 Готови са {made} от {count} сцени.|{made} of {count} scenes are ready.
+Резултатът от сцена не е потвърден. Не повтаряй преди проверка.|A scene's result is unconfirmed. Do not retry before checking.
 Слепи сцените|Join the scenes
 Направи останалите и ги слепи|Make the rest and join them
 🎞 Слепвам видеата…|🎞 Joining the videos…
@@ -954,6 +955,9 @@ YouTube не прие видеото. Опитай пак.|YouTube did not accep
 За YouTube е над 64 MB: изтегли го и го качи от YouTube Studio.|Over 64 MB for YouTube: download it and upload it from YouTube Studio.
 Картинката не стана. Опитай пак.|The picture did not work out. Try again.
 Видеото не стана. Опитай пак.|The video did not work out. Try again.
+Крайният резултат от видеото не е потвърден. Не повтаряй опита, преди да бъде проверен. Връщането на единиците не е потвърдено.|The final video result is unconfirmed. Do not retry before checking. A unit refund is not confirmed.
+Връщането на единиците не е потвърдено.|A unit refund is not confirmed.
+Връщането на единиците не е потвърдено. Не повтаряй преди проверка.|A unit refund is not confirmed. Do not retry before checking.
 🎨 Нарисувах картинка: {prompt}|🎨 Drew a picture: {prompt}
 🎬 Направих видео: {prompt}|🎬 Made a video: {prompt}
 Картинки и видео|Pictures and video
@@ -990,6 +994,7 @@ Claude работи по задачата. Може да отнеме до 3–4
 чака|waiting
 прави се|in progress
 готово|done
+резултатът не е потвърден|result unconfirmed
 Напиши функция run(input, data). Тя работи в затворена среда без достъп до интернет и до данните ти. Ако посочиш адрес за данни, сайтът го чете и подава резултата като data; {input} в адреса се заменя с това, което напишеш. Добавката е само твоя, докато не я изпратиш за преглед.|Write a function run(input, data). It runs in a closed sandbox with no access to the internet or to your data. If you give a data address, the site reads it and passes the result as data; {input} in the address is replaced with what you type. The add-on is yours alone until you send it for review.
 Прочети кода, пробвай и реши. Одобрената добавка се вижда от всички.|Read the code, try it and decide. An approved add-on is visible to everyone.
 Нова|New

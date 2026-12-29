@@ -1336,9 +1336,15 @@ test("the rule lets the model order pictures and video and never says it cannot"
     assert.doesNotMatch(rule, /не мога|can't|cannot/iu);
     assert.equal(rule.match(/не можеш/gu).length, rule.match(/Не казвай, че не можеш/gu).length);
   }
-  assert.match(mediaToolsRule({ ...both, member: true }), /Картинка струва 2 единици\. Видео струва 100 единици \(връщат се, ако видеото не стане\); клип над 8 секунди — по 100 за всяка сцена\.$/u);
+  assert.match(mediaToolsRule({ ...both, member: true }), /Картинка струва 2 единици\. Видео струва 100 единици; клип над 8 секунди — по 100 за всяка сцена\./u);
   assert.match(mediaToolsRule({ images: true, member: true }), /Картинка струва 2 единици\.$/u);
-  assert.match(mediaToolsRule({ video: true, member: true }), /Видео струва 100 единици \(връщат се, ако видеото не стане\); клип над 8 секунди — по 100 за всяка сцена\.$/u);
+  assert.match(mediaToolsRule({ video: true, member: true }), /Видео струва 100 единици; клип над 8 секунди — по 100 за всяка сцена\./u);
+  for (const english of [false, true]) {
+    const paidRule = mediaToolsRule({ video: true, member: true, english });
+    assert.match(paidRule, /Не обещавай връщане на единици:.*доказано неизпратена или изрично отхвърлена в началото заявка и успешно възстановяване/u);
+    assert.match(paidRule, /При приета или неясна заявка не предлагай повторение преди проверка/u);
+    assert.doesNotMatch(paidRule, /връщат се, ако видеото не стане/u);
+  }
   const english = mediaToolsRule({ ...both, english: true });
   assert.match(english, /започва с `Image 1:`, `Image 2:` или `Video:`/u);
   assert.match(english, /Завърши точно с ред `Next: say yes and I will make …`, като назовеш само описаното: the picture, the pictures, the video, the picture and the video, the pictures and the video; след него не пиши нищо\./u);

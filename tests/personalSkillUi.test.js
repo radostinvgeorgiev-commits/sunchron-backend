@@ -199,16 +199,25 @@ test("only a verified artifact manifest becomes a same-origin download link", ()
       ),
       null,
     );
+    const manifest = { id: "asset", filename: "safe.txt", bytes: 10, sha256: "a".repeat(64) };
+    assert.equal(artifactLink({ id: "b".repeat(64) }, manifest), null);
     const link = artifactLink(
-      { id: "b".repeat(64) },
-      { id: "asset", filename: "safe.txt", bytes: 10, sha256: "a".repeat(64) },
+      { id: "b".repeat(64), result: { occurrenceId: "c".repeat(64) } },
+      manifest,
     );
     assert.equal(
       link.getAttribute("href"),
-      `/api/personal-skills/${"b".repeat(64)}/artifacts/asset`,
+      `/api/personal-skills/${"b".repeat(64)}/artifacts/asset?occurrenceId=${"c".repeat(64)}&sha256=${"a".repeat(64)}`,
     );
+    assert.equal(link.referrerPolicy, "no-referrer");
     assert.equal(link.download, "safe.txt");
     assert.equal(link.origin, "https://novariumai.test");
+    const job = completeJob();
+    const card = taskCard(job, true, () => {});
+    const actualLink = card.querySelector("a[download]");
+    assert.equal(actualLink.getAttribute("href"),
+      `/api/personal-skills/${job.id}/artifacts/${artifact.id}?occurrenceId=${job.result.occurrenceId}&sha256=${artifact.sha256}`);
+    assert.match(card.textContent, new RegExp(artifact.sha256));
   } finally {
     globalThis.document = old;
     dom.window.close();

@@ -199,9 +199,11 @@ export function validPersonalResult(job) {
 }
 
 export function artifactLink(job, artifact) {
-  if (!validJobId(job?.id) || !validArtifact(artifact)) return null;
+  if (!validJobId(job?.id) || !validJobId(job?.result?.occurrenceId) || !validArtifact(artifact)) return null;
   const anchor = el("a", `Изтегли ${artifact.filename} (${artifact.bytes} B)`);
-  anchor.href = `${PATH}/${encodeURIComponent(job.id)}/artifacts/${encodeURIComponent(artifact.id)}`;
+  const receipt = new URLSearchParams({ occurrenceId: job.result.occurrenceId, sha256: artifact.sha256.toLowerCase() });
+  anchor.href = `${PATH}/${encodeURIComponent(job.id)}/artifacts/${encodeURIComponent(artifact.id)}?${receipt}`;
+  anchor.referrerPolicy = "no-referrer";
   anchor.download = artifact.filename;
   return anchor;
 }

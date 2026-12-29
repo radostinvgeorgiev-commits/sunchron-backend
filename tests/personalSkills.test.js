@@ -817,3 +817,59 @@ test("unit economics accepts only explicit supported two-decimal currencies; uns
   }
   assert.deepEqual(await service.list("bob"), []);
 });
+
+test("a due-row finish storage failure leaves lease recovery intact and does not starve same-owner work", async () => {
+  let clock = now0;
+  let failId = null, injectedErrors = 0;
+  const underlying = createLocalDocumentStore();
+  const store = {
+    ...underlying,
+    async commitOperations(operations) {
+      if (failId && operations.some((op) =>
+        op.collection === PERSONAL_SKILL_COLLECTION && op.id === failId &&
+        op.type === "set" && op.data?.lease === null)) {
+        injectedErrors++;
+        throw new Error("private synthetic finish outage");
+      }
+      return underlying.commitOperations(operations);
+    },
+  };
+  const makeWorker = () => createPersonalSkillService({ store, now: () => clock });
+  const firstWorker = makeWorker();
+  const first = await firstWorker.create("alice", {
+    ...marketing, schedule: "daily", localTime: "09:00",
+    idempotencyKey: "synthetic-first-finish-00001",
+  });
+  const later = await firstWorker.create("alice", {
+    ...marketing, schedule: "daily", localTime: "09:01",
+    idempotencyKey: "synthetic-second-finish-0002",
+  });
+  clock = Date.parse(later.nextRunAt);
+  failId = first.id;
+  const partial = await firstWorker.runDue({ maxBatch: 2 });
+  assert.equal(partial.claimed, 2);
+  assert.equal(partial.committed, 1);
+  assert.equal(partial.completed, 1);
+  assert.equal(partial.workerErrors, 1);
+  assert.ok(injectedErrors > 0);
+  const original = (await firstWorker.list("alice")).find(({ id }) => id === later.id);
+  const stalled = (await firstWorker.list("alice")).find(({ id }) => id === first.id);
+  assert.equal(stalled.status, "running");
+  assert.equal(stalled.result, null);
+  assert.equal(stalled.history.length, 0);
+  assert.equal(original.history.length, 1);
+  failId = null;
+  const restarted = makeWorker();
+  assert.equal((await restarted.runDue()).claimed, 0); // live lease still fences recovery
+  clock += 60_001;
+  const recovered = await restarted.runDue();
+  assert.equal(recovered.claimed, 1);
+  assert.equal(recovered.completed, 1);
+  const jobs = await restarted.list("alice");
+  assert.equal(jobs.find(({ id }) => id === first.id).history.length, 1);
+  const laterAfter = jobs.find(({ id }) => id === later.id);
+  assert.equal(laterAfter.history.length, 1);
+  assert.equal(laterAfter.result.occurrenceId, original.result.occurrenceId);
+  assert.equal(laterAfter.result.artifacts[0].sha256, original.result.artifacts[0].sha256);
+  assert.equal((await restarted.runDue()).claimed, 0);
+});

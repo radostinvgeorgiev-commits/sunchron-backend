@@ -110,6 +110,7 @@ const definitions = [
   },
   {
     id: "accountant/reconcile-csv",
+    avatarIntake: "verified-preview",
     specialist: "accountant",
     title: "Сверка на плащания",
     description:

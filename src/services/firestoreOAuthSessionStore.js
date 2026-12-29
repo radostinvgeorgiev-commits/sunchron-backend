@@ -143,9 +143,10 @@ export function createFirestoreOAuthSessionStore({
       });
       return store.commitOperations(operations);
     },
-    async getVersion(id) {
+    async getVersion(id, { strict = false } = {}) {
       const row = await store.get(collection, id, { includeMetadata: true });
       const decoded = unwrapSession(row, provider);
+      if (strict && row && (!decoded || !row.updateTime)) throw configurationError("OAuth session version cannot be verified.");
       return decoded && row.updateTime ? { payload: decoded.payload, updateTime: row.updateTime } : null;
     },
     set(id, payload, options = {}) {

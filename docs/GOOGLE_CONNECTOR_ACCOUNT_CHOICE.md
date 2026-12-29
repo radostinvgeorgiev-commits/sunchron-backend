@@ -43,3 +43,28 @@ undo a provider call already authorized and in flight. Existing Google write
 confirmations are session-fingerprint-bound, so a change cannot redirect a
 prepared Gmail/contact/calendar write to another grant. No additional Google
 scope is requested. This is not a new token, sign-in or permission grant.
+
+## Stored grant diagnostics and refresh integrity
+
+The owner list distinguishes a stored refresh token (not a live Google
+verification), temporary access and its expiry, a missing or fenced exact
+grant, invalid identity, missing data scope, and an unknown storage result.
+Only a stored refreshable candidate may be newly selected for a persistent
+connector connection. An existing temporary selection remains temporary and
+never silently switches to another grant, even for the same verified subject.
+During its last 60 seconds the access-only grant is unavailable to the
+connector, matching the existing proactive refresh window.
+If the exact grant expires, explicitly confirm the same verified profile with
+its already approved scopes; no additional OAuth scope is requested. A label
+or stored refresh token does not establish a successful live connection.
+
+Every explicit refreshed identity must preserve the exact Google subject and
+client/issuer identity; a returned scope cannot widen the stored grant. An
+explicit narrower or empty scope is persisted as the actual decline, and a
+forced restoration cannot claim the earlier permissions. A selected grant's
+version may rotate on the same ID and verified subject; one bounded recheck
+allows that exact replacement only while the selection and consent fence
+remain unchanged. Any missing, changed or unknown grant remains unavailable;
+no alternate subject/token is silently selected. Strict version reads
+distinguish a genuinely missing row from an unreadable/unversioned existing
+row. Diagnostic listing itself makes no provider request or OAuth change.

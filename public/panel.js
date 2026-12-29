@@ -656,6 +656,19 @@ function appendConnectorChoiceButtons(output, response) {
       !Array.isArray(response.body?.candidates) ||
       !/^(?:none|[a-f0-9]{64})$/u.test(response.body.revision)) return;
   const revision = response.body.revision;
+  const selectedMessages = {
+    "refresh-token-present": "Избраният профил има запазено разрешение за обновяване. Това не е проверка при Google.",
+    temporary: "Избраният профил е временно свързан преди последната минута на разрешението.",
+    "refresh-window": "Временното разрешение изтича след по-малко от минута и не може да се обнови.",
+    "expired-access-only": "Временното разрешение на избрания профил е изтекло.",
+    missing: "Точното разрешение на избрания профил липсва.",
+    fenced: "Разрешенията на избрания профил са променени или прекратени.",
+    "invalid-identity": "Самоличността на избрания Google профил не може да бъде потвърдена.",
+    "no-data-scope": "Избраният профил няма действащо разрешение за Google данни.",
+    unknown: "Избраното разрешение не може да бъде проверено. Обнови списъка, преди да избереш.",
+  };
+  const selectedState = response.body.selectedGrantState;
+  if (Object.hasOwn(selectedMessages, selectedState)) output.append("\n", selectedMessages[selectedState]);
   const add = (label, path, body) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -671,7 +684,18 @@ function appendConnectorChoiceButtons(output, response) {
   for (const candidate of response.body.candidates.slice(0, 32)) {
     if (typeof candidate?.label !== "string" || candidate.label.length > 300 ||
         typeof candidate.choiceId !== "string" || !/^[a-f0-9]{64}$/u.test(candidate.choiceId)) continue;
-    add((candidate.selected ? "Избран: " : "Избери: ") + candidate.label,
+    const sameSubject = candidate.sameVerifiedSubject ? " (същият проверен Google профил)" : "";
+    if (selectedState === "unknown") {
+      output.append("\n", candidate.label + sameSubject + " · изборът чака повторна проверка");
+      continue;
+    }
+    if (candidate.refreshability !== "refresh-token-present") {
+      output.append("\n", (candidate.selected ? "Избран временно: " : "Временно разрешение: ") + candidate.label + sameSubject +
+        (typeof candidate.expiresAt === "string" ? " · до " + candidate.expiresAt : "") +
+        ". За постоянна връзка е нужно същият Google профил да се потвърди с наличните разрешения.");
+      continue;
+    }
+    add((candidate.selected ? "Избран: " : "Избери: ") + candidate.label + sameSubject + " · има разрешение за обновяване",
       "/api/google/connector-account", { choiceId: candidate.choiceId, expectedRevision: revision, consent: true });
   }
   add("Спри Google само за AI CORE", "/api/google/connector-account/revoke", { expectedRevision: revision, consent: true });

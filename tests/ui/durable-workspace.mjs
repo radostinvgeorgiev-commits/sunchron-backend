@@ -3,6 +3,7 @@
 // and zero provider/network calls. Not a real Cloud Scheduler/Firestore test.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { voiceRequestBinding } from "../../src/utils/voiceBinding.js";
 import express from "express";
 import request from "supertest";
 import { createLocalDocumentStore } from "../../src/services/localDocumentStore.js";
@@ -126,6 +127,7 @@ async function open(role, viewport) {
           email: role + "@example.test",
           displayName: "Fixture",
           role,
+          voiceBinding: voiceRequestBinding({...accounts[role], role, authProvider: "identity-platform"}),
         },
       },
     }),

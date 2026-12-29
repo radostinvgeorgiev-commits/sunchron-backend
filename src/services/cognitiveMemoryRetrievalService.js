@@ -393,6 +393,14 @@ export function renderCognitiveContinuationReference({
       }, validFrom=${record.validFrom || "unknown"}, selected=${selectedBy}, source=${source}]`;
     });
   const taskLines = pendingTasks.slice(0, 3).map((run) => {
+    if (run.status === "waiting_input") {
+      // A run's missing-input details may contain private or untrusted text.
+      // Show only the bounded number of recorded clarification entries, not
+      // their content, next action, or any stale approval/paused reason.
+      const count = Array.isArray(run.missingInputs) && run.missingInputs.length <= 50
+        ? run.missingInputs.length : 0;
+      return `- ${run.title} [waiting_input: чака входни данни${count ? `; отбелязани уточнения: ${count}` : ""}]`;
+    }
     const waiting = run.waitingConfirmation?.summary
       ? `: ${run.waitingConfirmation.summary}`
       : run.pausedReason

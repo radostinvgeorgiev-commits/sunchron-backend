@@ -205,11 +205,22 @@ function sanitizeCloudBuildInput(call, originalMessage) {
   return input;
 }
 
+// A selected GitHub read must not depend on the planner repeating magic
+// GitHub/commit words. For a standalone latest-revision question, ground
+// the read in the current user turn and dispatch the existing exact main
+// SHA operation. This does not select a tool: an actual code.read plan is
+// still required. Other questions keep their existing routing.
+function asksForLatestProjectRevision(message) {
+  const text = typeof message === "string" ? message.trim() : "";
+  return /^(?:коя\s+ревизия\s+беше\s+добавена\s+най[ -]скоро\s+в\s+(?:нашия\s+)?проект(?:а)?|коя\s+е\s+(?:последната|най-новата)\s+ревизия\s+(?:на|в)\s+(?:нашия\s+)?проект(?:а)?|what\s+is\s+the\s+(?:latest|most\s+recent)\s+revision\s+(?:of|in)\s+(?:our|the)\s+project)\s*[?!.]?$/iu.test(text);
+}
+
 export function sanitizeCapabilityPlan(plan, originalMessage) {
   const calls = Array.isArray(plan?.calls) ? plan.calls : [];
   const requests = [];
   const seen = new Set();
   const statusOnlyRequest = isReadOnlyIntegrationStatusRequest(originalMessage);
+  const latestRevisionRead = asksForLatestProjectRevision(originalMessage);
 
   for (const call of calls.slice(0, MAX_PLANNED_CALLS)) {
     const requestedCapability =
@@ -220,6 +231,7 @@ export function sanitizeCapabilityPlan(plan, originalMessage) {
         : requestedCapability;
     const action = CAPABILITY_ACTIONS[capability];
     if (!action) continue;
+    if (latestRevisionRead && capability !== "code.read") continue;
     if (statusOnlyRequest && capability !== "system.integrations.status") {
       continue;
     }
@@ -237,11 +249,11 @@ export function sanitizeCapabilityPlan(plan, originalMessage) {
 
     const plannedRequest =
       typeof call?.request === "string" ? call.request.trim() : "";
-    const requestMessage = ["code.write", "code.copilot-task", "github.pull-request.merge"].includes(
-      capability,
-    )
-      ? originalMessage
-      : plannedRequest || originalMessage;
+    const requestMessage = latestRevisionRead
+      ? "Покажи SHA на последния commit в main."
+      : ["code.write", "code.copilot-task", "github.pull-request.merge"].includes(capability)
+        ? originalMessage
+        : plannedRequest || originalMessage;
     const cloudBuildInput =
       capability === "infrastructure.googlecloud.write" &&
       call?.operation === "run_cloud_build_trigger"
@@ -254,7 +266,7 @@ export function sanitizeCapabilityPlan(plan, originalMessage) {
     ) {
       continue;
     }
-    const scope = cleanScope(call?.scope);
+    const scope = latestRevisionRead ? undefined : cleanScope(call?.scope);
     const key = `${capability}\u0000${requestMessage}\u0000${scope || ""}\u0000${JSON.stringify(cloudBuildInput)}`;
     if (seen.has(key)) continue;
     seen.add(key);

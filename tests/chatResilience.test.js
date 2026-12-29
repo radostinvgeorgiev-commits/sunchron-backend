@@ -342,6 +342,8 @@ test("verified GitHub results bypass AI rewriting", async () => {
   let openAiCalls = 0;
   let validPlannerCalls = 0;
   let githubCalls = 0;
+  let latestMainReads = 0;
+  const fullMainSha = "abc1234567890123456789012345678901234567";
 
   globalThis.fetch = async (url, options = {}) => {
     if (String(url).includes("api.openai.com/v1/responses")) {
@@ -358,7 +360,13 @@ test("verified GitHub results bypass AI rewriting", async () => {
                 content: [
                   {
                     type: "output_text",
-                    text: '{"calls":[{"capability":"code.read","request":"Покажи последния commit в GitHub."}]}',
+                    text: JSON.stringify({calls:[{
+                      capability:"code.read",
+                      request: body.input[0].content.includes("Коя ревизия беше добавена най-скоро")
+                        ? "Установи коя е най-скорошната ревизия на проекта."
+                        : "Покажи последния commit в GitHub.",
+                      scope:"project",
+                    }]}),
                   },
                 ],
               },
@@ -376,11 +384,16 @@ test("verified GitHub results bypass AI rewriting", async () => {
 
     if (String(url).includes("api.github.com/repos/")) {
       githubCalls += 1;
+      const isMain = new URL(String(url)).searchParams.get("sha") === "main";
+      if (isMain) {
+        latestMainReads += 1;
+        assert.equal(new URL(String(url)).searchParams.get("per_page"), "1");
+      }
       assert.equal(options.headers.Authorization, "Bearer test-owner-token");
       return new Response(
         JSON.stringify([
           {
-            sha: "abc123456789",
+            sha: isMain ? fullMainSha : "abc123456789",
             html_url: "https://github.com/example/repo/commit/abc123456789",
             commit: {
               message: "Agentic result",
@@ -446,8 +459,10 @@ test("verified GitHub results bypass AI rewriting", async () => {
       .send({ sessionId: "agentic-tool-mediated-test", message: prompt })
       .expect(200);
     assert.equal(openAiCalls, 2);
+    assert.match(mediated.text, new RegExp(`main SHA: ${fullMainSha}`, "u"));
+    assert.match(mediated.text, /Agentic result/u);
     assert.equal(githubCalls, 3);
-    assert.match(mediated.text, /abc1234 — Agentic result/u);
+    assert.equal(latestMainReads, 1);
     const done = JSON.parse(mediated.text.match(/event: done\ndata: (\{[^\n]*\})/u)[1]);
     assert.equal(done.executionReceipt.origin, "capability_planner");
     assert.equal(done.executionReceipt.planner.provider, "openai");

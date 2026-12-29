@@ -11,6 +11,7 @@ import {
 } from "./diagnosticsService.js";
 import { checkCloudRunInventory } from "./cloudRunInventoryService.js";
 import { checkCloudRunLatency } from "./cloudRunLatencyService.js";
+import { checkCloudRunChatLatency } from "./cloudRunChatLatencyService.js";
 import { inspectStorageDependencies } from "./storageHealthService.js";
 
 const CLOUD_RUN_API = "https://run.googleapis.com/v2";
@@ -403,7 +404,7 @@ export async function getProjectDiagnostics({
     let secretReferences;
     const runUrl = `${CLOUD_RUN_API}/projects/${projectId}/locations/${encodeURIComponent(region)}/services/${encodeURIComponent(service)}`;
     const buildUrl = `${CLOUD_BUILD_API}/projects/${projectId}`;
-    // Both optional owner diagnostics share one bounded wall-time budget.
+    // Optional owner diagnostics share one bounded wall-time budget.
     // Inventory waits only for the existing project identity check, never
     // for the latency query or the rest of the original diagnostic checks.
     const optionalDeadline = performance.now() + Math.min(DEFAULT_TIMEOUT_MS, Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS);
@@ -420,6 +421,12 @@ export async function getProjectDiagnostics({
         ? checkCloudRunLatency({ check, projectId, service, region, revision: env.K_SERVICE === service ? runtime.revision : null, checkedAt, timeoutMs: remaining, readDeadline: optionalDeadline })
         : Promise.resolve({ status: "unavailable", errorCode: "LATENCY_READ_TIMEOUT" });
     };
+    const startChatLatency = () => {
+      const remaining = remainingOptionalTime();
+      return remaining > 0
+        ? checkCloudRunChatLatency({ check, projectId, service, region, revision: env.K_SERVICE === service ? runtime.revision : null, checkedAt, timeoutMs: remaining, readDeadline: optionalDeadline })
+        : Promise.resolve({ status: "unavailable", errorCode: "CHAT_HTTP_READ_TIMEOUT" });
+    };
     const [
       cloudRun,
       cloudBuildTrigger,
@@ -428,6 +435,7 @@ export async function getProjectDiagnostics({
       [monitoring, logging],
       latency,
       inventory,
+      chatLatency,
     ] = await Promise.all([
       check(runUrl, (payload) => {
         secretReferences = cloudRunSecretReferences(payload);
@@ -446,6 +454,7 @@ export async function getProjectDiagnostics({
       checkCloudRunTelemetry({ check, projectId, service, region, checkedAt }),
       startLatency(),
       inventoryPromise,
+      startChatLatency(),
     ]);
     Object.assign(checks, {
       cloudRun: { ...cloudRun, inventory },
@@ -453,7 +462,7 @@ export async function getProjectDiagnostics({
       cloudBuildLatest,
       cloudProject,
       monitoring: { ...monitoring, latency },
-      logging,
+      logging: { ...logging, chatLatency },
     });
     checks.secretManager = await checkCloudRunSecretVersions({
       check,
@@ -468,6 +477,7 @@ export async function getProjectDiagnostics({
     }
     checks.monitoring.latency = { status: "unavailable", errorCode: unavailableCode };
     checks.cloudRun.inventory = { status: "unavailable", errorCode: unavailableCode };
+    checks.logging.chatLatency = { status: "unavailable", errorCode: unavailableCode };
   }
   const expectedCommit = clean(env.APP_COMMIT_SHA, 80);
   const observedCommits = [
@@ -539,6 +549,9 @@ export function formatProjectDiagnostics(report) {
         check?.latency?.status === "pass"
           ? `Cloud Run latency за ${check.latency.revision}, ${check.latency.windowStart} – ${check.latency.windowEnd}, n=${check.latency.sampleCount}: p50≈${formatLatencyApprox(check.latency.p50)} ms [${check.latency.p50.lowerMs}, ${check.latency.p50.upperMsExclusive}), p95≈${formatLatencyApprox(check.latency.p95)} ms [${check.latency.p95.lowerMs}, ${check.latency.p95.upperMsExclusive}); общи HTTP заявки, не време до първи текст; наблюдавани ${check.latency.pointCount} точки от ${check.latency.observedStart} до ${check.latency.observedEnd}${check.latency.sampleAdequacy === "small-sample" ? "; малка извадка" : ""}`
           : check?.latency ? `latency: няма проверена оценка (${check.latency.errorCode})${Number.isSafeInteger(check.latency.sampleCount) ? `; n=${check.latency.sampleCount}` : ""}` : "",
+        check?.chatLatency?.status === "pass"
+          ? `HTTP POST /chat/chat, ${check.chatLatency.revision}, ${check.chatLatency.windowStart} – ${check.chatLatency.windowEnd}: всички HTTP n=${check.chatLatency.allHttp.sampleCount}, p50=${check.chatLatency.allHttp.p50Ms} ms, p95=${check.chatLatency.allHttp.p95Ms} ms; HTTP 2xx n=${check.chatLatency.http2xx.sampleCount}${check.chatLatency.http2xx.sampleCount ? `, p50=${check.chatLatency.http2xx.p50Ms} ms, p95=${check.chatLatency.http2xx.p95Ms} ms${check.chatLatency.http2xx.sampleAdequacy === "small-sample" ? " (малка извадка 2xx)" : ""}` : ""}; наблюдавани минути ${check.chatLatency.observedStartMinute} – ${check.chatLatency.observedEndMinute}${check.chatLatency.allHttp.sampleAdequacy === "small-sample" ? "; малка извадка" : ""}; само налични записи от двете канонични места, не първи текст или успешен AI отговор`
+          : check?.chatLatency ? `chat HTTP: няма проверена оценка (${check.chatLatency.errorCode})` : "",
         typeof check?.recentErrorFound === "boolean" && status === "pass"
           ? check.recentErrorFound
             ? "има скорошна грешка в Cloud Run"

@@ -6133,13 +6133,16 @@ router.post("/chat", async (req, res) => {
     // A question about the tools is answered from the tool list: no GitHub
     // change the planner adds for it, and no code analysis by the code agent
     // (review r6).
-    routeRequests: (requests) =>
-      routeSelectedWorkAgentCapabilities(
-        withoutUnaskedGitHubWrites(requests, taskMessage),
+    routeRequests: (requests) => {
+      const selected = withoutUnaskedGitHubWrites(requests, taskMessage);
+      if (councilProjectReadCandidate && !selected.length) return [];
+      return routeSelectedWorkAgentCapabilities(
+        selected,
         cleanWorkContext,
         taskMessage,
         { toolQuestion: isToolInventoryMessage(taskMessage) },
-      ),
+      );
+    },
     executeFn: executeCapability,
     executionContext: {
       googleSessionId,

@@ -3742,6 +3742,49 @@ function showAiResponseSource(message, provider, model, linkedProjectContext) {
   turn.insertBefore(source, actions || null);
 }
 
+// Live server receipt only; it is not model-authored text or a stored chat fact.
+function showCodeReadExecutionReceipt(message, receipt) {
+  if (!isOwnerWorkCenter() || state.authenticatedUser?.role !== "owner") return;
+  if (receipt?.version !== 1 || receipt.capability !== "code.read" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(receipt.taskId || "")) return;
+  const turn = message?.closest(".assistant-turn");
+  if (!turn || turn.querySelector(".code-read-execution-receipt")) return;
+  const origins = new Map([
+    ["direct", "Директен избор"],
+    ["preplanner_fallback", "Избор преди AI планиране"],
+    ["capability_planner", "Избор от AI планировчик"],
+    ["routing_or_unknown", "Неустановен избор"],
+  ]);
+  const outcomes = new Map([
+    ["completed", "Завършен"],
+    ["failed", "Неуспешен"],
+    ["waiting_confirmation", "Чака потвърждение"],
+  ]);
+  const origin = origins.get(receipt.origin);
+  const outcome = outcomes.get(receipt.outcome);
+  if (!origin || !outcome) return;
+  const planner = receipt.planner;
+  const provider = new Map([["vertex-gemini", "Vertex Gemini"], ["gemini", "Gemini"], ["openai", "OpenAI"]]).get(planner?.provider);
+  const model = planner?.modelReported === true && provider && typeof planner.reportedModel === "string" &&
+    /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u.test(planner.reportedModel) ? planner.reportedModel : null;
+  const plannerStatus = new Map([["completed", "Планът върнат"], ["failed", "Планът не е върнат"], ["not_used", "Без AI планиране"]]).get(planner?.status);
+  const line = document.createElement("div");
+  line.className = "ai-response-source code-read-execution-receipt";
+  line.setAttribute("aria-label", chatText("Изпълнение на инструмент"));
+  line.textContent = [
+    chatText(origin),
+    plannerStatus && chatText(plannerStatus),
+    provider,
+    model || (planner?.status === "completed" ? chatText("Моделът не е потвърден от доставчика") : ""),
+    Number.isInteger(planner?.adapterAttempts) && planner.adapterAttempts >= 1 && planner.adapterAttempts <= 4
+      ? chatText("Опити на адаптера") + ": " + planner.adapterAttempts : "",
+    receipt.tool === "github-read" ? "GitHub Read" : chatText("Инструментът не е потвърден"),
+    chatText(outcome),
+    receipt.taskId,
+  ].filter(Boolean).join(" · ");
+  turn.insertBefore(line, turn.querySelector(".message-actions") || null);
+}
+
 function cleanNextStep(value) {
   if (typeof value !== "string") return "";
   return value
@@ -5710,6 +5753,9 @@ async function sendMessage({
             parsed.data?.model,
             parsed.data?.linkedProjectContext,
           );
+          if (parsed.data?.mode === "verified-tool-output" && parsed.data.executionReceipt) {
+            showCodeReadExecutionReceipt(responseBubble, parsed.data.executionReceipt);
+          }
           if (privateRepositoryTurn) continue;
           showAnswerSources(responseBubble, parsed.data?.sources);
           if (interaction?.mode !== "work" && parsed.data?.mode !== "avatar-drive") offerTodos(responseBubble, fullText);

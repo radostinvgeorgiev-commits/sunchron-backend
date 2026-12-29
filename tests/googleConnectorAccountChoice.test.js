@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import express from "express";
 import request from "supertest";
 import {
@@ -19,6 +20,10 @@ import {
   googleAccountKey,
   hasSession,
   finishGoogleConnection,
+  googleFetch,
+  listDriveFiles,
+  decryptGoogleSession,
+  encryptGoogleSession,
 } from "../src/services/googleDriveService.js";
 import { createFirestoreOAuthSessionStore } from "../src/services/firestoreOAuthSessionStore.js";
 import { createGoogleConnectorAccountRouter } from "../src/routes/googleDriveRouter.js";
@@ -286,6 +291,7 @@ test("same exact subject renewal carries selection, partial denial stays unavail
     },
   );
   assert.ok(partial);
+  assert.equal((await listGoogleConnectorAccounts(owner)).selectedGrantState, "no-data-scope");
   await assert.rejects(getLatestGoogleSessionId(), {
     code: "GOOGLE_RESTORE_INCOMPLETE",
   });
@@ -507,4 +513,261 @@ test("race: another selection or revoke between read and connector lookup does n
     code: "GOOGLE_RESTORE_INCOMPLETE",
   });
   assert.equal((await listGoogleConnectorAccounts(owner)).state, "blocked");
+});
+
+// Stage12C reconstruction: fully synthetic encrypted grants and token responses.
+const subjectHash = sub => createHash("sha256").update(JSON.stringify(["test-client", sub])).digest("hex");
+const ownerKey = () => googleAccountKey(owner.memoryOwnerId);
+const withoutYoutube = baseScopes.split(/\s+/u).filter(scope => scope !== GOOGLE_EXTRA_SCOPES.youtube).join(" ");
+const tokenWithClaims = (overrides = {}) => ["a", Buffer.from(JSON.stringify({
+  iss: "accounts.google.com", aud: "test-client", sub: "subject-a", email: "personal@example.test", email_verified: true, ...overrides,
+})).toString("base64url"), "s"].join(".");
+async function grantSnapshot(f, id) { const row = await f.store.getVersion(id); return { row, grant: decryptGoogleSession(row.payload) }; }
+async function replaceGrant(f, id, patch) {
+  const { row, grant } = await grantSnapshot(f, id);
+  await f.store.set(id, encryptGoogleSession({ ...grant, ...patch }), { updateTime: row.updateTime });
+}
+async function selectTemporaryForFixture(f, id, sub) {
+  const row = await f.store.getVersion(id);
+  await f.store.setConnectorChoice(ownerKey(), {}, { state: "selected", subjectKey: subjectHash(sub), sessionId: id, updatedAt: new Date().toISOString() }, undefined, { id, updateTime: row.updateTime });
+}
+const tokenReply = data => Response.json(data);
+const selectedView = () => listGoogleConnectorAccounts(owner);
+const requirePending = () => assert.rejects(getLatestGoogleSessionId(), { code: "GOOGLE_RESTORE_INCOMPLETE" });
+const readCalendar = (id, fetchImpl) => googleFetch(id, "https://www.googleapis.com/calendar/v3/calendars/primary/events", {}, fetchImpl, "Calendar");
+
+test("existing temporary selected grant expires honestly; explicit same verified subject durable choice only", async t => {
+  let clock = Date.parse("2026-12-29T00:00:00Z");
+  t.mock.method(Date, "now", () => clock);
+  const f = fixture();
+  const temporary = await createSession(grant("temporary", "subject-a", "personal@example.test", baseScopes, { refresh_token: null, expires_in: 3600 }), owner);
+  const durable = await createSession(grant("durable", "subject-a", "personal@example.test"), owner);
+  const other = await createSession(grant("other", "subject-b", "company@example.test"), owner);
+  await selectTemporaryForFixture(f, temporary, "subject-a");
+  let view = await selectedView();
+  assert.equal(view.selectedGrantState, "temporary"); assert.equal(view.selectedValid, true);
+  assert.equal(view.selectedExpiresAt, "2026-12-29T01:00:00.000Z");
+  assert.equal(await getLatestGoogleSessionId(), temporary);
+  const temporaryChoice = view.candidates.find(row => row.selected);
+  assert.equal(temporaryChoice.refreshability, "access-only");
+  const writes = f.writes.length;
+  await assert.rejects(chooseGoogleConnectorAccount(owner, { choiceId: temporaryChoice.choiceId, expectedRevision: view.revision, consent: true }), { code: "GOOGLE_CONNECTOR_TEMPORARY_GRANT" });
+  assert.equal(f.writes.length, writes);
+  clock += 3540_000;
+  view = await selectedView();
+  assert.equal(view.selectedGrantState, "refresh-window"); assert.equal(view.selectedValid, false);
+  await requirePending();
+  clock += 61_000;
+  view = await selectedView();
+  assert.equal(view.selectedGrantState, "expired-access-only"); assert.equal(view.selectedValid, false);
+  const durableChoice = view.candidates.find(row => row.sameVerifiedSubject);
+  assert.equal(durableChoice.refreshability, "refresh-token-present"); assert.equal(durableChoice.selected, false);
+  assert.equal(view.candidates.find(row => row.label.startsWith("com")).sameVerifiedSubject, false);
+  await requirePending();
+  await chooseGoogleConnectorAccount(owner, { choiceId: durableChoice.choiceId, expectedRevision: view.revision, consent: true });
+  assert.equal(await getLatestGoogleSessionId(), durable);
+  assert.ok(await googleConnectionFor(other, owner));
+});
+
+test("new persistent selection rejects access-only even when same email other verified subject is durable", async () => {
+  const f = fixture();
+  await createSession(grant("temporary", "subject-a", "same@example.test", baseScopes, { refresh_token: " " }), owner);
+  await createSession(grant("durable", "subject-b", "same@example.test"), owner);
+  const view = await selectedView();
+  const temporary = view.candidates.find(row => row.refreshability === "access-only");
+  assert.ok(temporary); assert.equal(view.candidates.length, 2);
+  const before = f.writes.length;
+  await assert.rejects(chooseGoogleConnectorAccount(owner, { choiceId: temporary.choiceId, expectedRevision: view.revision, consent: true }), { code: "GOOGLE_CONNECTOR_TEMPORARY_GRANT" });
+  assert.equal(f.writes.length, before);
+  await requirePending();
+});
+
+test("normal exact selected refresh rotates tokens, preserves omitted identity, and persists pure narrower scope", async () => {
+  const f = await twoAccounts();
+  await chooseGoogleConnectorAccount(owner, await pick("per"));
+  await replaceGrant(f, f.a, { expiresAt: Date.now() - 1 });
+  const prior = await grantSnapshot(f, f.a);
+  const calls = [];
+  await readCalendar(await getLatestGoogleSessionId(), async (url, init) => {
+    calls.push(url);
+    if (calls.length === 1) return tokenReply({ access_token: "synthetic-rotated-access", refresh_token: "synthetic-rotated-refresh", expires_in: 3600, scope: withoutYoutube });
+    assert.equal(init.headers.Authorization, "Bearer synthetic-rotated-access"); return Response.json({ items: [] });
+  });
+  const after = await grantSnapshot(f, f.a);
+  assert.equal(calls.length, 2);
+  assert.equal(after.grant.id_token, prior.grant.id_token);
+  assert.equal(after.grant.scope, withoutYoutube);
+  assert.equal(after.grant.refresh_token, "synthetic-rotated-refresh");
+  assert.equal((await selectedView()).selectedGrantState, "refresh-token-present");
+  assert.equal(await getLatestGoogleSessionId(), f.a);
+  assert.ok(await googleConnectionFor(f.b, owner));
+});
+
+test("explicit refresh identity mismatch and malformed subject/azp never persists or uses bearer", async () => {
+  const cases = [
+    { iss: "https://wrong.invalid" }, { aud: "wrong-client" }, { sub: "different" }, { azp: "wrong-client" },
+    { azp: false }, { azp: "" }, { azp: null }, { azp: 0 }, { sub: 123 }, { sub: "" }, { sub: "   " },
+  ];
+  for (const claims of cases) {
+    const f = await twoAccounts();
+    await chooseGoogleConnectorAccount(owner, await pick("per"));
+    await replaceGrant(f, f.a, { expiresAt: Date.now() - 1 });
+    const before = await f.store.getVersion(f.a); let calls = 0;
+    await assert.rejects(readCalendar(f.a, async () => {
+      calls++; return tokenReply({ access_token: "synthetic-bad", id_token: tokenWithClaims(claims) });
+    }), { code: "GOOGLE_ACCOUNT_MISMATCH" });
+    assert.equal(calls, 1); assert.deepEqual(await f.store.getVersion(f.a), before);
+  }
+});
+
+test("an explicitly empty, null or non-string refresh identity cannot replace an omitted identity", async () => {
+  for (const id_token of ["", null, 123, false, [tokenWithClaims({})]]) {
+    const f = await twoAccounts();
+    await chooseGoogleConnectorAccount(owner, await pick("per"));
+    await replaceGrant(f, f.a, { expiresAt: Date.now() - 1 });
+    const before = await f.store.getVersion(f.a); let calls = 0;
+    await assert.rejects(readCalendar(f.a, async () => {
+      calls++; return tokenReply({ access_token: "synthetic-bad", id_token });
+    }), { code: "GOOGLE_ACCOUNT_MISMATCH" });
+    assert.equal(calls, 1); assert.deepEqual(await f.store.getVersion(f.a), before);
+  }
+});
+
+test("invalid grant or concurrent exact deletion during refresh never rebinds another grant", async () => {
+  for (const removed of [false, true]) {
+    const f = await twoAccounts();
+    await chooseGoogleConnectorAccount(owner, await pick("per"));
+    const otherSame = await createSession(grant("same-subject", "subject-a", "personal@example.test"), owner);
+    await replaceGrant(f, f.a, { expiresAt: Date.now() - 1 });
+    let calls = 0;
+    await assert.rejects(readCalendar(f.a, async () => {
+      calls++;
+      if (removed) { f.deleteGrant(f.a); return tokenReply({ access_token: "synthetic-rotated", expires_in: 3600 }); }
+      return Response.json({ error: "invalid_grant" }, { status: 400 });
+    }), { code: removed ? "GOOGLE_SESSION_PERSISTENCE_FAILED" : "REFRESH_FAILED" });
+    assert.equal(calls, 1); assert.equal(await f.store.getVersion(f.a), null);
+    const view = await selectedView(); assert.equal(view.selectedGrantState, "missing");
+    assert.equal(view.candidates.find(row => row.sameVerifiedSubject).selected, false);
+    await requirePending(); assert.ok(await googleConnectionFor(f.b, owner)); assert.ok(await googleConnectionFor(otherSame, owner));
+  }
+});
+
+test("independent same-subject fence makes exact selected unavailable; same email other subject is not same identity", async () => {
+  const f = await twoAccounts();
+  await chooseGoogleConnectorAccount(owner, await pick("per"));
+  const independent = await createSession(grant("independent", "subject-a", "personal@example.test"), owner);
+  const before = await f.store.getVersion(independent);
+  await createSession(grant("denied", "subject-a", "personal@example.test", "openid email"), owner, { establishFence: true, previousId: independent, previousVersion: before.updateTime });
+  await createSession(grant("same-email", "subject-c", "personal@example.test"), owner);
+  const view = await selectedView();
+  assert.equal(view.selectedGrantState, "fenced");
+  assert.ok(view.candidates.some(row => row.label.startsWith("per") && !row.sameVerifiedSubject));
+  assert.ok(view.candidates.every(row => !row.sameVerifiedSubject));
+  await requirePending();
+});
+
+test("selected exact grant tolerates only one bounded stable same-ID version rotation", async () => {
+  for (const unstable of [false, true]) {
+    const f = await twoAccounts(); await chooseGoogleConnectorAccount(owner, await pick("per"));
+    let reads = 0;
+    const original = f.docStore.get;
+    f.docStore.get = async (...args) => {
+      if (args[1] === f.a && (++reads === 2 || (unstable && reads === 3))) {
+        const row = f.records.get(f.store.collection + "/" + f.a);
+        row.updateTime = new Date(Date.parse(row.updateTime) + 10).toISOString();
+      }
+      return original(...args);
+    };
+    if (unstable) await requirePending(); else assert.equal(await getLatestGoogleSessionId(), f.a);
+    assert.equal(reads, 3);
+  }
+});
+
+test("strict selected row failure is unknown and blocks choice; wrong verified subject is invalid identity", async () => {
+  const f = await twoAccounts(); await chooseGoogleConnectorAccount(owner, await pick("per"));
+  const original = f.docStore.get;
+  f.docStore.get = async (...args) => { if (args[1] === f.a) throw Error("synthetic read outage"); return original(...args); };
+  let view = await selectedView(); assert.equal(view.selectedGrantState, "unknown"); assert.equal(view.selectedValid, false);
+  const alternate = view.candidates.find(row => row.label.startsWith("com"));
+  const before = f.writes.length;
+  await assert.rejects(chooseGoogleConnectorAccount(owner, { choiceId: alternate.choiceId, expectedRevision: view.revision, consent: true }), { code: "GOOGLE_RESTORE_INCOMPLETE" });
+  assert.equal(f.writes.length, before); await requirePending();
+  f.docStore.get = original;
+  await replaceGrant(f, f.a, { id_token: tokenWithClaims({ sub: "wrong-subject" }) });
+  view = await selectedView(); assert.equal(view.selectedGrantState, "invalid-identity");
+  assert.doesNotMatch(JSON.stringify(view), /synthetic-refresh|wrong-subject|subject-a|personal@example.test/u);
+  assert.ok(!JSON.stringify(view).includes(f.a)); await requirePending();
+});
+
+test("explicit no-data and empty refresh scope persist actual decline without using bearer", async () => {
+  for (const scope of ["openid email", ""]) {
+    const f = await twoAccounts(); await chooseGoogleConnectorAccount(owner, await pick("per"));
+    await replaceGrant(f, f.a, { expiresAt: Date.now() - 1 });
+    let calls = 0;
+    await assert.rejects(readCalendar(f.a, async () => { calls++; return tokenReply({ access_token: "synthetic-narrowed", scope, expires_in: 3600 }); }), { code: "GOOGLE_SCOPE_REQUIRED" });
+    assert.equal(calls, 1); assert.equal((await grantSnapshot(f, f.a)).grant.scope, scope);
+    assert.equal((await selectedView()).selectedGrantState, "no-data-scope"); await requirePending();
+  }
+});
+
+test("malformed initial subject or explicit falsy azp excluded; valid aliases and numeric-looking string subject accepted", async () => {
+  const f = fixture();
+  const bad = [{ azp: false }, { azp: "" }, { azp: null }, { azp: 0 }, { sub: 1 }, { sub: "" }, { sub: " " }];
+  for (const [i, claims] of bad.entries()) {
+    const id = await createSession(grant("bad-" + i, "subject-a", "bad@example.test", baseScopes, { id_token: tokenWithClaims(claims) }), owner);
+    assert.equal(await googleConnectionFor(id, owner), null);
+  }
+  const arrayId = await createSession(grant("bad-array", "subject-a", "bad@example.test", baseScopes, { id_token: [tokenWithClaims({})] }), owner);
+  assert.equal(await googleConnectionFor(arrayId, owner), null);
+  for (const [i, claims] of [{ sub: "123" }, { sub: "valid-a", azp: "test-client" }, { sub: "valid-b", iss: "https://accounts.google.com" }].entries()) {
+    const id = await createSession(grant("good-" + i, "subject-a", "good@example.test", baseScopes, { id_token: tokenWithClaims(claims) }), owner);
+    assert.ok(await googleConnectionFor(id, owner));
+  }
+  assert.equal((await selectedView()).candidates.length, 3);
+});
+
+test("normal explicit refreshed identity with valid issuer alias and exact subject succeeds", async () => {
+  const f = await twoAccounts(); await chooseGoogleConnectorAccount(owner, await pick("per"));
+  await replaceGrant(f, f.a, { expiresAt: Date.now() - 1 });
+  let calls = 0;
+  const identity = tokenWithClaims({ iss: "https://accounts.google.com" });
+  await readCalendar(f.a, async () => ++calls === 1
+    ? tokenReply({ access_token: "synthetic-new", expires_in: 3600, id_token: identity }) : Response.json({ items: [] }));
+  assert.equal(calls, 2); assert.equal((await grantSnapshot(f, f.a)).grant.id_token, identity);
+});
+
+test("widened refresh bearer cannot reach Drive, persist or alter exact selection", async () => {
+  const f = await twoAccounts(); await chooseGoogleConnectorAccount(owner, await pick("per"));
+  await replaceGrant(f, f.a, { expiresAt: Date.now() - 1, scope: withoutYoutube });
+  const before = await f.store.getVersion(f.a); let calls = 0;
+  await assert.rejects(listDriveFiles(await getLatestGoogleSessionId(), async () => {
+    calls++; return tokenReply({ access_token: "synthetic-widened", scope: withoutYoutube + " " + GOOGLE_EXTRA_SCOPES.drive, expires_in: 3600 });
+  }), { code: "GOOGLE_RESTORE_INCOMPLETE" });
+  assert.equal(calls, 1); assert.deepEqual(await f.store.getVersion(f.a), before);
+  assert.equal(await getLatestGoogleSessionId(), f.a);
+});
+
+test("forced same-subject restoration persists genuine narrowing but refuses old scope claim", async () => {
+  const f = await twoAccounts(); await chooseGoogleConnectorAccount(owner, await pick("per"));
+  let calls = 0;
+  await assert.rejects(restoreGoogleSignInConnection(grant("signin", "subject-a", "personal@example.test", baseScopes, { refresh_token: null }), owner, { fetchImpl: async () => {
+    calls++; return tokenReply({ access_token: "synthetic-narrowed", scope: withoutYoutube, expires_in: 3600 });
+  } }), { code: "GOOGLE_RESTORE_INCOMPLETE" });
+  assert.equal(calls, 1); assert.equal((await grantSnapshot(f, f.a)).grant.scope, withoutYoutube);
+  assert.equal(await getLatestGoogleSessionId(), f.a); assert.ok(await googleConnectionFor(f.b, owner));
+});
+
+test("strict version differentiates existing unversioned selected row from missing", async () => {
+  const f = await twoAccounts(); await chooseGoogleConnectorAccount(owner, await pick("per"));
+  f.records.get(f.store.collection + "/" + f.a).updateTime = null;
+  assert.equal(await f.store.getVersion(f.a), null);
+  await assert.rejects(f.store.getVersion(f.a, { strict: true }), { code: "OAUTH_SESSION_STORAGE_UNAVAILABLE" });
+  let view = await selectedView(); assert.equal(view.selectedGrantState, "unknown");
+  const before = f.writes.length;
+  const alternate = view.candidates.find(row => row.label.startsWith("com"));
+  await assert.rejects(chooseGoogleConnectorAccount(owner, { choiceId: alternate.choiceId, expectedRevision: view.revision, consent: true }), { code: "GOOGLE_RESTORE_INCOMPLETE" });
+  assert.equal(f.writes.length, before); await requirePending();
+  f.deleteGrant(f.a);
+  assert.equal(await f.store.getVersion(f.a, { strict: true }), null);
+  view = await selectedView(); assert.equal(view.selectedGrantState, "missing");
 });

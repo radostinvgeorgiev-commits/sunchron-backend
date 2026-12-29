@@ -398,11 +398,12 @@ function googleSubject(session) {
 
 function verifiedGrantIdentity(session) {
   try {
-    const claims = JSON.parse(Buffer.from(String(session?.id_token || "").split(".")[1], "base64url").toString("utf8"));
+    if (typeof session?.id_token !== "string" || !session.id_token.trim()) return null;
+    const claims = JSON.parse(Buffer.from(session.id_token.split(".")[1], "base64url").toString("utf8"));
     const clientId = String(process.env.GOOGLE_CLIENT_ID || "").trim();
-    if (!clientId || !claims.sub || !["accounts.google.com", "https://accounts.google.com"].includes(claims.iss) ||
-        claims.aud !== clientId || (claims.azp && claims.azp !== clientId)) return null;
-    return { subject: String(claims.sub), clientId };
+    if (!clientId || typeof claims.sub !== "string" || !claims.sub.trim() || !["accounts.google.com", "https://accounts.google.com"].includes(claims.iss) ||
+        claims.aud !== clientId || (Object.hasOwn(claims, "azp") && claims.azp !== clientId)) return null;
+    return { subject: claims.sub, clientId };
   } catch {
     return null;
   }
@@ -1337,12 +1338,23 @@ async function refreshSessionOnce(id, fetchImpl = fetch, force = false) {
       "REFRESH_FAILED",
     );
   }
-  if (force && data.id_token && !sameVerifiedGrant(session, { id_token: data.id_token }))
+  if (Object.hasOwn(data, "id_token") && !sameVerifiedGrant(session, { id_token: data.id_token }))
     throw new GoogleDriveError("Google профилът не съвпада.", 409, "GOOGLE_ACCOUNT_MISMATCH");
-  if (force && data.scope && !coversScopes(session.scope, data.scope))
+  const scopeReturned = Object.hasOwn(data, "scope");
+  if (scopeReturned && typeof data.scope !== "string")
     throw new GoogleDriveError("Google разрешенията не могат да бъдат потвърдени.", 503, "GOOGLE_RESTORE_INCOMPLETE");
-  Object.assign(session, data, {
-    refresh_token: data.refresh_token || session.refresh_token,
+  const previousScopes = grantedScopes(session.scope);
+  const returnedScopes = scopeReturned ? grantedScopes(data.scope) : previousScopes;
+  if ([...returnedScopes].some(scope => !previousScopes.has(scope)))
+    throw new GoogleDriveError("Google върна непотвърдени разрешения.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+  const forceNarrowed = force && scopeReturned && !coversScopes(data.scope, session.scope);
+  const effectiveScope = scopeReturned ? [...returnedScopes].join(" ") : session.scope;
+  Object.assign(session, {
+    access_token: data.access_token,
+    ...(typeof data.token_type === "string" ? { token_type: data.token_type } : {}),
+    ...(Object.hasOwn(data, "id_token") ? { id_token: data.id_token } : {}),
+    ...(effectiveScope !== undefined ? { scope: effectiveScope } : {}),
+    refresh_token: typeof data.refresh_token === "string" && data.refresh_token.trim() ? data.refresh_token : session.refresh_token,
     expiresAt: Date.now() + Number(data.expires_in || 3600) * 1000,
   });
   try {
@@ -1369,6 +1381,9 @@ async function refreshSessionOnce(id, fetchImpl = fetch, force = false) {
   }
   if (!(await activeConsentGrant(id, session)))
     throw new GoogleDriveError("Google разрешенията са променени.", 409, "GOOGLE_RECONNECT_REQUIRED");
+  if (forceNarrowed) throw new GoogleDriveError("Google разрешенията не могат да бъдат потвърдени.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+  if (scopeReturned && verifiedGrantIdentity(session) && !hasGoogleDataScope(session.scope))
+    throw new GoogleDriveError("Google разрешенията за данни вече не са налични.", 403, "GOOGLE_SCOPE_REQUIRED");
   return session.access_token;
 }
 
@@ -1615,71 +1630,91 @@ function verifiedGoogleLabel(session, subjectKey) {
   } catch { /* No label can authorize a subject. */ }
   return `Google профил · ${subjectKey.slice(0, 8)}`;
 }
-function eligibleConnectorSession(session, id, key, state) {
+const storedRefreshToken = session => typeof session?.refresh_token === "string" && Boolean(session.refresh_token.trim());
+function connectorSessionState(session, id, key, state, expectedSubject = null) {
   const subjectKey = grantSubjectKey(session);
+  if (!session || session.accountKey !== key || !subjectKey || (expectedSubject && subjectKey !== expectedSubject)) return { state: "invalid-identity" };
   const fence = state?.entries?.[subjectKey];
-  return session?.accountKey === key && subjectKey && !isLinkedSession(session) && !linkedGrantKind(session.scope) &&
-    session.access_token && hasGoogleDataScope(session.scope) &&
-    (session.refresh_token || session.expiresAt > Date.now()) &&
-    (!fence || fence === id) ? subjectKey : "";
+  if (fence && fence !== id) return { state: "fenced", subjectKey };
+  if (isLinkedSession(session) || linkedGrantKind(session.scope) || !session.access_token || !hasGoogleDataScope(session.scope)) return { state: "no-data-scope", subjectKey };
+  if (storedRefreshToken(session)) return { state: "refresh-token-present", subjectKey };
+  const expiresAt = Number(session.expiresAt);
+  const now = Date.now();
+  const availability = expiresAt > now + 60_000 ? "temporary" : expiresAt > now ? "refresh-window" : "expired-access-only";
+  return { state: availability, subjectKey,
+    ...(Number.isFinite(expiresAt) && Math.abs(expiresAt) <= 8.64e15 ? { expiresAt: new Date(expiresAt).toISOString() } : {}) };
 }
-async function connectorGrantVersion(store, id, key, state) {
+const connectorEligible = report => ["refresh-token-present", "temporary"].includes(report?.state);
+async function connectorGrantReport(store, id, key, state, expectedSubject = null) {
   try {
-    const row = await store.getVersion(id);
-    if (!row?.updateTime || row.payload.accountKey !== key) return null;
+    const row = await store.getVersion(id, { strict: true });
+    if (!row) return { state: "missing" };
+    if (!row.updateTime) return { state: "unknown" };
+    if (row.payload.accountKey !== key) return { state: "invalid-identity" };
     const session = decryptGoogleSession(row.payload);
-    const subjectKey = eligibleConnectorSession(session, id, key, state);
-    if (!subjectKey) return null;
-    return { id, subjectKey, updateTime: row.updateTime, label: verifiedGoogleLabel(session, subjectKey),
-      choiceId: crypto.createHash("sha256").update(JSON.stringify([key, subjectKey, id, row.updateTime])).digest("hex") };
-  } catch {
-    throw new GoogleDriveError("Google връзката временно не може да бъде проверена.", 503, "GOOGLE_RESTORE_INCOMPLETE");
-  }
+    const report = connectorSessionState(session, id, key, state, expectedSubject);
+    if (!connectorEligible(report)) return report;
+    return { ...report, id, updateTime: row.updateTime, label: verifiedGoogleLabel(session, report.subjectKey),
+      choiceId: crypto.createHash("sha256").update(JSON.stringify([key, report.subjectKey, id, row.updateTime])).digest("hex") };
+  } catch { return { state: "unknown" }; }
+}
+async function connectorGrantVersion(store, id, key, state, expectedSubject = null) {
+  const report = await connectorGrantReport(store, id, key, state, expectedSubject);
+  if (report.state === "unknown") throw new GoogleDriveError("Google връзката временно не може да бъде проверена.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+  return connectorEligible(report) ? report : null;
 }
 async function connectorChoices(owner) {
   const key = connectorOwnerKey(owner);
   const store = getFirestoreSessionStore();
   const state = await consentState(key);
+  const choice = state?.connectorChoice;
   const indexed = await store.listForAccount(key, 1000);
   if (!indexed.complete) return connectorChoiceRequired();
-  // Read only decrypted records from this tenant. Group by verified subject,
-  // and show at most one current eligible main per subject. The opaque
-  // choice handle includes its exact version, so a change requires refresh.
-  const candidates = new Map();
+  const preferred = new Map();
   for (const { id, payload } of indexed.rows) {
+    if (choice?.state === "selected" && id === choice.sessionId) continue;
     let candidate;
     try {
       const session = decryptGoogleSession(payload);
-      const subject = eligibleConnectorSession(session, id, key, state);
-      if (!subject) continue;
-      if (candidates.has(subject) && id !== state?.connectorChoice?.sessionId) continue;
-      candidate = await connectorGrantVersion(store, id, key, state);
+      const report = connectorSessionState(session, id, key, state);
+      if (!connectorEligible(report)) continue;
+      const previous = preferred.get(report.subjectKey);
+      if (previous?.state === "refresh-token-present" || (previous && report.state === "temporary")) continue;
+      candidate = await connectorGrantVersion(store, id, key, state, report.subjectKey);
     } catch (error) {
       if (error instanceof GoogleDriveError && error.code === "GOOGLE_RESTORE_INCOMPLETE") throw error;
       continue;
     }
-    if (candidate && (!candidates.has(candidate.subjectKey) || candidate.id === state?.connectorChoice?.sessionId)) candidates.set(candidate.subjectKey,candidate);
-    if (candidates.size > 32) return connectorChoiceRequired();
+    if (candidate) preferred.set(candidate.subjectKey, candidate);
+    if (preferred.size > 32) return connectorChoiceRequired();
   }
+  const selected = choice?.state === "selected" ? await connectorGrantReport(store, choice.sessionId, key, state, choice.subjectKey) : null;
+  const candidates = [...preferred.values()].filter(row => !connectorEligible(selected) || row.subjectKey !== selected.subjectKey || (selected.state === "temporary" && row.state === "refresh-token-present"));
+  if (connectorEligible(selected)) candidates.unshift(selected);
+  if (candidates.length > 32) return connectorChoiceRequired();
   const final = await consentState(key);
   if (connectorRevision(final) !== connectorRevision(state)) return connectorChoiceRequired();
-  const choice = state?.connectorChoice;
-  return { key, store, state, candidates: [...candidates.values()], choice };
+  return { key, store, state, candidates, choice, selected };
 }
 export async function listGoogleConnectorAccounts(owner) {
-  const { state, candidates, choice } = await connectorChoices(owner);
+  const { state, candidates, choice, selected } = await connectorChoices(owner);
   return { revision: connectorRevision(state), state: choice?.state || "unset",
-    selectedValid: Boolean(choice?.state === "selected" && candidates.some(row => row.id === choice.sessionId && row.subjectKey === choice.subjectKey)),
+    selectedValid: Boolean(connectorEligible(selected)), selectedGrantState: selected?.state || null,
+    ...(selected?.expiresAt ? { selectedExpiresAt: selected.expiresAt } : {}),
     candidates: candidates.map(row => ({ choiceId: row.choiceId, label: row.label,
-      selected: choice?.state === "selected" && choice.sessionId === row.id })) };
+      selected: choice?.state === "selected" && choice.sessionId === row.id,
+      sameVerifiedSubject: choice?.state === "selected" && choice.subjectKey === row.subjectKey,
+      refreshability: row.state === "refresh-token-present" ? "refresh-token-present" : "access-only",
+      ...(row.expiresAt ? { expiresAt: row.expiresAt } : {}) })) };
 }
 export async function chooseGoogleConnectorAccount(owner, { choiceId, expectedRevision, consent } = {}) {
   if (consent !== true || typeof choiceId !== "string" || !CONNECTOR_SUBJECT_KEY.test(choiceId))
     throw new GoogleDriveError("Избери и потвърди точния Google профил.", 400, "GOOGLE_CHOICE_INVALID");
-  const { key, store, state, candidates } = await connectorChoices(owner);
-  if (expectedRevision !== connectorRevision(state)) return connectorChoiceRequired();
+  const { key, store, state, candidates, selected } = await connectorChoices(owner);
+  if (expectedRevision !== connectorRevision(state) || selected?.state === "unknown") return connectorChoiceRequired();
   const candidate = candidates.find(row => row.choiceId === choiceId);
   if (!candidate) return connectorChoiceRequired();
+  if (candidate.state !== "refresh-token-present") throw new GoogleDriveError("Този Google профил има само временно разрешение. За постоянна връзка потвърди същия Google профил с наличните разрешения, без да добавяш нови.", 409, "GOOGLE_CONNECTOR_TEMPORARY_GRANT");
   const choice = { state: "selected", subjectKey: candidate.subjectKey, sessionId: candidate.id, updatedAt: new Date().toISOString() };
   try { await store.setConnectorChoice(key, state?.entries || {}, choice, state?.updateTime, candidate); }
   catch { return connectorChoiceRequired(); }
@@ -1719,16 +1754,23 @@ export async function getLatestGoogleSessionId() {
   }
   if (choice.state !== "selected" || resolvePersistenceBackend() !== "firestore") return connectorChoiceRequired();
   const store = getFirestoreSessionStore();
-  const selected = await connectorGrantVersion(store, choice.sessionId, key, state);
-  if (!selected || selected.subjectKey !== choice.subjectKey) return connectorChoiceRequired();
+  const selected = await connectorGrantVersion(store, choice.sessionId, key, state, choice.subjectKey);
+  if (!selected) return connectorChoiceRequired();
   // Re-read selection and grant across asynchronous reads. An explicit
   // switch/revoke or concurrent consent/storage change cannot fall through.
   const finalState = await consentState(key);
-  const finalGrant = await connectorGrantVersion(store, choice.sessionId, key, finalState);
+  const finalGrant = await connectorGrantVersion(store, choice.sessionId, key, finalState, choice.subjectKey);
   const lastState = await consentState(key);
-  if (!finalState || finalState.updateTime !== state.updateTime || lastState?.updateTime !== state.updateTime ||
-      finalGrant?.updateTime !== selected.updateTime || finalGrant?.subjectKey !== choice.subjectKey)
+  if (!finalState || finalState.updateTime !== state.updateTime || lastState?.updateTime !== state.updateTime || !finalGrant)
     return connectorChoiceRequired();
+  // A concurrent refresh may change only this exact selected grant version.
+  // Allow one bounded same-ID, same-subject recheck, never another grant.
+  if (finalGrant.updateTime !== selected.updateTime) {
+    const rechecked = await connectorGrantVersion(store, choice.sessionId, key, lastState, choice.subjectKey);
+    const endState = await consentState(key);
+    if (!rechecked || rechecked.updateTime !== finalGrant.updateTime || endState?.updateTime !== state.updateTime)
+      return connectorChoiceRequired();
+  }
   return choice.sessionId;
 }
 

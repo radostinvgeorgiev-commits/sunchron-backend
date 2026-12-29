@@ -66,6 +66,46 @@ Loopback callback работи само когато браузърът и CLI �
 При Antigravity първо провери поддържаните OAuth client/redirect настройки;
 Gemini CLI конфигурацията не е доказателство за Antigravity end-to-end.
 
+## Настройка на Antigravity App (само за собственика)
+
+По живата проба на `Antigravity 2.43.1` (`#968`):
+
+- `client_id`: **`synchron-antigravity`** (owner-only, аналогично на Claude —
+  отказ `403` за `member` и `tester` при вход, издаване/смяна на код,
+  подновяване и използване на токен).
+- Точен callback: **`https://antigravity.google/oauth-callback`** (с тире).
+  Други адреси — включително Remote Agents
+  `https://antigravity.google.com/oauth/callback`, `http://`, порт, query,
+  hash, наклонена черта накрая и поддомейни — се отхвърлят.
+- Cross-host issuer: `https://cloudaicore.com` с resource
+  `https://novariumai.com/mcp` (публичен PKCE `S256` без `clientSecret`).
+- Обхват на `synchron:read`: 15 read/status инструмента (включително
+  личния контекст, запазените разговори, задачите и `run_novarium_self_test`,
+  който прави реални заявки към модели).
+
+Регистрация в `MCP_GOOGLE_OAUTH_CLIENTS` (запази съществуващия запис за
+`synchron-gemini-cli` непроменен; таванът е 2 записа):
+
+```json
+{
+  "client_id": "synchron-antigravity",
+  "client_name": "Antigravity",
+  "redirect_uris": ["https://antigravity.google/oauth-callback"],
+  "scope": "synchron:read offline_access"
+}
+```
+
+### Ред за връщане назад (Rollback)
+
+1. Отнеми grant-а на `synchron-antigravity` от NovariumAI → Разрешения.
+2. Потвърди `401` на `/mcp` и отказано подновяване (`invalid_grant`).
+3. Махни записа `synchron-antigravity` от `MCP_GOOGLE_OAUTH_CLIENTS` (без да
+   пипаш `synchron-gemini-cli`).
+4. При нужда направи revert на PR-а.
+
+*(Махането на записа от `env` само по себе си НЕ спира вече издаден токен или
+refresh token — затова първата стъпка винаги е отнемане на grant-а.)*
+
 ## Проверки преди приемане
 
 1. `Connected` и `tools/list` доказват само discovery. Runtime статусът е публичен.

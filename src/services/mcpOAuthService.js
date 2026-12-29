@@ -577,10 +577,16 @@ function isAllowedOpenAiClientId(value) {
 
 // Public native clients have no client secret. Each callback and scope must be
 // explicitly registered by the operator; PKCE and browser consent still apply.
+export const ANTIGRAVITY_CLIENT_ID = "synchron-antigravity";
+export const ANTIGRAVITY_APP_CALLBACK =
+  "https://antigravity.google/oauth-callback";
 export const GOOGLE_AGENT_CLIENT_IDS = Object.freeze([
   "synchron-gemini-cli",
-  "synchron-antigravity",
+  ANTIGRAVITY_CLIENT_ID,
 ]);
+export function isAntigravityClientId(clientId) {
+  return String(clientId || "") === ANTIGRAVITY_CLIENT_ID;
+}
 
 export const CLAUDE_CLIENT_ID = "novariumai-claude";
 // The old name stays valid for connectors that were added with it.
@@ -617,6 +623,13 @@ function assertClientAllowedForRole(clientId, role, code = "access_denied") {
   if (isClaudeClientId(clientId) && role !== "owner") {
     throw new McpOAuthError(
       "Claude е достъпен само за собственика на NovariumAI.",
+      403,
+      code,
+    );
+  }
+  if (isAntigravityClientId(clientId) && role !== "owner") {
+    throw new McpOAuthError(
+      "Antigravity е достъпен само за собственика на NovariumAI.",
       403,
       code,
     );
@@ -659,6 +672,10 @@ function registeredGoogleAgentClient(clientId, env) {
       return null;
     for (const value of client.redirect_uris) {
       if (typeof value !== "string") return null;
+      if (isAntigravityClientId(clientId)) {
+        if (value !== ANTIGRAVITY_APP_CALLBACK) return null;
+        continue;
+      }
       const url = new URL(value);
       const loopback = ["127.0.0.1", "localhost"].includes(url.hostname);
       if (
@@ -1963,6 +1980,7 @@ export async function exchangeMcpAuthorizationCode(
       "invalid_grant",
     );
   }
+  assertClientAllowedForRole(payload.clientId, payload.role, "invalid_grant");
   const verifier = String(input?.code_verifier || "");
   if (!/^[A-Za-z0-9._~-]{43,128}$/u.test(verifier)) {
     throw new McpOAuthError("Невалиден PKCE verifier.", 400, "invalid_grant");

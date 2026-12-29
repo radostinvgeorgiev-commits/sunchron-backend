@@ -285,7 +285,7 @@ import {
 } from "../services/taskConfirmationService.js";
 import { createTaskConfirmation } from "../services/confirmationService.js";
 import { isVagueCodeChangeAsk, isVagueCodeTask } from "../services/vagueCodeTask.js";
-import { orchestrateTask } from "../services/taskOrchestratorService.js";
+import { buildCodeReadExecutionReceipt, orchestrateTask } from "../services/taskOrchestratorService.js";
 import {
   asksForOwnMail,
   excludesMail,
@@ -4320,6 +4320,8 @@ router.post("/chat", async (req, res) => {
       mode: "verified-tool-output", avatarContractVersion: directRead.contractVersion,
       capabilities: readRequests.map(({ capability }) => capability),
       task: result.task,
+      ...(isOwnerAccount && ownerToolsAllowed && readRequests.length === 1 && readRequests[0].capability === "code.read"
+        ? { executionReceipt: buildCodeReadExecutionReceipt(result, { origin: "direct" }) } : {}),
       ...getConversationPersistenceMetadata(persisted),
     });
     res.end();
@@ -6294,6 +6296,8 @@ router.post("/chat", async (req, res) => {
       task: taskResult,
       ...(taskRunId ? { taskRunId } : {}),
       mode: "verified-tool-output",
+      ...(isOwnerAccount && ownerToolsAllowed && taskExecution.executionReceipt
+        ? { executionReceipt: taskExecution.executionReceipt } : {}),
       memoryAvailable,
       ...getConversationPersistenceMetadata(conversationPersisted),
     });

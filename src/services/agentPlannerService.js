@@ -210,7 +210,7 @@ function sanitizeCloudBuildInput(call, originalMessage) {
 // the read in the current user turn and dispatch the existing exact main
 // SHA operation. This does not select a tool: an actual code.read plan is
 // still required. Other questions keep their existing routing.
-function asksForLatestProjectRevision(message) {
+export function asksForLatestProjectRevision(message) {
   const text = typeof message === "string" ? message.trim() : "";
   return /^(?:коя\s+ревизия\s+беше\s+добавена\s+най[ -]скоро\s+в\s+(?:нашия\s+)?проект(?:а)?|коя\s+е\s+(?:последната|най-новата)\s+ревизия\s+(?:на|в)\s+(?:нашия\s+)?проект(?:а)?|what\s+is\s+the\s+(?:latest|most\s+recent)\s+revision\s+(?:of|in)\s+(?:our|the)\s+project)\s*[?!.]?$/iu.test(text);
 }

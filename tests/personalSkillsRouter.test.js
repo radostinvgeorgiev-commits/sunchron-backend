@@ -792,3 +792,103 @@ test("a partial due-worker finish and lease retry preserve the later job's pinne
   const fresh = await get(link(subsequent.result)).expect(200);
   assert.equal(createHash("sha256").update(fresh.text,"utf8").digest("hex"),subsequent.result.artifacts[0].sha256);
 });
+
+test("owner and member accountant previews bind exact CSV bytes; only explicit manual run produces private verified artifacts", async t => {
+  const { app, service } = fixture({ ownerProfile: "alice" });
+  const api = request(app);
+  const external = t.mock.method(globalThis, "fetch", async () => { throw Error("No external calls"); });
+  const previewPath = "/api/personal-skills/assistant/preview";
+  const preparePath = "/api/personal-skills/assistant/prepare";
+  const send = (host, who, path, body) => api.post(path)
+    .set("X-Test-Profile", who).set("Host", host)
+    .set("X-Forwarded-Proto", "https").set("Origin", "https://" + host)
+    .set("Sec-Fetch-Site", "same-origin").send(body);
+  const base = {
+    workflow: "accountant/reconcile-csv",
+    input: {
+      sourceName: "private-fixture.csv",
+      csv: "\uFEFFreference,expected,actual,currency\r\nprivate-fixture-A,47.31,46.01,EUR\r\nprivate-fixture-B,1.02,1.02,EUR\r\n",
+    },
+    permissions: [],
+    timezone: "Europe/Sofia",
+    idempotencyKey: "accountant-preview-test-001",
+  };
+  await api.post(previewPath).send(base).expect(401);
+  for (const [host, who] of [["cloudaicore.com", "alice"], ["novariumai.com", "bob"]]) {
+    const other = who === "alice" ? "bob" : "alice";
+    await send(host, who, previewPath, { ...base, permissions: ["calendar.read"] }).expect(400);
+    await send(host, who, previewPath, {
+      ...base, input: { ...base.input, csv: "reference,expected,actual,currency\ninvalid,=2,3,EUR" },
+    }).expect(400);
+    const response = await send(host, who, previewPath, base).expect(200);
+    const preview = response.body.proposal;
+    assert.equal(response.headers["cache-control"], "no-store");
+    assert.equal(preview.workflow, base.workflow);
+    assert.equal(preview.artifactType, "text/csv");
+    assert.equal(preview.schedule, "manual");
+    assert.equal(preview.status, "awaiting-confirmation");
+    assert.equal(preview.requiresConfirmation, true);
+    assert.equal(preview.costUnits, 0);
+    assert.equal(preview.maximumUnits, 0);
+    assert.deepEqual(preview.permissions, []);
+    assert.match(preview.previewDigest, /^[a-f0-9]{64}$/u);
+    assert.doesNotMatch(response.text, /private-fixture|47\.31|46\.01/u);
+    assert.deepEqual(await service.list(who), []);
+
+    const req = { ...base, confirmed: true, previewDigest: preview.previewDigest };
+    const mismatch = async (payload, profile = who) => {
+      const result = await send(host, profile, preparePath, payload).expect(400);
+      assert.equal(result.body.code, "CONSUMER_ASSISTANT_PREVIEW_MISMATCH");
+      assert.doesNotMatch(result.text, /private-fixture|47\.31|46\.01/u);
+    };
+    await send(host, who, preparePath, { ...req, confirmed: false }).expect(400);
+    await mismatch(req, other);
+    await mismatch({ ...req, idempotencyKey: "different-preview-nonce-002" });
+    await mismatch({ ...req, input: { ...base.input, csv: base.input.csv.replace("46.01", "46.02") } });
+    await mismatch({ ...req, input: { ...base.input, csv: base.input.csv.replaceAll("\r\n", "\n") } });
+    await mismatch({ ...req, input: { ...base.input, sourceName: "changed.csv" } });
+    await mismatch({ ...req, previewDigest: "f".repeat(64) });
+    assert.deepEqual(await service.list(who), []);
+
+    const job = (await send(host, who, preparePath, req).expect(201)).body.job;
+    assert.equal(job.status, "ready");
+    assert.equal(job.schedule, "manual");
+    assert.equal(job.nextRunAt, null);
+    assert.equal(job.result, null);
+    assert.equal((await send(host, who, preparePath, req).expect(201)).body.job.id, job.id);
+    assert.equal((await service.list(who)).length, 1);
+    assert.equal((await service.runDue()).claimed, 0);
+    const runPath = `/api/personal-skills/${job.id}/run`;
+    await send(host, other, runPath, {}).expect(404);
+    const done = (await send(host, who, runPath, {}).expect(200)).body.job;
+    assert.equal(done.status, "completed");
+    assert.equal(done.result.costUnits, 0);
+    assert.equal(done.result.aiProviderCalled, false);
+    assert.deepEqual(done.result.artifacts.map(x => x.id), ["csv", "xlsx", "evidence"]);
+    for (const file of done.result.artifacts) {
+      assert.equal(file.base64, undefined);
+      const path = `/api/personal-skills/${job.id}/artifacts/${file.id}?occurrenceId=${done.result.occurrenceId}&sha256=${file.sha256}`;
+      const get = profile => api.get(path).set("Host", host).set("X-Test-Profile", profile);
+      await get(other).expect(404);
+      const downloaded = await get(who).buffer(true).parse((res, callback) => {
+        const chunks = [];
+        res.on("data", chunk => chunks.push(Buffer.from(chunk)));
+        res.on("end", () => callback(null, Buffer.concat(chunks)));
+        res.on("error", callback);
+      }).expect(200);
+      assert.equal(downloaded.headers["x-artifact-sha256"], file.sha256);
+      assert.equal(downloaded.headers["cache-control"], "no-store");
+      assert.equal(createHash("sha256").update(downloaded.body).digest("hex"), file.sha256);
+      if (file.id === "csv")
+        assert.match(downloaded.body.toString(), /TOTAL,48\.33,47\.03,EUR,-1\.30/u);
+      if (file.id === "xlsx")
+        assert.equal(downloaded.body.subarray(0, 4).toString("hex"), "504b0304");
+      if (file.id === "evidence") {
+        const proof = JSON.parse(downloaded.body);
+        assert.equal(proof.sourceSha256, createHash("sha256").update(base.input.csv).digest("hex"));
+        assert.deepEqual([proof.expected, proof.actual, proof.difference, proof.mismatches], ["48.33", "47.03", "-1.30", 1]);
+      }
+    }
+  }
+  assert.equal(external.mock.callCount(), 0);
+});

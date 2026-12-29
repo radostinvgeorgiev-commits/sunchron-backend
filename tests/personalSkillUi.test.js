@@ -858,7 +858,7 @@ for (const originalAvatarMode of [false, true]) {
 
 const draftSkill = {
   id: "secretary/draft-file", specialist: "secretary", title: "Чернова на имейл",
-  version:"1", avatarIntake:"verified-preview", mode:"executable", recurring:false, capabilities:[], costUnits:0, maximumUnits:0,
+  version:"1", artifactType:"text/plain", avatarIntake:"verified-preview", mode:"executable", recurring:false, capabilities:[], costUnits:0, maximumUnits:0,
   inputSchema:{type:"object",required:["recipient","subject","purpose"],properties:{
     recipient:{type:"string",title:"До",format:"email",maxLength:254},
     subject:{type:"string",title:"Тема",maxLength:160},
@@ -917,6 +917,9 @@ test("invalid proposal or account change never permits preparing; preview-only e
     renderSkillForm(draftSkill,target,ctx);let form=target.querySelector("form");fillDraft(form);
     submitDraft(form,dom);await waitUI();assert.ok(confirmDraft(form).hidden);
     assert.match(form.querySelector('[role="status"]').textContent,/Предложението не е потвърдено/u);
+    respond=()=>ok({proposal:{...previewFixture,artifactType:"text/csv"}});submitDraft(form,dom);await waitUI();
+    assert.ok(confirmDraft(form).hidden);
+    assert.match(form.querySelector('[role="status"]').textContent,/Предложението не е потвърдено/u);
     respond=()=>ok({proposal:previewFixture});submitDraft(form,dom);await waitUI();assert.ok(!confirmDraft(form).hidden);
     [...form.querySelectorAll("button")].find(x=>x.textContent==="Редактирай предложението").click();
     assert.equal(form.querySelector('[name="subject"]').disabled,false);fillDraft(form,"New subject");
@@ -926,7 +929,7 @@ test("invalid proposal or account change never permits preparing; preview-only e
     release(ok({proposal:previewFixture}));await waitUI();
     confirmDraft(form).click();await waitUI();
     assert.ok(calls.every(x=>x.path.endsWith("/preview")));
-    assert.equal(calls.length,3);
+    assert.equal(calls.length,4);
   }finally{globalThis.document=priorDoc;globalThis.fetch=priorFetch;dom.window.close()}
 });
 

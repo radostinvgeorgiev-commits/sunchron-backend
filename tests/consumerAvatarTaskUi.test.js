@@ -4,9 +4,17 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import { listPersonalSkills } from "../src/services/personalSkillRegistry.js";
 import { previewConsumerAssistantTask } from "../src/services/consumerAssistantOrchestrator.js";
-import { open } from "../public/v2/specialists.mjs";
 
-test("visible avatar composer task handoff loads personal chooser only, leaves draft/model alone, prepares no automatic run", async () => {
+for (const [workflow, fixtureInput, artifactType] of [
+  ["secretary/draft-file", {
+    recipient: "fixture@example.invalid", subject: "Fixture", purpose: "Draft only",
+  }, "text/plain"],
+  ["accountant/reconcile-csv", {
+    sourceName: "synthetic.csv",
+    csv: "reference,expected,actual,currency\nFixture-A,47.31,46.01,EUR\n",
+  }, "text/csv"],
+]) test(`visible avatar composer ${workflow} previews exact inputs then prepares no automatic run`, async () => {
+  const { open } = await import(`../public/v2/specialists.mjs?fixture=${encodeURIComponent(workflow)}`);
   const dom = new JSDOM(
     readFileSync(new URL("../public/index.html", import.meta.url), "utf8"),
     {
@@ -23,7 +31,8 @@ test("visible avatar composer task handoff loads personal chooser only, leaves d
   };
   const calls = [];
   const fixtures = listPersonalSkills();
-  const task = fixtures.find((x) => x.id === "secretary/draft-file");
+  const task = fixtures.find((x) => x.id === workflow);
+  assert.equal(task.artifactType, artifactType);
   const reply = (data) => ({ ok: true, json: async () => data });
   const fakeFetch = async (path, opts = {}) => {
     calls.push({
@@ -101,9 +110,9 @@ test("visible avatar composer task handoff loads personal chooser only, leaves d
       .find((x) => x.textContent === "Подготви лична задача")
       .click();
     const form = sheet.querySelector("form");
-    form.elements.recipient.value = "fixture@example.invalid";
-    form.elements.subject.value = "Fixture";
-    form.elements.purpose.value = "Draft only";
+    assert.match(form.querySelector('button[type="submit"]').textContent, /Прегледай предложение · 0 единици/u);
+    for (const [name, value] of Object.entries(fixtureInput))
+      form.elements[name].value = value;
     form.dispatchEvent(
       new w.Event("submit", { bubbles: true, cancelable: true }),
     );
@@ -115,11 +124,17 @@ test("visible avatar composer task handoff loads personal chooser only, leaves d
     assert.match(form.querySelector("[role='status']").textContent, /Няма създадена задача/u);
     const approve = Array.from(form.querySelectorAll("button")).find(x => x.textContent.startsWith("Потвърди и подготви"));
     assert.equal(approve.hidden, false);
+    for (const [name, value] of Object.entries(fixtureInput)) {
+      assert.equal(form.elements[name].disabled, true);
+      assert.equal(form.elements[name].value, value);
+    }
+    approve.click();
     approve.click();
     await new Promise((resolve) => setTimeout(resolve, 10));
     const posts = calls.filter((x) => x.method === "POST");
     assert.deepEqual(posts.map((x) => x.path), ["/api/personal-skills/assistant/preview", "/api/personal-skills/assistant/prepare"]);
     assert.equal(posts[1].data.confirmed, true);
+    assert.deepEqual(posts[0].data.input, fixtureInput);
     assert.deepEqual(posts[1].data.input, posts[0].data.input);
     assert.equal(posts[1].data.idempotencyKey, posts[0].data.idempotencyKey);
     assert.equal(posts[1].data.previewDigest, previewConsumerAssistantTask("fixture-owner",posts[0].data).previewDigest);

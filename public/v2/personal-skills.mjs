@@ -525,12 +525,13 @@ export function renderSkillForm(skill, container, context) {
         !Array.isArray(proposal.permissions) || proposal.permissions.length !== 0 ||
         proposal.scope !== "account" || proposal.mode !== "executable" ||
         proposal.status !== "awaiting-confirmation" || proposal.schedule !== "manual" ||
-        proposal.requiresConfirmation !== true || proposal.artifactType !== "text/plain" ||
+        proposal.requiresConfirmation !== true || typeof skill.artifactType !== "string" ||
+        proposal.artifactType !== skill.artifactType ||
         !/^[a-f0-9]{64}$/u.test(proposal.previewDigest || "")
       ) throw new Error("Сървърът не потвърди точното предложение.");
       record.previewDigest = proposal.previewDigest;
       publish(record, "awaiting-confirmation",
-        `${proposal.title} · 0 единици · няма външни права. ${proposal.description} Няма създадена задача или изпратен имейл. Потвърди, за да запазиш задача за ръчно изпълнение.`);
+        `${proposal.title} · 0 единици · няма външни права. ${proposal.description} Няма създадена задача или стартирано изпълнение. Потвърди, за да запазиш задача за ръчно изпълнение.`);
     } catch (error) {
       if (!active(record)) return;
       publish(record, "rejected", `Предложението не е потвърдено. Няма създадена задача. ${error?.status ? error.message : "Прегледай входа и опитай отново."}`);

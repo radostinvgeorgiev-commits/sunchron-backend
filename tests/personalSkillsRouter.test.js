@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { inflateRawSync } from "node:zlib";
 import express from "express";
+import { JSDOM } from "jsdom";
 import request from "supertest";
+import { taskCard } from "../public/v2/day.mjs";
+import { renderSkillForm, validPersonalResult } from "../public/v2/personal-skills.mjs";
 import { createLocalDocumentStore } from "../src/services/localDocumentStore.js";
 import { createPersonalSkillService, PERSONAL_SKILL_COLLECTION } from "../src/services/personalSkillService.js";
 import {
@@ -891,6 +895,155 @@ test("owner and member accountant previews bind exact CSV bytes; only explicit m
     }
   }
   assert.equal(external.mock.callCount(), 0);
+});
+
+test("avatar accountant request reaches My Day and downloads the exact verified one-shot artifacts", async () => {
+  const { app, service } = fixture();
+  const api = request(app);
+  const dom = new JSDOM("<div id='form'></div>", { url: "https://novarium.test/" });
+  const previousDocument = globalThis.document;
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  let profile = "alice";
+  const csv = "reference,expected,actual,currency\nARTIFACT-TEST,47.31,46.31,EUR\n";
+  const waitFor = async (condition) => {
+    for (let i = 0; i < 100; i++) {
+      if (condition()) return;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.fail("Timed out waiting for the local UI");
+  };
+  const getJobs = async (profile) =>
+    (await api.get("/api/personal-skills").set("X-Test-Profile", profile).expect(200)).body.jobs;
+  const download = (path, profile) =>
+    api.get(path).set("X-Test-Profile", profile).buffer(true).parse((res, callback) => {
+      const chunks = [];
+      res.on("data", chunk => chunks.push(Buffer.from(chunk)));
+      res.on("end", () => callback(null, Buffer.concat(chunks)));
+      res.on("error", callback);
+    });
+  globalThis.document = dom.window.document;
+  globalThis.fetch = async (path, options = {}) => {
+    assert.match(path, /^\/api\/personal-skills(?:\/|$)/u);
+    assert.equal(options.method, "POST");
+    calls.push(path);
+    const response = await write(api, "post", path, profile, JSON.parse(options.body));
+    return { ok: response.status >= 200 && response.status < 300, status: response.status, json: async () => response.body };
+  };
+  try {
+    const skill = service.catalog().find(item => item.id === "accountant/reconcile-csv");
+    assert.ok(skill);
+    renderSkillForm(skill, document.getElementById("form"), {
+      avatarTaskMode: true, workerConfigured: false, openSheet: () => {},
+    });
+    const form = document.querySelector("form");
+    form.elements.sourceName.value = "synthetic.csv";
+    form.elements.csv.value = csv;
+    form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+    const approve = [...form.querySelectorAll("button")].find(button => button.textContent.startsWith("Потвърди и подготви"));
+    await waitFor(() => !approve.hidden);
+    assert.deepEqual(calls, ["/api/personal-skills/assistant/preview"]);
+    assert.deepEqual(await getJobs("alice"), []);
+    approve.click();
+    approve.click();
+    await waitFor(() => form.querySelector("[role=status]").textContent.includes("Моят ден"));
+    assert.deepEqual(calls, ["/api/personal-skills/assistant/preview", "/api/personal-skills/assistant/prepare"]);
+    const [ready] = await getJobs("alice");
+    assert.equal(ready.status, "ready");
+    assert.equal(ready.result, null);
+    assert.deepEqual(await getJobs("bob"), []);
+    assert.equal((await service.runDue()).claimed, 0);
+
+    profile = "bob";
+    const deniedCard = taskCard(ready, true, () => assert.fail("A denied run must not refresh as successful"));
+    [...deniedCard.querySelectorAll("button")].find(button => button.textContent === "Изпълни").click();
+    await waitFor(() => deniedCard.querySelector("[role=status]").textContent.includes("не е намерена"));
+    assert.doesNotMatch(deniedCard.textContent, /Завършена/u);
+    assert.equal(deniedCard.querySelectorAll("a[download]").length, 0);
+    assert.equal((await getJobs("alice"))[0].status, "ready");
+    profile = "alice";
+    assert.equal(calls.pop(), `/api/personal-skills/${ready.id}/run`);
+
+    let refreshed = false;
+    const readyCard = taskCard(ready, true, () => { refreshed = true; });
+    assert.equal(readyCard.querySelectorAll("a[download]").length, 0);
+    const run = [...readyCard.querySelectorAll("button")].find(button => button.textContent === "Изпълни");
+    assert.ok(run);
+    run.click();
+    run.click();
+    await waitFor(() => refreshed);
+    assert.deepEqual(calls, ["/api/personal-skills/assistant/preview", "/api/personal-skills/assistant/prepare", `/api/personal-skills/${ready.id}/run`]);
+
+    const [done] = await getJobs("alice");
+    assert.equal(done.status, "completed");
+    assert.equal(done.result.executionPath, "interactive");
+    assert.equal(done.result.aiProviderCalled, false);
+    assert.equal(done.history.length, 1);
+    assert.ok(validPersonalResult(done));
+    assert.deepEqual(done.result.artifacts.map(file => file.id), ["csv", "xlsx", "evidence"]);
+    const repeated = (await write(api, "post", `/api/personal-skills/${ready.id}/run`, "alice").expect(200)).body.job;
+    assert.equal(repeated.result.occurrenceId, done.result.occurrenceId);
+    assert.equal(repeated.history.length, 1);
+    const [reloaded] = await getJobs("alice");
+    assert.deepEqual(reloaded.result, done.result);
+    const card = taskCard(reloaded, true, () => {});
+    assert.match(card.textContent, /Завършена/u);
+    assert.match(card.textContent, /ръчно стартиране/u);
+    assert.equal([...card.querySelectorAll("button")].some(button => button.textContent === "Изпълни"), false);
+    const links = [...card.querySelectorAll("a[download]")];
+    assert.equal(links.length, 3);
+    const contents = {};
+    for (const [index, file] of done.result.artifacts.entries()) {
+      const link = links[index];
+      const path = link.getAttribute("href");
+      assert.equal(path, `/api/personal-skills/${ready.id}/artifacts/${file.id}?occurrenceId=${done.result.occurrenceId}&sha256=${file.sha256}`);
+      assert.equal(link.download, file.filename);
+      await download(path, "bob").expect(404);
+      const response = await download(path, "alice").expect(200);
+      const again = await download(path, "alice").expect(200);
+      assert.equal(response.headers["content-type"], file.contentType);
+      assert.equal(response.headers["content-disposition"], `attachment; filename="${file.filename}"`);
+      assert.equal(response.headers["x-artifact-sha256"], file.sha256);
+      assert.equal(response.headers["cache-control"], "no-store");
+      assert.equal(response.body.length, file.bytes);
+      assert.equal(createHash("sha256").update(response.body).digest("hex"), file.sha256);
+      assert.equal(createHash("sha256").update(again.body).digest("hex"), file.sha256);
+      contents[file.id] = response.body;
+    }
+    assert.equal(done.result.artifacts[0].contentType, "text/csv; charset=utf-8");
+    assert.equal(done.result.artifacts[1].contentType, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    assert.match(done.result.artifacts[2].contentType, /^application\/json/u);
+    assert.match(contents.csv.toString(), /"ARTIFACT-TEST",47\.31,46\.31,EUR,-1\.00/u);
+    assert.match(contents.csv.toString(), /TOTAL,47\.31,46\.31,EUR,-1\.00/u);
+    const evidence = JSON.parse(contents.evidence);
+    assert.deepEqual([evidence.expected, evidence.actual, evidence.difference, evidence.currency, evidence.mismatches], ["47.31", "46.31", "-1.00", "EUR", 1]);
+    assert.equal(evidence.sourceSha256, createHash("sha256").update(csv).digest("hex"));
+
+    const entries = {};
+    const xlsx = contents.xlsx;
+    let offset = 0;
+    while (xlsx.readUInt32LE(offset) === 0x04034b50) {
+      const method = xlsx.readUInt16LE(offset + 8);
+      const size = xlsx.readUInt32LE(offset + 18);
+      const nameSize = xlsx.readUInt16LE(offset + 26);
+      const start = offset + 30 + nameSize + xlsx.readUInt16LE(offset + 28);
+      const name = xlsx.subarray(offset + 30, offset + 30 + nameSize).toString();
+      const bytes = xlsx.subarray(start, start + size);
+      entries[name] = (method === 8 ? inflateRawSync(bytes) : bytes).toString();
+      offset = start + size;
+    }
+    assert.ok(entries["[Content_Types].xml"]);
+    const sheet = entries["xl/worksheets/sheet1.xml"];
+    assert.match(sheet, /ARTIFACT-TEST/u);
+    assert.match(sheet, /<c r="B2"><v>47\.31<\/v><\/c>/u);
+    assert.match(sheet, /<c r="C2"><v>46\.31<\/v><\/c>/u);
+    assert.match(sheet, /<c r="D2"[^>]*>.*?EUR/u);
+    assert.match(sheet, /<f>ROUND\(C2-B2,2\)<\/f><v>-1\.00<\/v>/u);
+  } finally {
+    globalThis.document = previousDocument;
+    globalThis.fetch = previousFetch;
+    dom.window.close();
+  }
 });
 
 test("owner and member marketing preview from existing avatar is manual, exact, and returns a real local draft only after run",async t=>{

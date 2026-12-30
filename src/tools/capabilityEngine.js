@@ -88,6 +88,11 @@ import {
   isCodeTaskConfigured,
   prepareCodeTask,
 } from "../services/codeTaskService.js";
+import {
+  dispatchClaudeAgentTask,
+  formatClaudeAgentDispatch,
+  isClaudeAgentConfigured,
+} from "../services/claudeAgentSessionService.js";
 import { copilotExistingIssueIntent } from "../services/copilotIssueIntent.js";
 import {
   assignCopilotIssue,
@@ -233,6 +238,12 @@ export function getToolRuntimeAvailability(
         Boolean(input.githubSessionId || input.githubSession),
         "Възлагането към Copilot изисква удостоверена собственическа GitHub сесия.",
         "CAPABILITY_AUTH_REQUIRED",
+      );
+    case "claude-code-agent":
+      return configured(
+        isClaudeAgentConfigured(env),
+        "Claude агентът чака еднократното разрешение за старт от акаунта на собственика.",
+        "CAPABILITY_NOT_CONFIGURED",
       );
     case "github-confirmed-write":
       if (!hasEnvironment(env, "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET")) {
@@ -836,6 +847,27 @@ const executors = Object.freeze({
           assigned: issue.assigned,
         } : {}),
       },
+    };
+  },
+  "claude-code-agent": async ({ input }) => {
+    // Only the site chat starts a session. Over MCP the agent itself could
+    // otherwise start the next one.
+    if (input.mcpRequest === true) {
+      throw new CapabilityError(
+        "Claude агентът се стартира само от чата на собственика в сайта.",
+        "CLAUDE_AGENT_START_FORBIDDEN",
+        403,
+      );
+    }
+    const receipt = await dispatchClaudeAgentTask({
+      ownerId: input.ownerId,
+      role: input.identity?.role,
+      sessionId: input.sessionId,
+      message: input.message,
+    });
+    return {
+      output: formatClaudeAgentDispatch(receipt),
+      metadata: { ...receipt },
     };
   },
   "github-confirmed-write": async ({ capability, input, confirmed }) => {

@@ -36,6 +36,9 @@ export const MCP_INFRASTRUCTURE_WRITE_SCOPE = "synchron:infrastructure.write";
 // Making the owner's videos and saving/uploading them to his own Drive and
 // YouTube (owner's request 2026-11-27: the agent makes and uploads them).
 export const MCP_MEDIA_WRITE_SCOPE = "synchron:media.write";
+// Returning the result of one run the avatar itself started for the owner.
+// It gives no other task write. Only the Claude connector can receive it.
+export const MCP_AGENT_RESULT_SCOPE = "synchron:agent.result";
 export const MCP_OFFLINE_ACCESS_SCOPE = "offline_access";
 export const MCP_SCOPES = Object.freeze([
   MCP_READ_SCOPE,
@@ -52,6 +55,7 @@ export const MCP_SCOPES = Object.freeze([
 const MCP_AUTHORIZATION_SCOPES = Object.freeze([
   ...MCP_SCOPES,
   CHATGPT_MCP_SCOPE,
+  MCP_AGENT_RESULT_SCOPE,
   MCP_OFFLINE_ACCESS_SCOPE,
 ]);
 const MCP_OWNER_ONLY_SCOPES = Object.freeze([
@@ -61,6 +65,7 @@ const MCP_OWNER_ONLY_SCOPES = Object.freeze([
   MCP_AUDIT_READ_SCOPE,
   MCP_INFRASTRUCTURE_WRITE_SCOPE,
   MCP_MEDIA_WRITE_SCOPE,
+  MCP_AGENT_RESULT_SCOPE,
 ]);
 
 const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
@@ -402,6 +407,11 @@ export function requiredScopesForMcpTool(name) {
   ) {
     return [MCP_MEMORY_WRITE_SCOPE];
   }
+  // Its own narrow write scope: neither a chat grant nor a general task-write
+  // grant is enough to return an agent result.
+  if (name === "complete_claude_agent_task") {
+    return [MCP_READ_SCOPE, MCP_AGENT_RESULT_SCOPE];
+  }
   if (["claim_assistant_relay_task", "complete_assistant_relay_task"].includes(name)) {
     return [MCP_READ_SCOPE, MCP_TASKS_WRITE_SCOPE];
   }
@@ -639,12 +649,18 @@ function assertClientAllowedForRole(clientId, role, code = "access_denied") {
 function registeredClaudeClient(clientId, env) {
   if (!isClaudeClientId(clientId) || env.MCP_CLAUDE_OAUTH_ENABLED !== "true")
     return null;
+  // The result scope joins the bundle only after the owner switches it on, and
+  // only through a new consent: existing grants keep their recorded scopes.
+  const scopes =
+    env.MCP_CLAUDE_AGENT_RESULT_ENABLED === "true"
+      ? Object.freeze([...CLAUDE_SCOPES, MCP_AGENT_RESULT_SCOPE])
+      : CLAUDE_SCOPES;
   return {
     client_id: clientId,
     client_name: "Claude",
     redirect_uris: [CLAUDE_CALLBACK],
-    allowedScopes: CLAUDE_SCOPES,
-    grantedScopes: CLAUDE_SCOPES,
+    allowedScopes: scopes,
+    grantedScopes: scopes,
     token_endpoint_auth_method: "none",
   };
 }
@@ -832,6 +848,16 @@ export async function validateMcpAuthorizationRequest(
   ) {
     throw new McpOAuthError(
       "Права извън обхвата на тази връзка.",
+      400,
+      "invalid_scope",
+    );
+  }
+  if (
+    scopes.includes(MCP_AGENT_RESULT_SCOPE) &&
+    !isClaudeClientId(clientId)
+  ) {
+    throw new McpOAuthError(
+      "Правото за резултат от Claude агент е само за Claude конектора.",
       400,
       "invalid_scope",
     );

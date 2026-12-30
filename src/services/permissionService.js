@@ -55,6 +55,12 @@ const POLICY = Object.freeze({
     reason:
       "Изрично поисканите кодови задачи се възлагат само към Copilot в конфигурираното хранилище; merge и deploy не се изпълняват.",
   }),
+  "claude.agent.assignment": Object.freeze({
+    decision: "allow",
+    risk: "medium",
+    reason:
+      "Само изрично посочена съществуваща задача се възлага на Claude Code в акаунта на собственика; само четене, без merge и deploy.",
+  }),
   "code.execute.read": Object.freeze({
     decision: "allow",
     risk: "medium",

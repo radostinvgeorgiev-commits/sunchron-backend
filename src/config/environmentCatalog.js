@@ -47,6 +47,22 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
       { hasDefault: true },
     ),
     secret(
+      "CLAUDE_AGENT_ROUTINE_TOKEN",
+      "AI ядро",
+      "Старт на една записана Claude Code задача от акаунта на собственика; не чете данни и не е API ключ за модел.",
+    ),
+    general(
+      "CLAUDE_AGENT_ROUTINE_ID",
+      "AI ядро",
+      "Номер на записаната Claude Code задача (trig_…), която аватарът стартира.",
+    ),
+    general(
+      "MCP_CLAUDE_AGENT_RESULT_ENABLED",
+      "AI ядро",
+      "true добавя към следващото свързване на Claude правото да върне резултат по възложена задача; изключено по подразбиране.",
+      { hasDefault: true },
+    ),
+    secret(
       "OPENAI_API_KEY",
       "AI ядро",
       "OpenAI: допълнителен модел в чата, планиране, търсене в интернет, гласово въвеждане и рисуване.",

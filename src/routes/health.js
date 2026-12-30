@@ -1,3 +1,4 @@
+import { isClaudeAgentConfigured } from "../services/claudeAgentSessionService.js";
 import express from "express";
 import { probeAiProviders, readCachedAiProviderProbes } from "../services/aiProviderProbeService.js";
 import {
@@ -444,6 +445,15 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
     "github-copilot-agent": {
       configured: isGitHubOAuthConfigured(),
       authenticated: githubAuthenticated,
+    },
+    "claude-code-agent": {
+      configured: isClaudeAgentConfigured(),
+      authenticated: false,
+      runtimeEnabled: isClaudeAgentConfigured(),
+      availabilityCode: isClaudeAgentConfigured()
+        ? "CLAUDE_AGENT_START_NOT_VERIFIED"
+        : "CAPABILITY_NOT_CONFIGURED",
+      availabilityReason: null,
     },
     "github-confirmed-write": {
       configured: isGitHubOAuthConfigured(),

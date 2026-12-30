@@ -64,7 +64,7 @@ test("MCP initialize and tool discovery work without credentials", async () => {
     .post("/mcp")
     .send({ jsonrpc: "2.0", id: 2, method: "tools/list" })
     .expect(200);
-  assert.equal(listed.body.result.tools.length, 58);
+  assert.equal(listed.body.result.tools.length, 59);
   for (const name of ["claim_assistant_relay_task", "complete_assistant_relay_task"]) {
     assert.deepEqual(listed.body.result.tools.find(t => t.name === name).securitySchemes, [{ type: "oauth2", scopes: ["synchron:read", "synchron:tasks.write"] }]);
   }

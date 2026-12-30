@@ -231,6 +231,21 @@ export function registerCoreTools() {
       healthStatus: "unavailable",
     },
     {
+      id: "claude-code-agent",
+      provider: "anthropic",
+      name: "Claude Code Agent",
+      version: "1.0.0",
+      category: "code",
+      capabilities: ["code.claude-agent-task"],
+      permissions: ["claude.agent.assignment"],
+      capabilityPermissions: {
+        "code.claude-agent-task": "claude.agent.assignment",
+      },
+      enabled: true,
+      requiresConfirmation: false,
+      healthStatus: "unavailable",
+    },
+    {
       id: "github-confirmed-write",
       provider: "github",
       name: "GitHub Confirmed Write",

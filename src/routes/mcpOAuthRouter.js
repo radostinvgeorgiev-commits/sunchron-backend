@@ -45,6 +45,8 @@ const SCOPE_LABELS = Object.freeze({
   "synchron:google.write": "Чернови и потвърждавани Google промени",
   "synchron:audit.read": "Четене на безопасния журнал и последните грешки",
   "synchron:infrastructure.write": "Потвърждавани промени в инфраструктурата",
+  "synchron:agent.result":
+    "Връщане на резултат само по задача, която аватарът ти е възложил на Claude",
   "synchron:media.write": "Видеа: правене и качване в твоя Google Drive и YouTube",
 });
 

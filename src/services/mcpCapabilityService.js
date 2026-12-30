@@ -79,6 +79,7 @@ import {
   prepareTaskStatusChange,
   TASK_MANAGEMENT_STATUSES,
 } from "./taskManagementService.js";
+import { completeClaudeAgentTask } from "./claudeAgentSessionService.js";
 import { createTaskRelayService } from "./taskRelayService.js";
 import { loadWorkspaceState } from "./workspaceStateService.js";
 import {
@@ -131,6 +132,24 @@ function tool(name, title, description, inputSchema, annotations = READ_ONLY) {
 }
 
 export const MCP_CAPABILITY_TOOLS = Object.freeze([
+  tool(
+    "complete_claude_agent_task",
+    "Върни резултат от Claude агент",
+    "Само Claude сесия, стартирана от аватара: връща веднъж резултата в същата задача с данните, получени при старта. Не създава задачи и не променя друго.",
+    {
+      type: "object",
+      properties: {
+        taskId: { type: "string", pattern: "^task-[a-f0-9-]{36}$" },
+        runId: { type: "string", pattern: "^run-[a-f0-9-]{36}$" },
+        ticket: { type: "string", pattern: "^[a-f0-9]{64}$" },
+        sessionId: { type: "string", pattern: "^(session|cse)_[A-Za-z0-9]{8,80}$" },
+        result: { type: "string", minLength: 1, maxLength: 1500 },
+      },
+      required: ["taskId", "runId", "ticket", "sessionId", "result"],
+      additionalProperties: false,
+    },
+    RELAY_WRITE,
+  ),
   tool("claim_assistant_relay_task", "Тестова заявка към асистент", "Само собственик: взема един изрично разрешен синтетичен тест, без лични данни, без модел и без външно действие. Не удостоверява личния Dot.", { type: "object", properties: {}, additionalProperties: false }, RELAY_WRITE),
   tool("complete_assistant_relay_task", "Върни тестов маркер", "Само собственик: потвърждава точния активен тест с неговия nonce. Не приема свободен текст или външни действия.", { type: "object", properties: { nonce: { type: "string", pattern: "^[a-f0-9-]{36}$" } }, required: ["nonce"], additionalProperties: false }, RELAY_WRITE),
 
@@ -823,6 +842,7 @@ const TOOL_NAMES = new Set(MCP_CAPABILITY_TOOLS.map(({ name }) => name));
 // session, or run billable probes using owner project credentials. Keep them
 // behind the verified owner role without changing existing OAuth scopes.
 const OWNER_PROJECT_TOOLS = new Set([
+  "complete_claude_agent_task",
   "claim_assistant_relay_task",
   "complete_assistant_relay_task",
   "get_github_overview",
@@ -1018,7 +1038,12 @@ export function createMcpCapabilityHandler({
     const sessionId = ownerId;
     let result;
 
-    if (name === "claim_assistant_relay_task" || name === "complete_assistant_relay_task") {
+    if (name === "complete_claude_agent_task") {
+      const value = await (
+        dependencies.completeClaudeAgentTask || completeClaudeAgentTask
+      )(context.identity, args);
+      result = textResult(value, `Резултатът е записан в задача ${value.taskId} и в разговора, от който е възложена.`);
+    } else if (name === "claim_assistant_relay_task" || name === "complete_assistant_relay_task") {
       const relay = dependencies.taskRelay || createTaskRelayService();
       const value = await relay[name === "claim_assistant_relay_task" ? "claim" : "complete"](context.identity, args);
       result = textResult(value, "Синтетичен тест на удостоверен конектор, не лична Dot връзка.");

@@ -29,6 +29,7 @@ export function createFirestoreTaskRunStore({
   const collection = collectionName(env);
   return Object.freeze({
     backend: "firestore",
+    collection,
     get(id, options) {
       return store.get(collection, id, options);
     },

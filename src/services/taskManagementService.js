@@ -7,6 +7,7 @@ import {
   validateDurableConfirmation,
 } from "./confirmationService.js";
 import { executeAuditedWriteAction } from "./permissionService.js";
+import { isFirestoreWriteConflict } from "./firestoreMcpOAuthStore.js";
 import { createFirestoreTaskStore } from "./firestoreTaskStore.js";
 import { loadWorkspaceState } from "./workspaceStateService.js";
 
@@ -21,6 +22,7 @@ const VALID_STATUSES = new Set([
   "cancelled",
 ]);
 const TERMINAL_STATUSES = new Set(["completed", "cancelled"]);
+const MAX_WRITE_ATTEMPTS = 5;
 const SAFE_ID_PATTERN = /^[a-z0-9][a-z0-9:_-]{0,159}$/iu;
 let firestoreStore = null;
 let firestoreConfiguration = null;
@@ -152,10 +154,12 @@ function taskFromHit(hit) {
   });
 }
 
-async function loadOwnedTask(ownerId, taskId, { client, env } = {}) {
+async function loadOwnedTaskDocument(ownerId, taskId, { client, env } = {}) {
   const id = cleanId(taskId, "taskId");
   try {
-    const document = await taskStore({ client, env }).get(id);
+    const document = await taskStore({ client, env }).get(id, {
+      includeMetadata: true,
+    });
     if (!document || document.data?.ownerHash !== ownerFingerprint(ownerId) || document.data?.type === ASSISTANT_RELAY_TASK_TYPE) {
       throw new TaskManagementError(
         "Задачата не е намерена.",
@@ -163,7 +167,10 @@ async function loadOwnedTask(ownerId, taskId, { client, env } = {}) {
         "TASK_NOT_FOUND",
       );
     }
-    return taskFromHit({ _id: document.id || id, _source: document.data });
+    return {
+      task: taskFromHit({ _id: document.id || id, _source: document.data }),
+      updateTime: document.updateTime || null,
+    };
   } catch (error) {
     if (error instanceof TaskManagementError) throw error;
     if (statusCode(error) === 404) {
@@ -181,8 +188,53 @@ async function loadOwnedTask(ownerId, taskId, { client, env } = {}) {
   }
 }
 
-async function saveTaskDocument(task, { client, env }) {
-  await taskStore({ client, env }).set(task.id, task);
+async function loadOwnedTask(ownerId, taskId, options) {
+  return (await loadOwnedTaskDocument(ownerId, taskId, options)).task;
+}
+
+async function saveTaskDocument(task, { client, env }, options) {
+  await taskStore({ client, env }).set(task.id, task, options);
+}
+
+// Changes one task as it is at the moment of the write. When something else
+// (a note, a status, an agent result) was saved in between, the change is
+// made again on the new version, so neither write is lost.
+async function changeOwnedTask(ownerId, taskId, { client, env, now }, change) {
+  for (let attempt = 1; ; attempt += 1) {
+    const { task, updateTime } = await loadOwnedTaskDocument(ownerId, taskId, {
+      client,
+      env,
+    });
+    const timestamp = now();
+    const updated = {
+      id: task.id,
+      ownerHash: ownerFingerprint(ownerId),
+      title: task.title,
+      status: task.status,
+      projectId: task.projectId,
+      notes: task.notes,
+      createdAt: task.createdAt,
+      ...change(task, timestamp),
+      updatedAt: timestamp,
+    };
+    try {
+      await saveTaskDocument(
+        updated,
+        { client, env },
+        updateTime ? { updateTime } : {},
+      );
+      return taskFromHit({ _id: task.id, _source: updated });
+    } catch (error) {
+      if (!isFirestoreWriteConflict(error)) throw error;
+      if (attempt >= MAX_WRITE_ATTEMPTS) {
+        throw new TaskManagementError(
+          "Задачата се променя в момента. Опитай пак.",
+          409,
+          "TASK_WRITE_CONFLICT",
+        );
+      }
+    }
+  }
 }
 
 export async function listTasks(
@@ -310,29 +362,10 @@ export async function addTaskNote(
   { ownerId, taskId, note } = {},
   { client, env = process.env, now = () => new Date().toISOString() } = {},
 ) {
-  const current = await loadOwnedTask(ownerId, taskId, {
-    client,
-    env,
-  });
-  const timestamp = now();
-  const updated = {
-    id: current.id,
-    ownerHash: ownerFingerprint(ownerId),
-    title: current.title,
-    status: current.status,
-    projectId: current.projectId,
-    notes: [
-      ...current.notes,
-      {
-        text: cleanText(note, 2000, "бележка", { required: true }),
-        createdAt: timestamp,
-      },
-    ].slice(-50),
-    createdAt: current.createdAt,
-    updatedAt: timestamp,
-  };
-  await saveTaskDocument(updated, { client, env });
-  return taskFromHit({ _id: current.id, _source: updated });
+  const text = cleanText(note, 2000, "бележка", { required: true });
+  return changeOwnedTask(ownerId, taskId, { client, env, now }, (task, createdAt) => ({
+    notes: [...task.notes, { text, createdAt }].slice(-50),
+  }));
 }
 
 export async function linkTaskToProject(
@@ -344,7 +377,7 @@ export async function linkTaskToProject(
     loadWorkspace = loadWorkspaceState,
   } = {},
 ) {
-  const current = await loadOwnedTask(ownerId, taskId, {
+  await loadOwnedTask(ownerId, taskId, {
     client,
     env,
   });
@@ -360,19 +393,9 @@ export async function linkTaskToProject(
       "TASK_PROJECT_NOT_FOUND",
     );
   }
-  const timestamp = now();
-  const updated = {
-    id: current.id,
-    ownerHash: ownerFingerprint(ownerId),
-    title: current.title,
-    status: current.status,
+  return changeOwnedTask(ownerId, taskId, { client, env, now }, () => ({
     projectId: cleanProjectId,
-    notes: current.notes,
-    createdAt: current.createdAt,
-    updatedAt: timestamp,
-  };
-  await saveTaskDocument(updated, { client, env });
-  return taskFromHit({ _id: current.id, _source: updated });
+  }));
 }
 
 export async function prepareTaskStatusChange(
@@ -443,13 +466,16 @@ export async function confirmTaskStatusChange(
     client,
     env,
   });
-  if (task.status !== confirmation.resource.fromStatus) {
-    throw new TaskManagementError(
-      "Статусът на задачата е променен след подготовката.",
-      409,
-      "TASK_STATUS_CHANGED",
-    );
-  }
+  const assertUnchanged = ({ status }) => {
+    if (status !== confirmation.resource.fromStatus) {
+      throw new TaskManagementError(
+        "Статусът на задачата е променен след подготовката.",
+        409,
+        "TASK_STATUS_CHANGED",
+      );
+    }
+  };
+  assertUnchanged(task);
   const nextStatus = cleanStatus(confirmation.resource.toStatus);
   await consumeConfirmation(confirmationId);
   return executeWrite({
@@ -460,21 +486,11 @@ export async function confirmTaskStatusChange(
     confirmationId,
     resource: task.id,
     details: `${task.status}:${nextStatus}`,
-    execute: async () => {
-      const timestamp = now();
-      const updated = {
-        id: task.id,
-        ownerHash: ownerFingerprint(ownerId),
-        title: task.title,
-        status: nextStatus,
-        projectId: task.projectId,
-        notes: task.notes,
-        createdAt: task.createdAt,
-        updatedAt: timestamp,
-      };
-      await saveTaskDocument(updated, { client, env });
-      return taskFromHit({ _id: task.id, _source: updated });
-    },
+    execute: () =>
+      changeOwnedTask(ownerId, task.id, { client, env, now }, (current) => {
+        assertUnchanged(current);
+        return { status: nextStatus };
+      }),
   });
 }
 

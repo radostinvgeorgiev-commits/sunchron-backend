@@ -264,6 +264,7 @@ test("publishes OAuth 2.1 protected-resource and authorization metadata", () => 
     MCP_INFRASTRUCTURE_WRITE_SCOPE,
     MCP_MEDIA_WRITE_SCOPE,
     CHATGPT_MCP_SCOPE,
+    "synchron:agent.result",
     MCP_OFFLINE_ACCESS_SCOPE,
   ]);
 });

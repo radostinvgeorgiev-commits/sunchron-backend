@@ -124,7 +124,7 @@ function cleanStatus(value) {
   return status;
 }
 
-function ownerHash(ownerId) {
+export function ownerHash(ownerId) {
   const cleanOwnerId = cleanText(ownerId, 200, "проверен профил", {
     required: true,
   });
@@ -365,7 +365,9 @@ function safeDueAt(value) {
   return new Date(parsed).toISOString();
 }
 
-export async function createTaskRun(
+// The stored form of a new run. A caller that needs an atomic first write
+// (the Claude agent reservation) commits it itself with createOnly.
+export function newTaskRunDocument(
   {
     ownerId,
     sessionId,
@@ -376,11 +378,7 @@ export async function createTaskRun(
     dueAt = null,
     nextAction,
   } = {},
-  {
-    env = process.env,
-    now = () => new Date().toISOString(),
-    createId = randomUUID,
-  } = {},
+  { now = () => new Date().toISOString(), createId = randomUUID } = {},
 ) {
   const id = cleanId(`run-${createId()}`, "runId");
   const at = timestamp(now);
@@ -426,8 +424,20 @@ export async function createTaskRun(
       cleanText(nextAction, MAX_CHECKPOINT_MESSAGE_LENGTH, "следващо действие") ||
       null;
   }
-  await saveTaskRun(id, data, env);
-  return taskRunFromData(id, data);
+  return data;
+}
+
+export async function createTaskRun(
+  input,
+  {
+    env = process.env,
+    now = () => new Date().toISOString(),
+    createId = randomUUID,
+  } = {},
+) {
+  const data = newTaskRunDocument(input, { now, createId });
+  await saveTaskRun(data.id, data, env);
+  return taskRunFromData(data.id, data);
 }
 
 export async function listTaskRuns(
@@ -583,7 +593,11 @@ export async function recordTaskRunCheckpoint(
     at,
     status: effectiveStatus,
     stepIndex: safeStepIndex,
-    message: effectiveMessage,
+    // Stopping here frees the task; it cannot stop a session at Claude.
+    message:
+      effectiveStatus === "cancelled" && current.claudeAgent
+        ? "Задачата е освободена само тук. Сесията в Claude може още да работи; спира се от claude.ai/code."
+        : effectiveMessage,
     source,
     stepKey: cleanStepKey,
   });
@@ -813,7 +827,11 @@ export async function recordTaskRunCheckpoint(
     lane: learningLane, verification, at,
   });
   if (observations.length) updated.learningObservations = observations;
-  await saveTaskRun(id, updated, env);
+  // A reserved agent run is a lock: a stop or pause must not overwrite a
+  // result that arrived in the meantime.
+  await saveTaskRun(id, updated, env, {
+    ...(current.claudeAgent && updateTime ? { updateTime } : {}),
+  });
   return taskRunFromData(id, updated);
 }
 

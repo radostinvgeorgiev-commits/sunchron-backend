@@ -87,11 +87,12 @@ export function createFirestoreTaskStore({
   const collection = collectionName(env);
   return Object.freeze({
     backend: "firestore",
-    get(id) {
-      return store.get(collection, id);
+    collection,
+    get(id, options) {
+      return store.get(collection, id, options);
     },
-    set(id, data) {
-      return store.set(collection, id, data);
+    set(id, data, options) {
+      return store.set(collection, id, data, options);
     },
     listByOwner(ownerHash, limit = 1_000) {
       return store.queryEqual(

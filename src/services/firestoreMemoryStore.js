@@ -85,6 +85,7 @@ export function createFirestoreMemoryStore({
 
   return Object.freeze({
     backend: "firestore",
+    conversationCollection,
     async probe() {
       await store.queryEqual(
         profileCollection,

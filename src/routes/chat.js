@@ -286,6 +286,7 @@ import {
   formatTaskConfirmation,
 } from "../services/taskConfirmationService.js";
 import { createTaskConfirmation } from "../services/confirmationService.js";
+import { claudeAgentTaskIntent } from "../services/claudeAgentIntent.js";
 import { copilotExistingIssueIntent } from "../services/copilotIssueIntent.js";
 import { isVagueCodeChangeAsk, isVagueCodeTask } from "../services/vagueCodeTask.js";
 import { buildCodeReadExecutionReceipt, orchestrateTask } from "../services/taskOrchestratorService.js";
@@ -402,6 +403,7 @@ const DIRECT_CAPABILITY_REPLIES = new Set([
   "code.task-status",
   "code.copilot-task-status",
   "code.copilot-task",
+  "code.claude-agent-task",
   "code.write",
   "github.pull-request.merge",
   "infrastructure.googlecloud.read",
@@ -1449,6 +1451,9 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
   const emailSend = parseEmailSendRequest(message);
   if (emailSend) return [{ capability: "mail.send", action: "mail.send", message, input: emailSend }];
   if (toolIntentTextOnly(message, { trustedContinuation, offer })) return [];
+  if (!offer && claudeAgentTaskIntent(message)?.kind === "existing") {
+    return [{ capability: "code.claude-agent-task", action: "claude.agent.assignment", message }];
+  }
   if (!offer && copilotExistingIssueIntent(message)?.kind === "existing") {
     return [{ capability: "code.copilot-task", action: "github.copilot.assignment", message }];
   }
@@ -2502,6 +2507,7 @@ export async function readPlainWordsPlan({
   if (!text || toolIntentTextOnly(text) || isNonExecutableContactText(text) || (!apiKey && !geminiApiKey && !vertexReady)) return NO_PLAIN_WORDS;
   // An exact command keeps its own path: the tool detector reads it.
   if (parseEmailSendRequest(task) || parseContactCreateRequest(task) ||
+      claudeAgentTaskIntent(text)?.kind === "existing" ||
       copilotExistingIssueIntent(text)?.kind === "existing") return NO_PLAIN_WORDS;
   const conversation = Array.isArray(turns) ? turns : [];
   const previousAnswer =
@@ -6144,6 +6150,7 @@ router.post("/chat", async (req, res) => {
       capabilityPlanningAllowed &&
       !memoryAction &&
       Boolean(selectedPlannerModel || openAiApiKey || geminiApiKey || isVertexAiConfigured()) &&
+      claudeAgentTaskIntent(taskMessage)?.kind !== "existing" &&
       copilotExistingIssueIntent(taskMessage)?.kind !== "existing" &&
       !hasExplicitNoAdditionalToolsBoundary(taskMessage) &&
       plainWordsPlan.type !== "requests" &&

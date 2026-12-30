@@ -47,7 +47,7 @@ export function buildCodeReadExecutionReceipt(execution, { origin = "routing_or_
   if (item?.request?.capability !== "code.read" || typeof execution?.task?.id !== "string") return null;
   const rawModel = planner.reportedModel;
   const reportedModel = typeof rawModel === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u.test(rawModel) ? rawModel : null;
-  const provider = ["vertex-gemini", "gemini", "openai", "grok", "vertex-open"].includes(planner.provider) ? planner.provider : null;
+  const provider = ["vertex-gemini", "gemini", "openai", "grok", "vertex-open", "claude"].includes(planner.provider) ? planner.provider : null;
   return Object.freeze({
     version: 1,
     taskId: execution.task.id,

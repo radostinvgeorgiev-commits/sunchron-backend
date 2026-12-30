@@ -861,6 +861,7 @@ export async function requestVertexAiGeminiResponse({
       text,
       provider: "vertex-gemini",
       ...(requireReportedModel ? {
+        ...(data?.candidates?.some(candidate => candidate?.finishReason === "MAX_TOKENS") ? { truncated: true } : {}),
         reportedModel: typeof data?.modelVersion === "string" && data.modelVersion
           ? data.modelVersion
           : typeof data?.model === "string" ? data.model : null,

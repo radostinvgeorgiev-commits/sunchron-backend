@@ -13,7 +13,7 @@ import {
   isVertexAiConfigured,
   requestVertexAiGeminiResponse,
 } from "./vertexAiGeminiService.js";
-import { resolveWorkAgentModel, resolveWorkAgentProvider } from "./workModeService.js";
+import { resolveChatModelChoice, resolveWorkAgentModel, resolveWorkAgentProvider } from "./workModeService.js";
 
 const DEFAULT_PLANNER_TIMEOUT_MS = 40000;
 // One engine that hangs must not use up the whole time: on the live site
@@ -22,11 +22,11 @@ const DEFAULT_PLANNER_TIMEOUT_MS = 40000;
 const PROVIDER_TIMEOUT_MS = 18000;
 const MAX_PLANNED_CALLS = 8;
 
-// Only the two supported exact picker IDs opt in to an explicit planner.
-// All other choices, including Auto/legacy IDs, keep the established planner
-// sequence. Reuse the current picker's canonical provider/model mapping.
+// Every explicit current picker uses the same planner and canonical model
+// mapping. Auto and unsupported/legacy IDs keep the established sequence.
 export function selectedCapabilityPlannerModel(modelId) {
-  return modelId === "grok" || modelId === "vertex-deepseek-v4.1-flash" ? modelId : undefined;
+  const id = resolveChatModelChoice(modelId);
+  return id && resolveWorkAgentProvider(id) && resolveWorkAgentModel(id) ? id : undefined;
 }
 
 const CAPABILITY_ACTIONS = Object.freeze({
@@ -446,7 +446,7 @@ export async function planCapabilities({
           verbosity: "low",
           jsonMode: true,
           maxOutputTokens: 4096,
-          ...(provider.thinkingLevel ? { thinkingLevel: provider.thinkingLevel } : {}),
+          ...(provider.thinkingLevel || selected?.name === "vertex-gemini" ? { thinkingLevel: provider.thinkingLevel || "LOW" } : {}),
         }).catch((error) => {
           // A model that does not take the thinking setting is asked once
           // more without it, rather than losing the plan.

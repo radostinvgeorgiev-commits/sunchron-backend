@@ -52,8 +52,8 @@ test("member, public surface, irrelevant and malformed receipt are never display
   assert.match(app, /if \(parsed\.data\?\.mode === "verified-tool-output" && parsed\.data\.executionReceipt\) \{\s*showCodeReadExecutionReceipt\(responseBubble, parsed\.data\.executionReceipt\);/u);
 });
 
-test("selected Grok and DeepSeek are displayed as actual planner with the separate GitHub tool", t => {
-  for (const [provider, label, model] of [["grok", "Grok", "grok-4.5"], ["vertex-open", "Vertex AI", "deepseek-ai/deepseek-v4.1-flash-maas"]]) {
+test("selected model providers are displayed as actual planner with the separate GitHub tool", t => {
+  for (const [provider, label, model] of [["grok", "Grok", "grok-4.5"], ["vertex-open", "Vertex AI", "deepseek-ai/deepseek-v4.1-flash-maas"], ["vertex-open", "Vertex AI", "google/gemma-4-26b-a4b-it-maas"], ["claude", "Claude", "claude-opus-5-5"], ["openai", "OpenAI", "gpt-5.3-codex"], ["vertex-gemini", "Vertex Gemini", "gemini-3.8-flash"]]) {
     const f = fixture(t);
     f.render({...sample, planner:{...sample.planner, provider, reportedModel:model}});
     assert.ok(f.line().textContent.includes(`${label} · ${model}`));

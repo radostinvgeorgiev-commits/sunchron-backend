@@ -43,7 +43,7 @@ function fake(t, overrides = {}) {
       const plan = overrides.plan?.(calls.at(-1).body) || '{"calls":[{"capability":"code.read","request":"Покажи SHA на последния commit в main."}]}';
       if (overrides.enableCouncilAfterPlan) process.env.VERTEX_AI_ENABLED = "true";
       return Response.json({
-        model: "gpt-fixture-reported",
+        model: overrides.reportedModel || "gpt-fixture-reported",
         output: [{ type: "message", content: [{ type: "output_text", text: plan }] }],
       });
     }
@@ -92,6 +92,7 @@ function enableCouncilFixture(t, { afterPlan = false } = {}) {
 }
 test("Council routes the owner's latest project revision question through the planner and one GitHub read", async t => {
   const calls = fake(t, {
+    reportedModel: "gpt-5.3-codex",
     plan: () => JSON.stringify({
       calls: [
         { capability: "code.read", request: "Покажи SHA на последния commit в main." },
@@ -120,6 +121,7 @@ test("Council routes the owner's latest project revision question through the pl
   assert.ok(r.text.includes(fullSha));
   const done = JSON.parse(r.text.match(/event: done\ndata: (\{[^\n]*\})/u)[1]);
   assert.equal(done.executionReceipt.origin, "capability_planner");
+  assert.equal(done.executionReceipt.planner.reportedModel, "gpt-5.3-codex");
   assert.equal(done.executionReceipt.tool, "github-read");
   assert.equal(done.executionReceipt.outcome, "completed");
   assert.deepEqual(done.capabilities, ["code.read"]);
@@ -131,6 +133,7 @@ test("Council routes the owner's latest project revision question through the pl
   assert.ok(githubCalls[0].path.includes("commits?sha=main"));
   assert.equal(githubCalls[0].method, "GET");
   const planCall = calls.find(({ host }) => host === "api.openai.com");
+  assert.equal(planCall.body.model, "gpt-5.3-codex");
   assert.match(planCall.body.input[0].content, /Коя ревизия беше добавена най-скоро/u);
 
   const autoCalls = fake(t);

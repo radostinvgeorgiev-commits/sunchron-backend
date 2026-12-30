@@ -3980,7 +3980,7 @@ router.post("/chat", async (req, res) => {
   // when no other picker was chosen; multi-advisor discussion stays unchanged.
   const explicitPlannerPicker = interactionMode === "work" ? cleanWorkContext?.agent?.model : pickedChatModel;
   const singleCouncilPlannerPicker = councilRequested && Array.isArray(councilProviders) && councilProviders.length === 1
-    ? ({ grok: "grok", deepseek: "vertex-deepseek-v4.1-flash" })[councilProviders[0]]
+    ? ({ gemini: "vertex-gemini-3.8-flash", "vertex-gemini": "vertex-gemini-3.8-flash", "vertex-open": "vertex-gemma-4-26b", claude: "claude", openai: "openai", grok: "grok", deepseek: "vertex-deepseek-v4.1-flash" })[councilProviders[0]]
     : undefined;
   const selectedPlannerModel = selectedCapabilityPlannerModel(
     explicitPlannerPicker && explicitPlannerPicker !== "auto" ? explicitPlannerPicker : singleCouncilPlannerPicker,

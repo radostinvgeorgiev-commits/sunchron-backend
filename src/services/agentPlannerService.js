@@ -4,6 +4,8 @@ import { isVagueCodeChangeAsk, isVagueCodeTask } from "./vagueCodeTask.js";
 import {
   DEFAULT_GEMINI_CHAT_MODEL,
   DEFAULT_OPENAI_PLANNER_MODEL,
+  isAiProviderConfigured,
+  requestAiResponse,
   requestGeminiResponse,
   requestOpenAIResponse,
 } from "./novariumService.js";
@@ -11,6 +13,7 @@ import {
   isVertexAiConfigured,
   requestVertexAiGeminiResponse,
 } from "./vertexAiGeminiService.js";
+import { resolveWorkAgentModel, resolveWorkAgentProvider } from "./workModeService.js";
 
 const DEFAULT_PLANNER_TIMEOUT_MS = 40000;
 // One engine that hangs must not use up the whole time: on the live site
@@ -18,6 +21,13 @@ const DEFAULT_PLANNER_TIMEOUT_MS = 40000;
 // every time, while the same words in Cyrillic planned fx.read at once.
 const PROVIDER_TIMEOUT_MS = 18000;
 const MAX_PLANNED_CALLS = 8;
+
+// Only the two supported exact picker IDs opt in to an explicit planner.
+// All other choices, including Auto/legacy IDs, keep the established planner
+// sequence. Reuse the current picker's canonical provider/model mapping.
+export function selectedCapabilityPlannerModel(modelId) {
+  return modelId === "grok" || modelId === "vertex-deepseek-v4.1-flash" ? modelId : undefined;
+}
 
 const CAPABILITY_ACTIONS = Object.freeze({
   "system.integrations.status": "infrastructure.read",
@@ -153,7 +163,7 @@ function parsePositiveInteger(value, fallback) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function extractJsonObject(content) {
+function extractJsonObject(content, { strict = false } = {}) {
   const cleanContent = String(content || "")
     .replace(/^```(?:json)?\s*/iu, "")
     .replace(/\s*```$/u, "")
@@ -167,7 +177,7 @@ function extractJsonObject(content) {
     );
   }
   try {
-    return JSON.parse(cleanContent.slice(firstBrace, lastBrace + 1));
+    return JSON.parse(strict ? cleanContent : cleanContent.slice(firstBrace, lastBrace + 1));
   } catch {
     throw new AgentPlannerError(
       "AI планировчикът върна невалиден JSON план.",
@@ -346,8 +356,25 @@ export async function planCapabilities({
   vertexReady = isVertexAiConfigured(),
   vertexRequest = requestVertexAiGeminiResponse,
   onPlannerReceipt,
+  selectedPlannerModel,
+  selectedRequester = requestAiResponse,
+  selectedProviderConfigured = isAiProviderConfigured,
 }) {
-  const providers = [
+  const selectedId = selectedCapabilityPlannerModel(selectedPlannerModel);
+  const selected = selectedId ? {
+    name: resolveWorkAgentProvider(selectedId),
+    model: resolveWorkAgentModel(selectedId),
+    request: selectedRequester,
+  } : null;
+  if (selected && !selectedProviderConfigured(selected.name)) {
+    throw new AgentPlannerError(
+      "Избраният AI планировчик не е конфигуриран.",
+      "AGENT_PLANNER_SELECTED_NOT_CONFIGURED",
+    );
+  }
+  // One selected provider attempt. No budget-consuming provider switch or
+  // automatic retry after uncertain dispatch or missing/wrong model evidence.
+  const providers = selected ? [selected] : [
     vertexReady && {
       name: "vertex",
       request: vertexRequest,
@@ -410,6 +437,7 @@ export async function planCapabilities({
         adapterAttempts += 1;
         const response = await provider.request({
           apiKey: provider.apiKey,
+          ...(selected ? { provider: selected.name, maxTokens: 4096 } : {}),
           requireReportedModel: true,
           input: [{ role: "user", content: plannerInput }],
           model: provider.model,
@@ -435,9 +463,21 @@ export async function planCapabilities({
           }
           throw error;
         });
+        // The response's actual model is evidence, not the echoed request or
+        // a generic alias. Discard unverified, late and truncated plans before
+        // any capability is executed. Legacy Auto evidence stays optional.
+        if (selected && (own.signal.aborted || response?.truncated)) {
+          throw new AgentPlannerError("Избраният модел не върна навреме цял план.", "AGENT_PLANNER_SELECTED_INCOMPLETE");
+        }
+        if (selected && (response?.provider !== selected.name || response?.reportedModel !== selected.model)) {
+          throw new AgentPlannerError("Избраният модел не е потвърден от доставчика.", "AGENT_PLANNER_SELECTED_MODEL_UNVERIFIED");
+        }
         const content =
           typeof response === "string" ? response : response?.text || "";
-        const plan = extractJsonObject(content);
+        const plan = extractJsonObject(content, { strict: Boolean(selected) });
+        if (selected && !Array.isArray(plan?.calls)) {
+          throw new AgentPlannerError("Избраният модел не върна валиден план.", "AGENT_PLANNER_INVALID_RESPONSE");
+        }
         if (plan) {
           const requests = sanitizeCapabilityPlan(plan, message);
           const rawModel = response?.reportedModel;
@@ -458,6 +498,13 @@ export async function planCapabilities({
           ? "timeout"
           : error?.code || error?.name || "error";
         console.warn(`[Planner] ${provider.name} ${code} ${Date.now() - providerStart}ms`);
+        if (selected) {
+          if (error instanceof AgentPlannerError) throw error;
+          throw new AgentPlannerError(
+            "Избраният AI планировчик не върна проверим план.",
+            own.signal.aborted ? "AGENT_PLANNER_TIMEOUT" : "AGENT_PLANNER_SELECTED_UNAVAILABLE",
+          );
+        }
         if (controller.signal.aborted) {
           timedOut = true;
           break;

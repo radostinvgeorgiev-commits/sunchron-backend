@@ -264,6 +264,7 @@ import {
   hasExplicitReadOnlyBoundary,
   isReadOnlyIntegrationStatusRequest,
   asksForLatestProjectRevision,
+  selectedCapabilityPlannerModel,
   planCapabilities,
   shouldUseAgentPlanner,
 } from "../services/agentPlannerService.js";
@@ -3974,6 +3975,16 @@ router.post("/chat", async (req, res) => {
   // when its provider is configured; "auto" delegates to the site's current
   // primary model and backup policy, not a manually chosen provider.
   const pickedChatModel = interactionMode === "work" ? undefined : resolveChatModelChoice(model);
+  // An explicitly picked engine (not the result of Auto routing) can be the
+  // existing capability planner. Single-engine Council is an exact choice
+  // when no other picker was chosen; multi-advisor discussion stays unchanged.
+  const explicitPlannerPicker = interactionMode === "work" ? cleanWorkContext?.agent?.model : pickedChatModel;
+  const singleCouncilPlannerPicker = councilRequested && Array.isArray(councilProviders) && councilProviders.length === 1
+    ? ({ grok: "grok", deepseek: "vertex-deepseek-v4.1-flash" })[councilProviders[0]]
+    : undefined;
+  const selectedPlannerModel = selectedCapabilityPlannerModel(
+    explicitPlannerPicker && explicitPlannerPicker !== "auto" ? explicitPlannerPicker : singleCouncilPlannerPicker,
+  );
   const pickedChatProvider = resolveWorkAgentProvider(pickedChatModel);
   const explicitChatModel =
     pickedChatProvider && isAiProviderConfigured(pickedChatProvider)
@@ -5899,7 +5910,13 @@ router.post("/chat", async (req, res) => {
   const continuationTextOnly = Boolean(scopedContinuation) && toolIntentTextOnly(scopedContinuation);
   const blockToolExecution = toolTextOnly || contactTextOnly || continuationTextOnly;
   const publicWebScope = explicitWebScope || (!blockToolExecution && Boolean(scopedContinuation) && standaloneOuterWebQuery(scopedContinuation));
-  const plainWordsPlan = readingPlainWords && !blockToolExecution && !publicWebScope && !avatarTurn.resolved && !memoryAction && capabilityPlanningAllowed
+  // For the natural project revision probe, the owner explicitly chose the
+  // planning engine. Do not send the same request to another reader before
+  // the existing planner, or pay for a Council discussion after it fails.
+  const selectedProjectReadCandidate = Boolean(selectedPlannerModel && isOwnerAccount && ownerToolsAllowed &&
+    !image && !rewrite && !blockToolExecution && !hasExplicitNoAdditionalToolsBoundary(cleanMessage) &&
+    asksForLatestProjectRevision(cleanMessage));
+  const plainWordsPlan = readingPlainWords && !selectedProjectReadCandidate && !blockToolExecution && !publicWebScope && !avatarTurn.resolved && !memoryAction && capabilityPlanningAllowed
     ? await readPlainWordsPlan({
         message: yesMessage,
         task: taskMessage,
@@ -6126,12 +6143,12 @@ router.post("/chat", async (req, res) => {
       !avatarTurn.resolved &&
       capabilityPlanningAllowed &&
       !memoryAction &&
-      Boolean(openAiApiKey || geminiApiKey || isVertexAiConfigured()) &&
+      Boolean(selectedPlannerModel || openAiApiKey || geminiApiKey || isVertexAiConfigured()) &&
       copilotExistingIssueIntent(taskMessage)?.kind !== "existing" &&
       !hasExplicitNoAdditionalToolsBoundary(taskMessage) &&
       plainWordsPlan.type !== "requests" &&
       !ownCommandWrite,
-    plannerContext: { openAiApiKey, geminiApiKey },
+    plannerContext: { openAiApiKey, geminiApiKey, selectedPlannerModel },
     planFn: planCapabilities,
     // A short yes to a step with tool words is planned even when the
     // detector finds no request in it (stepNeedsPlanner).
@@ -6145,7 +6162,7 @@ router.post("/chat", async (req, res) => {
     // (review r6).
     routeRequests: (requests) => {
       const selected = withoutUnaskedGitHubWrites(requests, taskMessage);
-      if (councilProjectReadCandidate && !selected.length) return [];
+      if ((councilProjectReadCandidate || selectedProjectReadCandidate) && !selected.length) return [];
       return routeSelectedWorkAgentCapabilities(
         selected,
         cleanWorkContext,
@@ -6175,6 +6192,36 @@ router.post("/chat", async (req, res) => {
     audit: auditAction,
     onPlannerError: (error) => logSafeError("[AgentPlanner] Failure", error),
   });
+  if (selectedProjectReadCandidate &&
+      !taskExecution.requests.some(({ capability }) => capability === "code.read")) {
+    // No proven capability selected, e.g. unavailable model, wrong reported
+    // model, empty plan or disabled/filtered tool. This exact project proof
+    // must not become a second potentially billable AI advice/completion call.
+    sendEvent("error", {
+      status: 503,
+      code: taskExecution.plannerErrorCode || "AGENT_PLANNER_SELECTED_PROJECT_READ_UNVERIFIED",
+      message: useEnglishReplyFallback(language)
+        ? "The selected model did not establish a permitted GitHub read. No backup model was called for this check."
+        : "Избраният модел не потвърди разрешено четене на GitHub. За тази проверка няма заявка към резервен модел.",
+    });
+    res.end();
+    return;
+  }
+  // An ordinary selected-planner failure is not an implicit authorization to
+  // retry another paid model. Independent deterministic tool choices still
+  // run through the existing orchestrator and can return their own evidence.
+  const selectedPlannerFailed = Boolean(selectedPlannerModel && taskExecution.plannerErrorCode);
+  if (selectedPlannerFailed && !taskExecution.requests.length) {
+    sendEvent("error", {
+      status: 503,
+      code: taskExecution.plannerErrorCode,
+      message: useEnglishReplyFallback(language)
+        ? "The selected model did not return a verified plan. No tool or backup model was called for this attempt."
+        : "Избраният модел не върна проверим план. За този опит няма извикан инструмент или резервен модел.",
+    });
+    res.end();
+    return;
+  }
   if (
     councilProjectReadCandidate &&
     !taskExecution.requests.some(({ capability }) => capability === "code.read")
@@ -6312,10 +6359,15 @@ router.post("/chat", async (req, res) => {
   if (
     capabilityReplies.length &&
     !memoryReply &&
-    (taskExecution.taskConfirmation ||
+    (selectedPlannerFailed || taskExecution.taskConfirmation ||
       shouldReplyWithVerifiedToolOutput(capabilityResults))
   ) {
-    const fullReply = capabilityReplies.join("\n\n");
+    const plannerFailureNote = selectedPlannerFailed
+      ? (useEnglishReplyFallback(language)
+          ? "The selected model's plan was not verified. These are the results of independently selected tools."
+          : "Планът на избрания модел не е потвърден. Това са резултатите от независимо избраните инструменти.")
+      : "";
+    const fullReply = [plannerFailureNote, ...capabilityReplies].filter(Boolean).join("\n\n");
     const conversationPersisted = await saveConversationTurnBestEffort(
       cleanSessionId,
       cleanMessage,
@@ -6329,6 +6381,7 @@ router.post("/chat", async (req, res) => {
       task: taskResult,
       ...(taskRunId ? { taskRunId } : {}),
       mode: "verified-tool-output",
+      ...(selectedPlannerFailed ? { plannerErrorCode: taskExecution.plannerErrorCode } : {}),
       ...(isOwnerAccount && ownerToolsAllowed && taskExecution.executionReceipt
         ? { executionReceipt: taskExecution.executionReceipt } : {}),
       memoryAvailable,

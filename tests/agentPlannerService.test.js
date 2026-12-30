@@ -525,3 +525,85 @@ test("planner cannot redirect an existing Copilot issue to another write or refr
   ]);
   assert.deepEqual(sanitizeCapabilityPlan(malicious, "Как да възложа задача #968 на Copilot?"), []);
 });
+
+test("explicit Grok and DeepSeek use the shared typed planner once, exact reported identities only", async () => {
+  const message = "Коя ревизия беше добавена най-скоро в нашия проект?";
+  for (const [picked, provider, model] of [
+    ["grok", "grok", "grok-4.5"],
+    ["vertex-deepseek-v4.1-flash", "vertex-open", "deepseek-ai/deepseek-v4.1-flash-maas"],
+  ]) {
+    const calls = [];
+    const receipts = [];
+    const plan = await planCapabilities({
+      message, selectedPlannerModel: picked, selectedProviderConfigured: (name) => name === provider,
+      vertexReady: true, geminiApiKey: "fixture", openAiApiKey: "fixture",
+      vertexRequest: async () => assert.fail("no alternate provider"),
+      fetchImpl: async () => assert.fail("no alternate provider endpoint"),
+      selectedRequester: async (request) => {
+        calls.push(request);
+        assert.equal(request.provider, provider);
+        assert.equal(request.model, model);
+        assert.equal(request.requireReportedModel, true);
+        assert.equal(request.maxTokens, request.maxOutputTokens);
+        assert.match(request.input[0].content, /\[ЗАЯВКА\]/u);
+        return {
+          provider, reportedModel: model, text: JSON.stringify({ calls: [
+            { capability: "code.read", request: "read", scope: "project" },
+            { capability: "code.read", request: "different duplicate", scope: "project" },
+            { capability: "code.write", request: "must not write" },
+          ] }),
+        };
+      },
+      onPlannerReceipt: (receipt) => receipts.push(receipt),
+    });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(plan, [{ capability: "code.read", action: "github.read", message: "Покажи SHA на последния commit в main." }]);
+    assert.deepEqual(receipts, [{ provider, reportedModel: model, adapterAttempts: 1 }]);
+  }
+});
+
+test("selected planner rejects wrong, missing, aliased or truncated model evidence without fallback or receipt", async () => {
+  const provider = "vertex-open";
+  const model = "deepseek-ai/deepseek-v4.1-flash-maas";
+  const valid = { provider, reportedModel: model, text: '{"calls":[]}' };
+  const failures = [
+    [{ ...valid, provider: "grok" }, "AGENT_PLANNER_SELECTED_MODEL_UNVERIFIED"],
+    [{ ...valid, reportedModel: null }, "AGENT_PLANNER_SELECTED_MODEL_UNVERIFIED"],
+    [{ ...valid, reportedModel: model + "-alias" }, "AGENT_PLANNER_SELECTED_MODEL_UNVERIFIED"],
+    [{ ...valid, reportedModel: undefined, model }, "AGENT_PLANNER_SELECTED_MODEL_UNVERIFIED"],
+    [{ ...valid, truncated: true }, "AGENT_PLANNER_SELECTED_INCOMPLETE"],
+    [{ ...valid, text: "" }, "AGENT_PLANNER_INVALID_RESPONSE"],
+    [{ ...valid, text: '{"calls":null}' }, "AGENT_PLANNER_INVALID_RESPONSE"],
+    [{ ...valid, text: 'extra text {"calls":[]}' }, "AGENT_PLANNER_INVALID_JSON"],
+    [{ ...valid, text: '{"calls":[bad]}' }, "AGENT_PLANNER_INVALID_JSON"],
+    [new Error("uncertain provider error"), "AGENT_PLANNER_SELECTED_UNAVAILABLE"],
+  ];
+  for (const [response, code] of failures) {
+    let attempts = 0;
+    await assert.rejects(planCapabilities({
+      message: "Коя ревизия беше добавена най-скоро в нашия проект?",
+      selectedPlannerModel: "vertex-deepseek-v4.1-flash",
+      selectedProviderConfigured: () => true,
+      selectedRequester: async () => { attempts++; if (response instanceof Error) throw response; return response; },
+      vertexReady: true, vertexRequest: async () => assert.fail("no alternate provider"),
+      geminiApiKey: "fixture", openAiApiKey: "fixture", fetchImpl: async () => assert.fail("no fallback endpoint"),
+      onPlannerReceipt: () => assert.fail("no proof of failed plan"),
+    }), { code });
+    assert.equal(attempts, 1);
+  }
+  await assert.rejects(planCapabilities({
+    message: "Коя ревизия беше добавена най-скоро в нашия проект?",
+    selectedPlannerModel: "grok", selectedProviderConfigured: () => false,
+    selectedRequester: async () => assert.fail("unconfigured provider"),
+    vertexReady: true, vertexRequest: async () => assert.fail("no fallback"),
+  }), { code: "AGENT_PLANNER_SELECTED_NOT_CONFIGURED" });
+});
+
+test("selected planner may legitimately return an empty plan for conversation", async () => {
+  const out = await planCapabilities({
+    message: "Какво мислиш за тази идея?", selectedPlannerModel: "grok",
+    selectedProviderConfigured: () => true,
+    selectedRequester: async () => ({ provider: "grok", reportedModel: "grok-4.5", text: '{"calls":[]}' }),
+  });
+  assert.deepEqual(out, []);
+});

@@ -81,16 +81,19 @@ export function createAiSpendService({
   // Council fires several providers at once; writes from this instance go
   // one after another so they do not fight over the same month document.
   let queue = Promise.resolve();
+  // The moment of use is taken here, before the queue, so a write that waits
+  // past midnight still uses that moment for both the price and the month.
   function record(usage) {
-    const run = queue.then(() => writeRecord(usage));
+    const at = Number(now());
+    const run = queue.then(() => writeRecord(usage, at));
     queue = run.catch(() => {});
     return run;
   }
 
-  async function writeRecord({ provider, model, inputTokens = 0, outputTokens = 0 }) {
-    const cost = estimateCostUsd(model, { inputTokens, outputTokens, at: now() });
+  async function writeRecord({ provider, model, inputTokens = 0, outputTokens = 0 }, at) {
+    const cost = estimateCostUsd(model, { inputTokens, outputTokens, at });
     const key = modelKey(model);
-    const id = monthId(now);
+    const id = monthId(() => at);
     for (let attempt = 0; attempt < 4; attempt++) {
       const row = await db().get(AI_SPEND_COLLECTION, id, { includeMetadata: true });
       const data = row?.data || { month: id, totalUsd: 0, models: {} };

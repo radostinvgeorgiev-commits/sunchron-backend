@@ -60,6 +60,30 @@ test("gemini 3.8 flash price doubles from 2027-01-01 and the record uses the cal
   assert.equal(summary.totalUsd, 1.5);
 });
 
+test("a December use written after midnight stays in December at the December price", async () => {
+  const store = memoryStore();
+  let clock = Date.UTC(2026, 11, 31, 23, 59, 59);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const slowStore = {
+    ...store,
+    async get(...args) {
+      await gate;
+      return store.get(...args);
+    },
+  };
+  const service = createAiSpendService({ store: slowStore, now: () => clock });
+  const pending = service.record({ provider: "gemini", model: "gemini-3.8-flash", inputTokens: 1_000_000, outputTokens: 1_000_000 });
+  clock = Date.UTC(2027, 0, 1, 0, 0, 5);
+  const january = service.record({ provider: "gemini", model: "gemini-3.8-flash", inputTokens: 1_000_000, outputTokens: 1_000_000 });
+  release();
+  await Promise.all([pending, january]);
+  const december = store.docs.get("synchron-ai-spend-v1/2026-12").data;
+  const jan = store.docs.get("synchron-ai-spend-v1/2027-01").data;
+  assert.equal(december.totalUsd, 4.5);
+  assert.equal(jan.totalUsd, 9);
+});
+
 test("concurrent calls are all counted and the ring percent uses the limit", async () => {
   const store = memoryStore();
   const service = createAiSpendService({ store, now: () => Date.UTC(2026, 10, 25) });

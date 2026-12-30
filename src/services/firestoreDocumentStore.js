@@ -134,10 +134,34 @@ function firestoreQueryError(payload = {}) {
   return error;
 }
 
+// Change events come only over Google's own client; every other operation
+// stays on REST. One client per database, loaded at the first watch, signed in
+// with the same service identity as the REST calls.
+const listenClients = new Map();
+
+async function loadListenClient(projectId, databaseId) {
+  const key = `${projectId}/${databaseId}`;
+  if (!listenClients.has(key)) {
+    listenClients.set(
+      key,
+      import("@google-cloud/firestore").then(
+        ({ Firestore }) => new Firestore({ projectId, databaseId }),
+      ),
+    );
+  }
+  try {
+    return await listenClients.get(key);
+  } catch (error) {
+    listenClients.delete(key);
+    throw error;
+  }
+}
+
 export function createFirestoreDocumentStore({
   env = process.env,
   fetchImpl = globalThis.fetch,
   now = () => Date.now(),
+  listenClient = loadListenClient,
 } = {}) {
   // Development and tests without a Google Cloud project keep the same code
   // path over an in-process store; production always resolves to Firestore.
@@ -473,6 +497,34 @@ export function createFirestoreDocumentStore({
       return commit([deleteWrite(collection, id, precondition)]);
     },
     // Adds whole numbers to fields; creates the document when missing.
+    // onRow gets the document as it is now and then at each change (null when
+    // it does not exist). After onError nothing more comes. Returns the stop.
+    watch(collection, id, onRow, onError) {
+      const path = [cleanCollection(collection), cleanDocumentId(id)];
+      let stopped = false;
+      let unsubscribe = () => {};
+      const fail = (cause) => {
+        if (stopped) return;
+        stopped = true;
+        const error = configurationError("Firestore не даде сигнал за промяна.", "FIRESTORE_UNAVAILABLE");
+        error.cause = cause;
+        onError(error);
+      };
+      listenClient(projectId, databaseId).then((client) => {
+        if (stopped) return;
+        unsubscribe = client
+          .collection(path[0])
+          .doc(path[1])
+          .onSnapshot((snapshot) => {
+            if (!stopped) onRow(snapshot.exists ? { id: snapshot.id, data: snapshot.data() } : null);
+          }, fail);
+        if (stopped) unsubscribe();
+      }).catch(fail);
+      return () => {
+        stopped = true;
+        unsubscribe();
+      };
+    },
     increment(collection, id, fields = {}) {
       const transforms = Object.entries(fields)
         .filter(([field, amount]) => /^[a-z][a-z0-9_]{0,39}$/u.test(field) && Number.isInteger(amount))

@@ -287,6 +287,11 @@ import {
 } from "../services/taskConfirmationService.js";
 import { createTaskConfirmation } from "../services/confirmationService.js";
 import { claudeAgentTaskIntent } from "../services/claudeAgentIntent.js";
+import {
+  CLAUDE_AGENT_CAPABILITY,
+  claudeAgentFailureText,
+  claudeAgentRunToFollow,
+} from "../services/claudeAgentSessionService.js";
 import { copilotExistingIssueIntent } from "../services/copilotIssueIntent.js";
 import { isVagueCodeChangeAsk, isVagueCodeTask } from "../services/vagueCodeTask.js";
 import { buildCodeReadExecutionReceipt, orchestrateTask } from "../services/taskOrchestratorService.js";
@@ -3079,7 +3084,13 @@ export function englishGoogleFailure(error) {
   return "Google could not complete this request. Try again.";
 }
 
-function formatCapabilityFailureMessage(error, english = false) {
+function formatCapabilityFailureMessage(error, english = false, capability = "") {
+  if (
+    capability === CLAUDE_AGENT_CAPABILITY &&
+    !["CAPABILITY_PERMISSION_DENIED", "CAPABILITY_CONFIRMATION_REQUIRED"].includes(error?.code)
+  ) {
+    return claudeAgentFailureText(error, english);
+  }
   if (error instanceof RuntimeLogError) return `${error.message} (${error.code}; HTTP ${error.status})`;
   if (error instanceof GoogleDriveError) {
     return english ? englishGoogleFailure(error) : error.message;
@@ -3276,7 +3287,7 @@ export function buildCapabilityReplies(capabilityResults, options = {}) {
       addUniqueReply(allow);
       continue;
     }
-    const message = formatCapabilityFailureMessage(error, english);
+    const message = formatCapabilityFailureMessage(error, english, request.capability);
     addUniqueReply(
       english
         ? `Request failed for ${request.capability}: ${message}`
@@ -6375,6 +6386,10 @@ router.post("/chat", async (req, res) => {
           : "Планът на избрания модел не е потвърден. Това са резултатите от независимо избраните инструменти.")
       : "";
     const fullReply = [plannerFailureNote, ...capabilityReplies].filter(Boolean).join("\n\n");
+    // The page keeps this conversation listening for the agent's result.
+    const agentRunId = claudeAgentRunToFollow(
+      capabilityResults.find(({ request }) => request.capability === CLAUDE_AGENT_CAPABILITY),
+    );
     const conversationPersisted = await saveConversationTurnBestEffort(
       cleanSessionId,
       cleanMessage,
@@ -6387,6 +6402,7 @@ router.post("/chat", async (req, res) => {
       capabilities: capabilityResults.map(({ request }) => request.capability),
       task: taskResult,
       ...(taskRunId ? { taskRunId } : {}),
+      ...(agentRunId ? { agentRunId } : {}),
       mode: "verified-tool-output",
       ...(selectedPlannerFailed ? { plannerErrorCode: taskExecution.plannerErrorCode } : {}),
       ...(isOwnerAccount && ownerToolsAllowed && taskExecution.executionReceipt

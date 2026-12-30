@@ -5,6 +5,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 
+import { announceAgentRun } from "./agentRunDelivery.js";
 import { claudeAgentTaskIntent } from "./claudeAgentIntent.js";
 import { buildCognitiveMemoryMetadata } from "./cognitiveMemoryRecord.js";
 import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
@@ -20,7 +21,7 @@ import {
   MCP_AGENT_RESULT_SCOPE,
   MCP_READ_SCOPE,
 } from "./mcpOAuthService.js";
-import { executeAuditedWriteAction } from "./permissionService.js";
+import { executeAuditedWriteAction, isAuditSafetyError } from "./permissionService.js";
 import { ASSISTANT_RELAY_TASK_TYPE } from "./taskManagementService.js";
 import { newTaskRunDocument, ownerHash } from "./taskRunService.js";
 
@@ -80,13 +81,17 @@ function configuration(env) {
   const token = String(env.CLAUDE_AGENT_ROUTINE_TOKEN || "").trim();
   // One switch for both ways: without the right to return a result no session
   // is started, and turning it off also stops results from being accepted.
-  if (
-    !ROUTINE_ID.test(routineId) ||
-    !TOKEN.test(token) ||
-    env.MCP_CLAUDE_AGENT_RESULT_ENABLED !== "true"
-  ) {
+  // Only the name of the setting is said, never its value or a part of it.
+  const wrong = [
+    [ROUTINE_ID.test(routineId), "номерът на задачата (CLAUDE_AGENT_ROUTINE_ID)"],
+    [TOKEN.test(token), "разрешението за старт (CLAUDE_AGENT_ROUTINE_TOKEN)"],
+    [env.MCP_CLAUDE_AGENT_RESULT_ENABLED === "true", "приемането на резултат (MCP_CLAUDE_AGENT_RESULT_ENABLED)"],
+  ]
+    .filter(([right]) => !right)
+    .map(([, name]) => name);
+  if (wrong.length) {
     throw new ClaudeAgentError(
-      "Claude агентът още не е свързан: липсва еднократното разрешение за старт от акаунта на собственика.",
+      `Claude не е пускан. В настройките на сървъра липсва или не е в правилния вид: ${wrong.join(", ")}. Поправи го в Google Cloud и възложи задачата пак.`,
       503,
       "CLAUDE_AGENT_NOT_CONFIGURED",
     );
@@ -94,13 +99,18 @@ function configuration(env) {
   return { routineId, token };
 }
 
-export function isClaudeAgentConfigured(env = process.env) {
+// What is missing, in words that are safe to show, or "" when all is set.
+export function claudeAgentConfigurationProblem(env = process.env) {
   try {
     configuration(env);
-    return true;
-  } catch {
-    return false;
+    return "";
+  } catch (error) {
+    return error.message;
   }
+}
+
+export function isClaudeAgentConfigured(env = process.env) {
+  return !claudeAgentConfigurationProblem(env);
 }
 
 function canonicalSession(value) {
@@ -180,6 +190,12 @@ function openStores(env, documentStore) {
       }
       return row;
     },
+    async anyRun(ownerId, runId) {
+      const row = await read(collections.runs, runId);
+      return row?.data?.ownerHash === ownerHash(ownerId) && row.data.mode === CLAUDE_AGENT_RUN_MODE && row.data.claudeAgent
+        ? row
+        : null;
+    },
     grant: (grantId) => read(collections.grants, grantId),
     ownerGrants: (ownerId) =>
       db.queryEqual(collections.grants, "memoryOwnerId", ownerId, 1_000, {
@@ -205,6 +221,10 @@ function withCheckpoint(data, { at, status, message, source, agent, ...changes }
     updatedAt: at,
   };
 }
+
+// Answers after which a session may exist. A reached limit is one of them:
+// nothing documents that it is always answered before a session is made.
+const UNCLEAR_STARTS = new Set(["CLAUDE_AGENT_START_UNCERTAIN", "CLAUDE_AGENT_LIMIT"]);
 
 // Only a definite refusal by Claude or the owner's own stop frees the task.
 // An unknown start stays locked however much time passes.
@@ -271,12 +291,12 @@ async function fire({ routineId, token }, text, fetchImpl) {
       throw uncertain(response.status);
     const [message, code] =
       {
-        400: ["Claude не прие заявката или задачата за старт е спряна.", "CLAUDE_AGENT_REJECTED"],
-        401: ["Разрешението за старт на Claude е невалидно или сменено.", "CLAUDE_AGENT_AUTH_FAILED"],
-        403: ["Акаунтът няма достъп до старт на Claude агент.", "CLAUDE_AGENT_FORBIDDEN"],
-        404: ["Записаната задача за старт на Claude не съществува.", "CLAUDE_AGENT_ROUTINE_NOT_FOUND"],
-        429: ["Достигнат е лимитът на Claude за стартове или употреба.", "CLAUDE_AGENT_LIMIT"],
-      }[response.status] || ["Claude отказа старта.", "CLAUDE_AGENT_REJECTED"];
+        400: ["Claude не прие заявката и не започна работа. Провери в https://claude.ai/code/routines дали записаната задача е включена, после възложи пак.", "CLAUDE_AGENT_REJECTED"],
+        401: ["Claude не започна работа: разрешението за старт е невалидно или сменено. Направи нов токен в https://claude.ai/code/routines , сложи го в Secret Manager и възложи пак.", "CLAUDE_AGENT_AUTH_FAILED"],
+        403: ["Claude не започна работа: акаунтът няма право да пуска агент. Провери плана и достъпа в https://claude.ai/code , после възложи пак.", "CLAUDE_AGENT_FORBIDDEN"],
+        404: ["Claude не започна работа: записаната задача за старт не съществува. Провери я в https://claude.ai/code/routines и поправи номера ѝ в настройките на сървъра.", "CLAUDE_AGENT_ROUTINE_NOT_FOUND"],
+        429: ["Claude отговори, че лимитът за стартове или употреба е достигнат. Не е сигурно дали сесия е започнала, затова не пускам втора. Провери в https://claude.ai/code ; ако няма сесия, натисни „Освободи“ при това изпълнение и възложи пак, когато лимитът се поднови.", "CLAUDE_AGENT_LIMIT"],
+      }[response.status] || ["Claude отказа старта и не започна работа. Провери записаната задача в https://claude.ai/code/routines , после възложи пак.", "CLAUDE_AGENT_REJECTED"];
     throw new ClaudeAgentError(message, response.status, code);
   }
   const payload = await response.json().catch(() => null);
@@ -514,7 +534,9 @@ export async function dispatchClaudeAgentTask(
           fetchImpl,
         );
       } catch (error) {
-        const uncertain = error.code === "CLAUDE_AGENT_START_UNCERTAIN";
+        const uncertain = UNCLEAR_STARTS.has(error.code);
+        // Its result may still come: the open conversation waits for it.
+        if (uncertain) error.runId = runId;
         await recordStart(stores, own, {
           status: uncertain ? "running" : "failed",
           message: error.message,
@@ -571,9 +593,54 @@ export function formatClaudeAgentDispatch(receipt) {
     `Сесия: ${receipt.agentSessionId}`,
     receipt.notSaved
       ? "Внимание: сесията е започнала, но номерът ѝ не можа да се запише при задачата. Не пускай втора."
-      : "Работата е започнала, но още няма резултат. Той ще се запише в същата задача и в този разговор.",
+      : "Работата е започнала, но още няма резултат. Той ще се появи сам в този разговор и ще се запише в същата задача.",
     receipt.agentSessionUrl,
   ].join("\n");
+}
+
+const ENGLISH_FAILURES = {
+  CLAUDE_AGENT_OWNER_REQUIRED: "The Claude agent works through the owner's own account and only for the owner.",
+  CLAUDE_AGENT_NOT_CONFIGURED: "Claude was not started: its settings on the server are missing or not in the right form. Fix them in Google Cloud, then assign the task again.",
+  CLAUDE_AGENT_TASK_NOT_FOUND: "The task was not found. Claude was not started and no new task was made.",
+  CLAUDE_AGENT_TASK_AMBIGUOUS: "Name exactly one existing task by its number. Claude was not started.",
+  CLAUDE_AGENT_TASK_CLOSED: "The task is already closed. Claude was not started.",
+  CLAUDE_AGENT_RUN_MISMATCH: "The saved run does not match the task. Claude was not started.",
+  CLAUDE_AGENT_SECRET_BLOCKED: "The task looks like it holds a key or a password, so it was not sent to Claude. Remove it and assign the task again.",
+  CLAUDE_AGENT_RETURN_NOT_CONNECTED: "Claude was not started: its connection has no active right to return a result. Connect NOVARIUMAI in Claude again, then assign the task again.",
+  CLAUDE_AGENT_RESERVATION_FAILED: "The start could not be saved, so Claude was not started. Assign the task again in a moment.",
+  CLAUDE_AGENT_REJECTED: "Claude refused the start and did no work. Check the saved routine at https://claude.ai/code/routines , then assign the task again.",
+  CLAUDE_AGENT_AUTH_FAILED: "Claude did not start: the start permission is invalid or was replaced. Make a new token at https://claude.ai/code/routines , put it in Secret Manager and assign the task again.",
+  CLAUDE_AGENT_FORBIDDEN: "Claude did not start: the account may not start an agent. Check the plan and access at https://claude.ai/code , then assign the task again.",
+  CLAUDE_AGENT_ROUTINE_NOT_FOUND: "Claude did not start: the saved routine does not exist. Check it at https://claude.ai/code/routines and correct its number in the server settings.",
+  CLAUDE_AGENT_LIMIT: "Claude says its start or usage limit is reached. It is not certain whether a session started, so no second one is started. Check https://claude.ai/code ; if there is none, press “Освободи” (release) on this run and assign the task again when the limit renews.",
+  CLAUDE_AGENT_START_UNCERTAIN: "It is not certain whether the Claude session started. No second one is started. If no result comes, check and stop the session at https://claude.ai/code , then press “Освободи” (release) on this run before assigning the task again.",
+};
+
+// Why an assignment did not go through and what to do next, never the raw
+// error. An error from anywhere else can only come from before the start.
+export function claudeAgentFailureText(error, english = false) {
+  const code = error?.code === "CAPABILITY_NOT_CONFIGURED" ? "CLAUDE_AGENT_NOT_CONFIGURED" : error?.code;
+  if (error instanceof ClaudeAgentError || code === "CLAUDE_AGENT_NOT_CONFIGURED")
+    return english ? ENGLISH_FAILURES[code] || "Claude was not started." : error.message;
+  if (isAuditSafetyError(error)) {
+    if (error.code === "AUDIT_UNAVAILABLE")
+      return english
+        ? "The action log is not available, so Claude was not started. Assign the task again in a moment."
+        : "Журналът на действията не е достъпен, затова Claude не е пускан. Възложи задачата пак след малко.";
+    return english
+      ? "Claude may have started, but the end of the action could not be logged. Do not assign the task again before you check https://claude.ai/code ."
+      : "Claude може да е започнал, но краят на действието не можа да се запише в журнала. Не възлагай пак, преди да провериш в https://claude.ai/code .";
+  }
+  return english
+    ? "The task could not be read or saved, so Claude was not started. Assign it again in a moment."
+    : "Задачата не можа да се прочете или запази, затова Claude не е пускан. Възложи я пак след малко.";
+}
+
+// The run whose result the open conversation should wait for, if any.
+export function claudeAgentRunToFollow({ result, error } = {}) {
+  const receipt = result?.metadata || error?.result;
+  if (receipt?.runId) return receipt.state === "completed" ? "" : receipt.runId;
+  return error?.runId || error?.cause?.runId || "";
 }
 
 // The connector grant that carries the result, read fresh and re-checked in
@@ -598,10 +665,27 @@ async function activeGrant(stores, identity, now) {
   return verifyGrant(stores, { ...row, id: identity.grantId });
 }
 
+const resultMessageId = (attemptId) => `claude-agent-${attemptId}`;
+
+// What an open conversation may know about its run: the state and, at the end,
+// which saved message holds the result. Null for anyone else's run or another
+// conversation.
+export async function readClaudeAgentRunState(
+  { ownerId, sessionId, runId } = {},
+  { env = process.env, documentStore } = {},
+) {
+  if (!ownerId || !sessionId || typeof sessionId !== "string" || !RUN_ID.test(runId || "")) return null;
+  const row = await openStores(env, documentStore).anyRun(ownerId, runId);
+  if (row?.data.sessionId !== sessionId) return null;
+  const { state, attemptId } = row.data.claudeAgent;
+  if (state === "completed") return { state, ended: true, messageId: resultMessageId(attemptId) };
+  return { state: row.data.status === "cancelled" ? "cancelled" : state, ended: mayStartAgain(row) };
+}
+
 function resultMessage({ ownerId, run, agentSessionId, attemptId, text, at }) {
   const { sessionId } = run.data;
   return {
-    id: `claude-agent-${attemptId}`,
+    id: resultMessageId(attemptId),
     data: {
       ownerId,
       sessionId,
@@ -776,12 +860,16 @@ export async function completeClaudeAgentTask(
           ? [{ type: "set", collection: stores.collections.messages, ...message, createOnly: true }]
           : []),
       ]);
+      announceAgentRun(runId);
       return answer({ data }, false);
     } catch (error) {
       if (isFirestoreWriteConflict(error) && attempt < MAX_ATTEMPTS) continue;
       // The answer of the commit may be lost although it was saved.
       const saved = await current().catch(() => null);
-      if (saved?.data.claudeAgent.state === "completed") return answer(saved, true);
+      if (saved?.data.claudeAgent.state === "completed") {
+        announceAgentRun(runId);
+        return answer(saved, true);
+      }
       throw new ClaudeAgentError(
         "Резултатът не е потвърден като записан. Върни същия резултат пак.",
         503,

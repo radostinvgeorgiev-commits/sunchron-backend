@@ -1,6 +1,8 @@
 import express from "express";
 import { requirePanelReadBinding } from "../middleware/panelReadBinding.js";
 
+import { followAgentRun } from "../services/agentRunDelivery.js";
+import { readClaudeAgentRunState } from "../services/claudeAgentSessionService.js";
 import {
   cancelTaskRun,
   createTaskRun,
@@ -50,6 +52,7 @@ export function createTaskRunsRouter({
   pause = pauseTaskRun,
   resume = resumeTaskRun,
   cancel = cancelTaskRun,
+  readAgentRun = readClaudeAgentRunState,
 } = {}) {
   const router = express.Router();
 
@@ -93,6 +96,44 @@ export function createTaskRunsRouter({
       });
       return res.json({ item });
     } catch (error) {
+      return sendError(res, error);
+    }
+  });
+
+  // Server-sent events for one open conversation waiting for its agent. Says
+  // only that the result is saved and in which message; it starts nothing.
+  router.get("/:runId/events", async (req, res) => {
+    const gone = new AbortController();
+    res.on("close", () => gone.abort());
+    const write = (text) => {
+      if (!res.writableEnded && !res.destroyed) res.write(text);
+    };
+    const { runId } = req.params;
+    const key = { ownerId: ownerId(req), sessionId: req.query.sessionId, runId };
+    try {
+      const followed = await followAgentRun({
+        runId,
+        read: () => readAgentRun(key),
+        signal: gone.signal,
+        open: () => {
+          res.status(200).set({
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-store, no-transform",
+            "X-Accel-Buffering": "no",
+          });
+          res.flushHeaders();
+          write("retry: 3000\n\n");
+        },
+        send: (event, { state, messageId }) =>
+          write(`event: ${event}\ndata: ${JSON.stringify({ state, ...(messageId ? { messageId } : {}) })}\n\n`),
+        beat: () => write(": \n\n"),
+      });
+      if (!followed) {
+        return res.status(404).json({ error: "Няма такова изпълнение в този разговор.", code: "TASK_RUN_NOT_FOUND" });
+      }
+      return res.end();
+    } catch (error) {
+      if (res.headersSent) return res.end();
       return sendError(res, error);
     }
   });

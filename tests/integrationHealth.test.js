@@ -98,6 +98,7 @@ test("every tool a person can switch has its own state, so none shows as not set
     "DISCORD_WEBHOOK_URL",
     "CLAUDE_AGENT_ROUTINE_ID",
     "CLAUDE_AGENT_ROUTINE_TOKEN",
+    "MCP_CLAUDE_AGENT_RESULT_ENABLED",
     "NODE_ENV",
   ];
   const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
@@ -108,6 +109,7 @@ test("every tool a person can switch has its own state, so none shows as not set
   process.env.NODE_ENV = "production";
   process.env.CLAUDE_AGENT_ROUTINE_ID = "trig_01ABCDEFGHJKLMNOP";
   process.env.CLAUDE_AGENT_ROUTINE_TOKEN = `sk-ant-oat01-secret-${"t".repeat(30)}`;
+  process.env.MCP_CLAUDE_AGENT_RESULT_ENABLED = "true";
   process.env.VERTEX_AI_ENABLED = "true";
   process.env.VERTEX_AI_PROJECT_ID = "novarium-test-project";
   process.env.VERTEX_AI_LOCATION = "us-central1";

@@ -13,6 +13,8 @@ import { createFirestoreTaskStore } from "../src/services/firestoreTaskStore.js"
 import { createLocalDocumentStore } from "../src/services/localDocumentStore.js";
 import {
   addTaskNote,
+  confirmTaskStatusChange,
+  linkTaskToProject,
   createTaskDraft,
   listTasks,
 } from "../src/services/taskManagementService.js";
@@ -26,6 +28,7 @@ const TOKEN = `sk-ant-oat01-${"t".repeat(40)}`;
 const env = {
   CLAUDE_AGENT_ROUTINE_ID: "trig_01ABCDEFGHJKLMNOP",
   CLAUDE_AGENT_ROUTINE_TOKEN: TOKEN,
+  MCP_CLAUDE_AGENT_RESULT_ENABLED: "true",
 };
 const SESSION = "session_01HJKLMNOPQRSTUVWXYZ";
 const GRANTS = "synchron-mcp-oauth-grants-v1";
@@ -227,7 +230,9 @@ test("the owner's stop frees the task and kills the old grant", async (t) => {
   const w = await world(t);
   await w.run();
   const old = w.args();
-  await cancelTaskRun({ ownerId, runId: old.runId });
+  assert.match(formatClaudeAgentDispatch(await w.run()), /не спира сесията в Claude/u);
+  const stopped = await cancelTaskRun({ ownerId, runId: old.runId });
+  assert.match(stopped.checkpoints.at(-1).message, /освободена само тук/u);
   await assert.rejects(w.complete(old), { code: "CLAUDE_AGENT_RESULT_REJECTED" });
   await w.run();
   assert.equal(w.calls.length, 2);
@@ -332,19 +337,157 @@ test("a failed write leaves nothing half done and the same result can be sent ag
   assert.deepEqual([(await w.notes()).length, (await w.messages()).length], [1, 1]);
 });
 
-test("a note added at the same moment is kept", async (t) => {
+// Each ordinary change of a task, made through the given task store.
+const ordinaryChanges = (w, client) => ({
+  note: [
+    () => addTaskNote({ ownerId, taskId: w.task.id, note: "моя бележка" }, { client }),
+    (task) => assert.ok(task.notes.some(({ text }) => text === "моя бележка")),
+  ],
+  project: [
+    () =>
+      linkTaskToProject(
+        { ownerId, taskId: w.task.id, projectId: "p-1" },
+        { client, loadWorkspace: async () => ({ state: { projects: [{ id: "p-1" }] } }) },
+      ),
+    (task) => assert.equal(task.projectId, "p-1"),
+  ],
+  status: [
+    async () => {
+      const row = await w.db.get("synchron-tasks-v1", w.task.id);
+      return confirmTaskStatusChange(
+        { ownerId, sessionId: "chat-1", confirmationId: "c-1" },
+        {
+          client,
+          executeWrite,
+          consumeConfirmation: async () => {},
+          validateConfirmation: async () => ({
+            action: "tasks.write:update_status",
+            resource: {
+              taskId: w.task.id,
+              ownerFingerprint: row.data.ownerHash,
+              fromStatus: "draft",
+              toStatus: "in_progress",
+            },
+          }),
+        },
+      );
+    },
+    (task) => assert.equal(task.status, "in_progress"),
+  ],
+});
+
+for (const kind of ["note", "project", "status"]) {
+  test(`a result and a ${kind} change at the same moment are both kept`, async (t) => {
+    // The change lands between the read and the write of the result.
+    const w = await world(t);
+    await w.run();
+    let first = true;
+    const [change, check] = ordinaryChanges(w, w.client)[kind];
+    await w.complete(w.args(), identity, wrap(w.db, async (operations) => {
+      if (first) {
+        first = false;
+        await change();
+      }
+      return w.db.commitOperations(operations);
+    }));
+    let [task] = await listTasks({ ownerId }, { client: w.client });
+    check(task);
+    assert.ok(task.notes.at(-1).text.startsWith("Резултат от Claude агент"));
+
+    // The result lands between the read and the write of the change.
+    const x = await world(t);
+    await x.run();
+    let sent = false;
+    const slow = {
+      ...x.client,
+      async set(...input) {
+        if (!sent) {
+          sent = true;
+          await x.complete(x.args());
+        }
+        return x.client.set(...input);
+      },
+    };
+    const [late, checkLate] = ordinaryChanges(x, slow)[kind];
+    await late();
+    [task] = await listTasks({ ownerId }, { client: x.client });
+    checkLate(task);
+    assert.equal(task.notes.filter(({ text }) => text.startsWith("Резултат от Claude агент")).length, 1);
+  });
+}
+
+test("no session starts when its result could not come back", async (t) => {
   const w = await world(t);
+  const notConnected = { code: "CLAUDE_AGENT_RETURN_NOT_CONNECTED" };
+  await assert.rejects(
+    dispatchClaudeAgentTask(w.input, {
+      env: { ...env, MCP_CLAUDE_AGENT_RESULT_ENABLED: "" },
+      documentStore: w.db, executeWrite, fetchImpl: w.fetchImpl,
+    }),
+    { code: "CLAUDE_AGENT_NOT_CONFIGURED" },
+  );
+  for (const extra of [
+    { revokedAt: "2026-12-30T10:00:00Z" },
+    { expiresAt: "2026-12-30T09:00:00Z" },
+    { scopes: ["synchron:read", "synchron:agent.chat"] },
+    { clientId: "synchron-chatgpt" },
+    { memoryOwnerId: "owner-2" },
+    { role: "member" },
+  ]) {
+    await w.grant(extra);
+    await assert.rejects(w.run(), notConnected, JSON.stringify(extra));
+  }
+  // Revoked between the check and the reservation.
+  await w.grant();
+  await assert.rejects(
+    w.run(wrap(w.db, async (operations) => {
+      await w.grant({ revokedAt: "2026-12-30T10:00:00Z" });
+      return w.db.commitOperations(operations);
+    })),
+    notConnected,
+  );
+  assert.equal(w.calls.length, 0);
+  assert.equal((await w.runs()).length, 0);
+
+  // Switched off after a start: the result waits, nothing is written.
+  await w.grant();
   await w.run();
-  let first = true;
-  await w.complete(w.args(), identity, wrap(w.db, async (operations) => {
-    if (first) {
-      first = false;
-      await addTaskNote({ ownerId, taskId: w.task.id, note: "моя бележка" }, { client: w.client });
-    }
-    return w.db.commitOperations(operations);
-  }));
-  assert.equal((await w.notes()).length, 2);
-  assert.equal((await w.notes())[0], "моя бележка");
+  await assert.rejects(
+    w.complete(w.args(), identity, w.db, { ...env, MCP_CLAUDE_AGENT_RESULT_ENABLED: "" }),
+    { code: "CLAUDE_AGENT_NOT_CONFIGURED" },
+  );
+  assert.equal((await w.notes()).length, 0);
+  await w.complete(w.args());
+});
+
+test("a task changed just before the start is sent as it is now, or not at all", async (t) => {
+  const between = (w, change) => {
+    let first = true;
+    return wrap(w.db, async (operations) => {
+      if (first) {
+        first = false;
+        const row = await w.db.get("synchron-tasks-v1", w.task.id);
+        await change(row);
+      }
+      return w.db.commitOperations(operations);
+    });
+  };
+  const renamed = await world(t);
+  await renamed.run(between(renamed, ({ id, data }) =>
+    renamed.db.set("synchron-tasks-v1", id, { ...data, title: "Ново заглавие" })));
+  assert.equal(renamed.calls.length, 1);
+  assert.match(renamed.calls[0].text, /Задание: Ново заглавие/u);
+
+  for (const [change, code] of [
+    [(w) => ({ id, data }) => w.db.set("synchron-tasks-v1", id, { ...data, status: "completed" }), "CLAUDE_AGENT_TASK_CLOSED"],
+    [(w) => ({ id }) => w.db.delete("synchron-tasks-v1", id), "CLAUDE_AGENT_TASK_NOT_FOUND"],
+    [(w) => ({ id, data }) => w.db.set("synchron-tasks-v1", id, { ...data, ownerHash: "x" }), "CLAUDE_AGENT_TASK_NOT_FOUND"],
+  ]) {
+    const w = await world(t);
+    await assert.rejects(w.run(between(w, change(w))), { code });
+    assert.equal(w.calls.length, 0);
+    assert.equal((await w.runs()).length, 0);
+  }
 });
 
 test("a forged, foreign, mismatched or malformed result writes nothing", async (t) => {

@@ -156,13 +156,9 @@ test("site chat → one start → POST /mcp → the result in the same task and 
       .set("Cookie", cookie)
       .send({ sessionId: "claude-agent-first", message: `Възложи задача ${task.id} на Claude агента` })
       .expect(200);
-  const first = await ask();
-  assert.match(first.text, new RegExp(`Сесия: ${SESSION}`, "u"));
-  const done = JSON.parse(first.text.match(/event: done\ndata: (\{[^\n]*\})/u)[1]);
-  assert.deepEqual(done.capabilities, ["code.claude-agent-task"]);
-  assert.match((await ask()).text, /Не пускам втора сесия/u);
-  assert.equal(starts.length, 1);
-
+  // Configured, but Claude has no active right to return a result.
+  assert.doesNotMatch((await ask()).text, /Възложих задачата/u);
+  assert.equal(starts.length, 0);
   const token = await signIn();
   const who = oauth.verifyMcpAccessToken(`Bearer ${token.access_token}`, [], process.env);
   await db.set("synchron-mcp-oauth-grants-v1", who.grantId, {
@@ -172,6 +168,13 @@ test("site chat → one start → POST /mcp → the result in the same task and 
     expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
     revokedAt: null,
   });
+  const first = await ask();
+  assert.match(first.text, new RegExp(`Сесия: ${SESSION}`, "u"));
+  const done = JSON.parse(first.text.match(/event: done\ndata: (\{[^\n]*\})/u)[1]);
+  assert.deepEqual(done.capabilities, ["code.claude-agent-task"]);
+  assert.match((await ask()).text, /Не пускам втора сесия/u);
+  assert.equal(starts.length, 1);
+
   const field = (name) => new RegExp(`^${name}: (.+)$`, "mu").exec(starts[0])[1];
   const send = (access) =>
     request(app)

@@ -4761,7 +4761,7 @@ function renderTaskRuns(items) {
     for (const [action, label, enabled] of [
       ["pause", "Пауза", canPause],
       ["resume", "Продължи", canResume],
-      ["cancel", "Спри", canCancel],
+      ["cancel", run.mode === "claude-agent" ? "Освободи" : "Спри", canCancel],
     ]) {
       if (!enabled) continue;
       const button = document.createElement("button");
@@ -4770,6 +4770,13 @@ function renderTaskRuns(items) {
       button.dataset.runAction = action;
       button.textContent = label;
       actions.appendChild(button);
+    }
+    if (run.mode === "claude-agent" && canCancel) {
+      const warning = document.createElement("small");
+      warning.textContent = chatText(
+        "„Освободи“ не спира сесията в Claude. Спри я първо в claude.ai/code, иначе при ново възлагане може да работят две.",
+      );
+      item.appendChild(warning);
     }
     if (actions.childElementCount) item.appendChild(actions);
     elements.taskRunList.appendChild(item);

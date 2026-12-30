@@ -100,3 +100,32 @@ test("single GitHub read receipt distinguishes overlap, planner selection and ro
   assert.equal(noPlan.executionReceipt.origin, "preplanner_fallback");
   assert.equal(noPlan.executionReceipt.planner.status, "not_used");
 });
+
+test("shared receipts distinguish selected native planner from GitHub execution and failed plan fallback", async () => {
+  const request = { capability: "code.read", action: "github.read", message: "private fixture" };
+  const common = {
+    message: "fixture", planningAllowed: true, shouldPlanFn: () => true,
+    executeFn: async () => ({ tool: { id: "github-read" }, permission: { decision: "allow" }, output: "private-result" }),
+  };
+  for (const [provider, reportedModel] of [["grok", "grok-4.5"], ["vertex-open", "deepseek-ai/deepseek-v4.1-flash-maas"]]) {
+    const result = await orchestrateTask({ ...common, planFn: async ({ onPlannerReceipt }) => {
+      onPlannerReceipt({ provider, reportedModel, adapterAttempts: 1 });
+      return [request];
+    } });
+    assert.equal(result.executionReceipt.origin, "capability_planner");
+    assert.deepEqual(result.executionReceipt.planner, { status: "completed", provider, reportedModel, modelReported: true, adapterAttempts: 1 });
+    assert.equal(result.executionReceipt.tool, "github-read");
+    assert.equal(result.executionReceipt.outcome, "completed");
+    assert.doesNotMatch(JSON.stringify(result.executionReceipt), /private-result|private fixture/u);
+  }
+  const planFn = async () => { throw Object.assign(new Error("unverified"), { code: "AGENT_PLANNER_SELECTED_MODEL_UNVERIFIED" }); };
+  const failed = await orchestrateTask({ ...common, planFn, executeFn: async () => assert.fail("no selected tool") });
+  assert.equal(failed.executionReceipt, undefined);
+  assert.equal(failed.plannerUsed, false);
+  assert.equal(failed.plannerErrorCode, "AGENT_PLANNER_SELECTED_MODEL_UNVERIFIED");
+  const fallback = await orchestrateTask({ ...common, planFn, fallbackRequests: [request] });
+  assert.equal(fallback.executionReceipt.origin, "preplanner_fallback");
+  assert.equal(fallback.executionReceipt.planner.status, "failed");
+  assert.equal(fallback.executionReceipt.planner.modelReported, false);
+  assert.equal(fallback.executionReceipt.tool, "github-read");
+});

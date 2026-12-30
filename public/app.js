@@ -658,7 +658,7 @@ function listenToAgentRun(run) {
     source.close();
     if (run.source === source) run.source = null;
   };
-  // Three more tries when the server refuses; a return to the page tries again.
+  // Three more tries when something is missing; a return to the page tries again.
   const again = () => {
     rest();
     run.failures += 1;
@@ -693,9 +693,12 @@ async function showAgentResult(run, messageId) {
   if (!response.ok) throw new Error("CONVERSATION_UNAVAILABLE");
   const { items } = await response.json();
   const message = (Array.isArray(items) ? items : []).find(({ id }) => id === messageId);
+  // Saved together with the run, but this reading may not have it yet: the
+  // run stays followed and the history is read again.
+  if (!message) throw new Error("AGENT_MESSAGE_NOT_YET");
   // An answer being written now stays whole; the result comes after it.
   while (state.chatBusy) await new Promise((resolve) => setTimeout(resolve, 300));
-  if (!message || agentRuns.get(run.runId) !== run || shownAgentMessages.has(messageId)) return;
+  if (agentRuns.get(run.runId) !== run || shownAgentMessages.has(messageId)) return;
   shownAgentMessages.add(messageId);
   appendMessage("agent", localizedNextLines(message.content), null, { remember: false });
   rememberConversationMessage("assistant", message.content);

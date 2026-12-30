@@ -7,7 +7,7 @@ import {
   claudeAgentConfigurationProblem,
   claudeAgentFailureText,
   claudeAgentRunToFollow,
-  readClaudeAgentRunState,
+  watchClaudeAgentRun,
   completeClaudeAgentTask,
   dispatchClaudeAgentTask,
   formatClaudeAgentDispatch,
@@ -361,7 +361,14 @@ test("only the owner's own conversation can follow its run", async (t) => {
   await w.run();
   const { runId } = w.args();
   const at = (over) =>
-    readClaudeAgentRunState({ ownerId, sessionId: "chat-1", runId, ...over }, { env, documentStore: w.db });
+    new Promise((resolve, reject) => {
+      const stop = watchClaudeAgentRun(
+        { ownerId, sessionId: "chat-1", runId, ...over },
+        (state) => { queueMicrotask(() => stop()); resolve(state); },
+        reject,
+        { env, documentStore: w.db },
+      );
+    });
   assert.deepEqual(await at(), { state: "started", ended: false });
   assert.equal(await at({ ownerId: "owner-2" }), null);
   assert.equal(await at({ sessionId: "chat-2" }), null);
@@ -371,6 +378,15 @@ test("only the owner's own conversation can follow its run", async (t) => {
   const done = await at();
   assert.equal(done.ended, true);
   assert.ok(await w.db.get(MESSAGES, done.messageId));
+  // Handed to another conversation meanwhile: the old one hears nothing more.
+  const seen = [];
+  const stop = watchClaudeAgentRun({ ownerId, sessionId: "chat-1", runId }, (run) => seen.push(run), assert.fail, { env, documentStore: w.db });
+  await new Promise(setImmediate);
+  await w.db.set(RUNS, runId, { ...(await w.db.get(RUNS, runId)).data, sessionId: "chat-2" });
+  await new Promise(setImmediate);
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1], null);
+  stop();
 });
 
 test("two results at once leave one result, one note and one message", async (t) => {

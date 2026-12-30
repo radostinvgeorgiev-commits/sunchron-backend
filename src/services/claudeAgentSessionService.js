@@ -5,7 +5,6 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 
-import { announceAgentRun } from "./agentRunDelivery.js";
 import { claudeAgentTaskIntent } from "./claudeAgentIntent.js";
 import { buildCognitiveMemoryMetadata } from "./cognitiveMemoryRecord.js";
 import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
@@ -190,12 +189,7 @@ function openStores(env, documentStore) {
       }
       return row;
     },
-    async anyRun(ownerId, runId) {
-      const row = await read(collections.runs, runId);
-      return row?.data?.ownerHash === ownerHash(ownerId) && row.data.mode === CLAUDE_AGENT_RUN_MODE && row.data.claudeAgent
-        ? row
-        : null;
-    },
+    watchRun: (runId, onRow, onError) => db.watch(collections.runs, runId, onRow, onError),
     grant: (grantId) => read(collections.grants, grantId),
     ownerGrants: (ownerId) =>
       db.queryEqual(collections.grants, "memoryOwnerId", ownerId, 1_000, {
@@ -669,17 +663,38 @@ const resultMessageId = (attemptId) => `claude-agent-${attemptId}`;
 
 // What an open conversation may know about its run: the state and, at the end,
 // which saved message holds the result. Null for anyone else's run or another
-// conversation.
-export async function readClaudeAgentRunState(
+// conversation, checked again at every change.
+function runStateFor(row, { ownerId, sessionId }) {
+  const run = row?.data;
+  if (
+    run?.ownerHash !== ownerHash(ownerId) ||
+    run.sessionId !== sessionId ||
+    run.mode !== CLAUDE_AGENT_RUN_MODE ||
+    !run.claudeAgent
+  )
+    return null;
+  const { state, attemptId } = run.claudeAgent;
+  if (state === "completed") return { state, ended: true, messageId: resultMessageId(attemptId) };
+  return { state: run.status === "cancelled" ? "cancelled" : state, ended: mayStartAgain(row) };
+}
+
+// Calls onState with the current state and then with each change. Returns
+// the function that stops it.
+export function watchClaudeAgentRun(
   { ownerId, sessionId, runId } = {},
+  onState,
+  onError,
   { env = process.env, documentStore } = {},
 ) {
-  if (!ownerId || !sessionId || typeof sessionId !== "string" || !RUN_ID.test(runId || "")) return null;
-  const row = await openStores(env, documentStore).anyRun(ownerId, runId);
-  if (row?.data.sessionId !== sessionId) return null;
-  const { state, attemptId } = row.data.claudeAgent;
-  if (state === "completed") return { state, ended: true, messageId: resultMessageId(attemptId) };
-  return { state: row.data.status === "cancelled" ? "cancelled" : state, ended: mayStartAgain(row) };
+  if (!ownerId || !sessionId || typeof sessionId !== "string" || !RUN_ID.test(runId || "")) {
+    onState(null);
+    return () => {};
+  }
+  return openStores(env, documentStore).watchRun(
+    runId,
+    (row) => onState(runStateFor(row, { ownerId, sessionId })),
+    onError,
+  );
 }
 
 function resultMessage({ ownerId, run, agentSessionId, attemptId, text, at }) {
@@ -860,16 +875,12 @@ export async function completeClaudeAgentTask(
           ? [{ type: "set", collection: stores.collections.messages, ...message, createOnly: true }]
           : []),
       ]);
-      announceAgentRun(runId);
       return answer({ data }, false);
     } catch (error) {
       if (isFirestoreWriteConflict(error) && attempt < MAX_ATTEMPTS) continue;
       // The answer of the commit may be lost although it was saved.
       const saved = await current().catch(() => null);
-      if (saved?.data.claudeAgent.state === "completed") {
-        announceAgentRun(runId);
-        return answer(saved, true);
-      }
+      if (saved?.data.claudeAgent.state === "completed") return answer(saved, true);
       throw new ClaudeAgentError(
         "Резултатът не е потвърден като записан. Върни същия резултат пак.",
         503,

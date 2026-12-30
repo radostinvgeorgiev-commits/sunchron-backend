@@ -2,7 +2,7 @@ import express from "express";
 import { requirePanelReadBinding } from "../middleware/panelReadBinding.js";
 
 import { followAgentRun } from "../services/agentRunDelivery.js";
-import { readClaudeAgentRunState } from "../services/claudeAgentSessionService.js";
+import { watchClaudeAgentRun } from "../services/claudeAgentSessionService.js";
 import {
   cancelTaskRun,
   createTaskRun,
@@ -52,7 +52,7 @@ export function createTaskRunsRouter({
   pause = pauseTaskRun,
   resume = resumeTaskRun,
   cancel = cancelTaskRun,
-  readAgentRun = readClaudeAgentRunState,
+  watchAgentRun = watchClaudeAgentRun,
 } = {}) {
   const router = express.Router();
 
@@ -112,8 +112,7 @@ export function createTaskRunsRouter({
     const key = { ownerId: ownerId(req), sessionId: req.query.sessionId, runId };
     try {
       const followed = await followAgentRun({
-        runId,
-        read: () => readAgentRun(key),
+        watch: (onState, onError) => watchAgentRun(key, onState, onError),
         signal: gone.signal,
         open: () => {
           res.status(200).set({
@@ -133,8 +132,9 @@ export function createTaskRunsRouter({
       }
       return res.end();
     } catch (error) {
-      if (res.headersSent) return res.end();
-      return sendError(res, error);
+      if (!res.headersSent) return sendError(res, error);
+      logSafeError("[Task runs] Watch failure", error);
+      return res.end();
     }
   });
 

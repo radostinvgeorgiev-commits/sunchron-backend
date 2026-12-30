@@ -1,84 +1,77 @@
-import { EventEmitter } from "node:events";
-
 // Tells an open conversation that the agent run it waits for has its result.
-// It reads one existing run document and never starts anything. It carries no
-// result text: the page reads the saved message through the usual owner check.
-const signals = new EventEmitter();
-signals.setMaxListeners(0);
+// The one existing run document is watched through Firestore's own change
+// events, whichever server saves the result; nothing is read on a timer and
+// nothing is ever started. No result text goes through here: the page reads
+// the saved message through the usual owner check.
 
-// The result may be saved by another server, whose signal is not heard here,
-// so the one run is also read again after these growing pauses (ms), and only
-// while a page holds the stream open.
-const PAUSES = [2_000, 3_000, 5_000, 8_000, 13_000, 20_000, 25_000];
 // Shorter than the server's request limit; the page then connects again.
 const STREAM_MS = 240_000;
-
-export function announceAgentRun(runId) {
-  signals.emit(runId);
-}
+// Keeps proxies from closing a quiet stream. It reads nothing.
+const BEAT_MS = 25_000;
+const FIRST_MS = 10_000;
 
 /**
  * Follows one run until it ends, the reader leaves or the stream gets old.
- * `read` returns null (not this person's run in this conversation) or
- * { state, ended, messageId? }. Returns false when there was nothing to follow.
+ * `watch(onState, onError)` gives the current state first and then each
+ * change, and returns its stop. A state is null (not this person's run in
+ * this conversation) or { state, ended, messageId? }.
+ * Resolves to false when there was nothing to follow.
  */
-export async function followAgentRun({
-  runId,
-  read,
+export function followAgentRun({
+  watch,
   open,
   send,
   beat,
   signal,
-  pauses = PAUSES,
   streamMs = STREAM_MS,
+  beatMs = BEAT_MS,
+  firstMs = FIRST_MS,
 }) {
-  let news = false;
-  let wake = () => {};
-  const hear = () => {
-    news = true;
-    wake();
-  };
-  // Heard before the first read, so a result saved in between is not missed.
-  signals.on(runId, hear);
-  signal?.addEventListener("abort", hear);
-  try {
-    let run = await read();
-    if (!run) return false;
-    if (signal?.aborted) return true;
-    open();
-    const end = Date.now() + streamMs;
-    for (let turn = 0, last = ""; !signal?.aborted; turn += 1) {
-      if (run?.ended) {
-        send(run.messageId ? "ready" : "closed", run);
-        return true;
+  return new Promise((resolve, reject) => {
+    let stop = null;
+    let opened = false;
+    let settled = false;
+    let last = "";
+    const timers = [];
+    const finish = (settle, value) => {
+      if (settled) return;
+      settled = true;
+      timers.forEach(clearTimeout);
+      signal?.removeEventListener("abort", leave);
+      stop?.();
+      settle(value);
+    };
+    const leave = () => finish(resolve, true);
+    if (signal?.aborted) return leave();
+    signal?.addEventListener("abort", leave);
+    timers.push(
+      setTimeout(leave, streamMs),
+      setTimeout(() => {
+        if (!opened) finish(reject, new Error("AGENT_RUN_WATCH_TIMEOUT"));
+      }, firstMs),
+      setInterval(() => opened && beat(), beatMs),
+    );
+    const onState = (run) => {
+      if (settled) return;
+      if (!opened) {
+        if (!run) return finish(resolve, false);
+        opened = true;
+        open();
       }
-      if (run && run.state !== last) send("state", run);
-      else beat();
-      last = run?.state || last;
-      const left = end - Date.now();
-      if (left <= 0) return true;
-      if (!news) {
-        await new Promise((resolve) => {
-          const timer = setTimeout(resolve, Math.min(pauses[Math.min(turn, pauses.length - 1)], left));
-          wake = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-        });
+      // Later null: released and handed out again from another conversation.
+      if (!run || run.ended) {
+        send(run?.messageId ? "ready" : "closed", run || { state: "closed" });
+        return leave();
       }
-      news = false;
-      if (signal?.aborted) return true;
-      try {
-        // Released and handed out again from another conversation.
-        run = (await read()) || { state: "closed", ended: true };
-      } catch {
-        // A passing storage fault: the next read decides.
-        run = null;
-      }
+      if (run.state !== last) send("state", run);
+      last = run.state;
+    };
+    try {
+      stop = watch(onState, (error) => finish(reject, error));
+      // The first state may already have ended it.
+      if (settled) stop();
+    } catch (error) {
+      finish(reject, error);
     }
-    return true;
-  } finally {
-    signals.off(runId, hear);
-    signal?.removeEventListener("abort", hear);
-  }
+  });
 }

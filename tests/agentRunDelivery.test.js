@@ -3,68 +3,108 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 
-import { announceAgentRun, followAgentRun } from "../src/services/agentRunDelivery.js";
+import { followAgentRun } from "../src/services/agentRunDelivery.js";
+import { createFirestoreDocumentStore } from "../src/services/firestoreDocumentStore.js";
 
 const DONE = { state: "completed", ended: true, messageId: "claude-agent-1" };
 const WORKING = { state: "started", ended: false };
 const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function reader(read, over = {}) {
+function reader(first, over = {}) {
   const sent = [];
   const gone = new AbortController();
+  const source = { stops: 0 };
   const ended = followAgentRun({
-    runId: "run-1",
-    read,
+    watch: (onState, onError) => {
+      Object.assign(source, { onState, onError });
+      if (first !== undefined) onState(first);
+      return () => { source.stops += 1; };
+    },
     open: () => sent.push("open"),
     send: (event, { messageId }) => sent.push(messageId ? `${event}:${messageId}` : event),
     beat: () => sent.push("beat"),
     signal: gone.signal,
-    pauses: [60_000],
     ...over,
   });
-  return { sent, gone, ended };
+  return { sent, gone, ended, source };
 }
 
-test("a result saved during the first read is not missed", async () => {
-  let run = WORKING;
-  const { sent, ended } = reader(async () => {
-    const seen = run;
-    if (seen === WORKING) {
-      run = DONE;
-      announceAgentRun("run-1");
-    }
-    return seen;
-  });
+test("the state comes first, then each change, and the result ends the watch once", async () => {
+  const { sent, ended, source } = reader(WORKING);
+  source.onState(WORKING);
+  source.onState(DONE);
+  source.onState(DONE);
   assert.equal(await ended, true);
   assert.deepEqual(sent, ["open", "state", "ready:claude-agent-1"]);
+  assert.equal(source.stops, 1);
+  // Connected again after the result: the first state already has it.
+  const again = reader(DONE);
+  assert.equal(await again.ended, true);
+  assert.deepEqual(again.sent, ["open", "ready:claude-agent-1"]);
+  assert.equal(again.source.stops, 1);
 });
 
-test("a result saved by another server is found by reading the same run again", async () => {
-  const runs = [WORKING, new Error("storage"), WORKING, DONE];
-  const { sent, ended } = reader(async () => {
-    const run = runs.shift();
-    if (run instanceof Error) throw run;
-    return run;
-  }, { pauses: [1] });
-  await ended;
-  assert.equal(sent.at(-1), "ready:claude-agent-1");
-  assert.equal(sent.filter((event) => event === "state").length, 1);
-  assert.equal(runs.length, 0);
-});
-
-test("a reader who leaves, an old stream and a foreign run stop the reading", async () => {
-  let reads = 0;
-  const left = reader(async () => { reads += 1; return WORKING; });
-  await tick();
+test("a reader who leaves, an old stream, a foreign run and a fault stop the watch", async () => {
+  const left = reader(WORKING);
   left.gone.abort();
   await left.ended;
-  announceAgentRun("run-1");
-  await tick();
-  assert.equal(reads, 1);
-  assert.equal(await reader(async () => WORKING, { streamMs: 10 }).ended, true);
-  const foreign = reader(async () => null);
+  left.source.onState(DONE);
+  assert.deepEqual(left.sent, ["open", "state"]);
+  const old = reader(WORKING, { streamMs: 30, beatMs: 10 });
+  assert.equal(await old.ended, true);
+  assert.ok(old.sent.includes("beat"));
+  const foreign = reader(null);
   assert.equal(await foreign.ended, false);
   assert.deepEqual(foreign.sent, []);
+  const broken = reader(WORKING);
+  broken.source.onError(new Error("gone"));
+  await assert.rejects(broken.ended, /gone/u);
+  const silent = reader(undefined, { firstMs: 10 });
+  await assert.rejects(silent.ended);
+  for (const { source } of [left, old, foreign, broken, silent]) assert.equal(source.stops, 1);
+});
+
+test("the Firestore store watches one exact document in the configured database", async () => {
+  const seen = { stops: 0 };
+  const store = createFirestoreDocumentStore({
+    env: { NODE_ENV: "production", GOOGLE_CLOUD_PROJECT: "test-project", FIRESTORE_DATABASE_ID: "novarium-db" },
+    fetchImpl: () => assert.fail("a watch reads nothing over REST"),
+    listenClient: async (...database) => {
+      seen.database = database;
+      return {
+        collection: (name) => ({
+          doc: (id) => ({
+            onSnapshot(next, fail) {
+              Object.assign(seen, { path: [name, id], next, fail });
+              return () => { seen.stops += 1; };
+            },
+          }),
+        }),
+      };
+    },
+  });
+  const rows = [];
+  const errors = [];
+  const stop = store.watch("runs", "run-1", (row) => rows.push(row), (error) => errors.push(error.code));
+  await tick();
+  assert.deepEqual([seen.database, seen.path], [["test-project", "novarium-db"], ["runs", "run-1"]]);
+  seen.next({ exists: true, id: "run-1", data: () => ({ a: 1 }) });
+  seen.next({ exists: false });
+  assert.deepEqual(rows, [{ id: "run-1", data: { a: 1 } }, null]);
+  stop();
+  seen.next({ exists: false });
+  seen.fail(new Error("late"));
+  assert.deepEqual([rows.length, errors.length, seen.stops], [2, 0, 1]);
+  store.watch("runs", "run-1", assert.fail, (error) => errors.push(error.code));
+  await tick();
+  seen.fail(new Error("PERMISSION_DENIED secret detail"));
+  assert.deepEqual(errors, ["FIRESTORE_UNAVAILABLE"]);
+  // Left before the client was ready: no listener is ever opened.
+  seen.path = null;
+  store.watch("runs", "run-2", assert.fail, assert.fail)();
+  await tick();
+  assert.equal(seen.path, null);
+  assert.throws(() => store.watch("runs", "a/b", assert.fail, assert.fail));
 });
 
 const app = await readFile(new URL("../public/app.js", import.meta.url), "utf8");
@@ -143,6 +183,36 @@ test("a lost stream is opened again when the person returns to the page", async 
   p.streams[1].say("ready", { messageId: RESULT.id });
   await tick(20);
   assert.deepEqual(p.shown, [RESULT.content]);
+});
+
+test("a message missing from the history for a moment is read again, without a second start", async (t) => {
+  const items = [];
+  const p = page(t, { items });
+  Object.defineProperty(p.window.document, "hidden", { value: false });
+  p.followAgentRun("run-1");
+  p.streams[0].say("ready", { messageId: RESULT.id });
+  await tick(20);
+  assert.deepEqual(p.shown, []);
+  assert.ok(p.agentRuns.has("run-1"), "the run stays followed");
+  items.push(RESULT);
+  p.window.document.dispatchEvent(new p.window.Event("visibilitychange"));
+  p.streams[1].say("ready", { messageId: RESULT.id });
+  await tick(20);
+  assert.deepEqual(p.shown, [RESULT.content]);
+  assert.equal(p.agentRuns.size, 0);
+  assert.ok(p.asked.every((url) => url === "/memory/conversation/chat-1"));
+});
+
+test("a missing message is also read again by itself, a limited number of times", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const p = page(t);
+  p.followAgentRun("run-1");
+  for (let index = 0; index < 6; index += 1) {
+    p.streams.at(-1).say("ready", { messageId: RESULT.id });
+    for (let turn = 0; turn < 5; turn += 1) await new Promise(setImmediate);
+    t.mock.timers.tick(20_000);
+  }
+  assert.equal(p.streams.length, 4);
 });
 
 test("after a reload only this conversation's waiting or just finished runs are followed", async (t) => {

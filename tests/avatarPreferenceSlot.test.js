@@ -6,7 +6,8 @@ const { createFirestoreMemoryStore } = await import("../src/services/firestoreMe
 const { createLocalDocumentStore } = await import("../src/services/localDocumentStore.js");
 const {
   archiveProfileMemoryById, clearProfileMemories, deleteProfileMemory, deleteProfileMemoryByFact,
-  findCognitiveMemories, listProfileMemories, saveAutomaticAvatarMemory, saveProfileMemory,
+  findCognitiveMemories, listLibrarianMemorySample, listProfileMemories, saveAutomaticAvatarMemory,
+  saveProfileMemory,
   setFirestoreMemoryStoreForTests, updateProfileMemoryById,
 } = await import("../src/services/memoryService.js");
 
@@ -136,4 +137,101 @@ test("a fixed preference needs no embedding to be stored, checked or recalled", 
   const note = "Предпочитам кратки отговори.";
   assert.equal(await save("noted", note, { note }), true);
   assert.equal(calls.length, 1);
+});
+
+// Lets the automatic writer read the empty slot, runs `between`, then lets it go on.
+async function interleave(documents, between) {
+  const store = createFirestoreMemoryStore({ documentStore: documents });
+  let release;
+  let reached;
+  const read = new Promise((resolve) => { reached = resolve; });
+  const gate = new Promise((resolve) => { release = resolve; });
+  let hold = true;
+  setFirestoreMemoryStoreForTests({
+    ...store,
+    async listAvatarTopicDocuments(...args) {
+      const page = await store.listAvatarTopicDocuments(...args);
+      if (hold) { hold = false; reached(); await gate; }
+      return page;
+    },
+  });
+  return async (start) => {
+    const automatic = start();
+    await read;
+    await between();
+    release();
+    return automatic;
+  };
+}
+
+const env = { NODE_ENV: "test" };
+const write = (ownerId, fact, extra = {}) =>
+  saveProfileMemory(fact, "confirmed", "personal", ownerId, { env, ...extra });
+
+test("an explicit write during an automatic one leaves one value: the explicit one", async (t) => {
+  for (const projectId of ["", "alpha"]) {
+    const { documents, save, active, conflicts } = setup(t);
+    const owner = `between-${projectId || "global"}`;
+    const run = await interleave(documents, () => write(owner, DETAILED, { projectId }));
+    assert.equal(await run(() => save(owner, "Отговаряй ми кратко.", { projectId })), false);
+    assert.deepEqual(await active(owner), [DETAILED]);
+    assert.equal(conflicts.length, 1);
+  }
+});
+
+test("an edit during an automatic write leaves one value: the edited one", async (t) => {
+  const { documents, save, active } = setup(t);
+  const other = await write("edit-between", "Обичам зелен чай сутрин");
+  const run = await interleave(documents, () =>
+    updateProfileMemoryById(other.id, DETAILED, "personal", "edit-between", { env }));
+  assert.equal(await run(() => save("edit-between", "Отговаряй ми кратко.")), false);
+  assert.deepEqual(await active("edit-between"), [DETAILED]);
+});
+
+test("an explicit write or edit replaces the other value of its slot and nothing else", async (t) => {
+  const { save, active } = setup(t);
+  assert.equal(await save("explicit", "Отговаряй ми кратко."), true);
+  await write("explicit", "Обичам зелен чай сутрин");
+  await write("explicit", "Отговаряй ми подробно.");
+  assert.deepEqual((await listProfileMemories({ ownerId: "explicit", includeAutomatic: true }))
+    .map(({ fact }) => fact).sort(), ["Обичам зелен чай сутрин", "Отговаряй ми подробно"]);
+  const tea = (await listProfileMemories({ ownerId: "explicit" }))
+    .find(({ fact }) => fact.startsWith("Обичам"));
+  await updateProfileMemoryById(tea.id, SHORT, "personal", "explicit", { env });
+  assert.deepEqual(await active("explicit"), [SHORT]);
+  // Another project and another person keep their own value.
+  await write("explicit", DETAILED, { projectId: "alpha" });
+  await write("identity-platform:explicit", DETAILED);
+  assert.ok((await active("explicit")).includes(SHORT));
+  // Two explicit writes at once still leave one value.
+  await Promise.all([write("twice", SHORT), write("twice", DETAILED)]);
+  assert.equal((await active("twice")).length, 1);
+});
+
+test("the slot fence takes no place in the bounded memory list or the librarian sample", async (t) => {
+  const { save, documents } = setup(t);
+  const fill = async (ownerId, count) => {
+    for (let index = 0; index < count; index += 1) {
+      // "zz-" sorts after every hashed id, so anything else in the same
+      // bounded query pushes one of these out.
+      const id = `zz-${ownerId}-${String(index).padStart(3, "0")}`;
+      await documents.set("synchron-profile-memory-v1", id, {
+        ownerId, scope: "personal", fact: `Синтетичен запис номер ${index}`,
+        memoryKey: `synthetic-${index}`, updatedAt: "2026-01-01T00:00:00.000Z",
+      });
+    }
+  };
+  await fill("full-list", 200);
+  await fill("full-sample", 250);
+  const listed = async () => (await listProfileMemories({ ownerId: "full-list" })).length;
+  const sampled = async () => (await listLibrarianMemorySample("full-sample")).records
+    .filter(({ fact }) => fact.startsWith("Синтетичен")).length;
+  const before = [await listed(), await sampled()];
+  assert.equal(await save("full-list", "Отговаряй ми кратко."), true);
+  assert.equal(await save("full-sample", "Отговаряй ми кратко."), true);
+  assert.deepEqual([await listed(), await sampled()], before);
+  assert.equal(await clearProfileMemories("", "full-list"), 201);
+  for (const field of ["ownerId", "avatarAutoOwnerId", "cognitiveHistoryOwnerId", "preferenceSlotOwnerId"]) {
+    assert.deepEqual(await documents.queryEqual("synchron-profile-memory-v1", field, "full-list", 10), [], field);
+  }
 });

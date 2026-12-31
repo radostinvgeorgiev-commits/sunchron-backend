@@ -1355,13 +1355,54 @@ export async function findCognitiveMemories(
   });
 }
 
-// One known preference slot of a person (and project) holds one value, also
-// when two chats or instances write at once. A marker document per slot is
-// committed together with the memory under a Firestore precondition, so only
-// one of them wins. The marker is just a pointer: when its memory is deleted,
-// archived or replaced it is stale and the next write takes it over, so no
-// delete or correction path has to release anything. It has no fact, so it is
-// never shown as a memory, and it has the owner, so clearing removes it.
+// One known preference slot (per person and scope) holds one value per project
+// boundary, whoever writes: chat, „Запомни“, a confirmation, an approval or an
+// edit. Every such write reads this fence BEFORE it reads the memories and
+// sets it in the same commit, so of two writers that did not see each other one
+// fails its precondition and reads again. The fence holds no memory and no
+// pointer. It deliberately has no ownerId, so it takes no place in any bounded
+// memory query; clearing the account finds it by its own owner field.
+async function preferenceSlotFence(store, ownerId, scope, slot) {
+  const id = profileMemoryDocumentId(ownerId, `slot:${scope}:${slot}`);
+  const current = await store.getProfileDocument(id, { includeMetadata: true });
+  return {
+    id,
+    data: {
+      preferenceSlotOwnerId: ownerId,
+      preferenceSlot: slot,
+      scope,
+      updatedAt: new Date().toISOString(),
+      // Makes every commit a new version.
+      nonce: randomUUID(),
+    },
+    ...(current ? { updateTime: current.updateTime } : { createOnly: true }),
+  };
+}
+
+// The active memories that hold a value of this slot.
+async function preferenceSlotHolders(ownerId, { slot, scope, projectId }) {
+  const records = await listCognitiveRetrievalRecords(ownerId, {
+    includeAutomatic: true, all: true, projectId,
+  });
+  return records.filter((record) => activeCognitiveMemory(record) &&
+    (record.scope || "personal") === scope &&
+    communicationPreference(record.fact || "")?.slot === slot);
+}
+
+// For the person's own write or edit, which wins over what the slot held.
+async function explicitSlotWrite(store, ownerId, fact, scope, projectId) {
+  const slot = communicationPreference(fact)?.slot;
+  if (!slot) return { fence: null, replacedIds: [] };
+  const fence = await preferenceSlotFence(store, ownerId, scope, slot);
+  const holders = await preferenceSlotHolders(ownerId, { slot, scope, projectId });
+  return {
+    fence,
+    replacedIds: holders
+      .filter((record) => cleanProjectId(record.projectId) === projectId)
+      .map(({ id }) => id),
+  };
+}
+
 async function saveCommunicationPreference({
   ownerId, preference, fact, topics, sessionId, projectId, fromNote,
   existingMemories, env, embed, signal, onConflict,
@@ -1369,25 +1410,17 @@ async function saveCommunicationPreference({
   const store = getFirestoreStoreOrThrow();
   const normalizedFact = normalizeFact(fact);
   const project = projectId ? `${projectId}:` : "";
-  const markerId = profileMemoryDocumentId(ownerId, `slot:${project}${preference.slot}`);
   const avatarAutoKeys = topicMemoryLookupKeys(ownerId, fact, { forWrite: true });
   if (!avatarAutoKeys.length) return false;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const marker = await store.getProfileDocument(markerId, { includeMetadata: true });
+    const fence = await preferenceSlotFence(store, ownerId, "personal", preference.slot);
     const records = await listCognitiveRetrievalRecords(ownerId, {
       includeAutomatic: true, all: true, projectId,
     });
-    const pointed = marker?.data?.memoryId
-      ? await store.getProfileDocument(marker.data.memoryId, { includeMetadata: true })
-      : null;
-    const holders = records.filter(activeCognitiveMemory);
-    if (pointed && activeCognitiveMemory(pointed.data) &&
-        (pointed.data.ownerId === ownerId || ownedAutomaticMemory(pointed, ownerId)) &&
-        !holders.some(({ id }) => id === pointed.id)) {
-      holders.push({ id: pointed.id, ...pointed.data });
-    }
-    if (holders.some((record) => normalizeFact(record.fact || "") === normalizedFact)) return false;
-    const held = holders
+    const personal = records.filter((record) =>
+      activeCognitiveMemory(record) && (record.scope || "personal") === "personal");
+    if (personal.some((record) => normalizeFact(record.fact || "") === normalizedFact)) return false;
+    const held = personal
       .map((record) => ({ record, known: communicationPreference(record.fact || "") }))
       .filter(({ known }) => known?.slot === preference.slot);
     if (held.some(({ known }) => known.value === preference.value)) return false;
@@ -1445,18 +1478,7 @@ async function saveCommunicationPreference({
           ...(projectId ? { projectId } : {}),
         },
         createOnly: true,
-        versions: [{
-          id: markerId,
-          data: {
-            ownerId,
-            scope: "personal",
-            preferenceSlot: preference.slot,
-            memoryId: id,
-            updatedAt: now,
-            ...(projectId ? { projectId } : {}),
-          },
-          ...(marker ? { updateTime: marker.updateTime } : { createOnly: true }),
-        }],
+        versions: [fence],
       });
       return true;
     } catch (error) {
@@ -1759,9 +1781,11 @@ async function saveProfileMemoryAttempt(
       requestedProjectId,
     ),
   };
+  const store = getFirestoreStoreOrThrow();
+  // The fence is read before any memory (see preferenceSlotFence).
+  const slotWrite = await explicitSlotWrite(store, ownerId, cleanFact, scope, requestedProjectId);
   const hits = await fetchProfileHits(ownerId, { all: true });
   const hydrated = hits.map(hydrateMemory).filter(Boolean);
-  const store = getFirestoreStoreOrThrow();
   const requestedId = profileMemoryDocumentId(
     ownerId,
     requestedMetadata.memoryKey,
@@ -1829,9 +1853,10 @@ async function saveProfileMemoryAttempt(
       updateTime: requestedDocument.updateTime || null,
     });
   }
-  for (const value of Array.isArray(supersedeIds)
-    ? [...new Set(supersedeIds)]
-    : []) {
+  for (const value of new Set([
+    ...(Array.isArray(supersedeIds) ? supersedeIds : []),
+    ...slotWrite.replacedIds,
+  ])) {
     const supersededId = String(value || "").trim();
     if (!supersededId || supersededId === id) continue;
     const current = await store.getProfileDocument(supersededId, {
@@ -1939,7 +1964,7 @@ async function saveProfileMemoryAttempt(
   await store.commitProfileDocument({
     id,
     data: document,
-    versions,
+    versions: slotWrite.fence ? [...versions, slotWrite.fence] : versions,
     ...(requestedDocument?.updateTime
       ? { updateTime: requestedDocument.updateTime }
       : !requestedDocument
@@ -2024,6 +2049,11 @@ async function updateProfileMemoryByIdAttempt(
     requestedScope,
   );
   const store = getFirestoreStoreOrThrow();
+  // The fence is read before any memory (see preferenceSlotFence). The edited
+  // memory's project decides the boundary; it is read again below.
+  const slotProjectId = cleanProjectId(projectId ||
+    (await store.getProfileDocument(cleanId))?.data?.projectId || "");
+  const slotWrite = await explicitSlotWrite(store, ownerId, cleanFact, scope, slotProjectId);
   const existingDocument = await store.getProfileDocument(cleanId, {
     includeMetadata: true,
   });
@@ -2096,6 +2126,14 @@ async function updateProfileMemoryByIdAttempt(
   const predecessors = destinationPrevious
     ? [previous, destinationPrevious]
     : [previous];
+  for (const holderId of slotWrite.replacedIds) {
+    if (holderId === cleanId || holderId === nextId) continue;
+    const holder = await store.getProfileDocument(holderId, { includeMetadata: true });
+    if (holder && activeCognitiveMemory(holder.data) &&
+        (holder.data.ownerId === ownerId || ownedAutomaticMemory(holder, ownerId))) {
+      predecessors.push({ id: holderId, ...holder.data, updateTime: holder.updateTime || null });
+    }
+  }
   const versions = predecessors.map((record) => {
     const archivedInDestination = record.id === nextId;
     const id = archivedInDestination
@@ -2160,7 +2198,7 @@ async function updateProfileMemoryByIdAttempt(
   await store.commitProfileDocument({
     id: nextId,
     data: body,
-    versions,
+    versions: slotWrite.fence ? [...versions, slotWrite.fence] : versions,
     ...(destinationDocument?.updateTime
       ? { updateTime: destinationDocument.updateTime }
       : !destinationDocument
@@ -2470,8 +2508,14 @@ export async function clearProfileMemories(
       if (memoryDocumentMatchesScope(item.data, boundary)) ids.add(item.id);
     }
   }
-  const markers = cleared.filter((hit) => hit._source?.preferenceSlot).length;
-  const total = ids.size - markers;
+  const total = ids.size;
+  // The slot fences hold no memory and are not counted. A clear limited to a
+  // project keeps them, as writes elsewhere still rely on them.
+  if (store.listPreferenceSlotDocuments && !project.projectFiltered) {
+    for (const item of await store.listPreferenceSlotDocuments(ownerId)) {
+      if (memoryDocumentMatchesScope(item.data, boundary)) ids.add(item.id);
+    }
+  }
   if (ids.size) await store.deleteProfileDocuments([...ids]);
   if (total) await announceMemoryChange(ownerId);
   return total;

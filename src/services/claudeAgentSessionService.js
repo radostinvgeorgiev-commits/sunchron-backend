@@ -14,8 +14,8 @@ import {
 } from "./firestoreMcpOAuthStore.js";
 import { createFirestoreMemoryStore } from "./firestoreMemoryStore.js";
 import { createFirestoreTaskRunStore } from "./firestoreTaskRunStore.js";
-import { createFirestoreTaskStore } from "./firestoreTaskStore.js";
-import { getPullRequestDetails } from "./githubService.js";
+import { createFirestoreTaskStore, listAllOwnerDocuments } from "./firestoreTaskStore.js";
+import { getCommitStatuses, getPullRequestDetails } from "./githubService.js";
 import {
   isClaudeClientId,
   MCP_AGENT_RESULT_SCOPE,
@@ -190,22 +190,32 @@ function openStores(env, documentStore) {
       }
       return row;
     },
-    agentRuns: async (ownerId) =>
-      (await db.queryEqual(collections.runs, "mode", CLAUDE_AGENT_RUN_MODE, 1_000, {
-        includeMetadata: true,
-      })).filter(({ data }) => data.ownerHash === ownerHash(ownerId)),
-    // One record per owner that every start rewrites: two servers that decide
-    // at the same moment, even about different tasks, cannot both commit.
+    runById: (runId) => read(collections.runs, runId),
+    // One record per owner: who holds the single agent turn and what is
+    // approved. Every start rewrites it, so two servers cannot both commit.
     async slot(ownerId) {
       const hash = ownerHash(ownerId);
       const id = `claude-agent-slot-${hash.slice(0, 32)}`;
       const row = await read(collections.runs, id);
+      let holders = row?.data.holders;
+      if (!row) {
+        // Starts made before this record existed: read every run of the owner
+        // once, page by page, so that none that is still working is missed.
+        holders = (await listAllOwnerDocuments(db, collections.runs, hash))
+          .filter(({ data }) => data.mode === CLAUDE_AGENT_RUN_MODE && holdsTurn({ data }))
+          .map(({ id: runId, data }) => ({ runId, taskId: data.claudeAgent.taskId }));
+      }
+      const queue = row?.data.queue || [];
       return {
-        type: "set",
-        collection: collections.runs,
-        id,
-        data: { ownerHash: hash, mode: AGENT_SLOT_MODE, turn: randomUUID() },
-        ...(row ? { updateTime: row.updateTime } : { createOnly: true }),
+        holders,
+        queue,
+        write: (changes) => ({
+          type: "set",
+          collection: collections.runs,
+          id,
+          data: { ownerHash: hash, mode: AGENT_SLOT_MODE, turn: randomUUID(), holders, queue, ...changes },
+          ...(row ? { updateTime: row.updateTime } : { createOnly: true }),
+        }),
       };
     },
     watchRun: (runId, onRow, onError) => db.watch(collections.runs, runId, onRow, onError),
@@ -387,6 +397,53 @@ async function readyToStart(stores, { ownerId, taskId, now }) {
   };
 }
 
+// Reserved, started or unknown: a session may be working. Only a result, a
+// definite refusal or the owner's own release ends the turn.
+function holdsTurn({ data }) {
+  return data.status !== "cancelled" && ["reserved", "started", "uncertain"].includes(data.claudeAgent?.state);
+}
+
+async function activeHolders(stores, slot) {
+  const rows = await Promise.all(slot.holders.map(({ runId }) => stores.runById(runId)));
+  return slot.holders.filter((_, index) => rows[index] && holdsTurn(rows[index]));
+}
+
+// Accepted far enough for work that builds on it: reviewed text with no code,
+// or code tried on the live site.
+const SATISFYING_STAGES = new Set(["reviewed", "live"]);
+
+// The verify operations of the accepted dependencies, or null when one waits.
+async function dependencyChecks(stores, ownerId, dependsOn = []) {
+  const checks = [];
+  for (const id of dependsOn) {
+    const task = await ownTask(stores, ownerId, id);
+    const run = task && (await stores.run(ownerId, id));
+    if (task?.data.status !== "completed" || !SATISFYING_STAGES.has(run?.data.claudeAgent.acceptance?.stage))
+      return null;
+    checks.push(
+      { type: "verify", collection: stores.collections.tasks, id, updateTime: task.updateTime },
+      { type: "verify", collection: stores.collections.runs, id: run.id, updateTime: run.updateTime },
+    );
+  }
+  return checks;
+}
+
+async function ownTask(stores, ownerId, taskId) {
+  try {
+    return await stores.task(ownerId, taskId);
+  } catch (error) {
+    if (error.code === "CLAUDE_AGENT_TASK_NOT_FOUND") return null;
+    throw error;
+  }
+}
+
+// What the owner approved: the text that will be sent and what it waits for.
+function approvalHashFor(task, dependsOn) {
+  return createHash("sha256")
+    .update(JSON.stringify([assignmentFor(task), dependsOn]))
+    .digest("hex");
+}
+
 function newRun({ ownerId, taskId, sessionId, runId, task, at }) {
   return newTaskRunDocument(
     {
@@ -431,6 +488,25 @@ async function reserve(stores, { ownerId, taskId, sessionId, runId, now }) {
     const slot = await stores.slot(ownerId);
     const current = await stores.run(ownerId, taskId);
     if (current && !mayStartAgain(current)) return { row: current, won: false };
+    const busy = (await activeHolders(stores, slot)).filter((holder) => holder.runId !== runId);
+    if (busy.length) {
+      throw new ClaudeAgentError(
+        `Claude още работи по задача ${busy[0].taskId}. Не пускам втора сесия. Изчакай резултата или спри сесията в https://claude.ai/code и натисни „Освободи“ при онова изпълнение.`,
+        409,
+        "CLAUDE_AGENT_BUSY",
+      );
+    }
+    const approved = current?.data.claudeAgent.state === "approved" && current.data.status !== "cancelled";
+    const dependencies = approved
+      ? await dependencyChecks(stores, ownerId, current.data.claudeAgent.dependsOn)
+      : [];
+    if (!dependencies) {
+      throw new ClaudeAgentError(
+        "Задачата е одобрена да чака други задачи, които още не са приети. Не я пускам.",
+        409,
+        "CLAUDE_AGENT_DEPENDENCY_WAITING",
+      );
+    }
     const { task, assignment, checks } = await readyToStart(stores, {
       ownerId,
       taskId,
@@ -440,7 +516,11 @@ async function reserve(stores, { ownerId, taskId, sessionId, runId, now }) {
     try {
       await stores.commit([
         ...checks,
-        slot,
+        ...dependencies,
+        slot.write({
+          holders: [{ runId, taskId }],
+          queue: slot.queue.filter((item) => item.runId !== runId),
+        }),
         {
           type: "set",
           collection: stores.collections.runs,
@@ -505,6 +585,21 @@ async function startSession(stores, config, { ownerId, taskId, row, assignment, 
   const { attemptId } = row.data.claudeAgent;
   const own = { ownerId, taskId, attemptId, now };
   const ticket = ticketFor(config.token, ownerId, taskId, { runId, attemptId });
+  // A stop or pause saved after the reservation: nothing is sent.
+  const latest = await stores.run(ownerId, taskId).catch(() => null);
+  if (!latest || latest.data.claudeAgent.attemptId !== attemptId || ["cancelled", "paused"].includes(latest.data.status)) {
+    if (latest?.data.claudeAgent.attemptId === attemptId) {
+      await stores
+        .commit([{ type: "set", collection: stores.collections.runs, id: runId, updateTime: latest.updateTime,
+          data: { ...latest.data, claudeAgent: { ...latest.data.claudeAgent, state: "refused" } } }])
+        .catch(() => {});
+    }
+    throw new ClaudeAgentError(
+      "Изпълнението беше спряно или не можа да се провери преди старта. Claude не е пускан.",
+      409,
+      "CLAUDE_AGENT_STOPPED_BEFORE_START",
+    );
+  }
   let agentSessionId;
   try {
     agentSessionId = await fire(
@@ -545,53 +640,54 @@ async function startSession(stores, config, { ownerId, taskId, row, assignment, 
 // Nothing here runs on a timer. It moves only on a real event: the owner's
 // approval, acceptance or „продължи“ in the chat, or the result a Claude
 // session sends through the connector. Each event starts at most one session,
-// and only of a task the owner approved, after every task it depends on was
-// accepted by the owner.
+// and only of a task the owner approved, unchanged since then, after every
+// task it depends on was accepted.
 
-const BUSY_STATES = new Set(["reserved", "started", "uncertain"]);
-const SATISFIED = (task, run) => task?.data.status === "completed" && Boolean(run?.data.claudeAgent.acceptance);
 const MAX_DEPENDENCIES = 5;
+const MAX_QUEUE = 20;
 
 const refusal = (message, code, status = 409) => new ClaudeAgentError(message, status, code);
 
-async function ownTask(stores, ownerId, taskId) {
-  try {
-    return await stores.task(ownerId, taskId);
-  } catch (error) {
-    if (error.code === "CLAUDE_AGENT_TASK_NOT_FOUND") return null;
-    throw error;
-  }
+// Claude offers no way to read the remaining quota or whether paid usage
+// credits are on (the fire answer carries neither), and with credits on a run
+// goes on at a price. So nothing starts by itself: only the owner's own
+// „Продължи“ or „Възложи“ sends a start.
+const NO_QUOTA_GATE =
+  "Автоматичният старт е спрян: Claude не дава начин да се провери квотата и дали платеното доплащане е изключено. Напиши „Продължи одобрените задачи за Claude агента“, за да пуснеш следващата сам.";
+async function noQuotaGate() {
+  return { allowed: false, reason: NO_QUOTA_GATE };
+}
+
+async function note(stores, row, nextAction, now) {
+  await stores
+    .commit([{ type: "set", collection: stores.collections.runs, id: row.id, updateTime: row.updateTime,
+      data: { ...row.data, nextAction, updatedAt: new Date(now()).toISOString() } }])
+    .catch(() => {});
 }
 
 async function advanceQueue(stores, context) {
-  const { ownerId, env, fetchImpl, now, executeWrite } = context;
+  const { ownerId, env, fetchImpl, now, executeWrite, ownerStart, quotaGate = noQuotaGate } = context;
   const config = configuration(env);
   const slot = await stores.slot(ownerId);
-  const runs = await stores.agentRuns(ownerId);
-  const active = runs.find(
-    ({ data }) => data.status !== "cancelled" && BUSY_STATES.has(data.claudeAgent.state),
-  );
-  if (active) return { outcome: "busy", activeTaskId: active.data.claudeAgent.taskId };
-  const approved = runs
-    .filter(({ data }) => data.claudeAgent.state === "approved" && ["queued", "running"].includes(data.status))
-    .sort((a, b) =>
-      `${a.data.claudeAgent.approvedAt}${a.id}`.localeCompare(`${b.data.claudeAgent.approvedAt}${b.id}`),
-    );
+  const [active] = await activeHolders(stores, slot);
+  if (active) return { outcome: "busy", activeTaskId: active.taskId };
   const waiting = [];
-  for (const current of approved) {
-    const { taskId, dependsOn = [] } = current.data.claudeAgent;
+  for (const { runId, taskId } of slot.queue) {
+    const current = await stores.run(ownerId, taskId, runId);
+    if (current?.data.claudeAgent.state !== "approved" || !["queued", "running"].includes(current.data.status)) continue;
+    const { dependsOn, approvalHash } = current.data.claudeAgent;
     const own = await ownTask(stores, ownerId, taskId);
     if (!own || ["completed", "cancelled", "blocked"].includes(own.data.status)) {
       waiting.push({ taskId, reason: "closed" });
       continue;
     }
-    const dependencies = [];
-    for (const id of dependsOn) {
-      const task = await ownTask(stores, ownerId, id);
-      if (!SATISFIED(task, runs.find(({ data }) => data.claudeAgent.taskId === id))) break;
-      dependencies.push({ type: "verify", collection: stores.collections.tasks, id, updateTime: task.updateTime });
+    if (approvalHash !== approvalHashFor(own.data, dependsOn)) {
+      await note(stores, current, "Задачата е променена след одобрението. Одобри я пак.", now);
+      waiting.push({ taskId, reason: "changed" });
+      continue;
     }
-    if (dependencies.length !== dependsOn.length) {
+    const dependencies = await dependencyChecks(stores, ownerId, dependsOn);
+    if (!dependencies) {
       waiting.push({ taskId, reason: "dependency" });
       continue;
     }
@@ -601,11 +697,16 @@ async function advanceQueue(stores, context) {
     } catch (error) {
       if (!(error instanceof ClaudeAgentError)) throw error;
       // Said on the run itself; it stays approved until the next event.
-      await stores
-        .commit([{ type: "set", collection: stores.collections.runs, id: current.id, updateTime: current.updateTime,
-          data: { ...current.data, nextAction: error.message, updatedAt: new Date(now()).toISOString() } }])
-        .catch(() => {});
+      await note(stores, current, error.message, now);
       return { outcome: "blocked", taskId, reason: error.message };
+    }
+    if (!ownerStart) {
+      const gate = await quotaGate({ ownerId, taskId });
+      if (gate?.allowed !== true) {
+        const reason = gate?.reason || NO_QUOTA_GATE;
+        await note(stores, current, reason, now);
+        return { outcome: "blocked", taskId, reason };
+      }
     }
     const { sessionId } = current.data;
     return executeWrite({
@@ -619,15 +720,18 @@ async function advanceQueue(stores, context) {
       auditDecision: "allowed",
       execute: async () => {
         const { data, attemptId } = reservedRun({
-          current, ownerId, taskId, sessionId, runId: current.id, task: ready.task, now,
+          current, ownerId, taskId, sessionId, runId, task: ready.task, now,
         });
-        const row = { id: current.id, data };
+        const row = { id: runId, data };
         try {
           await stores.commit([
             ...ready.checks,
             ...dependencies,
-            slot,
-            { type: "set", collection: stores.collections.runs, id: current.id, data, updateTime: current.updateTime },
+            slot.write({
+              holders: [{ runId, taskId }],
+              queue: slot.queue.filter((item) => item.runId !== runId),
+            }),
+            { type: "set", collection: stores.collections.runs, id: runId, data, updateTime: current.updateTime },
           ]);
         } catch (error) {
           // A lost answer to a saved write is still this call's reservation.
@@ -669,17 +773,8 @@ async function advanceSafely(stores, context) {
 async function approveTask(stores, { ownerId, sessionId, intent, now }) {
   const { taskId, dependsOn } = intent;
   const slot = await stores.slot(ownerId);
-  const runs = await stores.agentRuns(ownerId);
-  const runOf = (id) => runs.find(({ data }) => data.claudeAgent.taskId === id);
   const current = await stores.run(ownerId, taskId);
-  // The same approval again changes nothing and keeps the task's turn.
-  const unchanged =
-    current?.data.claudeAgent.state === "approved" &&
-    current.data.status === "queued" &&
-    String(current.data.claudeAgent.dependsOn) === String(dependsOn);
-  if (current && (unchanged || !mayStartAgain(current))) {
-    return receiptFor(current, { action: "approve", repeated: true });
-  }
+  if (current && !mayStartAgain(current)) return receiptFor(current, { action: "approve", repeated: true });
   const { task, checks } = await readyToStart(stores, { ownerId, taskId, now });
   if (task.data.status === "blocked") {
     throw refusal("Задачата е блокирана. Първо отстрани пречката.", "CLAUDE_AGENT_TASK_BLOCKED");
@@ -693,14 +788,39 @@ async function approveTask(stores, { ownerId, sessionId, intent, now }) {
       throw refusal(`Зависимостта ${id} липсва или е отказана. Не одобрявам задачата.`, "CLAUDE_AGENT_DEPENDENCY_MISSING");
     }
   }
-  const reaches = (id, seen = new Set()) =>
-    id === taskId ||
-    (!seen.has(id) && seen.add(id) && (runOf(id)?.data.claudeAgent.dependsOn || []).some((next) => reaches(next, seen)));
-  if (dependsOn.some((id) => reaches(id))) {
+  const seen = new Set();
+  const reaches = async (id) => {
+    if (id === taskId) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    for (const next of (await stores.run(ownerId, id))?.data.claudeAgent.dependsOn || []) {
+      if (await reaches(next)) return true;
+    }
+    return false;
+  };
+  for (const id of dependsOn) {
+    if (!(await reaches(id))) continue;
     throw refusal("Зависимостите се въртят в кръг.", "CLAUDE_AGENT_DEPENDENCY_INVALID", 400);
   }
   const at = new Date(now()).toISOString();
   const runId = runIdFor(ownerId, taskId);
+  const approvalHash = approvalHashFor(task.data, dependsOn);
+  // The same approval again changes nothing and keeps the task's turn.
+  const agent = current?.data.claudeAgent;
+  if (agent?.state === "approved" && current.data.status === "queued" && agent.approvalHash === approvalHash) {
+    return receiptFor(current, { action: "approve", repeated: true });
+  }
+  const queue = slot.queue.filter((item) => item.runId !== runId);
+  // Entries of released runs make room first.
+  if (queue.length >= MAX_QUEUE) {
+    const rows = await Promise.all(queue.map((item) => stores.runById(item.runId)));
+    queue.splice(0, queue.length, ...queue.filter((_, index) =>
+      rows[index]?.data.claudeAgent?.state === "approved" && rows[index].data.status !== "cancelled"));
+  }
+  if (queue.length >= MAX_QUEUE) {
+    throw refusal(`Най-много ${MAX_QUEUE} одобрени задачи чакат наведнъж.`, "CLAUDE_AGENT_QUEUE_FULL");
+  }
+  queue.push({ runId, taskId });
   const base = current?.data || newRun({ ownerId, taskId, sessionId, runId, task, at });
   const data = withCheckpoint(
     { ...base, title: `Claude агент: ${task.data.title}`.slice(0, 240), claudeAgent: {} },
@@ -709,50 +829,78 @@ async function approveTask(stores, { ownerId, sessionId, intent, now }) {
       status: "queued",
       message: "Одобрена за автономно продължаване. Още не е пускана.",
       source: "user",
-      agent: { taskId, attemptId: randomUUID(), state: "approved", approvedAt: at, dependsOn: [...dependsOn] },
+      agent: { taskId, attemptId: randomUUID(), state: "approved", approvedAt: at, approvalHash, dependsOn: [...dependsOn] },
       sessionId: sessionId || base.sessionId || "",
       nextAction: dependsOn.length ? `Чака приемане на: ${dependsOn.join(", ")}` : "Чака реда си.",
     },
   );
   await stores.commit([
     ...checks,
-    slot,
+    slot.write({ queue }),
     { type: "set", collection: stores.collections.runs, id: runId, data,
       ...(current ? { updateTime: current.updateTime } : { createOnly: true }) },
   ]);
   return receiptFor({ id: runId, data }, { action: "approve" });
 }
 
-// Independent review is the owner's (or their reviewer's) decision. For code
-// the server also reads GitHub itself: that exact head, merged in main, green.
-async function verifiedPull(intent, result, readPullRequest) {
-  const named = [...result.matchAll(/(?:\/pull\/|\bPR\s*#?\s*)(\d{1,6})/giu)].map((match) => Number(match[1]));
-  if (!intent.pull) {
-    if (named.length) {
-      throw refusal(
-        "Резултатът сочи Pull Request. Приеми го с номера и точния head SHA: „Приемам задача task-… за Claude агента с PR #… на …“.",
-        "CLAUDE_AGENT_ACCEPT_NEEDS_PR",
-      );
-    }
-    return { stage: "reviewed" };
-  }
-  if (named.length && !named.includes(intent.pull)) {
-    throw refusal(`Резултатът не сочи PR #${intent.pull}.`, "CLAUDE_AGENT_ACCEPT_PR_MISMATCH");
-  }
-  let pull;
+// The checks a pull request of this repository must show as successful; a
+// skipped, neutral or missing one is not a pass.
+export const REQUIRED_CHECKS = Object.freeze([
+  "test (22)",
+  "test (22.22.2)",
+  "robot",
+  "Analyze JavaScript and TypeScript (javascript-typescript)",
+  "CodeQL",
+]);
+const SMOKE_CONTEXT = "synchron/production-smoke";
+
+async function fromGitHub(read) {
   try {
-    pull = await readPullRequest(intent.pull);
+    return await read();
   } catch {
     throw refusal("GitHub не отговори, затова не приемам нищо. Опитай пак.", "CLAUDE_AGENT_ACCEPT_UNVERIFIED", 503);
   }
+}
+
+// Published means the production smoke check passed for the merged commit.
+async function isPublished(mergeSha, readStatuses) {
+  if (!/^[a-f0-9]{40}$/u.test(mergeSha || "")) return false;
+  const statuses = await fromGitHub(() => readStatuses(mergeSha));
+  return statuses.some((status) => status.context === SMOKE_CONTEXT && status.state === "success");
+}
+
+// Which pull request belongs to the task is the owner's statement, and the
+// agent's own result has to name it too. GitHub is then read for that exact
+// head: merged into main with every required check successful.
+async function verifiedPull(intent, result, { readPullRequest, readStatuses }) {
+  const named = [...result.matchAll(/(?:\/pull\/|\bPR\s*#?\s*)(\d{1,6})/giu)].map((match) => Number(match[1]));
+  if (intent.noCode) {
+    if (named.length) {
+      throw refusal("Резултатът сочи Pull Request. Не го приемам като „без код“.", "CLAUDE_AGENT_ACCEPT_NEEDS_PR");
+    }
+    return { stage: "reviewed" };
+  }
+  if (!intent.pull) {
+    throw refusal(
+      "Кажи какво приемаш: „… за Claude агента без код“ или „… с PR #… на <40 знака head SHA>“.",
+      "CLAUDE_AGENT_ACCEPT_NEEDS_PR",
+    );
+  }
+  if (!named.includes(intent.pull)) {
+    throw refusal(`Резултатът не сочи PR #${intent.pull}.`, "CLAUDE_AGENT_ACCEPT_PR_MISMATCH");
+  }
+  const pull = await fromGitHub(() => readPullRequest(intent.pull));
   if (pull.headShaFull !== intent.sha) {
     throw refusal(`Head на PR #${intent.pull} не е ${intent.sha}.`, "CLAUDE_AGENT_ACCEPT_PR_MISMATCH");
   }
+  const checks = pull.checks || [];
   const green =
-    pull.checks?.length > 0 &&
-    pull.checks.every((check) => check.status === "completed" && ["success", "neutral", "skipped"].includes(check.conclusion));
+    REQUIRED_CHECKS.every((name) => checks.some((check) => check.name === name)) &&
+    checks.every((check) =>
+      check.status === "completed" &&
+      (REQUIRED_CHECKS.includes(check.name) ? ["success"] : ["success", "neutral", "skipped"]).includes(check.conclusion));
   if (!green) {
-    throw refusal(`CI на PR #${intent.pull} не е зелен или не се прочете.`, "CLAUDE_AGENT_ACCEPT_CI");
+    throw refusal(`Задължителните CI проверки на PR #${intent.pull} не са всички успешни.`, "CLAUDE_AGENT_ACCEPT_CI");
   }
   if (!pull.merged || pull.base !== "main") {
     throw refusal(
@@ -760,15 +908,29 @@ async function verifiedPull(intent, result, readPullRequest) {
       "CLAUDE_AGENT_ACCEPT_NOT_MERGED",
     );
   }
-  return { stage: "merged-ci", pull: intent.pull, headSha: intent.sha };
+  return {
+    stage: (await isPublished(pull.mergeSha, readStatuses)) ? "published" : "merged",
+    pull: intent.pull,
+    headSha: intent.sha,
+    mergeSha: pull.mergeSha || null,
+  };
 }
 
-async function acceptTask(stores, { ownerId, intent, now, readPullRequest }) {
+const STAGE_TEXT = {
+  reviewed: "Приет от собственика след преглед, без код.",
+  merged: "Кодът е прегледан и слят, CI е успешен. Още не е потвърдено пускането; зависимите задачи чакат.",
+  published: "Слят и пуснат (пробата на сайта след пускане мина). Чака твоята жива проба; зависимите задачи чакат.",
+  live: "Пуснат и потвърден от собственика с жива проба.",
+};
+
+async function acceptTask(stores, { ownerId, intent, now, readPullRequest, readStatuses }) {
   const { taskId } = intent;
   const task = await stores.task(ownerId, taskId);
   const run = await stores.run(ownerId, taskId);
   const agent = run?.data.claudeAgent;
-  if (run && agent.acceptance) return receiptFor(run, { action: "accept", repeated: true, acceptance: agent.acceptance });
+  const before = agent?.acceptance;
+  const action = intent.action;
+  if (before && SATISFYING_STAGES.has(before.stage)) return receiptFor(run, { action, repeated: true, acceptance: before });
   if (!run || agent.state !== "completed") {
     throw refusal("Няма върнат резултат от Claude по тази задача. Не приемам нищо.", "CLAUDE_AGENT_ACCEPT_NO_RESULT");
   }
@@ -776,44 +938,70 @@ async function acceptTask(stores, { ownerId, intent, now, readPullRequest }) {
     throw refusal("Задачата е отказана или блокирана. Не я приемам.", "CLAUDE_AGENT_TASK_BLOCKED");
   }
   const at = new Date(now()).toISOString();
-  const acceptance = { at, ...(await verifiedPull(intent, agent.result, readPullRequest)) };
+  let acceptance;
+  if (action === "live") {
+    if (!before) {
+      throw refusal("Първо приеми кода с PR и head SHA, после потвърди живата проба.", "CLAUDE_AGENT_ACCEPT_NEEDS_PR");
+    }
+    if (!(await isPublished(before.mergeSha, readStatuses))) {
+      throw refusal(
+        "Пускането на този commit още не е потвърдено от пробата на сайта. Не отбелязвам жива проба.",
+        "CLAUDE_AGENT_ACCEPT_NOT_PUBLISHED",
+      );
+    }
+    acceptance = { ...before, stage: "live", at };
+  } else {
+    // A code task once accepted with its pull request cannot turn into text.
+    if (before && (intent.pull !== before.pull || intent.sha !== before.headSha)) {
+      throw refusal(`Тази задача вече е приета с PR #${before.pull} на ${before.headSha}.`, "CLAUDE_AGENT_ACCEPT_PR_MISMATCH");
+    }
+    acceptance = { at, ...(await verifiedPull(intent, agent.result, { readPullRequest, readStatuses })) };
+  }
   const data = withCheckpoint(run.data, {
     at,
     status: "completed",
-    message: acceptance.pull
-      ? `Приет от собственика: PR #${acceptance.pull} (${acceptance.headSha}) е слят, CI е зелен. Живата проба е отделна.`
-      : "Приет от собственика след преглед. Без проверен код и без жива проба.",
+    message: STAGE_TEXT[acceptance.stage],
     source: "user",
     agent: { acceptance },
   });
   await stores.commit([
     { type: "set", collection: stores.collections.runs, id: run.id, data, updateTime: run.updateTime },
-    { type: "set", collection: stores.collections.tasks, id: taskId, updateTime: task.updateTime,
-      data: { ...task.data, status: "completed", updatedAt: at } },
+    SATISFYING_STAGES.has(acceptance.stage)
+      ? { type: "set", collection: stores.collections.tasks, id: taskId, updateTime: task.updateTime,
+          data: { ...task.data, status: "completed", updatedAt: at } }
+      : { type: "verify", collection: stores.collections.tasks, id: taskId, updateTime: task.updateTime },
   ]);
-  return receiptFor({ id: run.id, data }, { action: "accept", acceptance });
+  return receiptFor({ id: run.id, data }, { action, acceptance });
 }
 
+// The stop empties the queue and cancels what was not started. A start that
+// wins the same moment makes it read again, so the stop is not lost.
 async function stopQueue(stores, { ownerId, now }) {
-  const at = new Date(now()).toISOString();
-  const approved = (await stores.agentRuns(ownerId)).filter(
-    ({ data }) => data.claudeAgent.state === "approved" && data.status !== "cancelled",
-  );
-  if (approved.length) {
+  for (let attempt = 1; ; attempt += 1) {
+    const at = new Date(now()).toISOString();
     const slot = await stores.slot(ownerId);
-    await stores.commit([
-      slot,
-      ...approved.map((row) => ({
-        type: "set", collection: stores.collections.runs, id: row.id, updateTime: row.updateTime,
-        data: withCheckpoint(row.data, { at, status: "cancelled", message: "Спряна от собственика преди старт.", source: "user", nextAction: null }),
-      })),
-    ]);
+    const rows = await Promise.all(slot.queue.map((item) => stores.runById(item.runId)));
+    const approved = rows.filter(
+      (row) => row?.data.claudeAgent.state === "approved" && row.data.status !== "cancelled",
+    );
+    const running = (await activeHolders(stores, slot)).map(({ taskId }) => taskId);
+    try {
+      await stores.commit([
+        slot.write({ queue: [] }),
+        ...approved.map((row) => ({
+          type: "set", collection: stores.collections.runs, id: row.id, updateTime: row.updateTime,
+          data: withCheckpoint(row.data, { at, status: "cancelled", message: "Спряна от собственика преди старт.", source: "user", nextAction: null }),
+        })),
+      ]);
+      return { action: "stop", stopped: approved.length, running };
+    } catch (error) {
+      if (!isFirestoreWriteConflict(error) || attempt >= MAX_ATTEMPTS) throw error;
+    }
   }
-  return { action: "stop", stopped: approved.length };
 }
 
 async function queueCommand(intent, context) {
-  const { ownerId, sessionId, env, documentStore, executeWrite, now, readPullRequest } = context;
+  const { ownerId, sessionId, env, documentStore, executeWrite, now, readPullRequest, readStatuses } = context;
   const stores = openStores(env, documentStore);
   // Stopping must work even when the start settings are broken.
   if (intent.action !== "stop") configuration(env);
@@ -832,13 +1020,16 @@ async function queueCommand(intent, context) {
   let receipt;
   try {
     if (intent.action === "approve") receipt = await audited(() => approveTask(stores, { ownerId, sessionId, intent, now }));
-    if (intent.action === "accept") receipt = await audited(() => acceptTask(stores, { ownerId, intent, now, readPullRequest }));
+    if (["accept", "live"].includes(intent.action)) {
+      receipt = await audited(() => acceptTask(stores, { ownerId, intent, now, readPullRequest, readStatuses }));
+    }
     if (intent.action === "stop") return await audited(() => stopQueue(stores, { ownerId, now }));
   } catch (error) {
     if (!isFirestoreWriteConflict(error)) throw error;
     throw refusal("Нещо се промени в същия момент. Нищо не е записано; напиши командата пак.", "CLAUDE_AGENT_QUEUE_CONFLICT");
   }
-  const next = await advanceSafely(stores, context);
+  // „Продължи“ is the owner's own start, like „Възложи“.
+  const next = await advanceSafely(stores, { ...context, ownerStart: intent.action === "continue" });
   // The open conversation waits only for a session that will answer into it.
   const follow =
     next.sessionId === sessionId ? next.receipt?.runId || next.runId : undefined;
@@ -858,14 +1049,16 @@ function formatNext(next) {
   if (next.outcome === "busy") return `Claude още работи по ${next.activeTaskId}; следващата чака резултата.`;
   if (next.outcome === "failed" || next.outcome === "blocked") return `Следващата задача не е пусната: ${next.reason}`;
   if (next.outcome === "raced") return "Друга заявка вече пуска следващата задача; втора не пускам.";
+  const why = { dependency: "чака приета зависимост", closed: "е затворена или блокирана", changed: "е променена след одобрението" };
   return next.waiting.length
-    ? `Нищо не тръгва: ${next.waiting.map(({ taskId, reason }) => `${taskId} ${reason === "dependency" ? "чака приета зависимост" : "е затворена или блокирана"}`).join("; ")}.`
+    ? `Нищо не тръгва: ${next.waiting.map(({ taskId, reason }) => `${taskId} ${why[reason]}`).join("; ")}.`
     : "Няма друга одобрена задача.";
 }
 
 function formatQueue(receipt) {
   if (receipt.action === "stop") {
-    return `Спрях ${receipt.stopped} одобрени, още непуснати задачи. Вече пуснатите сесии се спират от https://claude.ai/code .`;
+    const running = receipt.running.length ? ` Още работи: ${receipt.running.join(", ")}.` : "";
+    return `Спрях ${receipt.stopped} одобрени, още непуснати задачи.${running} Вече пуснатите сесии се спират от https://claude.ai/code .`;
   }
   const first = {
     approve: () => receipt.repeated
@@ -873,9 +1066,8 @@ function formatQueue(receipt) {
         ? `„${receipt.taskTitle}“ вече е одобрена.`
         : `„${receipt.taskTitle}“ вече е при Claude (${receipt.queuedState}). Не я одобрявам втори път.`
       : `Одобрих „${receipt.taskTitle}“ (${receipt.taskId}) за автономно продължаване.`,
-    accept: () => receipt.acceptance.pull
-      ? `Приех „${receipt.taskTitle}“: PR #${receipt.acceptance.pull} е слят и CI е зелен. Живата проба на сайта не е проверена.`
-      : `Приех „${receipt.taskTitle}“ след твоя преглед. Код и жива проба не са проверени.`,
+    accept: () => `„${receipt.taskTitle}“: ${STAGE_TEXT[receipt.acceptance.stage]}`,
+    live: () => `„${receipt.taskTitle}“: ${STAGE_TEXT[receipt.acceptance.stage]}`,
     continue: () => "Проверих одобрените задачи.",
   }[receipt.action]();
   return `${first}\n${formatNext(receipt.next)}`;
@@ -890,6 +1082,8 @@ export async function dispatchClaudeAgentTask(
     documentStore,
     executeWrite = executeAuditedWriteAction,
     readPullRequest = (number) => getPullRequestDetails(number),
+    readStatuses = (sha) => getCommitStatuses(sha),
+    quotaGate,
   } = {},
 ) {
   requireOwner(role, ownerId);
@@ -903,7 +1097,7 @@ export async function dispatchClaudeAgentTask(
   }
   if (intent.action) {
     return queueCommand(intent, {
-      ownerId, sessionId, env, documentStore, executeWrite, now, fetchImpl, readPullRequest,
+      ownerId, sessionId, env, documentStore, executeWrite, now, fetchImpl, readPullRequest, readStatuses, quotaGate,
     });
   }
   const config = configuration(env);
@@ -978,12 +1172,17 @@ const ENGLISH_FAILURES = {
   CLAUDE_AGENT_TASK_BLOCKED: "The task is blocked or cancelled. Nothing was approved or accepted.",
   CLAUDE_AGENT_DEPENDENCY_INVALID: "The dependencies are circular or more than five. Nothing was approved.",
   CLAUDE_AGENT_DEPENDENCY_MISSING: "A dependency is missing or cancelled. Nothing was approved.",
-  CLAUDE_AGENT_ACCEPT_NEEDS_PR: "The result names a pull request. Accept it with the PR number and the exact head SHA.",
+  CLAUDE_AGENT_ACCEPT_NEEDS_PR: "Say what you accept: a result with no code, or the PR number and the exact head SHA.",
   CLAUDE_AGENT_ACCEPT_PR_MISMATCH: "The pull request or head SHA does not match. Nothing was accepted.",
   CLAUDE_AGENT_ACCEPT_UNVERIFIED: "GitHub did not answer, so nothing was accepted. Try again.",
   CLAUDE_AGENT_ACCEPT_CI: "CI on the pull request is not green. Nothing was accepted.",
   CLAUDE_AGENT_ACCEPT_NOT_MERGED: "The pull request is not merged into main yet. The dependent task waits; I do not merge.",
   CLAUDE_AGENT_ACCEPT_NO_RESULT: "Claude has returned no result for this task. Nothing was accepted.",
+  CLAUDE_AGENT_BUSY: "Claude is still working on another task, so no second session was started.",
+  CLAUDE_AGENT_DEPENDENCY_WAITING: "The task was approved to wait for tasks that are not accepted yet. It was not started.",
+  CLAUDE_AGENT_STOPPED_BEFORE_START: "The run was stopped or could not be checked before the start. Claude was not started.",
+  CLAUDE_AGENT_QUEUE_FULL: "Too many approved tasks are already waiting.",
+  CLAUDE_AGENT_ACCEPT_NOT_PUBLISHED: "Publishing of that commit is not confirmed yet, so no live test was recorded.",
   CLAUDE_AGENT_QUEUE_CONFLICT: "Something changed at the same moment. Nothing was saved; send the command again.",
   CLAUDE_AGENT_OWNER_REQUIRED: "The Claude agent works through the owner's own account and only for the owner.",
   CLAUDE_AGENT_NOT_CONFIGURED: "Claude was not started: its settings on the server are missing or not in the right form. Fix them in Google Cloud, then assign the task again.",
@@ -1131,6 +1330,7 @@ export async function completeClaudeAgentTask(
     documentStore,
     fetchImpl = fetch,
     executeWrite = executeAuditedWriteAction,
+    quotaGate,
   } = {},
 ) {
   const ownerId = identity?.memoryOwnerId;
@@ -1192,7 +1392,7 @@ export async function completeClaudeAgentTask(
   // the next approved task may start. A repeat of the result recovers a start
   // that was missed; it cannot start the same one twice.
   const saved = async (value) => {
-    await advanceSafely(stores, { ownerId, env, fetchImpl, now, executeWrite });
+    await advanceSafely(stores, { ownerId, env, fetchImpl, now, executeWrite, quotaGate });
     return value;
   };
   // Everything that decides about the result is read again on every try.

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { claudeAgentTaskIntent } from "../src/services/claudeAgentIntent.js";
@@ -7,6 +8,7 @@ import {
   completeClaudeAgentTask,
   dispatchClaudeAgentTask,
   formatClaudeAgentDispatch,
+  REQUIRED_CHECKS,
 } from "../src/services/claudeAgentSessionService.js";
 import { createFirestoreTaskRunStore } from "../src/services/firestoreTaskRunStore.js";
 import { createFirestoreTaskStore } from "../src/services/firestoreTaskStore.js";
@@ -53,7 +55,8 @@ async function world(t) {
     revokedAt: null,
   });
   const calls = [];
-  const w = { db, client, calls, pull: null, answer: null };
+  // The machinery is tested with an open quota gate; production has none.
+  const w = { db, client, calls, pull: null, answer: null, statuses: [], gate: async () => ({ allowed: true }) };
   w.fetchImpl = async (_url, options) => {
     calls.push(JSON.parse(options.body).text);
     if (w.answer) return w.answer();
@@ -63,19 +66,21 @@ async function world(t) {
     env, documentStore, executeWrite, now,
     fetchImpl: (...args) => w.fetchImpl(...args),
     readPullRequest: async () => w.pull,
+    readStatuses: async () => w.statuses,
+    quotaGate: w.gate,
   });
   w.say = (message, documentStore = db, over = {}) =>
     dispatchClaudeAgentTask({ ownerId, role: "owner", sessionId: "chat-1", message, ...over }, deps(documentStore));
   w.task = async (title) => (await createTaskDraft({ ownerId, title }, { client })).id;
   w.approve = (id, ...after) =>
     w.say(`Одобри задача ${id} за Claude агента${after.length ? ` след задачи ${after.join(", ")}` : ""}`);
-  w.accept = (id, suffix = "") => w.say(`Приемам задача ${id} за Claude агента${suffix}`);
+  w.accept = (id, suffix = " без код") => w.say(`Приемам задача ${id} за Claude агента${suffix}`);
   w.finish = (call, result = "Готово, без код.", documentStore = db) => {
     const field = (name) => new RegExp(`^${name}: (.+)$`, "mu").exec(calls[call])[1];
     return completeClaudeAgentTask(
       identity,
       { taskId: field("taskId"), runId: field("runId"), ticket: field("ticket"), sessionId: `session_01TESTSESSION${call + 1}`, result },
-      { env, documentStore, now, executeWrite, fetchImpl: (...args) => w.fetchImpl(...args) },
+      { env, documentStore, now, executeWrite, quotaGate: w.gate, fetchImpl: (...args) => w.fetchImpl(...args) },
     );
   };
   w.state = async (taskId) =>
@@ -95,6 +100,8 @@ test("only the exact queue sentences are commands", () => {
     kind: "existing", action: "approve", taskId: a, dependsOn: [b],
   });
   assert.equal(claudeAgentTaskIntent(`Приемам задача ${a} за Claude агента с PR #12 на ${SHA}`).pull, 12);
+  assert.equal(claudeAgentTaskIntent(`Приемам задача ${a} за Claude агента без код`).noCode, true);
+  assert.equal(claudeAgentTaskIntent(`Потвърждавам жива проба на задача ${a} за Claude агента`).action, "live");
   assert.equal(claudeAgentTaskIntent("Спри одобрените задачи за Claude агента").action, "stop");
   assert.equal(claudeAgentTaskIntent("Продължи одобрените задачи за Claude агента").action, "continue");
   for (const text of [
@@ -128,7 +135,7 @@ test("approve once → result → accept → the next approved task starts exact
   const accepted = await w.accept(a);
   assert.equal(accepted.next.outcome, "started");
   assert.equal(accepted.next.taskId, b);
-  assert.match(formatClaudeAgentDispatch(accepted), /не са проверени[^]*Втора/u);
+  assert.match(formatClaudeAgentDispatch(accepted), /без код[^]*Втора/u);
   assert.equal((await listTasks({ ownerId }, { client: w.client })).find(({ id }) => id === a).status, "completed");
   // Repeats of every event start nothing more.
   await w.accept(a);
@@ -172,7 +179,7 @@ test("closed, blocked, foreign and missing tasks or dependencies start nothing",
   assert.equal(w.calls.length, 0);
 });
 
-test("code is accepted only at the exact merged head with green CI", async (t) => {
+test("code goes merged → published → live, and only then unlocks what depends on it", async (t) => {
   const w = await world(t);
   const a = await w.task("Код");
   const b = await w.task("След кода");
@@ -180,23 +187,176 @@ test("code is accepted only at the exact merged head with green CI", async (t) =
   await w.approve(b, a);
   await assert.rejects(w.accept(a), { code: "CLAUDE_AGENT_ACCEPT_NO_RESULT" });
   await w.finish(0, "Draft PR #12 с поправката.");
+  await assert.rejects(w.accept(a, ""), { code: "CLAUDE_AGENT_ACCEPT_NEEDS_PR" });
   await assert.rejects(w.accept(a), { code: "CLAUDE_AGENT_ACCEPT_NEEDS_PR" });
   const at = ` с PR #12 на ${SHA}`;
-  const good = { headShaFull: SHA, base: "main", merged: true, checks: [{ status: "completed", conclusion: "success" }] };
+  const checks = REQUIRED_CHECKS.map((name) => ({ name, status: "completed", conclusion: "success" }));
+  const good = { headShaFull: SHA, mergeSha: "c".repeat(40), base: "main", merged: true, checks };
   for (const [pull, code] of [
     [{ ...good, headShaFull: "b".repeat(40) }, "CLAUDE_AGENT_ACCEPT_PR_MISMATCH"],
-    [{ ...good, checks: [{ status: "completed", conclusion: "failure" }] }, "CLAUDE_AGENT_ACCEPT_CI"],
-    [{ ...good, checks: null }, "CLAUDE_AGENT_ACCEPT_CI"],
+    [{ ...good, checks: [{ name: "lint", status: "completed", conclusion: "success" }] }, "CLAUDE_AGENT_ACCEPT_CI"],
+    [{ ...good, checks: checks.slice(1) }, "CLAUDE_AGENT_ACCEPT_CI"],
+    [{ ...good, checks: [{ ...checks[0], conclusion: "skipped" }, ...checks.slice(1)] }, "CLAUDE_AGENT_ACCEPT_CI"],
+    [{ ...good, checks: [...checks, { name: "extra", status: "completed", conclusion: "failure" }] }, "CLAUDE_AGENT_ACCEPT_CI"],
     [{ ...good, merged: false }, "CLAUDE_AGENT_ACCEPT_NOT_MERGED"],
   ]) {
     w.pull = pull;
     await assert.rejects(w.accept(a, at), { code });
   }
   await assert.rejects(w.accept(a, ` с PR #13 на ${SHA}`), { code: "CLAUDE_AGENT_ACCEPT_PR_MISMATCH" });
-  assert.equal(w.calls.length, 1);
+  const stage = async () => (await w.state(a)).claudeAgent.acceptance.stage;
+  const status = async () => (await listTasks({ ownerId }, { client: w.client })).find(({ id }) => id === a).status;
+  const live = () => w.say(`Потвърждавам жива проба на задача ${a} за Claude агента`);
+  await assert.rejects(live(), { code: "CLAUDE_AGENT_ACCEPT_NEEDS_PR" });
+
   w.pull = good;
-  assert.equal((await w.accept(a, at)).next.taskId, b);
-  assert.equal((await w.state(a)).claudeAgent.acceptance.stage, "merged-ci");
+  assert.equal((await w.accept(a, at)).next.waiting[0].reason, "dependency");
+  assert.equal(await stage(), "merged");
+  assert.notEqual(await status(), "completed");
+  await assert.rejects(live(), { code: "CLAUDE_AGENT_ACCEPT_NOT_PUBLISHED" });
+  await assert.rejects(w.accept(a), { code: "CLAUDE_AGENT_ACCEPT_PR_MISMATCH" });
+
+  w.statuses = [{ context: "synchron/production-smoke", state: "success" }];
+  await w.accept(a, at);
+  assert.equal(await stage(), "published");
+  assert.equal(w.calls.length, 1);
+  assert.equal((await live()).next.taskId, b);
+  assert.equal(await stage(), "live");
+  assert.equal(await status(), "completed");
+});
+
+test("the required checks are the jobs this repository runs on a pull request", async () => {
+  const flow = (name) => readFile(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8");
+  const [node, codeql, robot] = await Promise.all(["nodejs.yml", "codeql.yml", "ui-robot.yml"].map(flow));
+  for (const name of REQUIRED_CHECKS.filter((check) => check.startsWith("test ("))) {
+    assert.ok(node.includes(name.slice(6, -1)), name);
+  }
+  assert.match(codeql, /name: Analyze JavaScript and TypeScript/u);
+  assert.match(robot, /^  robot:/mu);
+});
+
+test("without a quota gate nothing starts by itself; the owner's „Продължи“ starts one", async (t) => {
+  const w = await world(t);
+  w.gate = undefined;
+  const a = await w.task("А");
+  const b = await w.task("Б");
+  const approved = await w.approve(a);
+  assert.equal(approved.next.outcome, "blocked");
+  assert.match(approved.next.reason, /квотата/u);
+  await w.approve(b);
+  assert.equal(w.calls.length, 0);
+  assert.match((await w.state(a)).nextAction, /квотата/u);
+  const go = () => w.say("Продължи одобрените задачи за Claude агента");
+  assert.equal((await go()).next.taskId, a);
+  await w.finish(0);
+  assert.equal(w.calls.length, 1);
+  assert.equal((await w.state(b)).claudeAgent.state, "approved");
+});
+
+test("one agent turn for the owner, whichever way the start comes", async (t) => {
+  const w = await world(t);
+  const [a, b, c] = [await w.task("А"), await w.task("Б"), await w.task("В")];
+  const assign = (id, store) => w.say(`Възложи задача ${id} на Claude агента`, store);
+  await assign(a);
+  await assert.rejects(assign(b), { code: "CLAUDE_AGENT_BUSY" });
+  assert.equal((await w.approve(c)).next.outcome, "busy");
+  await w.finish(0);
+  assert.equal(w.calls.length, 2);
+  await assert.rejects(assign(b), { code: "CLAUDE_AGENT_BUSY" });
+  await w.finish(1);
+  // Approved to wait: a direct start does not jump over the dependency.
+  const d = await w.task("Г");
+  await w.approve(d, b);
+  await assert.rejects(assign(d), { code: "CLAUDE_AGENT_DEPENDENCY_WAITING" });
+  assert.equal(w.calls.length, 2);
+  // Two direct starts at the same moment.
+  let waiting = 0;
+  let open;
+  const both = new Promise((resolve) => (open = resolve));
+  const held = () => {
+    let first = true;
+    return { ...w.db, commitOperations: async (operations) => {
+      if (first) { first = false; if ((waiting += 1) === 2) open(); await both; }
+      return w.db.commitOperations(operations);
+    } };
+  };
+  const e = await w.task("Д");
+  const results = await Promise.allSettled([assign(b, held()), assign(e, held())]);
+  assert.equal(results.filter((result) => result.status === "fulfilled").length <= 1, true);
+  assert.equal(w.calls.length, 3);
+});
+
+test("a session started before the slot existed still holds the turn", async (t) => {
+  const w = await world(t);
+  const [a, b] = [await w.task("А"), await w.task("Б")];
+  await w.say(`Възложи задача ${a} на Claude агента`);
+  const slot = (await w.db.queryEqual(RUNS, "mode", "claude-agent-slot"))[0];
+  await w.db.delete(RUNS, slot.id);
+  await assert.rejects(w.say(`Възложи задача ${b} на Claude агента`), { code: "CLAUDE_AGENT_BUSY" });
+  assert.equal((await w.approve(b)).next.outcome, "busy");
+  assert.equal(w.calls.length, 1);
+});
+
+test("a task changed after its approval waits for a new approval", async (t) => {
+  const w = await world(t);
+  const a = await w.task("А");
+  const b = await w.task("Б");
+  await w.approve(a);
+  await w.approve(b);
+  await w.setTask(b, { title: "Друго задание" });
+  await w.finish(0);
+  assert.equal(w.calls.length, 1);
+  const go = await w.say("Продължи одобрените задачи за Claude агента");
+  assert.equal(go.next.waiting[0].reason, "changed");
+  assert.equal(w.calls.length, 1);
+  assert.equal((await w.approve(b)).next.taskId, b);
+  assert.match(w.calls[1], /Друго задание/u);
+});
+
+test("a stop or pause saved just before the start keeps it from being sent", async (t) => {
+  for (const halt of [
+    (runId) => cancelTaskRun({ ownerId, runId }),
+    (runId) => pauseTaskRun({ ownerId, runId, reason: "Стой" }),
+  ]) {
+    const w = await world(t);
+    const a = await w.task("А");
+    const store = {
+      ...w.db,
+      commitOperations: async (operations) => {
+        await w.db.commitOperations(operations);
+        const run = operations.find((item) => item.data?.claudeAgent?.state === "reserved");
+        if (run) await halt(run.id);
+      },
+    };
+    await assert.rejects(w.say(`Възложи задача ${a} на Claude агента`, store), {
+      code: "CLAUDE_AGENT_STOPPED_BEFORE_START",
+    });
+    assert.equal(w.calls.length, 0);
+  }
+});
+
+test("the stop reads again when a start wins the same moment, and nothing comes back", async (t) => {
+  const w = await world(t);
+  const [a, b] = [await w.task("А"), await w.task("Б")];
+  w.gate = undefined;
+  await w.approve(a);
+  await w.approve(b);
+  let first = true;
+  const stopped = await w.say("Спри одобрените задачи за Claude агента", {
+    ...w.db,
+    commitOperations: async (operations) => {
+      if (first) {
+        first = false;
+        await w.say("Продължи одобрените задачи за Claude агента");
+      }
+      return w.db.commitOperations(operations);
+    },
+  });
+  assert.equal(stopped.stopped, 1);
+  assert.deepEqual(stopped.running, [a]);
+  w.gate = async () => ({ allowed: true });
+  await w.finish(0);
+  assert.equal(w.calls.length, 1);
 });
 
 test("an unclear or refused start of the next task is never repeated by itself", async (t) => {

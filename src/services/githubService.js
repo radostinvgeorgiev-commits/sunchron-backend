@@ -368,6 +368,20 @@ export async function listOpenPullRequests(
   }));
 }
 
+// The latest status of each context on one commit.
+export async function getCommitStatuses(
+  sha,
+  repository = configuredRepository(),
+  readOptions = {},
+) {
+  assertAllowedRepository(repository);
+  if (!/^[a-f0-9]{40}$/iu.test(sha)) {
+    throw new GitHubServiceError("Невалиден commit.", 400, "INVALID_COMMIT_SHA");
+  }
+  const data = await githubRequest(`/repos/${repository}/commits/${sha}/status?per_page=100`, {}, readOptions);
+  return (data.statuses || []).map(({ context, state }) => ({ context, state }));
+}
+
 // One pull request by its number: its state, its checks and its files, as
 // GitHub has them now („покажи PR 594“, item 3).
 export async function getPullRequestDetails(
@@ -402,6 +416,7 @@ export async function getPullRequestDetails(
     base: data.base?.ref || null,
     headSha: headSha.slice(0, 7),
     headShaFull: headSha.toLowerCase(),
+    mergeSha: data.merged_at ? data.merge_commit_sha || null : null,
     url: data.html_url,
     additions: data.additions || 0,
     deletions: data.deletions || 0,

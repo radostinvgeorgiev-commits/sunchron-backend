@@ -28,11 +28,18 @@ const queuePatterns = [
   [
     "accept",
     new RegExp(
-      `^${PREFIX}(?:приемам|accept)\\s+(?:(?:резултата|the\\s+result)\\s+)?(?:(?:на|of)\\s+)?${TASK}${TASK_ID}\\s+${FOR_AGENT}(?:\\s+(?:с|with)\\s+PR\\s*#?(?<pull>\\d{1,6})\\s+(?:на|at)\\s+(?<sha>[a-f0-9]{40}))?[.!\\s]*$`,
+      `^${PREFIX}(?:приемам|accept)\\s+(?:(?:резултата|the\\s+result)\\s+)?(?:(?:на|of)\\s+)?${TASK}${TASK_ID}\\s+${FOR_AGENT}(?:\\s+(?:(?<nocode>без\\s+код|without\\s+code)|(?:с|with)\\s+PR\\s*#?(?<pull>\\d{1,6})\\s+(?:на|at)\\s+(?<sha>[a-f0-9]{40})))?[.!\\s]*$`,
       "iu",
     ),
   ],
 ];
+queuePatterns.push([
+  "live",
+  new RegExp(
+    `^${PREFIX}(?:потвърждавам|confirm)\\s+(?:живата|жива|the\\s+live|live)\\s+(?:проба|test)\\s+(?:(?:на|of)\\s+)?${TASK}${TASK_ID}\\s+${FOR_AGENT}[.!\\s]*$`,
+    "iu",
+  ),
+]);
 const TASKLESS = [
   ["continue", new RegExp(`^${PREFIX}(?:продължи|continue)\\s+(?:одобрените\\s+задачи|the\\s+approved\\s+tasks)\\s+${FOR_AGENT}[.!\\s]*$`, "iu")],
   ["stop", new RegExp(`^${PREFIX}(?:спри|stop)\\s+(?:одобрените\\s+задачи|the\\s+approved\\s+tasks)\\s+${FOR_AGENT}[.!\\s]*$`, "iu")],
@@ -51,7 +58,7 @@ export function claudeAgentTaskIntent(message) {
   for (const [action, pattern] of queuePatterns) {
     const match = pattern.exec(text);
     if (!match) continue;
-    const { after, pull, sha } = match.groups || {};
+    const { after, pull, sha, nocode } = match.groups || {};
     const taskId = match[1].toLowerCase();
     return Object.freeze({
       kind: "existing",
@@ -61,6 +68,7 @@ export function claudeAgentTaskIntent(message) {
         ? { dependsOn: Object.freeze([...new Set((after || "").toLowerCase().match(new RegExp(TASK_ID, "gu")) || [])]) }
         : {}),
       ...(pull ? { pull: Number(pull), sha: sha.toLowerCase() } : {}),
+      ...(nocode ? { noCode: true } : {}),
     });
   }
   for (const pattern of patterns) {

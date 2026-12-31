@@ -293,7 +293,9 @@ test("site chat: approve → result over POST /mcp → accept starts the depende
       .set("Cookie", `synchron_github_session=${github.id}`)
       .send({ sessionId: "claude-agent-queue", message })
       .expect(200)).text;
-  assert.match(await say(`Одобри задача ${first.id} за Claude агента`), /Пуснах следващата одобрена задача/u);
+  assert.match(await say(`Одобри задача ${first.id} за Claude агента`), /Автоматичният старт е спрян.*квотата/su);
+  assert.equal(starts.length, 0);
+  assert.match(await say("Продължи одобрените задачи за Claude агента"), /Пуснах следващата одобрена задача/u);
   assert.match(await say(`Одобри задача ${second.id} за Claude агента след задача ${first.id}`), /Claude още работи/u);
   assert.equal(starts.length, 1);
   const field = (name) => new RegExp(`^${name}: (.+)$`, "mu").exec(starts[0])[1];
@@ -310,8 +312,10 @@ test("site chat: approve → result over POST /mcp → accept starts the depende
     .expect(200);
   assert.equal(sent.body.result.structuredContent.status, "completed", JSON.stringify(sent.body));
   assert.equal(starts.length, 1);
-  const accepted = await say(`Приемам задача ${first.id} за Claude агента`);
-  assert.match(accepted, /Пуснах следващата одобрена задача „Обобщи проверката“/u);
-  assert.match(accepted, /agentRunId/u);
+  assert.match(await say(`Приемам задача ${first.id} за Claude агента без код`), /Автоматичният старт е спрян/u);
+  assert.equal(starts.length, 1);
+  const next = await say("Продължи одобрените задачи за Claude агента");
+  assert.match(next, /Пуснах следващата одобрена задача „Обобщи проверката“/u);
+  assert.match(next, /agentRunId/u);
   assert.equal(starts.length, 2);
 });

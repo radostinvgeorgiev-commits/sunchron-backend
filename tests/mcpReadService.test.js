@@ -92,6 +92,9 @@ test("MCP initialize states the current autonomy rules without waiving confirmat
     /изрично одобрение/u,
     /Автономна работа по одобрени задачи/u,
   ]) assert.match(text, condition);
+  // Checks are not repeated, and a self-test never adds cost on its own.
+  assert.match(text, /не повтаря проверки при непроменен SHA и среда/u);
+  assert.match(text, /run_novarium_self_test само когато е нужен и няма допълнителен разход или разходът е изрично одобрен/u);
   assert.equal(result.protocolVersion, MCP_PROTOCOL_VERSION);
   assert.deepEqual(result.capabilities, { tools: { listChanged: false } });
   const listed = await handle({ jsonrpc: "2.0", id: 4, method: "tools/list" });

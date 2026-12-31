@@ -246,6 +246,21 @@ export function registerCoreTools() {
       healthStatus: "unavailable",
     },
     {
+      id: "make-scenario",
+      provider: "make",
+      name: "Make Scenario",
+      version: "1.0.0",
+      category: "automation",
+      capabilities: ["agent.make-scenario"],
+      permissions: ["make.scenario.run"],
+      capabilityPermissions: {
+        "agent.make-scenario": "make.scenario.run",
+      },
+      enabled: true,
+      requiresConfirmation: false,
+      healthStatus: "unavailable",
+    },
+    {
       id: "github-confirmed-write",
       provider: "github",
       name: "GitHub Confirmed Write",

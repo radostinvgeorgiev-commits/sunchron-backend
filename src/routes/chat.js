@@ -287,6 +287,8 @@ import {
 } from "../services/taskConfirmationService.js";
 import { createTaskConfirmation } from "../services/confirmationService.js";
 import { claudeAgentTaskIntent } from "../services/claudeAgentIntent.js";
+import { makeScenarioTaskIntent } from "../services/makeAgentIntent.js";
+import { MakeMcpError } from "../services/makeMcpClient.js";
 import {
   CLAUDE_AGENT_CAPABILITY,
   claudeAgentFailureText,
@@ -409,6 +411,7 @@ const DIRECT_CAPABILITY_REPLIES = new Set([
   "code.copilot-task-status",
   "code.copilot-task",
   "code.claude-agent-task",
+  "agent.make-scenario",
   "code.write",
   "github.pull-request.merge",
   "infrastructure.googlecloud.read",
@@ -1458,6 +1461,9 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
   if (toolIntentTextOnly(message, { trustedContinuation, offer })) return [];
   if (!offer && claudeAgentTaskIntent(message)?.kind === "existing") {
     return [{ capability: "code.claude-agent-task", action: "claude.agent.assignment", message }];
+  }
+  if (!offer && makeScenarioTaskIntent(message)) {
+    return [{ capability: "agent.make-scenario", action: "make.scenario.run", message }];
   }
   if (!offer && copilotExistingIssueIntent(message)?.kind === "existing") {
     return [{ capability: "code.copilot-task", action: "github.copilot.assignment", message }];
@@ -2513,6 +2519,7 @@ export async function readPlainWordsPlan({
   // An exact command keeps its own path: the tool detector reads it.
   if (parseEmailSendRequest(task) || parseContactCreateRequest(task) ||
       claudeAgentTaskIntent(text)?.kind === "existing" ||
+      makeScenarioTaskIntent(text) ||
       copilotExistingIssueIntent(text)?.kind === "existing") return NO_PLAIN_WORDS;
   const conversation = Array.isArray(turns) ? turns : [];
   const previousAnswer =
@@ -3091,6 +3098,7 @@ function formatCapabilityFailureMessage(error, english = false, capability = "")
   ) {
     return claudeAgentFailureText(error, english);
   }
+  if (error instanceof MakeMcpError) return error.message;
   if (error instanceof RuntimeLogError) return `${error.message} (${error.code}; HTTP ${error.status})`;
   if (error instanceof GoogleDriveError) {
     return english ? englishGoogleFailure(error) : error.message;
@@ -6162,6 +6170,7 @@ router.post("/chat", async (req, res) => {
       !memoryAction &&
       Boolean(selectedPlannerModel || openAiApiKey || geminiApiKey || isVertexAiConfigured()) &&
       claudeAgentTaskIntent(taskMessage)?.kind !== "existing" &&
+      !makeScenarioTaskIntent(taskMessage) &&
       copilotExistingIssueIntent(taskMessage)?.kind !== "existing" &&
       !hasExplicitNoAdditionalToolsBoundary(taskMessage) &&
       plainWordsPlan.type !== "requests" &&

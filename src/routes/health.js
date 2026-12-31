@@ -1,3 +1,4 @@
+import { makeConfigurationProblem } from "../services/makeOAuthService.js";
 import { isClaudeAgentConfigured } from "../services/claudeAgentSessionService.js";
 import express from "express";
 import { probeAiProviders, readCachedAiProviderProbes } from "../services/aiProviderProbeService.js";
@@ -453,6 +454,15 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
       availabilityCode: isClaudeAgentConfigured()
         ? "CLAUDE_AGENT_START_NOT_VERIFIED"
         : "CAPABILITY_NOT_CONFIGURED",
+      availabilityReason: null,
+    },
+    "make-scenario": {
+      configured: !makeConfigurationProblem(),
+      authenticated: false,
+      runtimeEnabled: !makeConfigurationProblem(),
+      availabilityCode: makeConfigurationProblem()
+        ? "CAPABILITY_NOT_CONFIGURED"
+        : "MAKE_SCENARIO_NOT_VERIFIED",
       availabilityReason: null,
     },
     "github-confirmed-write": {

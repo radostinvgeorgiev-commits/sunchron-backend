@@ -93,6 +93,11 @@ import {
   dispatchClaudeAgentTask,
   formatClaudeAgentDispatch,
 } from "../services/claudeAgentSessionService.js";
+import {
+  formatMakeScenarioRun,
+  runMakeScenarioTask,
+} from "../services/makeAgentService.js";
+import { makeConfigurationProblem } from "../services/makeOAuthService.js";
 import { copilotExistingIssueIntent } from "../services/copilotIssueIntent.js";
 import {
   assignCopilotIssue,
@@ -243,6 +248,12 @@ export function getToolRuntimeAvailability(
       return configured(
         !claudeAgentConfigurationProblem(env),
         claudeAgentConfigurationProblem(env),
+        "CAPABILITY_NOT_CONFIGURED",
+      );
+    case "make-scenario":
+      return configured(
+        !makeConfigurationProblem(env),
+        makeConfigurationProblem(env),
         "CAPABILITY_NOT_CONFIGURED",
       );
     case "github-confirmed-write":
@@ -867,6 +878,26 @@ const executors = Object.freeze({
     });
     return {
       output: formatClaudeAgentDispatch(receipt),
+      metadata: { ...receipt },
+    };
+  },
+  "make-scenario": async ({ input }) => {
+    // Only the site chat runs it: an agent over MCP cannot start automations.
+    if (input.mcpRequest === true) {
+      throw new CapabilityError(
+        "Make сценарият се пуска само от чата на собственика в сайта.",
+        "MAKE_SCENARIO_START_FORBIDDEN",
+        403,
+      );
+    }
+    const receipt = await runMakeScenarioTask({
+      ownerId: input.ownerId,
+      role: input.identity?.role,
+      sessionId: input.sessionId,
+      message: input.message,
+    });
+    return {
+      output: formatMakeScenarioRun(receipt),
       metadata: { ...receipt },
     };
   },

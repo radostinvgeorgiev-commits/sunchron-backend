@@ -61,6 +61,12 @@ const POLICY = Object.freeze({
     reason:
       "Само изрично посочена съществуваща задача се възлага на Claude Code в акаунта на собственика; само четене, без merge и deploy.",
   }),
+  "make.scenario.run": Object.freeze({
+    decision: "allow",
+    risk: "medium",
+    reason:
+      "Само изрична команда по съществуваща задача пуска един разрешен Make сценарий със синтетичен вход.",
+  }),
   "code.execute.read": Object.freeze({
     decision: "allow",
     risk: "medium",

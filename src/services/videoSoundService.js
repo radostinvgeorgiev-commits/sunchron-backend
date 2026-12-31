@@ -1,6 +1,7 @@
 // Voice and music for NovariumAI videos: a short spoken line (Gemini speech),
 // background music (Vertex AI Lyria) and a mix with ffmpeg. Every step is
 // best effort: when one fails, the video is returned as it was made.
+import { assertPaidAiAllowed } from "./freeOnlyTurn.js";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -99,6 +100,7 @@ export function createVideoSoundService({
   const geminiHeaders = () => ({ "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY });
 
   async function writeNarration(prompt) {
+    assertPaidAiAllowed();
     const model = env.VIDEO_SCRIPT_MODEL || DEFAULT_SCRIPT_MODEL;
     const response = await fetchImpl(`${API_BASE}/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
@@ -119,6 +121,7 @@ export function createVideoSoundService({
   }
 
   async function speak(text) {
+    assertPaidAiAllowed();
     const model = env.VIDEO_SPEECH_MODEL || DEFAULT_SPEECH_MODEL;
     const voice = /^[A-Z][a-z]{2,20}$/u.test(env.VIDEO_SPEECH_VOICE || "") ? env.VIDEO_SPEECH_VOICE : DEFAULT_SPEECH_VOICE;
     const response = await fetchImpl(`${API_BASE}/interactions`, {
@@ -144,6 +147,7 @@ export function createVideoSoundService({
   }
 
   async function music(prompt) {
+    assertPaidAiAllowed();
     const projectId = resolveVertexAiProjectId(env);
     if (!projectId) throw new Error("music not configured");
     const model = /^[a-z][a-z0-9.-]{0,63}$/u.test(env.VIDEO_MUSIC_MODEL || "") ? env.VIDEO_MUSIC_MODEL : DEFAULT_MUSIC_MODEL;

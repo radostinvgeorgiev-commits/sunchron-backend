@@ -2221,6 +2221,7 @@ const PROVIDER_LABELS = Object.freeze({
   openai: "OpenAI",
   gemini: "Gemini",
   grok: "Grok",
+  groq: "Groq",
   claude: "Claude",
 });
 
@@ -3850,6 +3851,7 @@ function showAiResponseSource(message, provider, model, linkedProjectContext) {
     gemini: "Gemini",
     "vertex-gemini": "Vertex Gemini",
     grok: "Grok",
+    groq: "Groq",
     claude: "Claude",
   };
   source.textContent = [
@@ -3888,7 +3890,7 @@ function showCodeReadExecutionReceipt(message, receipt) {
   const outcome = outcomes.get(receipt.outcome);
   if (!origin || !outcome) return;
   const planner = receipt.planner;
-  const provider = new Map([["vertex-gemini", "Vertex Gemini"], ["gemini", "Gemini"], ["openai", "OpenAI"], ["grok", "Grok"], ["vertex-open", "Vertex AI"], ["claude", "Claude"]]).get(planner?.provider);
+  const provider = new Map([["vertex-gemini", "Vertex Gemini"], ["gemini", "Gemini"], ["openai", "OpenAI"], ["grok", "Grok"], ["groq", "Groq"], ["vertex-open", "Vertex AI"], ["claude", "Claude"]]).get(planner?.provider);
   const model = planner?.modelReported === true && provider && typeof planner.reportedModel === "string" &&
     /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u.test(planner.reportedModel) ? planner.reportedModel : null;
   const plannerStatus = new Map([["completed", "Планът върнат"], ["failed", "Планът не е върнат"], ["not_used", "Без AI планиране"]]).get(planner?.status);

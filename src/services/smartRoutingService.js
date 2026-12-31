@@ -176,13 +176,25 @@ const EDIT_LOOK = new RegExp(
   "iu",
 );
 
+// Deleting the attached file or filing it away is not an edit of its pixels:
+// „изтрий снимката“, „добави я в албума“. „Махни снимката на стената“ and
+// „премахни човека от снимката“ name something else and stay edits.
+const FILE_PHOTO = String.raw`(?:(?:the|this|that|my|our|attached|uploaded|whole|тази|тая|моята|нашата|приложената|прикачената|качената|цялата|последната)\s+)*(?:снимк\p{L}*|фото\p{L}*|изображени\p{L}*|файл\p{L}*|photo(?:graph)?|image|picture|file)(?!\p{L})`;
+const FILE_PLACE = String.raw`(?:албум|галери|папк|библиотек|архив|колекци|любим|телефон|чат|album|gallery|folder|library|archive|collection|favou?rites|phone|chat|camera\s+roll)\p{L}*`;
+const FILE_DISCARD = "(?:изтрий|изтриеш|махни|махнеш|премахни|премахнеш|delete|remove|erase)";
+const FILE_MOVE = "(?:добави|добавиш|сложи|сложиш|премести|преместиш|запази|запазиш|качи|качиш|add|put|move|save|upload)";
+const FILE_MANAGEMENT = new RegExp(
+  String.raw`(?<!\p{L})(?:(?:${FILE_DISCARD}|${FILE_MOVE})\s+${FILE_PHOTO}\s+(?:от|в|във|към|from|to|in|into)\s+(?:\p{L}+\s+){0,2}?${FILE_PLACE}|${FILE_DISCARD}\s+${FILE_PHOTO}(?:\s+(?:моля|сега|веднага|напълно|завинаги|please|now|permanently|for\s+me))*$)`,
+  "iu",
+);
+
 function asksToEdit(part) {
   if (!part || EDIT_QUESTION.test(part) || (EDIT_YES_NO.test(part) && !EDIT_POLITE.test(part))) return false;
-  if (EDIT_OTHER_RESULT.test(part)) return false;
+  if (EDIT_OTHER_RESULT.test(part) || FILE_MANAGEMENT.test(part)) return false;
   if (EDIT_LOOK.test(part)) return true;
   const change = EDIT_CHANGE.test(part);
   if (!change && !EDIT_DIRECT.test(part)) return false;
-  return EDIT_SEEN.test(part) || EDIT_IT.test(part) || (change && EDIT_TEXT.test(part) && EDIT_ON_PHOTO.test(part));
+  return EDIT_SEEN.test(part) || (EDIT_IT.test(part) && !/(?<!\p{L})(?:изтрий|изтриеш|delete)(?!\p{L})/iu.test(part)) || (change && EDIT_TEXT.test(part) && EDIT_ON_PHOTO.test(part));
 }
 
 export function isImageEditRequest(message) {

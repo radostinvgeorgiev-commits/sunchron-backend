@@ -1455,9 +1455,10 @@ async function saveCommunicationPreference({
     }
     // The usual id of this fact may still hold its own superseded history.
     let id = profileMemoryDocumentId(ownerId, `auto:${project}${normalizedFact}`);
-    const occupied = await store.getProfileDocument(id, { includeMetadata: true });
-    if (occupied) {
-      id = profileMemoryDocumentId(ownerId, `auto:${project}${normalizedFact}:after:${occupied.updateTime}`);
+    // History is never rewritten, so a repeat takes a fresh id; the fence
+    // above still allows only one writer of the slot.
+    if (await store.getProfileDocument(id)) {
+      id = profileMemoryDocumentId(ownerId, `auto:${project}${normalizedFact}:after:${randomUUID()}`);
     }
     const now = new Date().toISOString();
     try {

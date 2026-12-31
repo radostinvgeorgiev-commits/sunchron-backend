@@ -188,6 +188,35 @@ test("an edit during an automatic write leaves one value: the edited one", async
   assert.deepEqual(await active("edit-between"), [DETAILED]);
 });
 
+test("an automatic value returns after every replacement and keeps its history", async (t) => {
+  for (const projectId of ["", "alpha"]) {
+    const { documents, save, active } = setup(t);
+    const owner = `restore-${projectId || "global"}`;
+    const rows = () => documents.queryEqual("synchron-profile-memory-v1", "ownerId", owner, 100);
+    const restore = () => save(owner, "Отговаряй ми кратко.", { projectId });
+    const replace = async () => {
+      // An archive's history id is unique per millisecond.
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      const detailed = await write(owner, DETAILED, { projectId });
+      assert.ok(await archiveProfileMemoryById(detailed.id, owner, { reason: "test", projectId }));
+    };
+    assert.equal(await restore(), true);
+    for (const round of [1, 2]) {
+      await replace();
+      const history = await rows();
+      assert.equal(await restore(), true, `restore ${round}`);
+      assert.deepEqual(await active(owner), [SHORT]);
+      const after = new Map((await rows()).map((row) => [row.id, row.data]));
+      for (const row of history) assert.deepEqual(after.get(row.id), row.data);
+    }
+    // A confirmed write during the fourth restore still wins.
+    await replace();
+    const run = await interleave(documents, () => write(owner, DETAILED, { projectId }));
+    assert.equal(await run(restore), false);
+    assert.deepEqual(await active(owner), [DETAILED]);
+  }
+});
+
 test("an explicit write or edit replaces the other value of its slot and nothing else", async (t) => {
   const { save, active } = setup(t);
   assert.equal(await save("explicit", "Отговаряй ми кратко."), true);

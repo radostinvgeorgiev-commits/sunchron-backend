@@ -93,6 +93,11 @@ import {
   dispatchClaudeAgentTask,
   formatClaudeAgentDispatch,
 } from "../services/claudeAgentSessionService.js";
+import {
+  codexCloudConfigurationProblem,
+  dispatchCodexCloudTask,
+  formatCodexCloudDispatch,
+} from "../services/codexCloudAgentService.js";
 import { copilotExistingIssueIntent } from "../services/copilotIssueIntent.js";
 import {
   assignCopilotIssue,
@@ -243,6 +248,12 @@ export function getToolRuntimeAvailability(
       return configured(
         !claudeAgentConfigurationProblem(env),
         claudeAgentConfigurationProblem(env),
+        "CAPABILITY_NOT_CONFIGURED",
+      );
+    case "codex-cloud-agent":
+      return configured(
+        !codexCloudConfigurationProblem(env),
+        codexCloudConfigurationProblem(env),
         "CAPABILITY_NOT_CONFIGURED",
       );
     case "github-confirmed-write":
@@ -867,6 +878,26 @@ const executors = Object.freeze({
     });
     return {
       output: formatClaudeAgentDispatch(receipt),
+      metadata: { ...receipt },
+    };
+  },
+  "codex-cloud-agent": async ({ input }) => {
+    // Only the site chat starts a thread, never an agent over MCP.
+    if (input.mcpRequest === true) {
+      throw new CapabilityError(
+        "Codex агентът се стартира само от чата на собственика в сайта.",
+        "CODEX_CLOUD_START_FORBIDDEN",
+        403,
+      );
+    }
+    const receipt = await dispatchCodexCloudTask({
+      ownerId: input.ownerId,
+      role: input.identity?.role,
+      sessionId: input.sessionId,
+      message: input.message,
+    });
+    return {
+      output: formatCodexCloudDispatch(receipt),
       metadata: { ...receipt },
     };
   },

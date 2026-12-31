@@ -286,7 +286,11 @@ import {
   formatTaskConfirmation,
 } from "../services/taskConfirmationService.js";
 import { createTaskConfirmation } from "../services/confirmationService.js";
-import { claudeAgentTaskIntent } from "../services/claudeAgentIntent.js";
+import { claudeAgentTaskIntent, codexAgentTaskIntent } from "../services/claudeAgentIntent.js";
+import {
+  CODEX_CLOUD_CAPABILITY,
+  codexCloudFailureText,
+} from "../services/codexCloudAgentService.js";
 import {
   CLAUDE_AGENT_CAPABILITY,
   claudeAgentFailureText,
@@ -409,6 +413,7 @@ const DIRECT_CAPABILITY_REPLIES = new Set([
   "code.copilot-task-status",
   "code.copilot-task",
   "code.claude-agent-task",
+  "code.codex-agent-task",
   "code.write",
   "github.pull-request.merge",
   "infrastructure.googlecloud.read",
@@ -1458,6 +1463,9 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
   if (toolIntentTextOnly(message, { trustedContinuation, offer })) return [];
   if (!offer && claudeAgentTaskIntent(message)?.kind === "existing") {
     return [{ capability: "code.claude-agent-task", action: "claude.agent.assignment", message }];
+  }
+  if (!offer && codexAgentTaskIntent(message)?.kind === "existing") {
+    return [{ capability: "code.codex-agent-task", action: "codex.agent.assignment", message }];
   }
   if (!offer && copilotExistingIssueIntent(message)?.kind === "existing") {
     return [{ capability: "code.copilot-task", action: "github.copilot.assignment", message }];
@@ -2513,6 +2521,7 @@ export async function readPlainWordsPlan({
   // An exact command keeps its own path: the tool detector reads it.
   if (parseEmailSendRequest(task) || parseContactCreateRequest(task) ||
       claudeAgentTaskIntent(text)?.kind === "existing" ||
+      codexAgentTaskIntent(text)?.kind === "existing" ||
       copilotExistingIssueIntent(text)?.kind === "existing") return NO_PLAIN_WORDS;
   const conversation = Array.isArray(turns) ? turns : [];
   const previousAnswer =
@@ -3090,6 +3099,12 @@ function formatCapabilityFailureMessage(error, english = false, capability = "")
     !["CAPABILITY_PERMISSION_DENIED", "CAPABILITY_CONFIRMATION_REQUIRED"].includes(error?.code)
   ) {
     return claudeAgentFailureText(error, english);
+  }
+  if (
+    capability === CODEX_CLOUD_CAPABILITY &&
+    !["CAPABILITY_PERMISSION_DENIED", "CAPABILITY_CONFIRMATION_REQUIRED"].includes(error?.code)
+  ) {
+    return codexCloudFailureText(error, english);
   }
   if (error instanceof RuntimeLogError) return `${error.message} (${error.code}; HTTP ${error.status})`;
   if (error instanceof GoogleDriveError) {
@@ -6162,6 +6177,7 @@ router.post("/chat", async (req, res) => {
       !memoryAction &&
       Boolean(selectedPlannerModel || openAiApiKey || geminiApiKey || isVertexAiConfigured()) &&
       claudeAgentTaskIntent(taskMessage)?.kind !== "existing" &&
+      codexAgentTaskIntent(taskMessage)?.kind !== "existing" &&
       copilotExistingIssueIntent(taskMessage)?.kind !== "existing" &&
       !hasExplicitNoAdditionalToolsBoundary(taskMessage) &&
       plainWordsPlan.type !== "requests" &&
@@ -6388,7 +6404,9 @@ router.post("/chat", async (req, res) => {
     const fullReply = [plannerFailureNote, ...capabilityReplies].filter(Boolean).join("\n\n");
     // The page keeps this conversation listening for the agent's result.
     const agentRunId = claudeAgentRunToFollow(
-      capabilityResults.find(({ request }) => request.capability === CLAUDE_AGENT_CAPABILITY),
+      capabilityResults.find(({ request }) =>
+        [CLAUDE_AGENT_CAPABILITY, CODEX_CLOUD_CAPABILITY].includes(request.capability),
+      ),
     );
     const conversationPersisted = await saveConversationTurnBestEffort(
       cleanSessionId,

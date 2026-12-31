@@ -1,4 +1,5 @@
 import { isClaudeAgentConfigured } from "../services/claudeAgentSessionService.js";
+import { isCodexCloudConfigured } from "../services/codexCloudAgentService.js";
 import express from "express";
 import { probeAiProviders, readCachedAiProviderProbes } from "../services/aiProviderProbeService.js";
 import {
@@ -452,6 +453,15 @@ export function getIntegrationStatus({ githubAuthenticated = false } = {}) {
       runtimeEnabled: isClaudeAgentConfigured(),
       availabilityCode: isClaudeAgentConfigured()
         ? "CLAUDE_AGENT_START_NOT_VERIFIED"
+        : "CAPABILITY_NOT_CONFIGURED",
+      availabilityReason: null,
+    },
+    "codex-cloud-agent": {
+      configured: isCodexCloudConfigured(),
+      authenticated: false,
+      runtimeEnabled: isCodexCloudConfigured(),
+      availabilityCode: isCodexCloudConfigured()
+        ? "CODEX_CLOUD_START_NOT_VERIFIED"
         : "CAPABILITY_NOT_CONFIGURED",
       availabilityReason: null,
     },

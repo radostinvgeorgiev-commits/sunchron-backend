@@ -37,7 +37,7 @@ test("integration status exposes Google Cloud and Vertex code readiness without 
       { id: "vertex-gemini", configured: false },
     );
     assert.equal(status.core.memory.backend, "firestore");
-    assert.equal(status.tools.length, 31);
+    assert.equal(status.tools.length, 32);
     const codeWrite = status.tools.find(({ id }) => id === "github-write");
     assert.equal(codeWrite.configured, false);
     assert.equal(codeWrite.authenticated, true);
@@ -99,6 +99,10 @@ test("every tool a person can switch has its own state, so none shows as not set
     "CLAUDE_AGENT_ROUTINE_ID",
     "CLAUDE_AGENT_ROUTINE_TOKEN",
     "MCP_CLAUDE_AGENT_RESULT_ENABLED",
+    "CODEX_CLOUD_CLI",
+    "CODEX_CLOUD_HOME",
+    "CODEX_CLOUD_ENVIRONMENT",
+    "K_SERVICE",
     "NODE_ENV",
   ];
   const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
@@ -110,6 +114,10 @@ test("every tool a person can switch has its own state, so none shows as not set
   process.env.CLAUDE_AGENT_ROUTINE_ID = "trig_01ABCDEFGHJKLMNOP";
   process.env.CLAUDE_AGENT_ROUTINE_TOKEN = `sk-ant-oat01-secret-${"t".repeat(30)}`;
   process.env.MCP_CLAUDE_AGENT_RESULT_ENABLED = "true";
+  delete process.env.K_SERVICE;
+  process.env.CODEX_CLOUD_CLI = "/opt/codex/bin/codex";
+  process.env.CODEX_CLOUD_HOME = "/var/lib/secret-codex-home";
+  process.env.CODEX_CLOUD_ENVIRONMENT = "env_0123456789@radostinvgeorgiev-commits/sunchron-backend";
   process.env.VERTEX_AI_ENABLED = "true";
   process.env.VERTEX_AI_PROJECT_ID = "novarium-test-project";
   process.env.VERTEX_AI_LOCATION = "us-central1";

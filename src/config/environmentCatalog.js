@@ -62,6 +62,21 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
       "true добавя към следващото свързване на Claude правото да върне резултат по възложена задача; изключено по подразбиране.",
       { hasDefault: true },
     ),
+    general(
+      "CODEX_CLOUD_CLI",
+      "AI ядро",
+      "Път до официалния Codex CLI 0.180.0 на доверен изпълнител; на Cloud Run Codex не се пуска.",
+    ),
+    general(
+      "CODEX_CLOUD_HOME",
+      "AI ядро",
+      "Трайна папка на доверен изпълнител, в която самият CLI пази официалния вход с ChatGPT; не се копира.",
+    ),
+    general(
+      "CODEX_CLOUD_ENVIRONMENT",
+      "AI ядро",
+      "Потвърдената от собственика облачна среда: <номер>@radostinvgeorgiev-commits/sunchron-backend.",
+    ),
     secret(
       "OPENAI_API_KEY",
       "AI ядро",

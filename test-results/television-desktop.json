@@ -50,7 +50,7 @@
     "time": 0,
     "frames": 0,
     "error": null,
-    "state": "connecting",
+    "state": "network",
     "mode": "native",
     "detail": "manifestLoadError",
     "http": "0"
@@ -92,7 +92,7 @@
     "time": 0,
     "frames": 0,
     "error": null,
-    "state": "connecting",
+    "state": "network",
     "mode": "native",
     "detail": "manifestLoadError",
     "http": "0"

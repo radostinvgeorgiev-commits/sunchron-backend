@@ -1,4 +1,4 @@
-import { claudeAgentTaskIntent } from "./claudeAgentIntent.js";
+import { claudeAgentTaskIntent, codexAgentTaskIntent } from "./claudeAgentIntent.js";
 import { copilotExistingIssueIntent } from "./copilotIssueIntent.js";
 const WORK_MODES = new Set(["chat", "work"]);
 const AGENT_ROLES = Object.freeze({
@@ -326,6 +326,9 @@ export function routeSelectedWorkAgentCapabilities(requests, value, message, { t
   if (toolQuestion) return nonCodeRequests;
   if (claudeAgentTaskIntent(message)?.kind === "existing") {
     return safeRequests.filter(({ capability }) => capability === "code.claude-agent-task");
+  }
+  if (codexAgentTaskIntent(message)?.kind === "existing") {
+    return safeRequests.filter(({ capability }) => capability === "code.codex-agent-task");
   }
   // A direct owner command to assign an existing issue to Copilot doesn't
   // become a local Google-code analysis because the work engine differs.

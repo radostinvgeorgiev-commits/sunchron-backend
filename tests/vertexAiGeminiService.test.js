@@ -8,7 +8,9 @@ import {
   getConfiguredAiProvider,
   isAiProviderConfigured,
   requestAiResponse,
+  setAiUsageRecorder,
 } from "../src/services/novariumService.js";
+import { createAiSpendService } from "../src/services/aiSpendService.js";
 import {
   buildVertexAiGenerateContentEndpoint,
   extractVertexAiOutputText,
@@ -533,4 +535,75 @@ test("Vertex shared search adapter does not dispatch after cancellation while re
     assert.equal(authentications, stage === "oauth" ? 1 : 0);
     assert.equal(requests, 0);
   }
+});
+
+async function vertexLedger(usageMetadata) {
+  const docs = new Map();
+  const spend = createAiSpendService({
+    now: () => Date.UTC(2027, 0, 1),
+    store: {
+      get: async (_c, id) => (docs.has(id) ? { data: docs.get(id) } : null),
+      commitOperations: async ([op]) => docs.set(op.id, op.data),
+    },
+  });
+  const reports = [];
+  const writes = [];
+  setAiUsageRecorder((usage) => {
+    reports.push(usage);
+    writes.push(spend.record(usage));
+    return writes.at(-1);
+  });
+  try {
+    const response = await requestAiResponse({
+      provider: "vertex-gemini",
+      env: { ...VERTEX_ENV, VERTEX_AI_MODEL: "gemini-3.8-flash" },
+      input: [{ role: "user", content: "Здравей" }],
+      authClient: fakeAuthClient(),
+      fetchImpl: async () =>
+        vertexResponse({
+          modelVersion: "gemini-3.8-flash",
+          candidates: [{ content: { parts: [{ text: "Работи." }] } }],
+          usageMetadata,
+        }),
+    });
+    await Promise.all(writes);
+    return { response, reports, month: docs.get("2027-01") };
+  } finally {
+    setAiUsageRecorder(null);
+  }
+}
+
+test("Vertex spend counts answer and thought tokens once", async () => {
+  const { response, reports, month } = await vertexLedger({
+    promptTokenCount: 100,
+    candidatesTokenCount: 20,
+    thoughtsTokenCount: 80,
+    totalTokenCount: 200,
+  });
+  assert.deepEqual(reports, [
+    { provider: "vertex-gemini", model: "gemini-3.8-flash", inputTokens: 100, outputTokens: 100 },
+  ]);
+  assert.equal(month.models["gemini-3.8-flash"].outputTokens, 100);
+  assert.equal(month.totalUsd, 0.0009);
+  assert.deepEqual(response, {
+    text: "Работи.",
+    provider: "vertex-gemini",
+    model: "gemini-3.8-flash",
+  });
+});
+
+test("Vertex spend treats missing, zero and invalid token counts as zero", async () => {
+  for (const [usageMetadata, outputTokens] of [
+    [{ promptTokenCount: 100, candidatesTokenCount: 20 }, 20],
+    [{ promptTokenCount: 100, thoughtsTokenCount: 80 }, 80],
+    [{ promptTokenCount: 100, candidatesTokenCount: 20, thoughtsTokenCount: 0 }, 20],
+    [{ promptTokenCount: 100, candidatesTokenCount: 20, thoughtsTokenCount: -5 }, 20],
+    [{ promptTokenCount: 100, candidatesTokenCount: "x", thoughtsTokenCount: 80 }, 80],
+    [{ promptTokenCount: 100, candidatesTokenCount: 20, thoughtsTokenCount: "Infinity" }, 20],
+  ]) {
+    const { reports } = await vertexLedger(usageMetadata);
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].outputTokens, outputTokens, JSON.stringify(usageMetadata));
+  }
+  assert.equal((await vertexLedger({})).reports.length, 0);
 });

@@ -653,6 +653,11 @@ function resolveRequestConfig(
   };
 }
 
+function tokenCount(value) {
+  const count = Number(value);
+  return Number.isSafeInteger(count) && count > 0 ? count : 0;
+}
+
 export async function requestVertexAiGeminiResponse({
   env = process.env,
   input,
@@ -877,8 +882,12 @@ export async function requestVertexAiGeminiResponse({
       ...(usageMetadata
         ? {
             usage: {
-              inputTokens: Number(usageMetadata.promptTokenCount) || 0,
-              outputTokens: Number(usageMetadata.candidatesTokenCount) || 0,
+              inputTokens: tokenCount(usageMetadata.promptTokenCount),
+              // Thought tokens are billed as output but are not part of
+              // candidatesTokenCount.
+              outputTokens:
+                tokenCount(usageMetadata.candidatesTokenCount) +
+                tokenCount(usageMetadata.thoughtsTokenCount),
             },
           }
         : {}),

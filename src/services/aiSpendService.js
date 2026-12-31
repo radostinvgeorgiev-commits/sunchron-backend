@@ -28,16 +28,31 @@ export const AI_MODEL_PRICES = Object.freeze({
   "zai-org/glm-5.2": [1.4, 4.4],
 });
 
-export function priceForModel(model) {
+// Announced list-price changes: from the given UTC day the new price applies.
+// Gemini 3.8 Flash doubles on 2027-01-01 (announced by Google, December 2026).
+export const AI_MODEL_PRICE_CHANGES = Object.freeze({
+  "gemini-3.8-flash": Object.freeze([
+    Object.freeze({ from: Date.UTC(2027, 0, 1), price: Object.freeze([1.5, 7.5]) }),
+  ]),
+});
+
+export function priceForModel(model, at = Date.now()) {
   const id = String(model || "").toLowerCase().replace(/^models\//u, "");
   const match = Object.keys(AI_MODEL_PRICES)
     .sort((a, b) => b.length - a.length)
     .find((key) => id.startsWith(key));
-  return match ? AI_MODEL_PRICES[match] : null;
+  if (!match) return null;
+  const changes = AI_MODEL_PRICE_CHANGES[match] || [];
+  const when = Number(at);
+  let price = AI_MODEL_PRICES[match];
+  for (const change of changes) {
+    if (Number.isFinite(when) && when >= change.from) price = change.price;
+  }
+  return price;
 }
 
-export function estimateCostUsd(model, { inputTokens = 0, outputTokens = 0 } = {}) {
-  const price = priceForModel(model);
+export function estimateCostUsd(model, { inputTokens = 0, outputTokens = 0, at } = {}) {
+  const price = priceForModel(model, at ?? Date.now());
   if (!price) return null;
   return (inputTokens * price[0] + outputTokens * price[1]) / 1_000_000;
 }
@@ -66,16 +81,19 @@ export function createAiSpendService({
   // Council fires several providers at once; writes from this instance go
   // one after another so they do not fight over the same month document.
   let queue = Promise.resolve();
+  // The moment of use is taken here, before the queue, so a write that waits
+  // past midnight still uses that moment for both the price and the month.
   function record(usage) {
-    const run = queue.then(() => writeRecord(usage));
+    const at = Number(now());
+    const run = queue.then(() => writeRecord(usage, at));
     queue = run.catch(() => {});
     return run;
   }
 
-  async function writeRecord({ provider, model, inputTokens = 0, outputTokens = 0 }) {
-    const cost = estimateCostUsd(model, { inputTokens, outputTokens });
+  async function writeRecord({ provider, model, inputTokens = 0, outputTokens = 0 }, at) {
+    const cost = estimateCostUsd(model, { inputTokens, outputTokens, at });
     const key = modelKey(model);
-    const id = monthId(now);
+    const id = monthId(() => at);
     for (let attempt = 0; attempt < 4; attempt++) {
       const row = await db().get(AI_SPEND_COLLECTION, id, { includeMetadata: true });
       const data = row?.data || { month: id, totalUsd: 0, models: {} };

@@ -34,6 +34,10 @@ export const TASK_RUN_STATUSES = Object.freeze([
 ]);
 
 const STATUS_SET = new Set(TASK_RUN_STATUSES);
+// The lock record of the Claude agent queue lives beside the runs (so account
+// deletion takes it too) but is not a run of the person.
+export const AGENT_SLOT_MODE = "claude-agent-slot";
+const isRun = ({ data }) => data?.mode !== AGENT_SLOT_MODE;
 const TERMINAL_STATUSES = new Set(["completed", "cancelled"]);
 const TRANSITIONS = Object.freeze({
   queued: new Set(["planning", "running", "paused", "waiting_input", "cancelled"]),
@@ -457,6 +461,7 @@ export async function listTaskRuns(
     1_000,
   );
   const runs = documents
+    .filter(isRun)
     .map(({ id, data }) => taskRunFromData(id, data))
     .filter((run) => !cleanStatusValue || run.status === cleanStatusValue)
     .filter(
@@ -480,6 +485,7 @@ export async function listTaskRuns(
 export async function exportTaskRuns(ownerId, { env = process.env } = {}) {
   const documents = await getStore(env).listAllByOwner(ownerHash(ownerId));
   return documents
+    .filter(isRun)
     .map(({ id, data }) => taskRunFromData(id, data))
     .sort((left, right) =>
       String(right.updatedAt || "").localeCompare(String(left.updatedAt || "")),

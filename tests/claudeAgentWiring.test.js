@@ -256,3 +256,62 @@ test("site chat → one start → POST /mcp → the result in the same task and 
   assert.match(results[0].content, /main е на 0d7291a/u);
   assert.equal(starts.length, 1);
 });
+
+test("site chat: approve → result over POST /mcp → accept starts the dependent task", async (t) => {
+  const db = getLocalDocumentStore();
+  db.clearForTests();
+  setFirestoreMemoryStoreForTests(createFirestoreMemoryStore({ documentStore: db }));
+  t.after(() => {
+    setFirestoreMemoryStoreForTests(null);
+    db.clearForTests();
+  });
+  const github = await createGitHubSession(
+    { access_token: "test-owner-token" },
+    async () => Response.json({ login: LOGIN }),
+  );
+  const ownerId = resolveMemoryOwnerId(LOGIN);
+  const first = await createTaskDraft({ ownerId, title: "Провери main" });
+  const second = await createTaskDraft({ ownerId, title: "Обобщи проверката" });
+  const starts = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.match(String(url), /\/routines\/trig_[^/]+\/fire$/u);
+    starts.push(JSON.parse(options.body).text);
+    return Response.json({ type: "routine_fire", claude_code_session_id: SESSION });
+  });
+  const token = await signIn();
+  const who = oauth.verifyMcpAccessToken(`Bearer ${token.access_token}`, [], process.env);
+  await db.set("synchron-mcp-oauth-grants-v1", who.grantId, {
+    ...who,
+    subject: who.id,
+    issuedAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    revokedAt: null,
+  });
+  const say = async (message) =>
+    (await request(app)
+      .post("/chat/chat")
+      .set("Cookie", `synchron_github_session=${github.id}`)
+      .send({ sessionId: "claude-agent-queue", message })
+      .expect(200)).text;
+  assert.match(await say(`Одобри задача ${first.id} за Claude агента`), /Пуснах следващата одобрена задача/u);
+  assert.match(await say(`Одобри задача ${second.id} за Claude агента след задача ${first.id}`), /Claude още работи/u);
+  assert.equal(starts.length, 1);
+  const field = (name) => new RegExp(`^${name}: (.+)$`, "mu").exec(starts[0])[1];
+  const sent = await request(app)
+    .post("/mcp")
+    .set("Authorization", `Bearer ${token.access_token}`)
+    .send({
+      jsonrpc: "2.0", id: 8, method: "tools/call",
+      params: { name: TOOL, arguments: {
+        taskId: field("taskId"), runId: field("runId"), ticket: field("ticket"),
+        sessionId: SESSION, result: "main е проверен",
+      } },
+    })
+    .expect(200);
+  assert.equal(sent.body.result.structuredContent.status, "completed", JSON.stringify(sent.body));
+  assert.equal(starts.length, 1);
+  const accepted = await say(`Приемам задача ${first.id} за Claude агента`);
+  assert.match(accepted, /Пуснах следващата одобрена задача „Обобщи проверката“/u);
+  assert.match(accepted, /agentRunId/u);
+  assert.equal(starts.length, 2);
+});

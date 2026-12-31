@@ -401,6 +401,7 @@ export async function getPullRequestDetails(
     head: data.head?.ref || null,
     base: data.base?.ref || null,
     headSha: headSha.slice(0, 7),
+    headShaFull: headSha.toLowerCase(),
     url: data.html_url,
     additions: data.additions || 0,
     deletions: data.deletions || 0,

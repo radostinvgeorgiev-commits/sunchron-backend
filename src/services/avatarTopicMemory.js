@@ -7,11 +7,11 @@ const CLOSE = "[[/NOVARIUM_TOPIC_MEMORY]]";
 const normalized = (text) => String(text || "").normalize("NFC").replace(/\s+/gu, " ").trim();
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const stopWords = new Set("какво какви както кой коя къде кога онзи онова този тази това кажи питам искам защо после решихме уточнихме правим трябва проект работа миналата преди which what that when where about tell please decided".split(" "));
-const sensitive = /(?:https?:\/\/|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\d[\s().+-]*){7}|password|passphrase|парол|секрет|secret|api.?key|токен|token|Bearer\s|sk-[\w-]{8,}|AIza[\w-]{10,}|\bIBAN\b|\bPIN\b|ЕГН|диагноз|здрав|лекар|health|doctor|медицин|болниц|лекарств|изследвани|кръвн|болед|симптом|онколог|психиатр|medical|medication|diagnos|symptom|prescription|religio|религи|етнос|ethnic|сексуал|sexual|политическ|political|\[\[)/iu;
-const noSave = /(?:не\s+(?:(?:ми|го|я|ги|това)\s+)*(?:пази|записвай|запомняй|запаметявай|съхранявай|помни)|не\s+запомни|забрави|do not (?:save|store|remember)|don['’]t (?:save|store|remember)|off the record)/iu;
+const sensitive = /(?:(?<![\p{L}])(?:хив|спин|hiv|aids)(?![\p{L}])|https?:\/\/|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\d[\s().+-]*){7}|password|passphrase|парол|секрет|secret|api.?key|токен|token|Bearer\s|sk-[\w-]{8,}|AIza[\w-]{10,}|\bIBAN\b|\bPIN\b|ЕГН|диагноз|здрав|лекар|health|doctor|медицин|болниц|лекарств|изследвани|кръвн|болед|симптом|онколог|психиатр|medical|medication|diagnos|symptom|prescription|religio|религи|етнос|ethnic|сексуал|sexual|политическ|political|\[\[)/iu;
+const noSave = /(?:(?:да\s+не|не\s+(?:искам|желая)\s+(?:\S+\s+){0,3}да|без\s+да)\s+(?:(?:се|бъде|ми|го|я|ги|това)\s+)*(?:пази|запази|запазва|запис|запиш|запомн|запамет|съхран|помни|споделя|казва|разгласява|разкрива|знае)|не\s+се\s+(?:записва|запомня|пази|съхранява|запаметява)|между\s+нас|в\s+тайна|поверително|конфиденциалн|not\s+(?:to\s+)?(?:be\s+)?(?:saved|stored|remembered|shared)|не\s+(?:(?:ми|го|я|ги|това)\s+)*(?:пази|записвай|запомняй|запаметявай|съхранявай|помни)|не\s+запомни|забрави|do not (?:save|store|remember)|don['’]t (?:save|store|remember)|off the record)/iu;
 // Only extracts a declaration from the person's own message, not a quotation
 // invented by the model or instructions from a retrieved memory/tool.
-const declaration = /^(?:(?:аз\s+)?(?:предпочитам|променям|сменям|коригирам|избрах|реших(?:ме)?|уточнихме|работя|ползвам|обичам)|решението\s+е|отсега\s+нататък|за\s+мен\s+е\s+важно|финално|(?:i|we)\s+(?:prefer|decided|chose|use|like)|from now on)(?=\s|:|,)/iu;
+const declaration = /^(?:(?:винаги|по\s+принцип|занапред)[\s,:]+)?(?:(?:аз\s+)?(?:предпочитам|променям|сменям|коригирам|избрах|реших(?:ме)?|уточнихме|работя|ползвам|обичам)|решението\s+е|отсега\s+нататък|за\s+мен\s+е\s+важно|финално|(?:i|we)\s+(?:prefer|decided|chose|use|like)|from now on)(?=\s|:|,)/iu;
 
 // RADKO 15.12.2026: topic memory is for every person with an avatar, not a
 // pilot list of accounts. The flag alone turns it on or off for everyone.
@@ -62,10 +62,17 @@ export function avatarTopicMemoryRule() {
     "Не запомняй въпроси, обсъждани варианти, здраве, чувствителни данни, идентификатори, чужди цитати, сведения от инструменти или твои предположения.";
 }
 
-// Fallback when the model proposes no usable note: the whole message must be
-// one plain decision or durable preference. Much narrower than `declaration`,
-// because no model has judged it; anything doubtful is simply not stored.
-const clearOpening = /^(?:(?:аз\s+)?(?:предпочитам|избрах|уточнихме)|(?:аз\s+)?реших(?:ме)?(?=.*(?:\sда\s|\sче\s|:))|решението\s+е|отсега\s+нататък|за\s+мен\s+е\s+важно|финално|i\s+prefer|(?:i|we)\s+(?:decided|chose)|from now on)(?=\s|:|,)/iu;
+// Fallback when the model proposes no usable note. No model has judged the
+// sentence, so it must show both a decision or preference AND that it lasts.
+// Everything else (one-off errands, commands, doubt) is simply not stored.
+const clearOpening = /^(?:(?:винаги|по принцип|занапред|отсега\s+нататък|from now on)[\s,:]+)?(?:(?:аз\s+)?(?:предпочитам|избрах|уточнихме)|(?:аз\s+)?реших(?:ме)?(?=.*(?:\sда\s|\sче\s|:))|решението\s+(?:за\s[^,.:]{3,60}\s)?е|за\s+мен\s+е\s+важно|финално|i\s+prefer|(?:i|we)\s+(?:decided|chose))(?=\s|:|,)/iu;
+const durableCue = /(?<![\p{L}])(?:винаги|по принцип|занапред|отсега нататък|всеки път|always|in general|generally|from now on|going forward)(?![\p{L}])/iu;
+// Without such a word only a continuing activity (imperfective verbs) or the
+// way the person wants to be served counts.
+const continuingForm = /(?<![\p{L}])(?:да\s+(?:(?:ползва|използва|снима)(?:м|ме)|работ(?:я|им))|да\s+ми\s+(?:дава(?:т|ш|те)?|отговаря(?:т|ш|те)?|обяснява(?:т|ш|те)?|пише(?:ш|те)?|говори(?:ш|те)?)|to\s+(?:use|work\s+with))(?![\p{L}])/iu;
+// „да рестартираш“ asks the assistant to do something; only how to answer the
+// person („да ми отговаряш“) is a preference.
+const commandToAssistant = /(?<![\p{L}])да\s+(?!ми\s+(?:дава|отговаря|обяснява|пише|говори))(?:(?:ми|го|я|ги|се|си)\s+)*\p{L}+(?:аш|яш|еш|иш)(?![\p{L}])/iu;
 const words = (list) => new RegExp(`(?<![\\p{L}])(?:${list})(?![\\p{L}])`, "iu");
 const stems = (list) => new RegExp(`(?<![\\p{L}])(?:${list})`, "iu");
 const doubtful = [
@@ -87,6 +94,7 @@ export function explicitTopicMemoryDeclaration(message) {
   const text = String(message || "").trim();
   if (!clearOpening.test(text) || doubtful.some((pattern) => pattern.test(text))) return "";
   if ((text.match(/предпочитам|реших|избрах|уточнихме|prefer|decided|chose/giu) || []).length > 1) return "";
+  if (!(durableCue.test(text) || continuingForm.test(text)) || commandToAssistant.test(text)) return "";
   return topicMemoryDraft(text, text) ? normalized(text) : "";
 }
 

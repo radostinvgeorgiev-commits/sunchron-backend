@@ -259,7 +259,7 @@ test("a clear decision is remembered without the model's marker, for the owner a
 
   // A broken marker does not hide the person's own clear decision.
   marker = "\n[[NOVARIUM_TOPIC_MEMORY]]незавършен";
-  assert.match(await send("member", "Избрах за градинарството да садя само лавандула."), /"autoMemoryCount":1/u);
+  assert.match(await send("member", "Избрах за градинарството да ползвам само лавандула."), /"autoMemoryCount":1/u);
   marker = "";
 
   const refused = [
@@ -286,6 +286,52 @@ test("a clear decision is remembered without the model's marker, for the owner a
   ];
   for (const message of refused) {
     assert.match(await send("member", message), /"autoMemoryCount":0/u, message);
+  }
+
+  // Independent review of 91e9cf5: opt-out, undisclosed health, a one-off
+  // errand and a one-off tool command are never stored without a marker.
+  const reviewed = [
+    "Предпочитам това да не се записва в паметта.",
+    "Предпочитам да не споделям, че имам ХИВ.",
+    "Реших да отида до магазина за хляб.",
+    "Предпочитам да рестартираш сървъра на проекта.",
+  ];
+  // The same shapes with a durable word, and further one-off decisions.
+  const variants = [
+    "Винаги предпочитам това да не бъде запазвано, без да се помни.",
+    "По принцип предпочитам да не се знае, че ползвам тази услуга.",
+    "Предпочитам винаги да рестартираш сървъра на проекта.",
+    "Отсега нататък рестартирай сървъра на проекта всяка сутрин.",
+    "Реших да платя сметката за тока.",
+    "Избрах да изляза на разходка в парка.",
+    "I decided to go to the store for bread.",
+    "I prefer this not to be saved in memory.",
+  ];
+  for (const message of [...reviewed, ...variants]) {
+    assert.match(await send("member", message), /"autoMemoryCount":0/u, message);
+  }
+  // Opting out and sensitive health win even when the model proposes a note.
+  for (const message of [
+    reviewed[0],
+    reviewed[1],
+    variants[0],
+    variants[1],
+    variants[7],
+    "Решихме за проекта да ползваме Firestore, но не искам това да се пази.",
+    "Решихме за проекта да ползваме Firestore, нека остане между нас.",
+  ]) {
+    marker = `\n[[NOVARIUM_TOPIC_MEMORY]]${message}[[/NOVARIUM_TOPIC_MEMORY]]`;
+    assert.match(await send("member", message), /"autoMemoryCount":0/u, `marker: ${message}`);
+  }
+  marker = "";
+
+  // Enduring preferences and continuing project decisions still are.
+  for (const message of [
+    "Решихме за проекта да ползваме Firestore.",
+    "По принцип предпочитам кратките отговори без емоджи.",
+    "Предпочитам да ми отговаряш на български език.",
+  ]) {
+    assert.match(await send("owner", message), /"autoMemoryCount":1/u, message);
   }
 
   fail = true;

@@ -287,6 +287,8 @@ import {
 } from "../services/taskConfirmationService.js";
 import { createTaskConfirmation } from "../services/confirmationService.js";
 import { claudeAgentTaskIntent } from "../services/claudeAgentIntent.js";
+import { makeScenarioTaskIntent } from "../services/makeAgentIntent.js";
+import { MakeMcpError } from "../services/makeMcpClient.js";
 import {
   CLAUDE_AGENT_CAPABILITY,
   claudeAgentFailureText,
@@ -410,6 +412,7 @@ const DIRECT_CAPABILITY_REPLIES = new Set([
   "code.copilot-task-status",
   "code.copilot-task",
   "code.claude-agent-task",
+  "agent.make-scenario",
   "code.write",
   "github.pull-request.merge",
   "infrastructure.googlecloud.read",
@@ -1459,6 +1462,9 @@ export function detectCapabilityRequests(message, { toolInventory = false, offer
   if (toolIntentTextOnly(message, { trustedContinuation, offer })) return [];
   if (!offer && claudeAgentTaskIntent(message)?.kind === "existing") {
     return [{ capability: "code.claude-agent-task", action: "claude.agent.assignment", message }];
+  }
+  if (!offer && makeScenarioTaskIntent(message)) {
+    return [{ capability: "agent.make-scenario", action: "make.scenario.run", message }];
   }
   if (!offer && copilotExistingIssueIntent(message)?.kind === "existing") {
     return [{ capability: "code.copilot-task", action: "github.copilot.assignment", message }];
@@ -2514,6 +2520,7 @@ export async function readPlainWordsPlan({
   // An exact command keeps its own path: the tool detector reads it.
   if (parseEmailSendRequest(task) || parseContactCreateRequest(task) ||
       claudeAgentTaskIntent(text)?.kind === "existing" ||
+      makeScenarioTaskIntent(text) ||
       copilotExistingIssueIntent(text)?.kind === "existing") return NO_PLAIN_WORDS;
   const conversation = Array.isArray(turns) ? turns : [];
   const previousAnswer =
@@ -3092,6 +3099,7 @@ function formatCapabilityFailureMessage(error, english = false, capability = "")
   ) {
     return claudeAgentFailureText(error, english);
   }
+  if (error instanceof MakeMcpError) return error.message;
   if (error instanceof RuntimeLogError) return `${error.message} (${error.code}; HTTP ${error.status})`;
   if (error instanceof GoogleDriveError) {
     return english ? englishGoogleFailure(error) : error.message;
@@ -3980,6 +3988,12 @@ router.post("/chat", freeOnlyChatTurn, async (req, res) => {
   const mediaAvailable = mediaAvailability(process.env, { member: !isOwnerAccount });
   const cleanSessionId = typeof sessionId === "string" ? sessionId.trim() : "";
   const cleanMessage = typeof message === "string" ? message.trim() : "";
+  if (!ownerToolsAllowed && makeScenarioTaskIntent(cleanMessage)) {
+    return res.status(403).json({
+      error: "Make сценарият е достъпен само за собственика в работния център.",
+      code: "MAKE_SCENARIO_OWNER_REQUIRED",
+    });
+  }
   const toolTextOnly = toolIntentTextOnly(cleanMessage);
   const explicitWebScope = !toolTextOnly && standaloneOuterWebQuery(cleanMessage);
   const contactTextOnly = !explicitWebScope && isNonExecutableContactText(cleanMessage);
@@ -6192,6 +6206,7 @@ router.post("/chat", freeOnlyChatTurn, async (req, res) => {
       !memoryAction &&
       Boolean(selectedPlannerModel || openAiApiKey || geminiApiKey || isVertexAiConfigured()) &&
       claudeAgentTaskIntent(taskMessage)?.kind !== "existing" &&
+      !makeScenarioTaskIntent(taskMessage) &&
       copilotExistingIssueIntent(taskMessage)?.kind !== "existing" &&
       !hasExplicitNoAdditionalToolsBoundary(taskMessage) &&
       plainWordsPlan.type !== "requests" &&
@@ -6416,6 +6431,9 @@ router.post("/chat", freeOnlyChatTurn, async (req, res) => {
           : "Планът на избрания модел не е потвърден. Това са резултатите от независимо избраните инструменти.")
       : "";
     const fullReply = [plannerFailureNote, ...capabilityReplies].filter(Boolean).join("\n\n");
+    const make = ownerToolsAllowed && capabilityResults.find(
+      ({ request, status }) => request.capability === "agent.make-scenario" && status === "fulfilled",
+    )?.result.metadata;
     // The page keeps this conversation listening for the agent's result.
     const agentRunId = claudeAgentRunToFollow(
       capabilityResults.find(({ request }) => request.capability === CLAUDE_AGENT_CAPABILITY),
@@ -6433,6 +6451,10 @@ router.post("/chat", freeOnlyChatTurn, async (req, res) => {
       task: taskResult,
       ...(taskRunId ? { taskRunId } : {}),
       ...(agentRunId ? { agentRunId } : {}),
+      ...(make?.state === "completed" ? { makeReceipt: {
+        taskId: make.taskId, runId: make.runId, state: make.state,
+        executionId: make.executionId, label: make.label, saved: !make.notSaved,
+      } } : {}),
       mode: "verified-tool-output",
       ...(selectedPlannerFailed ? { plannerErrorCode: taskExecution.plannerErrorCode } : {}),
       ...(isOwnerAccount && ownerToolsAllowed && taskExecution.executionReceipt

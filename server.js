@@ -48,6 +48,7 @@ import {
 } from "./src/routes/trustToolsRouter.js";
 import googleDriveRouter from "./src/routes/googleDriveRouter.js";
 import githubOAuthRouter from "./src/routes/githubOAuthRouter.js";
+import { createMakeRouter } from "./src/routes/makeRouter.js";
 import webSearchRouter from "./src/routes/webSearchRouter.js";
 import publicConfigRouter from "./src/routes/publicConfigRouter.js";
 import userAuthRouter, { handleGoogleSignInCallback } from "./src/routes/userAuthRouter.js";
@@ -389,6 +390,7 @@ app.get("/.well-known/oauth-protected-resource/mcp/chatgpt", (_req, res) => {
   res.json(getChatGptMcpResourceMetadata());
 });
 app.use("/mcp", mcpJsonParseErrorHandler, privateApiRateLimiter, mcpRouter);
+app.use("/api/make", requireOwnerSession, oauthRateLimiter, createMakeRouter());
 app.use("/api/dot-bridge", requireOwnerSession, privateApiRateLimiter, createDotBridgeRouter());
 
 app.use(

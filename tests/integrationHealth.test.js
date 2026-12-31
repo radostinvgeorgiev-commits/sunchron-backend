@@ -37,7 +37,7 @@ test("integration status exposes Google Cloud and Vertex code readiness without 
       { id: "vertex-gemini", configured: false },
     );
     assert.equal(status.core.memory.backend, "firestore");
-    assert.equal(status.tools.length, 31);
+    assert.equal(status.tools.length, 32);
     const codeWrite = status.tools.find(({ id }) => id === "github-write");
     assert.equal(codeWrite.configured, false);
     assert.equal(codeWrite.authenticated, true);
@@ -99,6 +99,9 @@ test("every tool a person can switch has its own state, so none shows as not set
     "CLAUDE_AGENT_ROUTINE_ID",
     "CLAUDE_AGENT_ROUTINE_TOKEN",
     "MCP_CLAUDE_AGENT_RESULT_ENABLED",
+    "MAKE_MCP_ENABLED",
+    "MAKE_MCP_SCENARIO_TOOL",
+    "MAKE_MCP_TOKEN_KEY",
     "NODE_ENV",
   ];
   const original = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
@@ -110,6 +113,9 @@ test("every tool a person can switch has its own state, so none shows as not set
   process.env.CLAUDE_AGENT_ROUTINE_ID = "trig_01ABCDEFGHJKLMNOP";
   process.env.CLAUDE_AGENT_ROUTINE_TOKEN = `sk-ant-oat01-secret-${"t".repeat(30)}`;
   process.env.MCP_CLAUDE_AGENT_RESULT_ENABLED = "true";
+  process.env.MAKE_MCP_ENABLED = "true";
+  process.env.MAKE_MCP_SCENARIO_TOOL = "scenario_run_1";
+  process.env.MAKE_MCP_TOKEN_KEY = `secret-${"m".repeat(40)}`;
   process.env.VERTEX_AI_ENABLED = "true";
   process.env.VERTEX_AI_PROJECT_ID = "novarium-test-project";
   process.env.VERTEX_AI_LOCATION = "us-central1";

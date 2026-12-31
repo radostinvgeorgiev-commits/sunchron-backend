@@ -1,0 +1,184 @@
+diff --git a/public/app.js b/public/app.js
+index 4e8e7af..06b4a42 100644
+--- a/public/app.js
++++ b/public/app.js
+@@ -2221,6 +2221,7 @@ const PROVIDER_LABELS = Object.freeze({
+   openai: "OpenAI",
+   gemini: "Gemini",
+   grok: "Grok",
++  groq: "Groq",
+   claude: "Claude",
+ });
+
+@@ -3850,6 +3851,7 @@ function showAiResponseSource(message, provider, model, linkedProjectContext) {
+     gemini: "Gemini",
+     "vertex-gemini": "Vertex Gemini",
+     grok: "Grok",
++    groq: "Groq",
+     claude: "Claude",
+   };
+   source.textContent = [
+@@ -3888,7 +3890,7 @@ function showCodeReadExecutionReceipt(message, receipt) {
+   const outcome = outcomes.get(receipt.outcome);
+   if (!origin || !outcome) return;
+   const planner = receipt.planner;
+-  const provider = new Map([["vertex-gemini", "Vertex Gemini"], ["gemini", "Gemini"], ["openai", "OpenAI"], ["grok", "Grok"], ["vertex-open", "Vertex AI"], ["claude", "Claude"]]).get(planner?.provider);
++  const provider = new Map([["vertex-gemini", "Vertex Gemini"], ["gemini", "Gemini"], ["openai", "OpenAI"], ["grok", "Grok"], ["groq", "Groq"], ["vertex-open", "Vertex AI"], ["claude", "Claude"]]).get(planner?.provider);
+   const model = planner?.modelReported === true && provider && typeof planner.reportedModel === "string" &&
+     /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u.test(planner.reportedModel) ? planner.reportedModel : null;
+   const plannerStatus = new Map([["completed", "Планът върнат"], ["failed", "Планът не е върнат"], ["not_used", "Без AI планиране"]]).get(planner?.status);
+diff --git a/public/work-mode.js b/public/work-mode.js
+index eee848d..c89fff0 100644
+--- a/public/work-mode.js
++++ b/public/work-mode.js
+@@ -23,6 +23,7 @@
+     "claude-haiku": "Claude Haiku 5.5 · Anthropic",
+     grok: "Grok 4.5 · xAI",
+     openai: "GPT-5.3 Codex · OpenAI",
++    "groq-gpt-oss-20b": "GPT-OSS 20B · Groq",
+     "vertex-gemma-4-26b": "Vertex Gemma · Google Cloud",
+     "vertex-deepseek-v4.1-flash": "DeepSeek V4.1 Flash · Google Cloud",
+   });
+diff --git a/src/config/environmentCatalog.js b/src/config/environmentCatalog.js
+index 36b6adb..a698368 100644
+--- a/src/config/environmentCatalog.js
++++ b/src/config/environmentCatalog.js
+@@ -180,6 +180,11 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
+       "Ограничено максимално време за Vertex AI Gemini разговор.",
+       { hasDefault: true },
+     ),
++    secret(
++      "GROQ_API_KEY",
++      "AI ядро",
++      "Незадължителен ключ за Groq (не Grok). Безплатен е само ако акаунтът е на безплатния план.",
++    ),
+     secret(
+       "GROK_API_KEY",
+       "AI ядро",
+diff --git a/src/services/workModeService.js b/src/services/workModeService.js
+index 91c1da2..3002f9f 100644
+--- a/src/services/workModeService.js
++++ b/src/services/workModeService.js
+@@ -77,6 +77,11 @@ const AGENT_MODELS = Object.freeze({
+     provider: "grok",
+     apiModel: "grok-4.5",
+   },
++  "groq-gpt-oss-20b": {
++    label: "GPT-OSS 20B (Groq)",
++    provider: "groq",
++    apiModel: "openai/gpt-oss-20b",
++  },
+   openai: {
+     label: "GPT-5.3 Codex",
+     provider: "openai",
+@@ -369,6 +374,7 @@ export const CHAT_MODEL_CHOICES = Object.freeze([
+   { id: "claude-haiku", label: "Claude Haiku 5.5", hint: "Anthropic · бърз" },
+   { id: "grok", label: "Grok 4.5", hint: "xAI · силен" },
+   { id: "openai", label: "GPT-5.3 Codex", hint: "OpenAI · силен" },
++  { id: "groq-gpt-oss-20b", label: "GPT-OSS 20B (Groq)", hint: "Groq · безплатен лимит" },
+   { id: "vertex-gemma-4-26b", label: "Vertex Gemma", hint: "Google Cloud · икономичен" },
+   { id: "vertex-deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", hint: "Google Cloud · силен" },
+ ]);
+@@ -391,6 +397,7 @@ export const WORK_MODEL_CHOICES = Object.freeze([
+   { id: "claude-haiku", label: "Claude Haiku 5.5", hint: "Anthropic" },
+   { id: "grok", label: "Grok 4.5", hint: "xAI" },
+   { id: "openai", label: "GPT-5.3 Codex", hint: "OpenAI" },
++  { id: "groq-gpt-oss-20b", label: "GPT-OSS 20B (Groq)", hint: "Groq" },
+   { id: "vertex-gemma-4-26b", label: "Vertex Gemma", hint: "Google Cloud" },
+   { id: "vertex-deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", hint: "Google Cloud" },
+ ]);
+@@ -430,6 +437,7 @@ const ENGINE_NAMES = Object.freeze({
+   openai: "OpenAI",
+   gemini: "Gemini",
+   grok: "Grok",
++  groq: "Groq",
+   claude: "Claude",
+   "vertex-open": "DeepSeek",
+ });
+diff --git a/tests/chatModelPicker.test.js b/tests/chatModelPicker.test.js
+index ab73eb3..602c7a6 100644
+--- a/tests/chatModelPicker.test.js
++++ b/tests/chatModelPicker.test.js
+@@ -14,7 +14,7 @@ test("chat model picker offers Auto plus direct engine/model choices", () => {
+   for (const choice of CHAT_MODEL_CHOICES.filter(({ id }) => id !== "auto")) {
+     assert.ok(resolveWorkAgentProvider(choice.id), choice.id);
+     assert.ok(
+-      ["vertex-gemini", "claude", "grok", "openai", "vertex-open"].includes(
++      ["vertex-gemini", "claude", "grok", "groq", "openai", "vertex-open"].includes(
+         resolveWorkAgentProvider(choice.id),
+       ),
+       choice.id,
+diff --git a/tests/groqSelection.test.js b/tests/groqSelection.test.js
+new file mode 100644
+index 0000000..151852d
+--- /dev/null
++++ b/tests/groqSelection.test.js
+@@ -0,0 +1,56 @@
++import assert from "node:assert/strict";
++import test from "node:test";
++
++import { planCapabilities } from "../src/services/agentPlannerService.js";
++import { resolveAutoModelAttempts, resolveSmartModel } from "../src/services/smartRoutingService.js";
++import {
++  CHAT_MODEL_CHOICES,
++  WORK_MODEL_CHOICES,
++  resolveChatModelChoice,
++  resolveWorkAgentModel,
++  resolveWorkAgentProvider,
++} from "../src/services/workModeService.js";
++
++const ID = "groq-gpt-oss-20b";
++
++test("Groq is picked only by name, in Chat and in Work", () => {
++  assert.equal(resolveChatModelChoice(ID), ID);
++  assert.ok(CHAT_MODEL_CHOICES.some(({ id }) => id === ID));
++  assert.ok(WORK_MODEL_CHOICES.some(({ id }) => id === ID));
++  assert.equal(resolveWorkAgentProvider(ID), "groq");
++  assert.equal(resolveWorkAgentModel(ID), "openai/gpt-oss-20b");
++});
++
++test("Auto never routes to Groq", () => {
++  for (const mode of ["chat", "work"]) {
++    for (const message of ["здравей", "анализирай подробно архитектурата и кода на проекта"]) {
++      const options = { defaultProvider: "vertex-gemini", isProviderConfigured: () => true };
++      const decision = resolveSmartModel({ ...options, mode, message });
++      const attempts = resolveAutoModelAttempts({ ...options, decision });
++      assert.ok(attempts.every(({ provider }) => provider !== "groq"), JSON.stringify(attempts));
++    }
++  }
++});
++
++test("the picked Groq model plans the tools once, with no other provider behind it", async () => {
++  const calls = [];
++  const fail = Object.assign(new Error("limit"), { code: "GROQ_UPSTREAM_ERROR", status: 429 });
++  await assert.rejects(
++    planCapabilities({
++      message: "провери задачите ми",
++      selectedPlannerModel: ID,
++      selectedProviderConfigured: () => true,
++      selectedRequester: async (options) => {
++        calls.push(options);
++        throw fail;
++      },
++      openAiApiKey: "stub",
++      geminiApiKey: "stub",
++      vertexReady: true,
++      vertexRequest: assert.fail,
++    }),
++  );
++  assert.equal(calls.length, 1);
++  assert.equal(calls[0].provider, "groq");
++  assert.equal(calls[0].model, "openai/gpt-oss-20b");
++});
+diff --git a/tests/workModeService.test.js b/tests/workModeService.test.js
+index f96787b..1b33596 100644
+--- a/tests/workModeService.test.js
++++ b/tests/workModeService.test.js
+@@ -98,6 +98,7 @@ test("the available personal-agent models are explicit and server-owned", () =>
+       "claude-opus",
+       "claude-haiku",
+       "grok",
++      "groq-gpt-oss-20b",
+       "openai",
+       "vertex-gemma-4-26b",
+       "vertex-deepseek-v4.1-flash",

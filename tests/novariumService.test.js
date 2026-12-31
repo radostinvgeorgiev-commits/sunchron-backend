@@ -271,6 +271,7 @@ test("generic AI dispatch and status are explicit without exposing keys", async 
     { id: "openai", configured: true },
     { id: "gemini", configured: false },
     { id: "grok", configured: true },
+    { id: "groq", configured: false },
     { id: "claude", configured: false },
     { id: "vertex-gemini", configured: false },
     { id: "vertex-open", configured: false },

@@ -1,6 +1,7 @@
 import { claudeAgentTaskIntent } from "./claudeAgentIntent.js";
 import { copilotExistingIssueIntent } from "./copilotIssueIntent.js";
 import { FREE_ONLY_PROVIDERS } from "./freeOnlyTurn.js";
+
 const WORK_MODES = new Set(["chat", "work"]);
 const AGENT_ROLES = Object.freeze({
   general: {

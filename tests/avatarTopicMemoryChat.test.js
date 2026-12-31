@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import express from "express";
 import request from "supertest";
 
 process.env.NODE_ENV = "test";
@@ -13,9 +14,11 @@ process.env.AVATAR_DRIVE_MEMORY_PILOT = "true";
 process.env.AVATAR_DRIVE_MEMORY_PILOT_ACCOUNTS = "primary-user";
 
 const { default: app } = await import("../server.js");
+const { default: chatRouter } = await import("../src/routes/chat.js");
+const { createPublicAiBudgetContext } = await import("../src/services/publicAiBudget.js");
 const { createGitHubSession } = await import("../src/services/githubOAuthService.js");
 const { saveWorkspaceState } = await import("../src/services/workspaceStateService.js");
-const { deleteProfileMemory, listConversationMessages } = await import("../src/services/memoryService.js");
+const { deleteProfileMemory, findAutomaticAvatarMemories, listConversationMessages } = await import("../src/services/memoryService.js");
 const { setMemorySuggestionStoreForTests } =
   await import("../src/services/memorySuggestionService.js");
 
@@ -186,4 +189,108 @@ test("signed-in chat recalls the decision across conversations and providers, on
     JSON.stringify(calls.at(-1).body),
     /червената примамка/u,
   );
+});
+
+test("a clear decision is remembered without the model's marker, for the owner and for a member alone", async (t) => {
+  setMemorySuggestionStoreForTests(memorySuggestionStore());
+  t.after(() => setMemorySuggestionStoreForTests(null));
+  const provider = process.env.AI_CORE_PROVIDER;
+  process.env.AI_CORE_PROVIDER = "openai";
+  process.env.OPENAI_API_KEY = "test-openai-key";
+  t.after(() => { process.env.AI_CORE_PROVIDER = provider; });
+
+  const chatAs = (identity) => {
+    const local = express();
+    local.use(express.json());
+    local.use("/chat", (req, _res, next) => { req.owner = identity; next(); },
+      createPublicAiBudgetContext({ reserve: async () => "reservation", refund: async () => true }),
+      chatRouter);
+    return local;
+  };
+  const people = {
+    owner: { id: "owner", login: "owner", role: "owner", memoryOwnerId: "decision-owner" },
+    member: { id: "decision-member", role: "member", authProvider: "identity-platform",
+      memoryOwnerId: "identity-platform:decision-member" },
+  };
+  const apps = { owner: chatAs(people.owner), member: chatAs(people.member) };
+
+  let marker = "";
+  let fail = false;
+  let lastBody = "";
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(new URL(url).hostname, "api.openai.com");
+    lastBody = String(options.body);
+    if (fail) return Response.json({ error: { message: "Synthetic failure" } }, { status: 500 });
+    return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: "Разбрах." + marker }] }] });
+  });
+  let turn = 0;
+  const send = async (who, message) => (await request(apps[who]).post("/chat/chat")
+    .send({ sessionId: `${who}-decision-${++turn}`, message }).expect(200)).text;
+  const stored = async (who, message) =>
+    (await findAutomaticAvatarMemories(people[who].memoryOwnerId, message)).map(({ fact }) => fact);
+
+  const decisions = {
+    owner: "Реших за фотографията да снимам само с обектив 35 мм.",
+    member: "Предпочитам готвачът да ми дава рецепта без лук.",
+  };
+
+  // Confirm-only (the default) and disabled never write.
+  assert.match(await send("member", decisions.member), /"autoMemoryCount":0/u);
+  await saveWorkspaceState(people.member.memoryOwnerId, { preferences: { memoryMode: "disabled" } });
+  assert.match(await send("member", decisions.member), /"autoMemoryCount":0/u);
+  assert.deepEqual(await stored("member", decisions.member), []);
+
+  for (const who of ["owner", "member"]) {
+    await saveWorkspaceState(people[who].memoryOwnerId, { preferences: { memoryMode: "automatic" } });
+    assert.match(await send(who, decisions[who]), /"autoMemoryCount":1/u, who);
+    assert.match(await send(who, decisions[who]), /"autoMemoryCount":0/u, `${who}: no duplicate`);
+    assert.deepEqual(await stored(who, decisions[who]), [decisions[who].slice(0, -1)]);
+  }
+  await send("owner", "Какъв обектив избрах за фотографията?");
+  assert.match(lastBody, /ЛИЧНА СПРАВКА.*обектив 35 мм/u);
+  assert.doesNotMatch(lastBody, /без лук/u);
+  await send("member", "Каква рецепта искам от готвача?");
+  assert.match(lastBody, /ЛИЧНА СПРАВКА.*без лук/u);
+  assert.doesNotMatch(lastBody, /обектив 35 мм/u);
+
+  const [record] = await findAutomaticAvatarMemories(people.member.memoryOwnerId, decisions.member);
+  assert.equal(record.sourceRefs[0].type, "conversation");
+  assert.match(record.sourceRefs[0].id, /^member-decision-\d+$/u);
+
+  // A broken marker does not hide the person's own clear decision.
+  marker = "\n[[NOVARIUM_TOPIC_MEMORY]]незавършен";
+  assert.match(await send("member", "Избрах за градинарството да садя само лавандула."), /"autoMemoryCount":1/u);
+  marker = "";
+
+  const refused = [
+    "Ако купя нов фотоапарат, предпочитам да е безогледален модел.",
+    "Реших да взема нов обектив, ако намалят цената му.",
+    "Може би предпочитам да снимам с телеобектив навън.",
+    "Мисля, че предпочитам да снимам с телеобектив навън.",
+    "Предпочитам ли да снимам с телеобектив навън?",
+    "Обичам да разглеждам снимки на планини вечер.",
+    "Реших задачата по математика доста бързо снощи.",
+    "Предпочитам днес да снимам с телеобектив навън.",
+    "Приятелят ми каза: предпочитам да снимам с телеобектив.",
+    "Предпочитам „да снимам с телеобектив навън“ като мото.",
+    "> Предпочитам да снимам с телеобектив навън.",
+    "Предпочитам да снимам с телеобектив. Реших да продам триножника.",
+    "Предпочитам да снимам с телеобектив, но реших да продам триножника.",
+    "Предпочитам да ми изпратиш писмото с Gmail още сега.",
+    "Реших да изтриеш всички файлове от Drive за фотография.",
+    "Предпочитам банковата ми карта да е 4111 1111 1111 1111.",
+    "Реших да ходя на лекар всеки понеделник сутрин.",
+    "Предпочитам да снимам с телеобектив, не го запомняй.",
+    "Реших вече да не снимам с обектив 35 мм.",
+    "Отсега нататък променям решението за фотографията изцяло.",
+  ];
+  for (const message of refused) {
+    assert.match(await send("member", message), /"autoMemoryCount":0/u, message);
+  }
+
+  fail = true;
+  const unsaid = "Предпочитам рецептите за вечеря да са без гъби.";
+  assert.doesNotMatch(await send("member", unsaid), /"autoMemoryCount":1/u);
+  fail = false;
+  assert.equal((await stored("member", unsaid)).some((fact) => /гъби/u.test(fact)), false);
 });

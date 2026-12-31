@@ -48,6 +48,7 @@ import {
   avatarTopicMemoryOffered,
   avatarTopicMemoryRule,
   explicitTopicMemoryCorrection,
+  explicitTopicMemoryDeclaration,
   renderAvatarTopicReference,
   splitAvatarTopicMemoryReply,
   topicMemoryDraft,
@@ -6687,6 +6688,12 @@ router.post("/chat", freeOnlyChatTurn, async (req, res) => {
     const explicitCorrection = topicMemoryEnabled ? explicitTopicMemoryCorrection(cleanMessage) : null;
     let correctionStatus = "not_saved";
     if (explicitCorrection && topicReplyParts) topicReplyParts.note = explicitCorrection.note;
+    // A usable note from the model wins. Without one, only the person's own
+    // unmistakable declaration counts, and never in a turn that ran a tool.
+    else if (topicReplyParts && !capabilityResults.length && !isSensitiveMemoryText(cleanMessage) &&
+        !topicMemoryDraft(cleanMessage, topicReplyParts.note)) {
+      topicReplyParts.note = explicitTopicMemoryDeclaration(cleanMessage);
+    }
     if (topicReplyParts) aiResponse = { ...aiResponse, text: topicReplyParts.text };
     if (memoryReplyParts) aiResponse = { ...aiResponse, text: memoryReplyParts.text };
     const backupNote = explicitChatModel && answeredAttemptIndex > 0

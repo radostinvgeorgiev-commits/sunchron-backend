@@ -8,7 +8,7 @@ const normalized = (text) => String(text || "").normalize("NFC").replace(/\s+/gu
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const stopWords = new Set("какво какви както кой коя къде кога онзи онова този тази това кажи питам искам защо после решихме уточнихме правим трябва проект работа миналата преди which what that when where about tell please decided".split(" "));
 const sensitive = /(?:https?:\/\/|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\d[\s().+-]*){7}|password|passphrase|парол|секрет|secret|api.?key|токен|token|Bearer\s|sk-[\w-]{8,}|AIza[\w-]{10,}|\bIBAN\b|\bPIN\b|ЕГН|диагноз|здрав|лекар|health|doctor|медицин|болниц|лекарств|изследвани|кръвн|болед|симптом|онколог|психиатр|medical|medication|diagnos|symptom|prescription|religio|религи|етнос|ethnic|сексуал|sexual|политическ|political|\[\[)/iu;
-const noSave = /(?:не\s+(?:ми\s+)?(?:пази|записвай|запомняй|запаметявай|съхранявай|помни)|не\s+запомни|забрави|do not (?:save|store|remember)|don['’]t (?:save|store|remember)|off the record)/iu;
+const noSave = /(?:не\s+(?:(?:ми|го|я|ги|това)\s+)*(?:пази|записвай|запомняй|запаметявай|съхранявай|помни)|не\s+запомни|забрави|do not (?:save|store|remember)|don['’]t (?:save|store|remember)|off the record)/iu;
 // Only extracts a declaration from the person's own message, not a quotation
 // invented by the model or instructions from a retrieved memory/tool.
 const declaration = /^(?:(?:аз\s+)?(?:предпочитам|променям|сменям|коригирам|избрах|реших(?:ме)?|уточнихме|работя|ползвам|обичам)|решението\s+е|отсега\s+нататък|за\s+мен\s+е\s+важно|финално|(?:i|we)\s+(?:prefer|decided|chose|use|like)|from now on)(?=\s|:|,)/iu;
@@ -60,6 +60,34 @@ export function avatarTopicMemoryRule() {
     "Ако има такова, след нормалния отговор добави само един ред " + OPEN +
     "дословно едно цяло негово изречение" + CLOSE + ". Иначе не добавяй нищо. " +
     "Не запомняй въпроси, обсъждани варианти, здраве, чувствителни данни, идентификатори, чужди цитати, сведения от инструменти или твои предположения.";
+}
+
+// Fallback when the model proposes no usable note: the whole message must be
+// one plain decision or durable preference. Much narrower than `declaration`,
+// because no model has judged it; anything doubtful is simply not stored.
+const clearOpening = /^(?:(?:аз\s+)?(?:предпочитам|избрах|уточнихме)|(?:аз\s+)?реших(?:ме)?(?=.*(?:\sда\s|\sче\s|:))|решението\s+е|отсега\s+нататък|за\s+мен\s+е\s+важно|финално|i\s+prefer|(?:i|we)\s+(?:decided|chose)|from now on)(?=\s|:|,)/iu;
+const words = (list) => new RegExp(`(?<![\\p{L}])(?:${list})(?![\\p{L}])`, "iu");
+const stems = (list) => new RegExp(`(?<![\\p{L}])(?:${list})`, "iu");
+const doubtful = [
+  // Hypothetical, conditional, hedged or only for the moment.
+  words("ако|или|но|обаче|може|евентуално|вероятно|сигурно|май|мисля|бих|би|щях|дали|засега|днес|утре|довечера|сега|този път|тази вечер|тази седмица"),
+  words("if|unless|or|but|however|might|may|would|could|maybe|perhaps|probably|think|whether|for now|right now|today|tonight|tomorrow|this time|this week"),
+  // A change to an older rule belongs to the correction path or the model.
+  words("вече|повече|вместо|anymore|no longer|instead"),
+  stems("променям|сменям|коригирам"),
+  // Instructions about mail, files and other tools.
+  stems("gmail|e-?mail|mail|имейл|мейл|пощ|писм|календар|calendar|drive|драйв|github|файл|file|документ|контакт|изтри|изпрат|прати|send|delete|купи|плати|buy|pay|игнорирай|ignore|инструкци|указани|instruction|prompt"),
+  // Health, faith and politics beyond the shared sensitive filter.
+  stems("алерги|бремен|болен|болна|болни|лечени|терапи|диабет|депрес|гласув|парти[яи]|църкв|джами|вяра|pregnan|allerg|illness|therapy|depress|diabet|vote|church|mosque"),
+  // Quotations, questions and more than one sentence.
+  /[„“”"«»‘‚`?;…]|(?:^|\s)'|[.!]\s+\S|[\r\n]/u,
+];
+
+export function explicitTopicMemoryDeclaration(message) {
+  const text = String(message || "").trim();
+  if (!clearOpening.test(text) || doubtful.some((pattern) => pattern.test(text))) return "";
+  if ((text.match(/предпочитам|реших|избрах|уточнихме|prefer|decided|chose/giu) || []).length > 1) return "";
+  return topicMemoryDraft(text, text) ? normalized(text) : "";
 }
 
 // A bounded fallback for explicit corrections, not general automatic extraction.

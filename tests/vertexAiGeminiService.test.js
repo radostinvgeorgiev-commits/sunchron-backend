@@ -583,7 +583,9 @@ test("Vertex spend counts answer and thought tokens once", async () => {
   assert.deepEqual(reports, [
     { provider: "vertex-gemini", model: "gemini-3.8-flash", inputTokens: 100, outputTokens: 100 },
   ]);
-  assert.equal(month.models["gemini-3.8-flash"].outputTokens, 100);
+  const [entry] = Object.values(month.providerModels);
+  assert.equal(entry.provider, "vertex-gemini");
+  assert.equal(entry.outputTokens, 100);
   assert.equal(month.totalUsd, 0.0009);
   assert.deepEqual(response, {
     text: "Работи.",

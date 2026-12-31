@@ -523,19 +523,37 @@ export const GOOGLE_PENDING_SESSION_ID = "pending-google-connection";
 export async function restoreGoogleSignInConnection(tokens, owner, { fetchImpl = globalThis.fetch } = {}) {
   if (!owner?.memoryOwnerId || !tokens?.access_token || !verifiedGrantIdentity(tokens))
     throw new GoogleDriveError("Google връзката не може да бъде потвърдена.", 409, "GOOGLE_ACCOUNT_MISMATCH");
-  let previousId = await latestMainSessionFor(owner, {
-    allowLegacy: true, subjectKey: grantSubjectKey(tokens),
-  });
-  if (!previousId && !(await consentState(googleAccountKey(owner.memoryOwnerId)))?.entries[grantSubjectKey(tokens)]) {
-    // A prior explicit denial for this same verified Google subject may
-    // be replaced by a later explicit sign-in grant. Do not select or use
-    // another account merely because the subject has no operational token.
-    const other = await latestMainSessionFor(owner);
-    const candidate = other ? await loadSession(other) : null;
-    if (candidate && verifiedGrantIdentity(candidate) && !sameVerifiedGrant(candidate, tokens))
-      throw new GoogleDriveError("Избери същия Google профил, с който е свързан NovariumAI.", 409, "GOOGLE_ACCOUNT_MISMATCH");
-  }
+  const subjectKey = grantSubjectKey(tokens);
+  const accountKey = googleAccountKey(owner.memoryOwnerId);
   const store = resolvePersistenceBackend() === "firestore" ? getFirestoreSessionStore() : null;
+  const previousId = await latestMainSessionFor(owner, {
+    allowLegacy: true, subjectKey,
+  });
+  let missingSelected = null;
+  const state = !previousId ? await consentState(accountKey) : null;
+  if (!previousId && !state?.entries[subjectKey]) {
+    // A rejected exact owner connector grant may have been deleted, leaving
+    // another browser account as the only surviving grant. The prior explicit
+    // owner selection of the same verified subject is evidence of identity,
+    // not authority to use its dead grant or silently choose the replacement.
+    const choice = state?.connectorChoice;
+    if (store && owner.role === "owner" && owner.memoryOwnerId === (process.env.MEMORY_OWNER_ID || "primary-user") &&
+        state?.updateTime && choice?.state === "selected" && choice.subjectKey === subjectKey) {
+      const report = await connectorGrantReport(store, choice.sessionId, accountKey, state, subjectKey);
+      if (report.state === "unknown") throw new GoogleDriveError(
+        "Google връзката временно не може да бъде проверена.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+      if (report.state === "missing") missingSelected = { stateVersion: state.updateTime, sessionId: choice.sessionId };
+    }
+    if (!missingSelected) {
+      // A prior explicit denial for this same verified Google subject may
+      // be replaced by a later explicit sign-in grant. Do not select or use
+      // another account merely because the subject has no operational token.
+      const other = await latestMainSessionFor(owner);
+      const candidate = other ? await loadSession(other) : null;
+      if (candidate && verifiedGrantIdentity(candidate) && !sameVerifiedGrant(candidate, tokens))
+        throw new GoogleDriveError("Избери същия Google профил, с който е свързан NovariumAI.", 409, "GOOGLE_ACCOUNT_MISMATCH");
+    }
+  }
   const priorVersion = previousId && typeof store?.getVersion === "function" ? await store.getVersion(previousId) : null;
   const previous = priorVersion ? decryptGoogleSession(priorVersion.payload)
     : previousId ? await loadSessionWithLink(previousId) : null;
@@ -567,7 +585,8 @@ export async function restoreGoogleSignInConnection(tokens, owner, { fetchImpl =
   // Even an identity-only grant must fence older broader credentials. It
   // does not become an operational tool connection.
   const id = await createSession({ ...tokens, scope: String(tokens.scope || "") }, owner, {
-    establishFence: partial,
+    establishFence: partial || Boolean(missingSelected),
+    missingSelected,
     previousId,
     previousVersion: priorVersion?.updateTime,
   });
@@ -1067,7 +1086,7 @@ export async function googleConnectionFor(id, owner) {
   }
   if (!sessionOwnedBy(session, owner) || session.accountKey !== googleAccountKey(owner.memoryOwnerId) ||
       !verifiedGrantIdentity(session) || !session.access_token || !hasGoogleDataScope(session.scope) || !(await activeConsentGrant(id, session)) ||
-      (!session.refresh_token && !(session.expiresAt > Date.now()))) return null;
+      (!storedRefreshToken(session) && !(session.expiresAt > Date.now()))) return null;
   // A legacy cookie is proof of no additional permission: only this exact
   // already-owned encrypted row may be indexed. No global migration scan.
   if (version && !version.payload.accountKey)
@@ -1080,7 +1099,7 @@ export async function googleConnectionFor(id, owner) {
 export async function createSession(
   tokens,
   owner = null,
-  { saveOnly = false, linkedKind = "", establishFence = false, previousId = null, previousVersion = null } = {},
+  { saveOnly = false, linkedKind = "", establishFence = false, previousId = null, previousVersion = null, missingSelected = null } = {},
 ) {
   const kind = GOOGLE_LINKED_EXTRAS.includes(linkedKind) ? linkedKind : saveOnly ? "save" : "";
   // A new connection is found at once by the account's other browsers.
@@ -1104,6 +1123,15 @@ export async function createSession(
   try {
     const subjectKey = !kind && grantSubjectKey(session);
     const state = subjectKey ? await consentState(session.accountKey) : null;
+    // If the earlier sign-in lookup relied on a missing selected grant,
+    // atomically fence the fresh consent against that exact owner selection.
+    // A concurrent switch/revoke aborts rather than using a stale selection.
+    if (missingSelected && (resolvePersistenceBackend() !== "firestore" || owner?.role !== "owner" ||
+        owner.memoryOwnerId !== (process.env.MEMORY_OWNER_ID || "primary-user") || !establishFence ||
+        !missingSelected.stateVersion || state?.updateTime !== missingSelected.stateVersion ||
+        state?.connectorChoice?.state !== "selected" || state.connectorChoice.subjectKey !== subjectKey ||
+        state.connectorChoice.sessionId !== missingSelected.sessionId))
+      throw new Error("OAuth recovery selection changed");
     const needsFence = Boolean(subjectKey && session.accountKey && (establishFence || state?.entries[subjectKey]));
     if (establishFence && !needsFence)
       throw new Error("Missing verified OAuth consent identity");
@@ -1289,7 +1317,7 @@ async function refreshSessionOnce(id, fetchImpl = fetch, force = false) {
       "NOT_CONNECTED",
     );
   if (!force && session.expiresAt > Date.now() + 60_000) return session.access_token;
-  if (!session.refresh_token) {
+  if (!storedRefreshToken(session)) {
     sessions.delete(id);
     throw new GoogleDriveError(
       "Google връзката е изтекла. Свържи я отново.",
@@ -1298,30 +1326,38 @@ async function refreshSessionOnce(id, fetchImpl = fetch, force = false) {
     );
   }
   const { clientId, clientSecret } = configuration();
-  const response = await fetchImpl(GOOGLE_TOKEN_URL, {
-    method: "POST",
-    signal: AbortSignal.timeout(10_000),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      refresh_token: session.refresh_token,
-      client_id: clientId,
-      client_secret: clientSecret,
-      grant_type: "refresh_token",
-    }),
-  });
+  let response;
+  try {
+    response = await fetchImpl(GOOGLE_TOKEN_URL, {
+      method: "POST",
+      signal: AbortSignal.timeout(10_000),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        refresh_token: session.refresh_token,
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: "refresh_token",
+      }),
+    });
+  } catch {
+    // A transport failure says nothing about the lifetime of the grant.
+    // Keep it intact and do not replay this request or ask for new consent.
+    throw new GoogleDriveError(
+      "Google временно не може да обнови връзката. Опитай отново по-късно.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+  }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || !data.access_token) {
-    const safeError = String(data?.error || "").replace(/[^a-z0-9_.-]/giu, "").slice(0, 48);
+  if (!response.ok || typeof data?.access_token !== "string" || !data.access_token.trim()) {
+    const safeError = ["invalid_grant", "invalid_client", "invalid_request", "unauthorized_client", "unsupported_grant_type", "invalid_scope", "temporarily_unavailable", "server_error"].includes(data?.error)
+      ? data.error : "unknown";
     console.warn("[Google session] Token refresh rejected", {
       status: response.status,
-      error: safeError || "unknown",
+      error: safeError,
     });
-    sessions.delete(id);
-    // When Google permanently rejects the refresh token (e.g. revoked or 7-day
-    // Testing-mode expiry -> invalid_grant), remove the dead session from
-    // Firestore too so future reloads stop hitting REFRESH_FAILED 401 forever
-    // and can cleanly fall back to a newer connection or reconnect prompt.
-    if (safeError === "invalid_grant") {
+    // Only Google's explicit rejection of this exact grant proves that a new
+    // authorization is required. Other provider failures (including rate
+    // limits or outages) must not discard the grant or imply lost consent.
+    if (!response.ok && safeError === "invalid_grant") {
+      sessions.delete(id);
       if (version) {
         try {
           await store.deleteVersion(id, version.updateTime);
@@ -1329,15 +1365,14 @@ async function refreshSessionOnce(id, fetchImpl = fetch, force = false) {
           throw new GoogleDriveError("Google връзката бе променена. Опитай отново.", 503, "GOOGLE_SESSION_PERSISTENCE_FAILED");
         }
       } else await deleteStoredSession(id).catch(() => {});
-    }
-    if (force && safeError !== "invalid_grant")
       throw new GoogleDriveError(
-        "Google връзката временно не може да бъде проверена.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+        "Google отхвърли запазеното разрешение. Свържи отново същия Google профил.",
+        401,
+        "REFRESH_FAILED",
+      );
+    }
     throw new GoogleDriveError(
-      "Google връзката е изтекла. Свържи я отново.",
-      401,
-      "REFRESH_FAILED",
-    );
+      "Google временно не може да обнови връзката. Опитай отново по-късно.", 503, "GOOGLE_RESTORE_INCOMPLETE");
   }
   if (Object.hasOwn(data, "id_token") && !sameVerifiedGrant(session, { id_token: data.id_token }))
     throw new GoogleDriveError("Google профилът не съвпада.", 409, "GOOGLE_ACCOUNT_MISMATCH");

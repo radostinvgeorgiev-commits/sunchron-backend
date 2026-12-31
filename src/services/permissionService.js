@@ -61,6 +61,12 @@ const POLICY = Object.freeze({
     reason:
       "Само изрично посочена съществуваща задача се възлага на Claude Code в акаунта на собственика; само четене, без merge и deploy.",
   }),
+  "codex.agent.assignment": Object.freeze({
+    decision: "allow",
+    risk: "medium",
+    reason:
+      "Само изрично посочена съществуваща задача се възлага на Codex Cloud в акаунта на собственика; само четене, без merge и deploy.",
+  }),
   "code.execute.read": Object.freeze({
     decision: "allow",
     risk: "medium",

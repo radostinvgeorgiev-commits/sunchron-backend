@@ -1,28 +1,27 @@
-import {
-  createHash,
-  createHmac,
-  randomUUID,
-  timingSafeEqual,
-} from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 
-import { claudeAgentTaskIntent } from "./claudeAgentIntent.js";
-import { buildCognitiveMemoryMetadata } from "./cognitiveMemoryRecord.js";
-import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
 import {
-  createFirestoreMcpOAuthStore,
-  isFirestoreWriteConflict,
-} from "./firestoreMcpOAuthStore.js";
-import { createFirestoreMemoryStore } from "./firestoreMemoryStore.js";
-import { createFirestoreTaskRunStore } from "./firestoreTaskRunStore.js";
-import { createFirestoreTaskStore } from "./firestoreTaskStore.js";
+  agentChatMessage,
+  agentResultOperations,
+  agentRunIdFor,
+  AGENT_SECRET_PATTERN as SECRET_PATTERN,
+  CLAUDE_RUN_KIND,
+  mayStartAgain,
+  openAgentStores,
+  readAssignableTask,
+  recordAgentStart,
+  reserveAgentRun,
+  watchAgentRun,
+  withAgentCheckpoint,
+} from "./agentRunCore.js";
+import { claudeAgentTaskIntent } from "./claudeAgentIntent.js";
+import { isFirestoreWriteConflict } from "./firestoreMcpOAuthStore.js";
 import {
   isClaudeClientId,
   MCP_AGENT_RESULT_SCOPE,
   MCP_READ_SCOPE,
 } from "./mcpOAuthService.js";
 import { executeAuditedWriteAction, isAuditSafetyError } from "./permissionService.js";
-import { ASSISTANT_RELAY_TASK_TYPE } from "./taskManagementService.js";
-import { newTaskRunDocument, ownerHash } from "./taskRunService.js";
 
 // Hands one existing NovariumAI task to a real Claude Code cloud session on
 // the owner's own claude.ai plan (no Anthropic Messages API call, no model
@@ -35,15 +34,13 @@ import { newTaskRunDocument, ownerHash } from "./taskRunService.js";
 // of them wins the create/compare-and-set before the start request is sent.
 export const CLAUDE_AGENT_CAPABILITY = "code.claude-agent-task";
 export const CLAUDE_AGENT_ACTION = "claude.agent.assignment";
-export const CLAUDE_AGENT_RUN_MODE = "claude-agent";
+export const CLAUDE_AGENT_RUN_MODE = CLAUDE_RUN_KIND.mode;
 
 const SOURCE = "claude-agent";
 const FIRE_ORIGIN = "https://api.anthropic.com";
 const API_VERSION = "2023-06-01";
 const BETA = "experimental-cc-routine-2026-04-01";
 const MAX_ATTEMPTS = 3;
-const MAX_NOTES = 50;
-const MAX_CHECKPOINTS = 100;
 // How long a session waits for the start answer to be saved before its own
 // report of the session number is accepted.
 const START_ANSWER_MS = 60_000;
@@ -54,8 +51,6 @@ const TASK_ID = /^task-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const RUN_ID = /^run-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u;
 const TICKET = /^[a-f0-9]{64}$/u;
 const SESSION_ID = /^(?:session|cse)_([A-Za-z0-9]{8,80})$/u;
-const SECRET_PATTERN =
-  /(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AIza[\w-]{20,}|ya29\.[\w-]{20,})|(?:password|парола|api[\s_-]*key|secret|токен|token)\s*[:=]\s*\S+)/iu;
 export class ClaudeAgentError extends Error {
   constructor(message, status = 502, code = "CLAUDE_AGENT_ERROR") {
     super(message);
@@ -64,6 +59,12 @@ export class ClaudeAgentError extends Error {
     this.code = code;
   }
 }
+
+const KIND = Object.freeze({
+  ...CLAUDE_RUN_KIND,
+  error: (message, status, suffix) =>
+    new ClaudeAgentError(message, status, `CLAUDE_AGENT_${suffix}`),
+});
 
 function requireOwner(role, ownerId) {
   if (role !== "owner" || typeof ownerId !== "string" || !ownerId.trim()) {
@@ -131,100 +132,15 @@ function sameTicket(left, right) {
   return timingSafeEqual(Buffer.from(left, "hex"), Buffer.from(right, "hex"));
 }
 
-function runIdFor(ownerId, taskId) {
-  const hex = createHash("sha256")
-    .update(["claude-agent-run-v1", ownerId, taskId].join("\0"))
-    .digest("hex");
-  return `run-${[hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join("-")}`;
-}
+const runIdFor = (ownerId, taskId) => agentRunIdFor(KIND, ownerId, taskId);
 
 function sessionUrl(sessionId) {
   return `https://claude.ai/code/${sessionId}`;
 }
 
-// The existing task, run, conversation and grant collections in one database,
-// so that one commit can cover all of them.
-function openStores(env, documentStore) {
-  const db = documentStore || createFirestoreDocumentStore({ env });
-  const options = { env, documentStore: db };
-  const collections = {
-    tasks: createFirestoreTaskStore(options).collection,
-    runs: createFirestoreTaskRunStore(options).collection,
-    messages: createFirestoreMemoryStore(options).conversationCollection,
-    grants: createFirestoreMcpOAuthStore(options).grantCollection,
-  };
-  const read = (collection, id) =>
-    db.get(collection, id, { includeMetadata: true });
-  return {
-    collections,
-    commit: (operations) => db.commitOperations(operations),
-    async task(ownerId, taskId) {
-      const row = await read(collections.tasks, taskId);
-      if (
-        !row ||
-        row.data?.ownerHash !== ownerHash(ownerId) ||
-        row.data.type === ASSISTANT_RELAY_TASK_TYPE
-      ) {
-        throw new ClaudeAgentError(
-          "Задачата не е намерена. Не създавам нова.",
-          404,
-          "CLAUDE_AGENT_TASK_NOT_FOUND",
-        );
-      }
-      return row;
-    },
-    async run(ownerId, taskId, runId = runIdFor(ownerId, taskId)) {
-      const row = await read(collections.runs, runId);
-      if (!row) return null;
-      if (
-        row.data?.ownerHash !== ownerHash(ownerId) ||
-        row.data.mode !== CLAUDE_AGENT_RUN_MODE ||
-        row.data.claudeAgent?.taskId !== taskId
-      ) {
-        throw new ClaudeAgentError(
-          "Изпълнението не съответства на задачата.",
-          409,
-          "CLAUDE_AGENT_RUN_MISMATCH",
-        );
-      }
-      return row;
-    },
-    watchRun: (runId, onRow, onError) => db.watch(collections.runs, runId, onRow, onError),
-    grant: (grantId) => read(collections.grants, grantId),
-    ownerGrants: (ownerId) =>
-      db.queryEqual(collections.grants, "memoryOwnerId", ownerId, 1_000, {
-        includeMetadata: true,
-      }),
-  };
-}
-
-function withCheckpoint(data, { at, status, message, source, agent, ...changes }) {
-  return {
-    ...data,
-    ...changes,
-    status,
-    claudeAgent: { ...data.claudeAgent, ...agent },
-    steps: data.steps.map((step) => ({
-      ...step,
-      status: status === "completed" ? "completed" : status === "running" ? "running" : step.status,
-    })),
-    checkpoints: [
-      ...data.checkpoints,
-      { at, status, stepIndex: 0, stepKey: data.stepKey, message, source },
-    ].slice(-MAX_CHECKPOINTS),
-    updatedAt: at,
-  };
-}
-
 // Answers after which a session may exist. A reached limit is one of them:
 // nothing documents that it is always answered before a session is made.
 const UNCLEAR_STARTS = new Set(["CLAUDE_AGENT_START_UNCERTAIN", "CLAUDE_AGENT_LIMIT"]);
-
-// Only a definite refusal by Claude or the owner's own stop frees the task.
-// An unknown start stays locked however much time passes.
-function mayStartAgain({ data }) {
-  return data.status === "cancelled" || data.claudeAgent.state === "refused";
-}
 
 function receiptFor(row, extra = {}) {
   const { taskId, state, agentSessionId, result } = row.data.claudeAgent;
@@ -239,18 +155,6 @@ function receiptFor(row, extra = {}) {
     ...(result ? { result } : {}),
     ...extra,
   });
-}
-
-// Only the title and the note written together with the task are the
-// assignment. Later notes may hold other work and are not sent.
-function assignmentFor(task) {
-  const first = (Array.isArray(task.notes) ? task.notes : [])[0];
-  return [
-    `Задание: ${task.title}`,
-    ...(first?.text && first.createdAt === task.createdAt
-      ? [`Бележка: ${first.text}`]
-      : []),
-  ].join("\n");
 }
 
 async function fire({ routineId, token }, text, fetchImpl) {
@@ -326,22 +230,7 @@ function verifyGrant(stores, row) {
 // The task, its text and the connection that will carry the result, as they
 // are right now. The versions read here are re-checked when the start is saved.
 async function readyToStart(stores, { ownerId, taskId, now }) {
-  const task = await stores.task(ownerId, taskId);
-  if (["completed", "cancelled"].includes(task.data.status)) {
-    throw new ClaudeAgentError(
-      "Задачата вече е приключена.",
-      409,
-      "CLAUDE_AGENT_TASK_CLOSED",
-    );
-  }
-  const assignment = assignmentFor(task.data);
-  if (SECRET_PATTERN.test(assignment)) {
-    throw new ClaudeAgentError(
-      "Задачата прилича на съдържание с тайна или ключ. Не я изпращам.",
-      400,
-      "CLAUDE_AGENT_SECRET_BLOCKED",
-    );
-  }
+  const ready = await readAssignableTask(stores, KIND, { ownerId, taskId });
   const grant = (await stores.ownerGrants(ownerId)).find(({ data }) =>
     mayReturnResult(data, ownerId, now),
   );
@@ -352,122 +241,7 @@ async function readyToStart(stores, { ownerId, taskId, now }) {
       "CLAUDE_AGENT_RETURN_NOT_CONNECTED",
     );
   }
-  return {
-    task,
-    assignment,
-    checks: [
-      {
-        type: "verify",
-        collection: stores.collections.tasks,
-        id: taskId,
-        updateTime: task.updateTime,
-      },
-      verifyGrant(stores, grant),
-    ],
-  };
-}
-
-async function reserve(stores, { ownerId, taskId, sessionId, runId, now }) {
-  for (let attempt = 1; ; attempt += 1) {
-    const current = await stores.run(ownerId, taskId);
-    if (current && !mayStartAgain(current)) return { row: current, won: false };
-    const { task, assignment, checks } = await readyToStart(stores, {
-      ownerId,
-      taskId,
-      now,
-    });
-    const at = new Date(now()).toISOString();
-    const attemptId = randomUUID();
-    const agent = { taskId, attemptId, state: "reserved", reservedAt: at };
-    const base =
-      current?.data ||
-      newTaskRunDocument(
-        {
-          ownerId,
-          sessionId,
-          projectId: task.data.projectId || "",
-          title: task.data.title,
-          mode: CLAUDE_AGENT_RUN_MODE,
-          steps: [{ stepKey: taskId, title: task.data.title }],
-        },
-        { now: () => at, createId: () => runId.slice("run-".length) },
-      );
-    const data = withCheckpoint(
-      {
-        ...base,
-        title: `Claude агент: ${task.data.title}`.slice(0, 240),
-        steps: [{ ...base.steps[0], title: task.data.title }],
-        claudeAgent: {},
-      },
-      {
-        at,
-        status: "running",
-        message: "Задачата е запазена за един старт на Claude агент.",
-        source: "orchestrator",
-        agent,
-        sessionId: sessionId || base.sessionId || "",
-        nextAction: "Чакам резултата от Claude сесията.",
-      },
-    );
-    try {
-      await stores.commit([
-        ...checks,
-        {
-          type: "set",
-          collection: stores.collections.runs,
-          id: runId,
-          data,
-          ...(current ? { updateTime: current.updateTime } : { createOnly: true }),
-        },
-      ]);
-      return { row: { id: runId, data }, assignment, won: true };
-    } catch (error) {
-      // The answer of the write may be lost although it was saved. The own
-      // attempt id tells whose reservation is there; nothing was started yet.
-      const saved = await stores.run(ownerId, taskId).catch(() => null);
-      if (saved?.data.claudeAgent.attemptId === attemptId)
-        return { row: saved, assignment, won: true };
-      if (!isFirestoreWriteConflict(error) || attempt >= MAX_ATTEMPTS) {
-        throw new ClaudeAgentError(
-          "Стартът не можа да бъде запазен. Claude не е пускан.",
-          503,
-          "CLAUDE_AGENT_RESERVATION_FAILED",
-        );
-      }
-    }
-  }
-}
-
-// Saves what is known about the start. Returns the saved run, or null when it
-// could not be saved or the attempt is no longer the current one.
-async function recordStart(stores, { ownerId, taskId, attemptId, now }, change) {
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-    try {
-      const row = await stores.run(ownerId, taskId);
-      const agent = row?.data.claudeAgent;
-      if (agent?.attemptId !== attemptId || row.data.status === "cancelled")
-        return null;
-      // Already saved by an earlier try, or the session was faster.
-      if (agent.state !== "reserved") return row;
-      const data = withCheckpoint(row.data, {
-        at: new Date(now()).toISOString(),
-        ...change,
-      });
-      await stores.commit([
-        {
-          type: "set",
-          collection: stores.collections.runs,
-          id: row.id,
-          data,
-          updateTime: row.updateTime,
-        },
-      ]);
-      return { ...row, data };
-    } catch {
-      // Read again: the reservation itself keeps the task locked meanwhile.
-    }
-  }
-  return null;
+  return { ...ready, checks: [...ready.checks, verifyGrant(stores, grant)] };
 }
 
 export async function dispatchClaudeAgentTask(
@@ -491,10 +265,10 @@ export async function dispatchClaudeAgentTask(
   }
   const config = configuration(env);
   const { taskId } = intent;
-  const stores = openStores(env, documentStore);
+  const stores = openAgentStores(KIND, { env, documentStore });
   await stores.task(ownerId, taskId);
   const existing = await stores.run(ownerId, taskId);
-  if (existing && !mayStartAgain(existing))
+  if (existing && !mayStartAgain(KIND, existing))
     return receiptFor(existing, { repeated: true });
   // Checked before anything is written; the reservation checks it again.
   await readyToStart(stores, { ownerId, taskId, now });
@@ -509,12 +283,13 @@ export async function dispatchClaudeAgentTask(
     auditDecision: "allowed",
     execute: async () => {
       const runId = runIdFor(ownerId, taskId);
-      const { row, assignment, won } = await reserve(stores, {
+      const { row, assignment, won } = await reserveAgentRun(stores, KIND, {
         ownerId,
         taskId,
         sessionId,
         runId,
         now,
+        ready: () => readyToStart(stores, { ownerId, taskId, now }),
       });
       if (!won) return receiptFor(row, { repeated: true });
       const { attemptId } = row.data.claudeAgent;
@@ -531,7 +306,7 @@ export async function dispatchClaudeAgentTask(
         const uncertain = UNCLEAR_STARTS.has(error.code);
         // Its result may still come: the open conversation waits for it.
         if (uncertain) error.runId = runId;
-        await recordStart(stores, own, {
+        await recordAgentStart(stores, KIND, own, {
           status: uncertain ? "running" : "failed",
           message: error.message,
           source: "orchestrator",
@@ -539,7 +314,7 @@ export async function dispatchClaudeAgentTask(
         });
         throw error;
       }
-      const saved = await recordStart(stores, own, {
+      const saved = await recordAgentStart(stores, KIND, own, {
         status: "running",
         message: `Claude Code започна работа: ${agentSessionId}`,
         source: SOURCE,
@@ -659,72 +434,26 @@ async function activeGrant(stores, identity, now) {
   return verifyGrant(stores, { ...row, id: identity.grantId });
 }
 
-const resultMessageId = (attemptId) => `claude-agent-${attemptId}`;
-
-// What an open conversation may know about its run: the state and, at the end,
-// which saved message holds the result. Null for anyone else's run or another
-// conversation, checked again at every change.
-function runStateFor(row, { ownerId, sessionId }) {
-  const run = row?.data;
-  if (
-    run?.ownerHash !== ownerHash(ownerId) ||
-    run.sessionId !== sessionId ||
-    run.mode !== CLAUDE_AGENT_RUN_MODE ||
-    !run.claudeAgent
-  )
-    return null;
-  const { state, attemptId } = run.claudeAgent;
-  if (state === "completed") return { state, ended: true, messageId: resultMessageId(attemptId) };
-  return { state: run.status === "cancelled" ? "cancelled" : state, ended: mayStartAgain(row) };
-}
-
-// Calls onState with the current state and then with each change. Returns
-// the function that stops it.
-export function watchClaudeAgentRun(
-  { ownerId, sessionId, runId } = {},
-  onState,
-  onError,
-  { env = process.env, documentStore } = {},
-) {
-  if (!ownerId || !sessionId || typeof sessionId !== "string" || !RUN_ID.test(runId || "")) {
-    onState(null);
-    return () => {};
-  }
-  return openStores(env, documentStore).watchRun(
-    runId,
-    (row) => onState(runStateFor(row, { ownerId, sessionId })),
-    onError,
-  );
-}
+// Kept under its own name for the page route and the two-server check.
+export const watchClaudeAgentRun = watchAgentRun;
 
 function resultMessage({ ownerId, run, agentSessionId, attemptId, text, at }) {
-  const { sessionId } = run.data;
-  return {
-    id: resultMessageId(attemptId),
-    data: {
-      ownerId,
-      sessionId,
-      role: "assistant",
-      content: [
-        `Claude Code агентът върна резултат по „${run.data.steps[0].title}“:`,
-        "",
-        text,
-        "",
-        `Задача: ${run.data.claudeAgent.taskId}`,
-        `Изпълнение: ${run.id}`,
-        `Сесия: ${sessionUrl(agentSessionId)}`,
-        "Това е отговорът на агента. NovariumAI не е проверил съдържанието му.",
-      ].join("\n"),
-      source: SOURCE,
-      createdAt: at,
-      ...buildCognitiveMemoryMetadata({
-        recordType: "conversation",
-        source: SOURCE,
-        externalData: true,
-        sourceRefs: [{ type: "conversation", id: sessionId }],
-      }),
-    },
-  };
+  return agentChatMessage(KIND, {
+    ownerId,
+    run,
+    attemptId,
+    at,
+    content: [
+      `Claude Code агентът върна резултат по „${run.data.steps[0].title}“:`,
+      "",
+      text,
+      "",
+      `Задача: ${run.data.claudeAgent.taskId}`,
+      `Изпълнение: ${run.id}`,
+      `Сесия: ${sessionUrl(agentSessionId)}`,
+      "Това е отговорът на агента. NovariumAI не е проверил съдържанието му.",
+    ].join("\n"),
+  });
 }
 
 // Called by the Claude session itself through the owner's MCP connector. The
@@ -779,7 +508,7 @@ export async function completeClaudeAgentTask(
       "CLAUDE_AGENT_SECRET_BLOCKED",
     );
   }
-  const stores = openStores(env, documentStore);
+  const stores = openAgentStores(KIND, { env, documentStore });
   const answer = (row, repeated) =>
     Object.freeze({
       status: "completed",
@@ -797,7 +526,7 @@ export async function completeClaudeAgentTask(
     if (
       !agent ||
       !sameTicket(ticket, ticketFor(token, ownerId, taskId, { runId, attemptId: agent.attemptId })) ||
-      mayStartAgain(row) ||
+      mayStartAgain(KIND, row) ||
       (agent.agentSessionId && agent.agentSessionId !== agentSessionId)
     )
       throw denied();
@@ -819,7 +548,7 @@ export async function completeClaudeAgentTask(
     const task = await stores.task(ownerId, taskId);
     const at = new Date(now()).toISOString();
     const known = Boolean(agent.agentSessionId);
-    const data = withCheckpoint(run.data, {
+    const data = withAgentCheckpoint(KIND, run.data, {
       at,
       status: "completed",
       message: text,
@@ -853,27 +582,15 @@ export async function completeClaudeAgentTask(
     try {
       await stores.commit([
         verify,
-        { type: "set", collection: stores.collections.runs, id: runId, data, updateTime: run.updateTime },
-        {
-          type: "set",
-          collection: stores.collections.tasks,
-          id: taskId,
-          data: {
-            ...task.data,
-            notes: [
-              ...(Array.isArray(task.data.notes) ? task.data.notes : []),
-              {
-                text: `Резултат от Claude агент (${agentSessionId}): ${text.replace(/\s*\n\s*/gu, " ")}`,
-                createdAt: at,
-              },
-            ].slice(-MAX_NOTES),
-            updatedAt: at,
-          },
-          updateTime: task.updateTime,
-        },
-        ...(message
-          ? [{ type: "set", collection: stores.collections.messages, ...message, createOnly: true }]
-          : []),
+        ...agentResultOperations(stores, {
+          run,
+          runData: data,
+          taskId,
+          task,
+          note: `Резултат от Claude агент (${agentSessionId}): ${text.replace(/\s*\n\s*/gu, " ")}`,
+          message,
+          at,
+        }),
       ]);
       return answer({ data }, false);
     } catch (error) {

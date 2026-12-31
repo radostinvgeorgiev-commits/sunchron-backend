@@ -246,6 +246,21 @@ export function registerCoreTools() {
       healthStatus: "unavailable",
     },
     {
+      id: "codex-cloud-agent",
+      provider: "openai",
+      name: "Codex Cloud Agent",
+      version: "1.0.0",
+      category: "code",
+      capabilities: ["code.codex-agent-task"],
+      permissions: ["codex.agent.assignment"],
+      capabilityPermissions: {
+        "code.codex-agent-task": "codex.agent.assignment",
+      },
+      enabled: true,
+      requiresConfirmation: false,
+      healthStatus: "unavailable",
+    },
+    {
       id: "github-confirmed-write",
       provider: "github",
       name: "GitHub Confirmed Write",

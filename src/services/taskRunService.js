@@ -597,7 +597,9 @@ export async function recordTaskRunCheckpoint(
     message:
       effectiveStatus === "cancelled" && current.claudeAgent
         ? "Задачата е освободена само тук. Сесията в Claude може още да работи; спира се от claude.ai/code."
-        : effectiveMessage,
+        : effectiveStatus === "cancelled" && current.codexAgent
+          ? "Задачата е освободена само тук. Работата в Codex може още да продължава; провери в chatgpt.com/codex."
+          : effectiveMessage,
     source,
     stepKey: cleanStepKey,
   });
@@ -830,7 +832,7 @@ export async function recordTaskRunCheckpoint(
   // A reserved agent run is a lock: a stop or pause must not overwrite a
   // result that arrived in the meantime.
   await saveTaskRun(id, updated, env, {
-    ...(current.claudeAgent && updateTime ? { updateTime } : {}),
+    ...((current.claudeAgent || current.codexAgent) && updateTime ? { updateTime } : {}),
   });
   return taskRunFromData(id, updated);
 }

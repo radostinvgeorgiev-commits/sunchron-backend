@@ -629,6 +629,7 @@ async function showWelcomeMessage() {
 // message once. Listening only reads; it never starts the agent.
 const AGENT_WAIT_MS = 30 * 60_000;
 const agentRuns = new Map();
+const AGENT_RUN_MODES = ["claude-agent", "codex-agent"];
 const shownAgentMessages = new Set();
 
 function stopAgentRuns() {
@@ -716,7 +717,7 @@ async function followUnfinishedAgentRuns(sessionId, newest) {
     if (state.sessionId !== sessionId) return;
     const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
     for (const run of Array.isArray(items) ? items : []) {
-      if (run.mode !== "claude-agent" || run.sessionId !== sessionId) continue;
+      if (!AGENT_RUN_MODES.includes(run.mode) || run.sessionId !== sessionId) continue;
       if (run.status === "completed" ? newest && run.updatedAt > newest : run.status === "running" && run.updatedAt > dayAgo)
         followAgentRun(run.id);
     }
@@ -757,7 +758,7 @@ async function restoreConversation() {
     if (state.sessionId !== sessionId) return;
     const items = Array.isArray(data.items) ? data.items : [];
     if (state.authenticatedUser?.role === "owner") {
-      for (const { id } of items) if (id?.startsWith("claude-agent-")) shownAgentMessages.add(id);
+      for (const { id } of items) if (AGENT_RUN_MODES.some((mode) => id?.startsWith(`${mode}-`))) shownAgentMessages.add(id);
       void followUnfinishedAgentRuns(sessionId, items.at(-1)?.createdAt);
     }
     if (items.length === 0) {
@@ -4885,7 +4886,7 @@ function renderTaskRuns(items) {
     for (const [action, label, enabled] of [
       ["pause", "Пауза", canPause],
       ["resume", "Продължи", canResume],
-      ["cancel", run.mode === "claude-agent" ? "Освободи" : "Спри", canCancel],
+      ["cancel", AGENT_RUN_MODES.includes(run.mode) ? "Освободи" : "Спри", canCancel],
     ]) {
       if (!enabled) continue;
       const button = document.createElement("button");
@@ -4895,10 +4896,12 @@ function renderTaskRuns(items) {
       button.textContent = label;
       actions.appendChild(button);
     }
-    if (run.mode === "claude-agent" && canCancel) {
+    if (AGENT_RUN_MODES.includes(run.mode) && canCancel) {
       const warning = document.createElement("small");
       warning.textContent = chatText(
-        "„Освободи“ не спира сесията в Claude. Спри я първо в claude.ai/code, иначе при ново възлагане може да работят две.",
+        run.mode === "codex-agent"
+          ? "„Освободи“ не спира работата в Codex. Провери първо в chatgpt.com/codex, иначе при ново възлагане може да работят две."
+          : "„Освободи“ не спира сесията в Claude. Спри я първо в claude.ai/code, иначе при ново възлагане може да работят две.",
       );
       item.appendChild(warning);
     }

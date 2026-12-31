@@ -513,3 +513,30 @@ test("real REST consent tombstone update is compare-and-swap protected", async (
   await assert.rejects(store.updateConsentState("a".repeat(32),{["b".repeat(64)]:"revoked-consent-fence"},"2026-12-27T18:00:00Z"));
   assert.equal(calls,1);
 });
+
+test("absence check requires explicit missing in the transaction", async () => {
+  for (const mode of ["missing", "found", "omitted"]) {
+    const calls = [];
+    const fetchImpl = async (url, options) => {
+      if (String(url).includes("metadata.google.internal")) return jsonResponse({ access_token: "runtime-token", expires_in: 3600 });
+      const method = String(url).split(":").at(-1);
+      calls.push(method);
+      if (method === "beginTransaction") return jsonResponse({ transaction: "TX" });
+      if (method === "batchGet") {
+        const { documents: [name], transaction } = JSON.parse(options.body);
+        assert.equal(transaction, "TX");
+        if (mode === "missing") return jsonResponse([{ missing: name }]);
+        return jsonResponse(mode === "found" ? [{ found: { name, updateTime: "version" } }] : []);
+      }
+      return jsonResponse({});
+    };
+    const store = createFirestoreDocumentStore({ env: ENV, fetchImpl });
+    const result = store.commitOperations([
+      { type: "verify", collection: "runs", id: "peer", createOnly: true },
+      { type: "set", collection: "runs", id: "own", data: { active: true } },
+    ]);
+    if (mode === "missing") await result;
+    else await assert.rejects(result, { upstreamErrorStatus: "FAILED_PRECONDITION" });
+    assert.equal(calls.at(-1), mode === "missing" ? "commit" : "rollback");
+  }
+});

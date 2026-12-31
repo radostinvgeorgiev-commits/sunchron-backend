@@ -18,8 +18,8 @@
   се изпрати; файл в отговора се сваля с връзка);
 - Claude Haiku 5.5 за основния разговор по подразбиране (избран в кода);
 - OpenAI, Gemini и Grok като допълнителни AI двигатели при конфигурирани ключове;
-- Claude като водещ кодов изпълнител в owner-controlled branch/PR поток (Codex
-  вече не се използва);
+- Claude като водещ кодов изпълнител в owner-controlled branch/PR поток
+  (правилата за агентите са в `AGENTS.md`);
 - GitHub OAuth за read и защитени branch/commit/PR операции;
 - Google OAuth за Drive, Gmail и Calendar;
 - OAuth-защитен MCP адрес: `https://novariumai.com/mcp`.

@@ -15,6 +15,8 @@ project workflow and safety policy.
 
 - Work from the current `main` in a separate branch and open a Draft PR.
 - Never push directly to `main`, merge your own PR or deploy production.
+  A separate coordinator merges approved work under the conditions in
+  `AGENTS.md` (section „Автономна работа по одобрени задачи“).
 - Keep each task narrow. Preserve unrelated user changes and existing behavior.
 - Do not modify personal memory, Firestore data, NovariumAI architecture,
   production secrets or paid resources unless the issue explicitly requires it.
@@ -40,8 +42,8 @@ project workflow and safety policy.
 - Stay on the current Google Cloud runtime (Cloud Run, Firestore, Identity
   Platform). Do not start or merge a migration to Microsoft/Azure unless the
   owner explicitly opens a dedicated migration task.
-- Copilot acts as the primary coding agent for iterative technical upgrades in
-  focused branch/PR slices: cognitive agent loop, specialist coordination,
+- Claude leads the work and Dot reviews independently. Copilot implements only
+  the tasks assigned to it, in focused branch/PR slices: cognitive agent loop, specialist coordination,
   avatar memory, tool/skill catalog, UI polish, automated tests and cost
   controls (target monthly API budget ~10 USD via `aiSpendService` and
   `publicAiBudget`).

@@ -9,6 +9,7 @@ import {
 } from "node:crypto";
 
 import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
+import { isFirestoreWriteConflict } from "./firestoreMcpOAuthStore.js";
 import { MAKE_MCP_URL, MakeMcpError } from "./makeMcpClient.js";
 
 export const MAKE_CONNECTION_COLLECTION = "synchron-make-connections-v1";
@@ -173,7 +174,7 @@ export async function startMakeConnection(
   const connections = openConnections(env, documentStore);
   const current = await connections.read(ownerId);
   await connections.write(ownerId, {
-    ...current?.data,
+    ...(current?.data.session ? { session: current.data.session } : {}),
     pending: seal(env, ownerId, {
       state,
       verifier,
@@ -182,7 +183,7 @@ export async function startMakeConnection(
       tokenEndpoint: String(endpoints.token),
       expiresAt: now() + PENDING_MS,
     }),
-  });
+  }, current ? { updateTime: current.updateTime } : { createOnly: true });
   const url = new URL(endpoints.authorization);
   for (const [key, value] of Object.entries({
     response_type: "code",
@@ -240,7 +241,21 @@ export async function finishMakeConnection(
   }
   // Used once: a second return with the same state finds nothing.
   const { pending: _used, ...rest } = row.data;
-  await connections.write(ownerId, rest, { updateTime: row.updateTime });
+  const exchangeId = randomBytes(24).toString("base64url");
+  const stale = () => failure("Връзката с Make е променена. Това потвърждение вече не важи.", "MAKE_MCP_STATE_INVALID", 409);
+  const replace = async (data, updateTime) => {
+    if (!updateTime) throw stale();
+    try {
+      await connections.write(ownerId, data, { updateTime });
+    } catch (error) {
+      if (isFirestoreWriteConflict(error)) throw stale();
+      throw error;
+    }
+  };
+  await replace({ ...rest, exchangeId }, row.updateTime);
+  // Pin the consumed attempt before network I/O. Never adopt a later version.
+  const claim = await connections.read(ownerId);
+  if (claim?.data.exchangeId !== exchangeId || !claim.updateTime) throw stale();
   const tokens = await requestTokens(
     fetchImpl,
     pending.tokenEndpoint,
@@ -253,13 +268,13 @@ export async function finishMakeConnection(
     },
     now,
   );
-  await connections.write(ownerId, {
+  await replace({
     session: seal(env, ownerId, {
       ...tokens,
       clientId: pending.clientId,
       tokenEndpoint: pending.tokenEndpoint,
     }),
-  });
+  }, claim.updateTime);
 }
 
 export async function getMakeAccessToken(

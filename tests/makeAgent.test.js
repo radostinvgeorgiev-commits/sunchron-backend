@@ -2,8 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 
+import express from "express";
+import request from "supertest";
+import { createFirestoreTaskRunStore } from "../src/services/firestoreTaskRunStore.js";
+import { cancelTaskRun, setFirestoreTaskRunStoreForTests } from "../src/services/taskRunService.js";
 import { createFirestoreTaskStore } from "../src/services/firestoreTaskStore.js";
-import { createLocalDocumentStore } from "../src/services/localDocumentStore.js";
+import { createLocalDocumentStore, getLocalDocumentStore } from "../src/services/localDocumentStore.js";
 import { makeScenarioTaskIntent } from "../src/services/makeAgentIntent.js";
 import {
   formatMakeScenarioRun,
@@ -11,14 +15,16 @@ import {
   runMakeScenarioTask,
 } from "../src/services/makeAgentService.js";
 import {
+  disconnectMake,
   finishMakeConnection,
   getMakeAccessToken,
   getMakeConnectionStatus,
   MAKE_CONNECTION_COLLECTION,
   startMakeConnection,
 } from "../src/services/makeOAuthService.js";
+import { listAuditEvents } from "../src/services/permissionService.js";
 import { createTaskDraft, listTasks } from "../src/services/taskManagementService.js";
-import { detectCapabilityRequests } from "../src/routes/chat.js";
+import chat, { detectCapabilityRequests } from "../src/routes/chat.js";
 import { resolveCapability } from "../src/tools/capabilityEngine.js";
 
 const env = {
@@ -71,8 +77,7 @@ function makeStub({ call, scope = "scenarios:run", scopes = ["scenarios:run"], t
   return { fetchImpl, requests, calls };
 }
 
-async function world(stubOptions, { connect = true } = {}) {
-  const db = createLocalDocumentStore();
+async function world(stubOptions, { connect = true, db = createLocalDocumentStore() } = {}) {
   const client = createFirestoreTaskStore({ env, documentStore: db });
   const stub = makeStub(stubOptions);
   const options = { env, documentStore: db, fetchImpl: stub.fetchImpl };
@@ -195,4 +200,121 @@ test("a clear refusal by Make frees the task for a new command", async () => {
   const receipt = await w.run();
   assert.equal(receipt.state, "completed");
   assert.equal(receipt.matchesExpected, false);
+});
+
+test("concurrent starts and retries after a local stop never repeat an uncertain Make call", async (t) => {
+  const w = await world({ call: () => { throw new Error("timeout"); } });
+  setFirestoreTaskRunStoreForTests(createFirestoreTaskRunStore({ env, documentStore: w.db }));
+  t.after(() => setFirestoreTaskRunStoreForTests(null));
+  const starts = await Promise.all([w.run(), w.run()]);
+  const first = starts.find((run) => !run.repeated);
+  assert.equal(first.state, "uncertain");
+  assert.equal(w.stub.calls().length, 1);
+  const stopped = await cancelTaskRun({ ownerId, runId: first.runId });
+  assert.equal(stopped.status, "cancelled");
+  for (const result of await Promise.all([w.run(), w.run()])) {
+    assert.equal(result.repeated, true);
+    assert.equal(result.state, "uncertain");
+    assert.equal(result.attemptId, first.attemptId);
+  }
+  assert.equal(w.stub.calls().length, 1);
+  assert.equal((await w.notes()).length, 1);
+});
+
+for (const race of ["disconnect", "reconnect", "disconnect and reconnect"]) {
+  test(`late OAuth callback cannot undo ${race}`, async () => {
+    const w = await world({}, { connect: false });
+    const begin = async () => new URL(await startMakeConnection(ownerId, w.options)).searchParams.get("state");
+    const state = await begin();
+    const entered = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const old = finishMakeConnection(ownerId, { code: "old-code", state }, {
+      ...w.options,
+      fetchImpl: async (...args) => {
+        entered.resolve();
+        await resume.promise;
+        return w.stub.fetchImpl(...args);
+      },
+    });
+    await entered.promise;
+    if (race.includes("disconnect")) await disconnectMake(ownerId, w.options);
+    const next = race.includes("reconnect") ? await begin() : null;
+    const id = createHash("sha256").update(`make-connection-v1\0${ownerId}`).digest("hex");
+    const read = () => w.db.get(MAKE_CONNECTION_COLLECTION, id, { includeMetadata: true });
+    const before = await read();
+    resume.resolve();
+    await assert.rejects(old, { code: "MAKE_MCP_STATE_INVALID" });
+    assert.deepEqual(await read(), before);
+    assert.equal((await getMakeConnectionStatus(ownerId, w.options)).connected, false);
+    if (next) {
+      assert.ok(before.data.pending);
+      assert.ok(!JSON.stringify(before).includes(next));
+      await finishMakeConnection(ownerId, { code: "new-code", state: next }, w.options);
+      assert.equal(await getMakeAccessToken(ownerId, w.options), "access-1");
+      assert.doesNotMatch(JSON.stringify(await read()), /access-1|refresh-1|old-code|new-code/u);
+    } else assert.equal(before, null);
+  });
+}
+
+test("POST /chat refuses members and verifies only a correlated Make result", async (t) => {
+  const settings = { ...env, NODE_ENV: "test", PERSISTENCE_BACKEND: "local", MEMORY_BACKEND: "local", VERTEX_AI_ENABLED: "false" };
+  for (const [key, value] of Object.entries(settings)) {
+    const old = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  }
+  const db = getLocalDocumentStore();
+  setFirestoreTaskRunStoreForTests(createFirestoreTaskRunStore({ env, documentStore: db }));
+  t.after(() => setFirestoreTaskRunStoreForTests(null));
+  const success = await world({}, { db });
+  const slow = await world({ call: () => { throw new Error("timeout"); } }, { db, connect: false });
+  let provider = success.stub;
+  const unexpected = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (String(url) !== "https://mcp.make.com") {
+      unexpected.push(String(url));
+      throw new Error("Unexpected network request");
+    }
+    return provider.fetchImpl(url, options);
+  });
+  const post = (w, role) => request(express().use(express.json(), (req, res, next) => {
+    req.owner = { role, memoryOwnerId: ownerId };
+    next();
+  }, chat)).post("/chat").set("Host", "cloudaicore.com").send({
+    message: w.input.message, sessionId: w.input.sessionId, primaryAvatar: true,
+  });
+  const done = (response) => JSON.parse(response.text.match(/event: done\r?\ndata: (.+)/u)[1]);
+  const denied = await post(success, "member").expect(403);
+  assert.equal(denied.body.code, "MAKE_SCENARIO_OWNER_REQUIRED");
+  assert.equal(provider.calls().length, 0);
+  const response = await post(success, "owner").expect(200);
+  const result = done(response);
+  assert.deepEqual(result.capabilities, ["agent.make-scenario"]);
+  assert.equal(result.task.verified, true);
+  const runId = result.makeReceipt.runId;
+  assert.deepEqual(result.makeReceipt, {
+    taskId: success.task.id, runId, state: "completed", executionId: "exec1", label: "positive", saved: true,
+  });
+  assert.match(response.text, /label=positive/u);
+  assert.deepEqual(provider.calls(), [
+    { name: env.MAKE_MCP_SCENARIO_TOOL, arguments: { ...MAKE_SYNTHETIC_INPUT, requestId: runId } },
+  ]);
+  const notes = async (id) => (await db.get(createFirestoreTaskStore({ env, documentStore: db }).collection, id)).data.notes;
+  assert.equal((await notes(success.task.id)).length, 2);
+  assert.ok((await notes(success.task.id)).at(-1).text.includes(runId));
+  provider = slow.stub;
+  const timeout = await post(slow, "owner").expect(200);
+  const failed = done(timeout);
+  assert.equal(failed.ok, false);
+  assert.equal(failed.task.verified, false);
+  assert.equal(failed.makeReceipt, undefined);
+  assert.match(timeout.text, /Няма потвърден резултат/u);
+  assert.equal(provider.calls().length, 1);
+  assert.equal((await notes(slow.task.id)).length, 1);
+  const outcomes = (await listAuditEvents(50, ownerId)).filter(
+    (entry) => entry.action === "make.scenario.run" && entry.phase === "outcome",
+  );
+  assert.equal(outcomes.find((entry) => entry.resource === success.task.id)?.outcome, "succeeded");
+  assert.equal(outcomes.find((entry) => entry.resource === slow.task.id)?.outcome, "failed");
+  assert.deepEqual(unexpected, []);
 });

@@ -79,6 +79,7 @@ export async function runMakeScenarioTask(
     now = Date.now,
     documentStore,
     executeWrite = executeAuditedWriteAction,
+    requireConfirmed = false,
   } = {},
 ) {
   if (role !== "owner" || !ownerId) {
@@ -102,10 +103,16 @@ export async function runMakeScenarioTask(
       throw fail("Задачата не е намерена. Не създавам нова.", "MAKE_SCENARIO_TASK_NOT_FOUND", 404);
     return row;
   };
-  const receipt = (data, extra = {}) =>
-    Object.freeze({ taskId, runId, taskTitle: data.steps[0].title, ...data.makeScenario, ...extra });
-  // Only Make's clear refusal or the owner's own stop frees the task.
-  const locked = (row) => row && row.data.status !== "cancelled" && row.data.makeScenario.state !== "refused";
+  const receipt = (data, extra = {}) => {
+    const result = Object.freeze({ taskId, runId, taskTitle: data.steps[0].title, ...data.makeScenario, ...extra });
+    // The chat and its durable write audit must agree on unconfirmed outcomes.
+    if (requireConfirmed && result.state !== "completed") {
+      throw new MakeMcpError(formatMakeScenarioRun(result), 409, "MAKE_SCENARIO_UNCONFIRMED");
+    }
+    return result;
+  };
+  // Local cancellation cannot revoke a dispatched call. Only a proven refusal frees this slot.
+  const locked = (row) => row && row.data.makeScenario.state !== "refused";
 
   const task = await readTask();
   const existing = await read(runs, runId);
@@ -235,17 +242,18 @@ export async function runMakeScenarioTask(
       const note = completed
         ? `Резултат от Make сценария: label=${outcome.label} (очакван ${EXPECTED_LABEL}), изпълнение ${runId}.`
         : "Make прие пускането, но няма потвърден резултат.";
+      let data;
       try {
-        const data = await save(
+        data = await save(
           completed ? "completed" : "running",
           note,
           made,
           completed ? note : "",
         );
-        return receipt(data);
       } catch {
         return receipt(reserved, { ...made, notSaved: true });
       }
+      return receipt(data);
     },
   });
 }
@@ -263,7 +271,7 @@ export function formatMakeScenarioRun(receipt) {
   }
   return [
     `Няма потвърден резултат от Make по „${receipt.taskTitle}“, затова не отчитам успех и не пускам втори път.`,
-    "Провери изпълнението в историята на сценария в Make. Бутонът за спиране на изпълнението освобождава задачата само тук.",
+    "Провери изпълнението в историята на сценария в Make. Спирането тук не спира Make и не разрешава повторно пускане.",
     ...lines,
   ].join("\n");
 }

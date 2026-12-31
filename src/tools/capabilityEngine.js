@@ -895,7 +895,7 @@ const executors = Object.freeze({
       role: input.identity?.role,
       sessionId: input.sessionId,
       message: input.message,
-    });
+    }, { requireConfirmed: true });
     return {
       output: formatMakeScenarioRun(receipt),
       metadata: { ...receipt },

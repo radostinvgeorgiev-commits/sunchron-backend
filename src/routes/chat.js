@@ -3988,6 +3988,12 @@ router.post("/chat", freeOnlyChatTurn, async (req, res) => {
   const mediaAvailable = mediaAvailability(process.env, { member: !isOwnerAccount });
   const cleanSessionId = typeof sessionId === "string" ? sessionId.trim() : "";
   const cleanMessage = typeof message === "string" ? message.trim() : "";
+  if (!ownerToolsAllowed && makeScenarioTaskIntent(cleanMessage)) {
+    return res.status(403).json({
+      error: "Make сценарият е достъпен само за собственика в работния център.",
+      code: "MAKE_SCENARIO_OWNER_REQUIRED",
+    });
+  }
   const toolTextOnly = toolIntentTextOnly(cleanMessage);
   const explicitWebScope = !toolTextOnly && standaloneOuterWebQuery(cleanMessage);
   const contactTextOnly = !explicitWebScope && isNonExecutableContactText(cleanMessage);
@@ -6425,6 +6431,9 @@ router.post("/chat", freeOnlyChatTurn, async (req, res) => {
           : "Планът на избрания модел не е потвърден. Това са резултатите от независимо избраните инструменти.")
       : "";
     const fullReply = [plannerFailureNote, ...capabilityReplies].filter(Boolean).join("\n\n");
+    const make = ownerToolsAllowed && capabilityResults.find(
+      ({ request, status }) => request.capability === "agent.make-scenario" && status === "fulfilled",
+    )?.result.metadata;
     // The page keeps this conversation listening for the agent's result.
     const agentRunId = claudeAgentRunToFollow(
       capabilityResults.find(({ request }) => request.capability === CLAUDE_AGENT_CAPABILITY),
@@ -6442,6 +6451,10 @@ router.post("/chat", freeOnlyChatTurn, async (req, res) => {
       task: taskResult,
       ...(taskRunId ? { taskRunId } : {}),
       ...(agentRunId ? { agentRunId } : {}),
+      ...(make?.state === "completed" ? { makeReceipt: {
+        taskId: make.taskId, runId: make.runId, state: make.state,
+        executionId: make.executionId, label: make.label, saved: !make.notSaved,
+      } } : {}),
       mode: "verified-tool-output",
       ...(selectedPlannerFailed ? { plannerErrorCode: taskExecution.plannerErrorCode } : {}),
       ...(isOwnerAccount && ownerToolsAllowed && taskExecution.executionReceipt

@@ -301,6 +301,24 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     expect(requests.at(-1).message === "Здравей, редактирано", "редакцията не е изпратена");
     expect((requests.at(-1).recentHistory || []).length === 0, "старата история не е изчистена");
   });
+  await step(`${label}: приложена снимка се редактира в чата и се изтегля`, async () => {
+    await page.setInputFiles("#imageInput", {
+      name: "synthetic.png",
+      mimeType: "image/png",
+      buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAD0lEQVR4nGNgYPgPRmAKABf2A/1+6zfzAAAAAElFTkSuQmCC", "base64"),
+    });
+    await page.locator("#attachmentPreview").waitFor({ state: "visible", timeout: 5000 });
+    await send("Направи снимката по-празнична");
+    const figure = last().locator(".generated-image");
+    await figure.locator("img").waitFor({ state: "visible", timeout: 10000 });
+    await page.waitForFunction(() => document.querySelector(".assistant-turn:last-of-type .generated-image img")?.naturalWidth === 48);
+    expect((await last().innerText()).includes("Редактирах снимката"), "няма ред за редакцията");
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      figure.locator("a[download]").click(),
+    ]);
+    expect(download.suggestedFilename() === "novarium-kartinka.png", `име: ${download.suggestedFilename()}`);
+  });
   await step(`${label}: две видеа в чата се слепват в едно с бутона`, async () => {
     const before = await page.locator("figure.generated-video").count();
     for (const [index, prompt] of ["Робот видео 1", "Робот видео 2"].entries()) {

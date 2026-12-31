@@ -5904,6 +5904,11 @@ async function sendMessage({
             );
           }
           if (parsed.data?.mode !== "avatar-drive") showNextStep(responseBubble, fullText, parsed.data);
+          // An edited photo, after the text is drawn so it is not replaced.
+          if (parsed.data?.editedImage) {
+            globalThis.SynchronMedia?.showImage?.(responseBubble, parsed.data.editedImage, messageText);
+            scrollChatToBottom();
+          }
           // The server's own reply to a yes: the next yes looks past it to
           // the card above when it has no card of its own.
           if (parsed.data?.mode === "media-yes") assistantTurn.turn.classList.add("media-yes-reply");

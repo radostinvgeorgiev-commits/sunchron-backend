@@ -710,6 +710,13 @@ export function startStubServer(port = 0) {
             return res.end();
           }
         }
+        // An attached photo with an edit request: the words as a token, the
+        // edited picture with the end of the stream (a synthetic picture).
+        if (b.image && b.message === "Направи снимката по-празнична") {
+          send("token", { token: "🎨 Редактирах снимката по твоята молба." });
+          send("done", { ok: true, tool: "image.edit", editedImage: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxLAAAANElEQVR4nO3OQQ0AAAgEIPunsKm28HywEYCarlfyAyEhIaH0QEhISCg9EBISEkoPhISEji3W8LqIm8YuMgAAAABJRU5ErkJggg==" });
+          return res.end();
+        }
         // „Съвет“ asked for a video it only discusses: the line and the kind,
         // for the page's button.
         const councilMedia = b.council ? mediaAsked(b.message) : "";

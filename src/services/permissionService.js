@@ -166,6 +166,11 @@ const POLICY = Object.freeze({
     risk: "medium",
     reason: "Анализира се само снимката, изпратена от Радко.",
   }),
+  "image.edit": Object.freeze({
+    decision: "allow",
+    risk: "medium",
+    reason: "Редактира се само снимката, изпратена от потребителя в това съобщение, по негова изрична молба.",
+  }),
   "memory.read": Object.freeze({
     decision: "allow",
     risk: "low",

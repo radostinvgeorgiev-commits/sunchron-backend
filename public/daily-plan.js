@@ -133,6 +133,27 @@
     return typed;
   };
 
+  // A picture with its download link, named after its real kind.
+  const pictureFigure = (src, alt) => {
+    const figure = document.createElement("figure");
+    figure.className = "generated-image";
+    const image = document.createElement("img");
+    image.src = src;
+    image.alt = alt;
+    const save = document.createElement("a");
+    save.href = src;
+    const kind = /^data:image\/(png|jpeg|webp);/u.exec(src)?.[1] || "png";
+    save.download = `novarium-kartinka.${kind === "jpeg" ? "jpg" : kind}`;
+    save.textContent = text("Изтегли картинката");
+    figure.append(image, save);
+    return figure;
+  };
+  // The edited copy of an attached photo (done.editedImage, app.js), under
+  // the words of its answer.
+  function showImage(bubble, src, alt) {
+    if (/^data:image\/(?:png|jpeg|webp);base64,/u.test(String(src))) bubble.append(pictureFigure(src, alt));
+  }
+
   // "Нарисувай картинка": the description becomes a picture.
   async function drawImage(prompt, options = {}) {
     const description = await takeDescription(prompt, options, "Първо опиши картинката, после избери „Нарисувай картинка“");
@@ -158,17 +179,7 @@
       if (!response.ok || typeof data.image !== "string") {
         throw new Error(data.error || text("Картинката не стана. Опитай пак."));
       }
-      const figure = document.createElement("figure");
-      figure.className = "generated-image";
-      const image = document.createElement("img");
-      image.src = data.image;
-      image.alt = description;
-      const save = document.createElement("a");
-      save.href = data.image;
-      save.download = "novarium-kartinka.webp";
-      save.textContent = text("Изтегли картинката");
-      figure.append(image, save);
-      bubble.replaceChildren(figure);
+      bubble.replaceChildren(pictureFigure(data.image, description));
       // Copy, Read aloud, search and export read this line, not the progress one.
       const made = text("🎨 Нарисувах картинка: {prompt}", { prompt: brief(description) });
       bubble.dataset.rawText = made;
@@ -446,7 +457,7 @@
     const prompt = eventPrompt(event);
     void makeVideo(prompt, { fromChat: prompt !== undefined });
   });
-  globalThis.SynchronMedia = { drawImage, makeVideo, joinScenes };
+  globalThis.SynchronMedia = { drawImage, makeVideo, joinScenes, showImage };
 
   // A made clip's file is freed when its turn leaves the chat (a new chat,
   // another conversation, a retry of an earlier answer).

@@ -26,7 +26,7 @@ test("every successful conversation save path forwards the real persistence resu
     /\.\.\.getConversationPersistenceMetadata\(conversationPersisted\)/gu,
   );
 
-  assert.equal(saveCalls?.length, 19);
+  assert.equal(saveCalls?.length, 20);
   // The correction path defers its single conversation write until the memory
   // outcome is known; it must still forward the actual persistence result.
   assert.match(source, /let conversationPersisted = explicitCorrection \? false : await saveConversationTurnBestEffort\(/u);

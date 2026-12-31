@@ -10,6 +10,20 @@
   const money = (value) =>
     `$${(Number(value) || 0).toFixed(Number(value) >= 1 ? 2 : 3)}`;
 
+  const PROVIDERS = {
+    claude: "Anthropic Claude",
+    gemini: "Gemini API",
+    "vertex-gemini": "Vertex AI",
+    openai: "OpenAI",
+    grok: "xAI Grok",
+    groq: "Groq",
+  };
+  // Old monthly rows were kept by model only, so their provider is unknown.
+  const providerName = (m) => {
+    if (m.legacy) return "стар общ отчет, доставчик непотвърден";
+    return m.provider ? PROVIDERS[m.provider] || m.provider : "доставчик непотвърден";
+  };
+
   function build() {
     // At the bottom, next to send (RADKO 28.11 13:48: „Кръгчето с лимита да
     // е долу“); its panel opens upwards over the box where you type.
@@ -62,7 +76,7 @@
         const item = document.createElement("li");
         item.textContent = m.empty
           ? m.model
-          : `${m.model} — ${m.priced === false ? "без цена" : money(m.usd)} · ${m.calls} заявки`;
+          : `${m.model} · ${providerName(m)} — ${m.priced === false ? "без цена" : money(m.usd)} · ${m.calls} заявки`;
         return item;
       }),
     );

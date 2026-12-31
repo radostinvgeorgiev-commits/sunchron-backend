@@ -20,7 +20,8 @@
   };
   // Old monthly rows were kept by model only, so their provider is unknown.
   const providerName = (m) => {
-    if (m.legacy) return "стар общ отчет, доставчик непотвърден";
+    // Only the new API marks a row legacy: false; anything else is unconfirmed.
+    if (m.legacy !== false) return "стар общ отчет, доставчик непотвърден";
     return m.provider ? PROVIDERS[m.provider] || m.provider : "доставчик непотвърден";
   };
 

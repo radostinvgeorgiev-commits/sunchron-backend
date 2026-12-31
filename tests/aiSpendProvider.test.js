@@ -100,6 +100,24 @@ test("two service instances lose nothing under compare-and-swap", async () => {
   assert.equal(summary.totalUsd, 0.0036);
 });
 
+// Loads the real owner panel script and returns the lines it shows.
+async function renderPanel(body) {
+  const dom = new JSDOM('<div class="chat-input-area"><button id="sendBtn"></button></div>', {
+    runScripts: "outside-only",
+    url: "https://example.test/",
+  });
+  dom.window.fetch = async (url) => ({
+    ok: true,
+    status: 200,
+    json: async () => (url === "/api/ai-spend" ? body : { models: [] }),
+  });
+  dom.window.eval(readFileSync(new URL("../public/ai-spend.js", import.meta.url), "utf8"));
+  await dom.window.SynchronAiSpend.refresh();
+  const lines = [...dom.window.document.querySelectorAll(".ai-spend-models li")].map((li) => li.textContent);
+  dom.window.close();
+  return lines;
+}
+
 const legacyEntry = { provider: "gemini", calls: 2, inputTokens: 200, outputTokens: 200, usd: 0.0018, priced: true };
 
 test("the old model-only aggregate is kept as is, shown unattributed and not counted twice", async () => {
@@ -134,23 +152,22 @@ test("the owner panel renders the route response with provider and legacy uncert
   let body;
   await handler({}, { json: (value) => (body = value) });
 
-  const dom = new JSDOM('<div class="chat-input-area"><button id="sendBtn"></button></div>', {
-    runScripts: "outside-only",
-    url: "https://example.test/",
-  });
-  dom.window.fetch = async (url) => ({
-    ok: true,
-    status: 200,
-    json: async () => (url === "/api/ai-spend" ? body : { models: [] }),
-  });
-  dom.window.eval(readFileSync(new URL("../public/ai-spend.js", import.meta.url), "utf8"));
-  await dom.window.SynchronAiSpend.refresh();
-  const lines = [...dom.window.document.querySelectorAll(".ai-spend-models li")].map((li) => li.textContent);
+  const lines = await renderPanel(body);
   assert.deepEqual(lines.sort(), [
     "gemini-3.8-flash · Gemini API — $0.001 · 1 заявки",
     "gemini-3.8-flash · Vertex AI — $0.001 · 1 заявки",
     "gemini-3.8-flash · стар общ отчет, доставчик непотвърден — $0.002 · 2 заявки",
     "mystery · доставчик непотвърден — без цена · 1 заявки",
   ]);
-  dom.window.close();
+});
+
+test("a row without an explicit legacy: false is never shown with a confirmed provider", async () => {
+  // The old API (rollback or mixed versions) sends the first caller's provider and no marker.
+  const oldApiRow = { model: MODEL, ...legacyEntry };
+  for (const marker of [{}, { legacy: null }, { legacy: 0 }, { legacy: "false" }, { legacy: true }]) {
+    const lines = await renderPanel({
+      month: "2027-01", totalUsd: 0.0018, limitUsd: 10, percent: 0, models: [{ ...oldApiRow, ...marker }],
+    });
+    assert.deepEqual(lines, ["gemini-3.8-flash · стар общ отчет, доставчик непотвърден — $0.002 · 2 заявки"]);
+  }
 });

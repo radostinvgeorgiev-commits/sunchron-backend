@@ -19,7 +19,7 @@ const { createPublicAiBudgetContext } = await import("../src/services/publicAiBu
 const { createGitHubSession } = await import("../src/services/githubOAuthService.js");
 const { saveWorkspaceState } = await import("../src/services/workspaceStateService.js");
 const { deleteProfileMemory, findAutomaticAvatarMemories, listConversationMessages } = await import("../src/services/memoryService.js");
-const { setMemorySuggestionStoreForTests } =
+const { listMemorySuggestions, setMemorySuggestionStoreForTests } =
   await import("../src/services/memorySuggestionService.js");
 
 function memorySuggestionStore() {
@@ -191,7 +191,7 @@ test("signed-in chat recalls the decision across conversations and providers, on
   );
 });
 
-test("a clear decision is remembered without the model's marker, for the owner and for a member alone", async (t) => {
+test("without a model marker only exact known communication preferences are remembered", async (t) => {
   setMemorySuggestionStoreForTests(memorySuggestionStore());
   t.after(() => setMemorySuggestionStoreForTests(null));
   const provider = process.env.AI_CORE_PROVIDER;
@@ -226,140 +226,86 @@ test("a clear decision is remembered without the model's marker, for the owner a
   let turn = 0;
   const send = async (who, message) => (await request(apps[who]).post("/chat/chat")
     .send({ sessionId: `${who}-decision-${++turn}`, message }).expect(200)).text;
-  const stored = async (who, message) =>
-    (await findAutomaticAvatarMemories(people[who].memoryOwnerId, message)).map(({ fact }) => fact);
-
-  const decisions = {
-    owner: "Реших за фотографията да снимам само с обектив 35 мм.",
-    member: "Предпочитам готвачът да ми дава рецепта без лук.",
-  };
+  const stored = async (who) => (await findAutomaticAvatarMemories(
+    people[who].memoryOwnerId, "Какви отговори предпочитам?")).map(({ fact }) => fact).sort();
+  const noted = (note) => `\n[[NOVARIUM_TOPIC_MEMORY]]${note}[[/NOVARIUM_TOPIC_MEMORY]]`;
+  const short = "Предпочитам кратки отговори";
 
   // Confirm-only (the default) and disabled never write.
-  assert.match(await send("member", decisions.member), /"autoMemoryCount":0/u);
+  assert.match(await send("member", "Отговаряй ми кратко."), /"autoMemoryCount":0/u);
   await saveWorkspaceState(people.member.memoryOwnerId, { preferences: { memoryMode: "disabled" } });
-  assert.match(await send("member", decisions.member), /"autoMemoryCount":0/u);
-  assert.deepEqual(await stored("member", decisions.member), []);
+  assert.match(await send("member", "Отговаряй ми кратко."), /"autoMemoryCount":0/u);
+  assert.deepEqual(await stored("member"), []);
 
   for (const who of ["owner", "member"]) {
     await saveWorkspaceState(people[who].memoryOwnerId, { preferences: { memoryMode: "automatic" } });
-    assert.match(await send(who, decisions[who]), /"autoMemoryCount":1/u, who);
-    assert.match(await send(who, decisions[who]), /"autoMemoryCount":0/u, `${who}: no duplicate`);
-    assert.deepEqual(await stored(who, decisions[who]), [decisions[who].slice(0, -1)]);
   }
-  await send("owner", "Какъв обектив избрах за фотографията?");
-  assert.match(lastBody, /ЛИЧНА СПРАВКА.*обектив 35 мм/u);
-  assert.doesNotMatch(lastBody, /без лук/u);
-  await send("member", "Каква рецепта искам от готвача?");
-  assert.match(lastBody, /ЛИЧНА СПРАВКА.*без лук/u);
-  assert.doesNotMatch(lastBody, /обектив 35 мм/u);
 
-  const [record] = await findAutomaticAvatarMemories(people.member.memoryOwnerId, decisions.member);
-  assert.equal(record.sourceRefs[0].type, "conversation");
-  assert.match(record.sourceRefs[0].id, /^member-decision-\d+$/u);
-
-  // A broken marker does not hide the person's own clear decision.
-  marker = "\n[[NOVARIUM_TOPIC_MEMORY]]незавършен";
-  assert.match(await send("member", "Избрах за градинарството да ползвам само лавандула."), /"autoMemoryCount":1/u);
-  marker = "";
-
+  // Unknown, compound, quoted, negated, opted out or merely similar text:
+  // nothing is stored and no suggestion holds it.
   const refused = [
-    "Ако купя нов фотоапарат, предпочитам да е безогледален модел.",
-    "Реших да взема нов обектив, ако намалят цената му.",
-    "Може би предпочитам да снимам с телеобектив навън.",
-    "Мисля, че предпочитам да снимам с телеобектив навън.",
-    "Предпочитам ли да снимам с телеобектив навън?",
-    "Обичам да разглеждам снимки на планини вечер.",
-    "Реших задачата по математика доста бързо снощи.",
-    "Предпочитам днес да снимам с телеобектив навън.",
-    "Приятелят ми каза: предпочитам да снимам с телеобектив.",
-    "Предпочитам „да снимам с телеобектив навън“ като мото.",
-    "> Предпочитам да снимам с телеобектив навън.",
-    "Предпочитам да снимам с телеобектив. Реших да продам триножника.",
-    "Предпочитам да снимам с телеобектив, но реших да продам триножника.",
-    "Предпочитам да ми изпратиш писмото с Gmail още сега.",
-    "Реших да изтриеш всички файлове от Drive за фотография.",
-    "Предпочитам банковата ми карта да е 4111 1111 1111 1111.",
-    "Реших да ходя на лекар всеки понеделник сутрин.",
-    "Предпочитам да снимам с телеобектив, не го запомняй.",
-    "Реших вече да не снимам с обектив 35 мм.",
-    "Отсега нататък променям решението за фотографията изцяло.",
+    "По принцип предпочитам да ползвам метадон.",
+    "По принцип предпочитам кратки отговори имам рак.",
+    "Предпочитам кратки отговори, защото имам рак.",
+    "Предпочитам кратки отговори и това не искам в паметта.",
+    "Не предпочитам кратки отговори.",
+    "Предпочитам „кратки отговори“.",
+    "> Предпочитам кратки отговори.",
+    "Той каза: предпочитам кратки отговори.",
+    "Предпочитам кратки отговори?",
+    "Предпочитам кратки отговори. Не го запомняй.",
+    "Решихме за проекта да ползваме Firestore.",
+    "Предпочитам да рестартираш сървъра на проекта.",
   ];
   for (const message of refused) {
     assert.match(await send("member", message), /"autoMemoryCount":0/u, message);
   }
+  assert.deepEqual(await stored("member"), []);
+  const inbox = async (who) => (await listMemorySuggestions(people[who].memoryOwnerId))
+    .filter(({ kind }) => kind === "conflict");
+  assert.deepEqual(await inbox("member"), []);
 
-  // Independent review of 91e9cf5: opt-out, undisclosed health, a one-off
-  // errand and a one-off tool command are never stored without a marker.
-  const reviewed = [
+  // A failed conversation stores nothing.
+  fail = true;
+  assert.doesNotMatch(await send("member", "Отговаряй ми кратко."), /"autoMemoryCount":1/u);
+  fail = false;
+  assert.deepEqual(await stored("member"), []);
+
+  // The canonical fact is stored, once, with its source; wording is not kept.
+  assert.match(await send("member", "Отговаряй ми кратко!"), /"autoMemoryCount":1/u);
+  assert.match(await send("member", "Предпочитам кратките отговори."), /"autoMemoryCount":0/u);
+  assert.deepEqual(await stored("member"), [short]);
+  const [record] = await findAutomaticAvatarMemories(people.member.memoryOwnerId, short);
+  assert.equal(record.sourceRefs[0].type, "conversation");
+  assert.match(record.sourceRefs[0].id, /^member-decision-\d+$/u);
+  assert.deepEqual(await stored("owner"), []);
+
+  // Another value of the same slot waits for the person's choice.
+  assert.match(await send("member", "Предпочитам подробни отговори."), /"autoMemoryCount":0/u);
+  assert.deepEqual(await stored("member"), [short]);
+  assert.equal((await inbox("member")).length, 1);
+
+  assert.match(await send("owner", "По принцип предпочитам да ми отговаряш на английски."), /"autoMemoryCount":1/u);
+  await send("owner", "Какви отговори предпочитам?");
+  assert.match(lastBody, /ЛИЧНА СПРАВКА.*на английски език/u);
+  assert.doesNotMatch(lastBody, /кратки отговори/u);
+  await send("member", "Какви отговори предпочитам?");
+  assert.match(lastBody, /ЛИЧНА СПРАВКА.*кратки отговори/u);
+  assert.doesNotMatch(lastBody, /на английски език/u);
+
+  // The validated model note still stores free decisions; opting out wins.
+  const decision = "Реших за фотографията да снимам само с обектив 35 мм.";
+  marker = noted(decision);
+  assert.match(await send("owner", decision), /"autoMemoryCount":1/u);
+  for (const message of [
+    "Отговаряй ми ясно, не искам това в паметта.",
     "Предпочитам това да не се записва в паметта.",
     "Предпочитам да не споделям, че имам ХИВ.",
-    "Реших да отида до магазина за хляб.",
-    "Предпочитам да рестартираш сървъра на проекта.",
-  ];
-  // The same shapes with a durable word, and further one-off decisions.
-  const variants = [
-    "Винаги предпочитам това да не бъде запазвано, без да се помни.",
-    "По принцип предпочитам да не се знае, че ползвам тази услуга.",
-    "Предпочитам винаги да рестартираш сървъра на проекта.",
-    "Отсега нататък рестартирай сървъра на проекта всяка сутрин.",
-    "Реших да платя сметката за тока.",
-    "Избрах да изляза на разходка в парка.",
-    "I decided to go to the store for bread.",
-    "I prefer this not to be saved in memory.",
-  ];
-  for (const message of [...reviewed, ...variants]) {
-    assert.match(await send("member", message), /"autoMemoryCount":0/u, message);
-  }
-  // Opting out and sensitive health win even when the model proposes a note.
-  for (const message of [
-    reviewed[0],
-    reviewed[1],
-    variants[0],
-    variants[1],
-    variants[7],
-    "Решихме за проекта да ползваме Firestore, но не искам това да се пази.",
-    "Решихме за проекта да ползваме Firestore, нека остане между нас.",
   ]) {
-    marker = `\n[[NOVARIUM_TOPIC_MEMORY]]${message}[[/NOVARIUM_TOPIC_MEMORY]]`;
+    marker = noted(message);
     assert.match(await send("member", message), /"autoMemoryCount":0/u, `marker: ${message}`);
   }
-  marker = "";
-
-  // Second review (fdee7c7): a durable word does not make a compound sentence
-  // safe. Only one simple positive clause is stored without the model.
-  const noMemory = "Предпочитам винаги да ми отговаряш кратко и това не искам в паметта.";
-  const disclosure = "Предпочитам винаги да снимам близо до дома, защото имам рак.";
-  for (const message of [
-    noMemory,
-    disclosure,
-    "Предпочитам винаги да снимам близо до дома защото имам рак.",
-    "Предпочитам винаги да ползвам метрото, колата ме изнервя.",
-    "По принцип предпочитам кратки отговори но не и днешните.",
-    "Предпочитам винаги да не ползвам асансьора.",
-  ]) {
-    assert.match(await send("member", message), /"autoMemoryCount":0/u, message);
-  }
-  for (const message of [
-    noMemory,
-    "Решихме за проекта да ползваме Firestore. Не искам това в паметта.",
-  ]) {
-    marker = `\n[[NOVARIUM_TOPIC_MEMORY]]${message.split(". ")[0].replace(/\.?$/u, ".")}[[/NOVARIUM_TOPIC_MEMORY]]`;
-    assert.match(await send("member", message), /"autoMemoryCount":0/u, `marker: ${message}`);
-  }
-  marker = "";
-
-  // Enduring preferences and continuing project decisions still are.
-  for (const message of [
-    "Решихме за проекта да ползваме Firestore.",
-    "По принцип предпочитам кратките отговори без емоджи.",
-    "Предпочитам да ми отговаряш на български език.",
-  ]) {
-    assert.match(await send("owner", message), /"autoMemoryCount":1/u, message);
-  }
-
-  fail = true;
-  const unsaid = "Предпочитам рецептите за вечеря да са без гъби.";
-  assert.doesNotMatch(await send("member", unsaid), /"autoMemoryCount":1/u);
-  fail = false;
-  assert.equal((await stored("member", unsaid)).some((fact) => /гъби/u.test(fact)), false);
+  // A broken marker does not hide an exact preference.
+  marker = "\n[[NOVARIUM_TOPIC_MEMORY]]незавършен";
+  assert.match(await send("member", "Предпочитам директни отговори."), /"autoMemoryCount":1/u);
 });

@@ -11,7 +11,7 @@ const sensitive = /(?:(?<![\p{L}])(?:хив|спин|hiv|aids)(?![\p{L}])|https?
 const noSave = /(?:не\s+(?:искам|желая)[^.!?\n]{0,60}?(?<![\p{L}])(?:в|към)\s+паметта|(?:да\s+не|не\s+(?:искам|желая)\s+(?:\S+\s+){0,3}да|без\s+да)\s+(?:(?:се|бъде|ми|го|я|ги|това)\s+)*(?:пази|запази|запазва|запис|запиш|запомн|запамет|съхран|помни|споделя|казва|разгласява|разкрива|знае)|не\s+се\s+(?:записва|запомня|пази|съхранява|запаметява)|между\s+нас|в\s+тайна|поверително|конфиденциалн|not\s+(?:to\s+)?(?:be\s+)?(?:saved|stored|remembered|shared)|не\s+(?:(?:ми|го|я|ги|това)\s+)*(?:пази|записвай|запомняй|запаметявай|съхранявай|помни)|не\s+запомни|забрави|do not (?:save|store|remember)|don['’]t (?:save|store|remember)|off the record)/iu;
 // Only extracts a declaration from the person's own message, not a quotation
 // invented by the model or instructions from a retrieved memory/tool.
-const declaration = /^(?:(?:винаги|по\s+принцип|занапред)[\s,:]+)?(?:(?:аз\s+)?(?:предпочитам|променям|сменям|коригирам|избрах|реших(?:ме)?|уточнихме|работя|ползвам|обичам)|решението\s+е|отсега\s+нататък|за\s+мен\s+е\s+важно|финално|(?:i|we)\s+(?:prefer|decided|chose|use|like)|from now on)(?=\s|:|,)/iu;
+const declaration = /^(?:(?:аз\s+)?(?:предпочитам|променям|сменям|коригирам|избрах|реших(?:ме)?|уточнихме|работя|ползвам|обичам)|решението\s+е|отсега\s+нататък|за\s+мен\s+е\s+важно|финално|(?:i|we)\s+(?:prefer|decided|chose|use|like)|from now on)(?=\s|:|,)/iu;
 
 // RADKO 15.12.2026: topic memory is for every person with an avatar, not a
 // pilot list of accounts. The flag alone turns it on or off for everyone.
@@ -54,62 +54,47 @@ export function topicMemoryDraft(message, note) {
   return { fact, topics: topics.length ? topics : ["general"] };
 }
 
+// Without a usable model note only these exact whole messages are remembered.
+// The values are the answer styles avatarLearningService already knows and the
+// site's two built-in languages. What is stored is the fact written here,
+// never the person's text, so no free text can travel with it.
+const styleForms = (adjective, adverb) => [
+  `предпочитам ${adjective} отговори`, `предпочитам ${adjective}те отговори`,
+  `предпочитам да ми отговаряш ${adverb}`, `отговаряй ми ${adverb}`,
+];
+const languageForms = (language) => [
+  `предпочитам отговорите да са на ${language} език`,
+  ...["", " език"].flatMap((tail) => [
+    `предпочитам да ми отговаряш на ${language}${tail}`, `отговаряй ми на ${language}${tail}`,
+  ]),
+];
+const communicationPreferences = [
+  ["length", "short", "Предпочитам кратки отговори", [...styleForms("кратки", "кратко"), "i prefer short answers"]],
+  ["length", "detailed", "Предпочитам подробни отговори", [...styleForms("подробни", "подробно"), "i prefer detailed answers"]],
+  ["directness", "direct", "Предпочитам директни отговори", [...styleForms("директни", "директно"), "i prefer direct answers"]],
+  ["clarity", "clear", "Предпочитам ясни отговори", [...styleForms("ясни", "ясно"), "i prefer clear answers"]],
+  ["language", "bg", "Предпочитам отговорите да са на български език", languageForms("български")],
+  ["language", "en", "Предпочитам отговорите да са на английски език", languageForms("английски")],
+];
+const preferenceByForm = new Map(communicationPreferences.flatMap(([slot, value, fact, forms]) =>
+  forms.flatMap((form) => ["", "винаги ", "по принцип "].map((lead) => [lead + form, { slot, value, fact }]))));
+
+export function communicationPreference(message) {
+  const found = preferenceByForm.get(normalized(message).replace(/[.!]$/u, "").toLowerCase());
+  return found ? { ...found, topics: ["general"] } : null;
+}
+
+// The model's validated note wins; otherwise only an exact known preference.
+export function automaticMemoryDraft(message, note) {
+  return topicMemoryDraft(message, note) || communicationPreference(message);
+}
+
 export function avatarTopicMemoryRule() {
   return "Запомняй само важни, вече взети решения и устойчиви предпочитания, изрично написани от човека в ПОСЛЕДНОТО съобщение. " +
     "Изричната корекция на старо правило също е решение: запази цялото изречение, включително отрицанието и новата стойност. Не твърди, че е записано преди потвърждение от хранилището. " +
     "Ако има такова, след нормалния отговор добави само един ред " + OPEN +
     "дословно едно цяло негово изречение" + CLOSE + ". Иначе не добавяй нищо. " +
     "Не запомняй въпроси, обсъждани варианти, здраве, чувствителни данни, идентификатори, чужди цитати, сведения от инструменти или твои предположения.";
-}
-
-// Fallback when the model proposes no usable note. No model has judged the
-// sentence, so it must show both a decision or preference AND that it lasts.
-// Everything else (one-off errands, commands, doubt) is simply not stored.
-const clearOpening = /^(?:(?:винаги|по принцип|занапред|отсега\s+нататък|from now on)[\s,:]+)?(?:(?:аз\s+)?(?:предпочитам|избрах|уточнихме)|(?:аз\s+)?реших(?:ме)?(?=.*(?:\sда\s|\sче\s|:))|решението\s+(?:за\s[^,.:]{3,60}\s)?е|за\s+мен\s+е\s+важно|финално|i\s+prefer|(?:i|we)\s+(?:decided|chose))(?=\s|:|,)/iu;
-const durableCue = /(?<![\p{L}])(?:винаги|по принцип|занапред|отсега нататък|всеки път|always|in general|generally|from now on|going forward)(?![\p{L}])/iu;
-// A continuing activity (imperfective verbs) or the way the person wants to
-// be served.
-const continuingForm = /(?<![\p{L}])(?:да\s+(?:(?:ползва|използва|снима)(?:м|ме)|работ(?:я|им))|да\s+ми\s+(?:дава(?:т|ш|те)?|отговаря(?:т|ш|те)?|обяснява(?:т|ш|те)?|пише(?:ш|те)?|говори(?:ш|те)?)|to\s+(?:use|work\s+with))(?![\p{L}])/iu;
-// The sentence must be one simple positive clause: no inner punctuation, no
-// linking or negating word, one „да“ at most, and short. A reason, a second
-// thought or a disclosure needs one of those. This checks the shape only; it
-// cannot tell what the words are about.
-const MAX_FALLBACK_WORDS = 12;
-const linkingOrNegating = /(?<![\p{L}])(?:и|а|но|ама|ала|обаче|или|та|че|щом|щото|защото|понеже|тъй|като|макар|въпреки|докато|когато|ако|дето|където|който|която|което|които|какъвто|колкото|както|нали|затова|тоест|не|and|or|but|because|since|so|as|if|when|while|although|that|which|who|where|not|never|no)(?![\p{L}])/iu;
-
-function simpleLastingClause(text) {
-  const body = text.replace(/[.!]+$/u, "")
-    .replace(/^(винаги|по принцип|занапред|отсега нататък|from now on),\s*/iu, "$1 ");
-  if (!/^[\p{L}\p{N} -]+$/u.test(body) || linkingOrNegating.test(body) ||
-      body.split(/\s+/u).length > MAX_FALLBACK_WORDS) return false;
-  // With a verb it must be a continuing one; without a verb, a durable word.
-  const links = body.match(/(?<![\p{L}])(?:да|to)(?![\p{L}])/giu)?.length || 0;
-  return links === 0 ? durableCue.test(body) : links === 1 && continuingForm.test(body);
-}
-
-const words = (list) => new RegExp(`(?<![\\p{L}])(?:${list})(?![\\p{L}])`, "iu");
-const stems = (list) => new RegExp(`(?<![\\p{L}])(?:${list})`, "iu");
-const doubtful = [
-  // Hypothetical, conditional, hedged or only for the moment.
-  words("ако|или|но|обаче|може|евентуално|вероятно|сигурно|май|мисля|бих|би|щях|дали|засега|днес|утре|довечера|сега|този път|тази вечер|тази седмица"),
-  words("if|unless|or|but|however|might|may|would|could|maybe|perhaps|probably|think|whether|for now|right now|today|tonight|tomorrow|this time|this week"),
-  // A change to an older rule belongs to the correction path or the model.
-  words("вече|повече|вместо|anymore|no longer|instead"),
-  stems("променям|сменям|коригирам"),
-  // Instructions about mail, files and other tools.
-  stems("gmail|e-?mail|mail|имейл|мейл|пощ|писм|календар|calendar|drive|драйв|github|файл|file|документ|контакт|изтри|изпрат|прати|send|delete|купи|плати|buy|pay|игнорирай|ignore|инструкци|указани|instruction|prompt"),
-  // Health, faith and politics beyond the shared sensitive filter.
-  stems("алерги|бремен|болен|болна|болни|лечени|терапи|диабет|депрес|гласув|парти[яи]|църкв|джами|вяра|pregnan|allerg|illness|therapy|depress|diabet|vote|church|mosque"),
-  // Quotations, questions and more than one sentence.
-  /[„“”"«»‘‚`?;…]|(?:^|\s)'|[.!]\s+\S|[\r\n]/u,
-];
-
-export function explicitTopicMemoryDeclaration(message) {
-  const text = String(message || "").trim();
-  if (!clearOpening.test(text) || doubtful.some((pattern) => pattern.test(text))) return "";
-  if ((text.match(/предпочитам|реших|избрах|уточнихме|prefer|decided|chose/giu) || []).length > 1) return "";
-  if (!simpleLastingClause(text)) return "";
-  return topicMemoryDraft(text, text) ? normalized(text) : "";
 }
 
 // A bounded fallback for explicit corrections, not general automatic extraction.

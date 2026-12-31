@@ -19,7 +19,8 @@ import {
   explicitTopicMemoryCorrection,
   matchingCorrectionMemories,
   rankAvatarTopicMemories,
-  topicMemoryDraft,
+  automaticMemoryDraft,
+  communicationPreference,
   topicMemoryLookupKeys,
 } from "./avatarTopicMemory.js";
 
@@ -1367,15 +1368,16 @@ export async function saveAutomaticAvatarMemory({
   onCorrection,
 }) {
   if (typeof ownerId !== "string" || !ownerId.trim()) return false;
-  const draft = topicMemoryDraft(message, note);
+  const draft = automaticMemoryDraft(message, note);
   if (!draft) return false;
   const { fact, topics } = draft;
+  const preference = communicationPreference(fact);
   const correction = explicitTopicMemoryCorrection(message);
   const normalizedFact = normalizeFact(fact);
   if (!correction && existingMemories.some((item) => normalizeFact(item.fact || "") === normalizedFact)) return false;
   const retrievalRecords = await listCognitiveRetrievalRecords(ownerId, {
     includeAutomatic: true,
-    ...(correction ? { all: true, projectId: cleanProjectId(projectId) } : {}),
+    ...(correction || preference ? { all: true, projectId: cleanProjectId(projectId) } : {}),
   });
   if (
     retrievalRecords.some(
@@ -1389,6 +1391,22 @@ export async function saveAutomaticAvatarMemory({
   }
   const avatarAutoKeys = topicMemoryLookupKeys(ownerId, fact, { forWrite: true });
   if (!avatarAutoKeys.length) return false;
+  // One known slot holds one value: the same value is already remembered,
+  // another one waits for the person's choice.
+  if (!correction && preference) {
+    const held = retrievalRecords
+      .filter((record) => activeCognitiveMemory(record))
+      .map((record) => ({ record, known: communicationPreference(record.fact || "") }))
+      .filter(({ known }) => known?.slot === preference.slot);
+    if (held.some(({ known }) => known.value === preference.value)) return false;
+    if (held.length) {
+      if (typeof onConflict === "function") await onConflict({
+        fact, scope: "personal",
+        conflicts: held.map(({ record }) => ({ id: record.id, fact: record.fact, score: 1 })),
+      });
+      return false;
+    }
+  }
   if (correction && normalizeFact(correction.fact) === normalizedFact) {
     const matches = matchingCorrectionMemories(retrievalRecords, correction, cleanProjectId(projectId));
     if (matches.length === 1) {

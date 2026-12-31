@@ -784,16 +784,35 @@ test("Antigravity refresh rotation works and selective revocation isolates ChatG
     ),
     (error) => error.code === "invalid_grant",
   );
-  await assert.rejects(
-    exchangeMcpRefreshToken(
-      {
-        grant_type: "refresh_token",
-        refresh_token: rotated.refresh_token,
-        client_id: ANTIGRAVITY_CLIENT_ID,
-      },
-      antigravityEnv,
-    ),
-    (error) => error.code === "invalid_grant",
+  // Antigravity omits `resource` on refresh_token; it rotates bound to payload.aud.
+  const rotatedNoResource = await exchangeMcpRefreshToken(
+    {
+      grant_type: "refresh_token",
+      refresh_token: rotated.refresh_token,
+      client_id: ANTIGRAVITY_CLIENT_ID,
+    },
+    antigravityEnv,
+  );
+  assert.ok(rotatedNoResource.access_token);
+  assert.ok(rotatedNoResource.refresh_token);
+  assert.notEqual(rotatedNoResource.refresh_token, rotated.refresh_token);
+  const noResourceIdentity = verifyMcpAccessToken(
+    `Bearer ${rotatedNoResource.access_token}`,
+    ["synchron:read"],
+    antigravityEnv,
+    { expectedResource: "https://novariumai.com/mcp" },
+  );
+  assert.equal(noResourceIdentity.clientId, ANTIGRAVITY_CLIENT_ID);
+  assert.equal(noResourceIdentity.grantId, ag.identity.grantId);
+  assert.throws(
+    () =>
+      verifyMcpAccessToken(
+        `Bearer ${rotatedNoResource.access_token}`,
+        ["synchron:read"],
+        antigravityEnv,
+        { expectedResource: "https://cloudaicore.com/mcp" },
+      ),
+    (error) => error.code === "invalid_token",
   );
 
   // Revoking only Antigravity kills its access and refresh while siblings survive.
@@ -810,7 +829,7 @@ test("Antigravity refresh rotation works and selective revocation isolates ChatG
     exchangeMcpRefreshToken(
       {
         grant_type: "refresh_token",
-        refresh_token: rotated.refresh_token,
+        refresh_token: rotatedNoResource.refresh_token,
         client_id: ANTIGRAVITY_CLIENT_ID,
         resource: ag.resource,
       },
@@ -823,6 +842,364 @@ test("Antigravity refresh rotation works and selective revocation isolates ChatG
       env: antigravityEnv,
       client: null,
     });
+  }
+});
+
+test("refresh without resource is allowed only for Antigravity, keeps strict checks, and logs safe categories", async () => {
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => warnings.push(args);
+
+  const chatId = "https://chatgpt.com/oauth/synchron/client.json";
+  const chatCallback = "https://chatgpt.com/connector/oauth/test-callback";
+  const fetchChat = async () =>
+    new Response(
+      JSON.stringify({
+        client_id: chatId,
+        client_name: "ChatGPT",
+        redirect_uris: [chatCallback],
+        token_endpoint_auth_method: "none",
+      }),
+      { status: 200 },
+    );
+
+  async function issueFor(id, uri, reqInput, resource) {
+    const validated = await validateMcpAuthorizationRequest(reqInput, {
+      env: antigravityEnv,
+      fetchImpl: fetchChat,
+    });
+    const code = createMcpAuthorizationCode(validated, owner, antigravityEnv);
+    return exchangeMcpAuthorizationCode(
+      {
+        grant_type: "authorization_code",
+        code,
+        client_id: id,
+        redirect_uri: uri,
+        code_verifier: verifier,
+        resource,
+      },
+      antigravityEnv,
+    );
+  }
+
+  const secretSamples = [];
+  const origNow = Date.now;
+  try {
+    // 1. Present-but-invalid `resource` values still fail for Antigravity.
+    for (const badResource of [
+      "",
+      "   ",
+      null,
+      "https://novariumai.com/mcp/",
+      "https://cloudaicore.com/mcp",
+      "https://evil.example/mcp",
+    ]) {
+      const issued = await issueFor(
+        ANTIGRAVITY_CLIENT_ID,
+        ANTIGRAVITY_APP_CALLBACK,
+        antigravityInput(),
+        "https://novariumai.com/mcp",
+      );
+      secretSamples.push(issued.refresh_token, issued.access_token);
+      warnings.length = 0;
+      await assert.rejects(
+        exchangeMcpRefreshToken(
+          {
+            grant_type: "refresh_token",
+            refresh_token: issued.refresh_token,
+            client_id: ANTIGRAVITY_CLIENT_ID,
+            resource: badResource,
+          },
+          antigravityEnv,
+        ),
+        (error) => error.status === 400 && error.code === "invalid_grant",
+      );
+      assert.deepEqual(warnings, [
+        [
+          "[MCP OAuth] refresh rejected",
+          { reason: "resource_mismatch", clientKind: "antigravity" },
+        ],
+      ]);
+    }
+
+    // 2. Omitted or wrong client_id still fails for Antigravity.
+    const agClientCheck = await issueFor(
+      ANTIGRAVITY_CLIENT_ID,
+      ANTIGRAVITY_APP_CALLBACK,
+      antigravityInput(),
+      "https://novariumai.com/mcp",
+    );
+    secretSamples.push(agClientCheck.refresh_token, agClientCheck.access_token);
+    warnings.length = 0;
+    await assert.rejects(
+      exchangeMcpRefreshToken(
+        {
+          grant_type: "refresh_token",
+          refresh_token: agClientCheck.refresh_token,
+        },
+        antigravityEnv,
+      ),
+      (error) => error.status === 400 && error.code === "invalid_grant",
+    );
+    assert.deepEqual(warnings, [
+      [
+        "[MCP OAuth] refresh rejected",
+        { reason: "client_id_missing", clientKind: "antigravity" },
+      ],
+    ]);
+
+    warnings.length = 0;
+    await assert.rejects(
+      exchangeMcpRefreshToken(
+        {
+          grant_type: "refresh_token",
+          refresh_token: agClientCheck.refresh_token,
+          client_id: clientId,
+        },
+        antigravityEnv,
+      ),
+      (error) => error.status === 400 && error.code === "invalid_grant",
+    );
+    assert.deepEqual(warnings, [
+      [
+        "[MCP OAuth] refresh rejected",
+        { reason: "client_id_mismatch", clientKind: "antigravity" },
+      ],
+    ]);
+
+    // 3. Expired, revoked, and concurrent replay still fail for Antigravity.
+    const agExpired = await issueFor(
+      ANTIGRAVITY_CLIENT_ID,
+      ANTIGRAVITY_APP_CALLBACK,
+      antigravityInput(),
+      "https://novariumai.com/mcp",
+    );
+    secretSamples.push(agExpired.refresh_token, agExpired.access_token);
+    warnings.length = 0;
+    Date.now = () => origNow() + 60 * 60 * 24 * 60 * 1000;
+    await assert.rejects(
+      exchangeMcpRefreshToken(
+        {
+          grant_type: "refresh_token",
+          refresh_token: agExpired.refresh_token,
+          client_id: ANTIGRAVITY_CLIENT_ID,
+        },
+        antigravityEnv,
+      ),
+      (error) => error.status === 400 && error.code === "invalid_grant",
+    );
+    Date.now = origNow;
+    assert.deepEqual(warnings, [
+      [
+        "[MCP OAuth] refresh rejected",
+        { reason: "expired", clientKind: "antigravity" },
+      ],
+    ]);
+
+    const agRevoked = await issueFor(
+      ANTIGRAVITY_CLIENT_ID,
+      ANTIGRAVITY_APP_CALLBACK,
+      antigravityInput(),
+      "https://novariumai.com/mcp",
+    );
+    secretSamples.push(agRevoked.refresh_token, agRevoked.access_token);
+    const agRevokedId = verifyMcpAccessToken(
+      `Bearer ${agRevoked.access_token}`,
+      ["synchron:read"],
+      antigravityEnv,
+      { expectedResource: "https://novariumai.com/mcp" },
+    );
+    await revokeMcpGrants({
+      subject: owner.id,
+      grantId: agRevokedId.grantId,
+      env: antigravityEnv,
+      client: null,
+    });
+    warnings.length = 0;
+    await assert.rejects(
+      exchangeMcpRefreshToken(
+        {
+          grant_type: "refresh_token",
+          refresh_token: agRevoked.refresh_token,
+          client_id: ANTIGRAVITY_CLIENT_ID,
+        },
+        antigravityEnv,
+      ),
+      (error) => error.status === 400 && error.code === "invalid_grant",
+    );
+    assert.deepEqual(warnings, [
+      [
+        "[MCP OAuth] refresh rejected",
+        { reason: "grant_inactive", clientKind: "antigravity" },
+      ],
+    ]);
+
+    const agReplay = await issueFor(
+      ANTIGRAVITY_CLIENT_ID,
+      ANTIGRAVITY_APP_CALLBACK,
+      antigravityInput(),
+      "https://novariumai.com/mcp",
+    );
+    secretSamples.push(agReplay.refresh_token, agReplay.access_token);
+    warnings.length = 0;
+    const settled = await Promise.allSettled([
+      exchangeMcpRefreshToken(
+        {
+          grant_type: "refresh_token",
+          refresh_token: agReplay.refresh_token,
+          client_id: ANTIGRAVITY_CLIENT_ID,
+        },
+        antigravityEnv,
+      ),
+      exchangeMcpRefreshToken(
+        {
+          grant_type: "refresh_token",
+          refresh_token: agReplay.refresh_token,
+          client_id: ANTIGRAVITY_CLIENT_ID,
+        },
+        antigravityEnv,
+      ),
+    ]);
+    assert.equal(settled.filter((r) => r.status === "fulfilled").length, 1);
+    assert.equal(settled.filter((r) => r.status === "rejected").length, 1);
+    assert.equal(
+      settled.find((r) => r.status === "rejected").reason.code,
+      "invalid_grant",
+    );
+    assert.deepEqual(warnings, [
+      [
+        "[MCP OAuth] refresh rejected",
+        { reason: "replay_or_consumed", clientKind: "antigravity" },
+      ],
+    ]);
+
+    // 4. Non-Antigravity clients still fail when `resource` is omitted.
+    const siblingCases = [
+      [
+        clientId,
+        callback,
+        input({ resource: "https://cloudaicore.com/mcp" }),
+        "https://cloudaicore.com/mcp",
+        "gemini-cli",
+      ],
+      [
+        chatId,
+        chatCallback,
+        input({
+          client_id: chatId,
+          redirect_uri: chatCallback,
+          resource: "https://cloudaicore.com/mcp",
+        }),
+        "https://cloudaicore.com/mcp",
+        "openai",
+      ],
+      [
+        CLAUDE_CLIENT_ID,
+        CLAUDE_CALLBACK,
+        input({
+          client_id: CLAUDE_CLIENT_ID,
+          redirect_uri: CLAUDE_CALLBACK,
+          resource: "https://cloudaicore.com/mcp",
+        }),
+        "https://cloudaicore.com/mcp",
+        "claude",
+      ],
+    ];
+    for (const [id, uri, reqInput, resource, expectedKind] of siblingCases) {
+      const issued = await issueFor(id, uri, reqInput, resource);
+      secretSamples.push(issued.refresh_token, issued.access_token);
+      warnings.length = 0;
+      await assert.rejects(
+        exchangeMcpRefreshToken(
+          {
+            grant_type: "refresh_token",
+            refresh_token: issued.refresh_token,
+            client_id: id,
+          },
+          antigravityEnv,
+        ),
+        (error) => error.status === 400 && error.code === "invalid_grant",
+      );
+      assert.deepEqual(warnings, [
+        [
+          "[MCP OAuth] refresh rejected",
+          { reason: "resource_missing", clientKind: expectedKind },
+        ],
+      ]);
+    }
+
+    // 5. Real HTTP form-encoded /oauth/token without `resource` rotates Antigravity.
+    const previous = Object.fromEntries(
+      Object.keys(antigravityEnv).map((key) => [key, process.env[key]]),
+    );
+    Object.assign(process.env, antigravityEnv);
+    try {
+      const app = express();
+      app.use(createMcpOAuthRouter({ resolveIdentity: async () => owner }));
+      const issued = await issueFor(
+        ANTIGRAVITY_CLIENT_ID,
+        ANTIGRAVITY_APP_CALLBACK,
+        antigravityInput(),
+        "https://novariumai.com/mcp",
+      );
+      secretSamples.push(issued.refresh_token, issued.access_token);
+      const res = await request(app)
+        .post("/oauth/token")
+        .type("form")
+        .send({
+          grant_type: "refresh_token",
+          refresh_token: issued.refresh_token,
+          client_id: ANTIGRAVITY_CLIENT_ID,
+        })
+        .expect(200);
+      assert.ok(res.body.access_token);
+      assert.ok(res.body.refresh_token);
+      assert.notEqual(res.body.refresh_token, issued.refresh_token);
+      const httpIdentity = verifyMcpAccessToken(
+        `Bearer ${res.body.access_token}`,
+        ["synchron:read"],
+        antigravityEnv,
+        { expectedResource: "https://novariumai.com/mcp" },
+      );
+      assert.equal(httpIdentity.clientId, ANTIGRAVITY_CLIENT_ID);
+
+      // Malformed token logs only fixed categories with no secrets or PII.
+      warnings.length = 0;
+      await request(app)
+        .post("/oauth/token")
+        .type("form")
+        .send({
+          grant_type: "refresh_token",
+          refresh_token: "not-a-valid-secret-token-value",
+          client_id: "untrusted-client-value",
+          resource: "https://untrusted.example/mcp",
+        })
+        .expect(400);
+      assert.deepEqual(warnings, [
+        [
+          "[MCP OAuth] refresh rejected",
+          { reason: "decrypt_or_type", clientKind: "unknown" },
+        ],
+      ]);
+      const serialized = JSON.stringify(warnings);
+      for (const forbidden of [
+        ...secretSamples,
+        owner.id,
+        "not-a-valid-secret-token-value",
+        "untrusted-client-value",
+        "untrusted.example",
+      ]) {
+        assert.equal(serialized.includes(forbidden), false);
+      }
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  } finally {
+    Date.now = origNow;
+    console.warn = originalWarn;
   }
 });
 

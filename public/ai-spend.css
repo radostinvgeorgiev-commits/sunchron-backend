@@ -16,7 +16,7 @@
 }
 .ai-spend-total { display: block; font-size: 1.05rem; }
 .ai-spend-note { margin: 6px 0 10px; font-size: .8rem; color: #1f1f1f; }
-.ai-spend-models { margin: 0 0 12px; padding-left: 18px; font-size: .9rem; }
+.ai-spend-models { margin: 0 0 12px; padding-left: 18px; font-size: .9rem; overflow-wrap: anywhere; }
 .ai-spend-limit { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .ai-spend-limit label { width: 100%; font-weight: 700; }
 .ai-spend-limit input { flex: 1; min-width: 0; padding: 8px; border: 1px solid #b9c1bd; border-radius: 8px; }

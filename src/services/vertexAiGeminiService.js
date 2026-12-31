@@ -1,3 +1,4 @@
+import { reportAiUsage } from "./aiUsage.js";
 import { assertPaidAiAllowed } from "./freeOnlyTurn.js";
 import {
   createGoogleAuthClient,
@@ -653,6 +654,11 @@ function resolveRequestConfig(
   };
 }
 
+function tokenCount(value) {
+  const count = Number(value);
+  return Number.isSafeInteger(count) && count > 0 ? count : 0;
+}
+
 export async function requestVertexAiGeminiResponse({
   env = process.env,
   input,
@@ -668,6 +674,7 @@ export async function requestVertexAiGeminiResponse({
   mediaParts,
   tools,
   responseModalities,
+  imageConfig,
   // Gemini 3 thinks before it answers; a short JSON plan needs little of it.
   thinkingLevel,
   authClient,
@@ -760,6 +767,9 @@ export async function requestVertexAiGeminiResponse({
       ...body.generationConfig,
       responseModalities,
     };
+  }
+  if (imageConfig) {
+    body.generationConfig = { ...body.generationConfig, imageConfig };
   }
   if (["MINIMAL", "LOW", "MEDIUM", "HIGH"].includes(thinkingLevel)) {
     body.generationConfig = {
@@ -877,8 +887,12 @@ export async function requestVertexAiGeminiResponse({
       ...(usageMetadata
         ? {
             usage: {
-              inputTokens: Number(usageMetadata.promptTokenCount) || 0,
-              outputTokens: Number(usageMetadata.candidatesTokenCount) || 0,
+              inputTokens: tokenCount(usageMetadata.promptTokenCount),
+              // Thought tokens are billed as output but are not part of
+              // candidatesTokenCount.
+              outputTokens:
+                tokenCount(usageMetadata.candidatesTokenCount) +
+                tokenCount(usageMetadata.thoughtsTokenCount),
             },
           }
         : {}),
@@ -889,7 +903,16 @@ export async function requestVertexAiGeminiResponse({
   })();
 
   try {
-    return await Promise.race([operation, timeoutPromise, clientAbortPromise]);
+    const result = await Promise.race([operation, timeoutPromise, clientAbortPromise]);
+    // Counted here, once, for every caller. A call that failed, timed out or
+    // was cancelled never reaches this line.
+    reportAiUsage(
+      result.provider,
+      result.model,
+      result.usage?.inputTokens,
+      result.usage?.outputTokens,
+    );
+    return result;
   } finally {
     clearTimeout(timeoutHandle);
     signal?.removeEventListener("abort", abortFromClient);

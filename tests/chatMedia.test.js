@@ -1413,7 +1413,15 @@ test("with no tool planned the status says the answer is being written", async (
 
 test("the chat never makes pictures or video itself", () => {
   for (const file of ["../src/routes/chat.js", "../src/services/chatMediaProposals.js", "../src/services/shortYes.js"]) {
-    const source = read(file);
+    let source = read(file);
+    // The one exception (31.12.2026, #898): an explicit request to change the
+    // attached photo edits that photo. It never draws a new one here.
+    if (file.endsWith("chat.js")) {
+      assert.equal(source.match(/getImageGenerationService\(\)/gu)?.length, 1);
+      const edit = "getImageGenerationService().edit(cleanMessage, image)";
+      assert.ok(source.includes(edit));
+      source = source.replace(edit, "").replace(/^import .*imageGenerationService\.js";$/mu, "");
+    }
     assert.doesNotMatch(
       source,
       /(?:image|video)GenerationService\.js|get(?:Image|Video)GenerationService|reservePublicAi(?:Image|Video)|fetch\([^)]*\/api\/(?:images|videos)/u,

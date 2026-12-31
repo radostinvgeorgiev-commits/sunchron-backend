@@ -151,9 +151,10 @@ export async function runPublicAiMediaAdapter(kind, provider, model, input, run)
   if (!scope) return run();
   if (JSON.stringify(fitPublicAiInput(input) || "").length > PUBLIC_CONTEXT_LIMIT)
     throw new ProductError("Контекстът е твърде дълъг. Започни нов разговор.", "AI_CONTEXT_LIMIT", 413);
-  if (!["voice", "file"].includes(kind) || prepaidAdapter.getStore()?.scope === scope || scope.calls >= 6)
+  if (!["voice", "file", "image"].includes(kind) || prepaidAdapter.getStore()?.scope === scope || scope.calls >= 6)
     throw new ProductError("Достигнат е лимитът за медийни опити.", "AI_ATTEMPT_LIMIT", 429);
   if (kind === "voice") await reservePublicAiVoice(provider, model);
+  else if (kind === "image") await reservePublicAiImage(provider, model);
   else await reservePublicAiFile(provider, model);
   return prepaidAdapter.run({ scope, provider, model, used: false }, run);
 }

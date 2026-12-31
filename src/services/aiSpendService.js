@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
 
 // Estimated AI spend for the month, from the token counts each provider
@@ -28,16 +29,31 @@ export const AI_MODEL_PRICES = Object.freeze({
   "zai-org/glm-5.2": [1.4, 4.4],
 });
 
-export function priceForModel(model) {
+// Announced list-price changes: from the given UTC day the new price applies.
+// Gemini 3.8 Flash doubles on 2027-01-01 (announced by Google, December 2026).
+export const AI_MODEL_PRICE_CHANGES = Object.freeze({
+  "gemini-3.8-flash": Object.freeze([
+    Object.freeze({ from: Date.UTC(2027, 0, 1), price: Object.freeze([1.5, 7.5]) }),
+  ]),
+});
+
+export function priceForModel(model, at = Date.now()) {
   const id = String(model || "").toLowerCase().replace(/^models\//u, "");
   const match = Object.keys(AI_MODEL_PRICES)
     .sort((a, b) => b.length - a.length)
     .find((key) => id.startsWith(key));
-  return match ? AI_MODEL_PRICES[match] : null;
+  if (!match) return null;
+  const changes = AI_MODEL_PRICE_CHANGES[match] || [];
+  const when = Number(at);
+  let price = AI_MODEL_PRICES[match];
+  for (const change of changes) {
+    if (Number.isFinite(when) && when >= change.from) price = change.price;
+  }
+  return price;
 }
 
-export function estimateCostUsd(model, { inputTokens = 0, outputTokens = 0 } = {}) {
-  const price = priceForModel(model);
+export function estimateCostUsd(model, { inputTokens = 0, outputTokens = 0, at } = {}) {
+  const price = priceForModel(model, at ?? Date.now());
   if (!price) return null;
   return (inputTokens * price[0] + outputTokens * price[1]) / 1_000_000;
 }
@@ -46,11 +62,11 @@ function monthId(now) {
   return new Date(now()).toISOString().slice(0, 7);
 }
 
-function modelKey(model) {
-  return String(model || "unknown")
-    .replace(/^models\//u, "")
-    .replace(/[^A-Za-z0-9._-]/gu, "_")
-    .slice(0, 80);
+// One row per provider and model. The hash keeps any two pairs apart, while
+// the row itself stores both ids unchanged. The older `models` map (model only,
+// provider not trustworthy) stays in the document and is only read.
+function providerModelKey(provider, model) {
+  return createHash("sha256").update(JSON.stringify([provider, model])).digest("hex");
 }
 
 const round = (value) => Math.round(value * 1_000_000) / 1_000_000;
@@ -66,21 +82,27 @@ export function createAiSpendService({
   // Council fires several providers at once; writes from this instance go
   // one after another so they do not fight over the same month document.
   let queue = Promise.resolve();
+  // The moment of use is taken here, before the queue, so a write that waits
+  // past midnight still uses that moment for both the price and the month.
   function record(usage) {
-    const run = queue.then(() => writeRecord(usage));
+    const at = Number(now());
+    const run = queue.then(() => writeRecord(usage, at));
     queue = run.catch(() => {});
     return run;
   }
 
-  async function writeRecord({ provider, model, inputTokens = 0, outputTokens = 0 }) {
-    const cost = estimateCostUsd(model, { inputTokens, outputTokens });
-    const key = modelKey(model);
-    const id = monthId(now);
+  async function writeRecord({ provider, model, inputTokens = 0, outputTokens = 0 }, at) {
+    const cost = estimateCostUsd(model, { inputTokens, outputTokens, at });
+    const providerId = String(provider || "");
+    const modelId = String(model || "unknown").replace(/^models\//u, "");
+    const key = providerModelKey(providerId, modelId);
+    const id = monthId(() => at);
     for (let attempt = 0; attempt < 4; attempt++) {
       const row = await db().get(AI_SPEND_COLLECTION, id, { includeMetadata: true });
-      const data = row?.data || { month: id, totalUsd: 0, models: {} };
-      const entry = data.models?.[key] || {
-        provider: String(provider || ""),
+      const data = row?.data || { month: id, totalUsd: 0 };
+      const entry = data.providerModels?.[key] || {
+        provider: providerId,
+        model: modelId,
         calls: 0,
         inputTokens: 0,
         outputTokens: 0,
@@ -90,8 +112,8 @@ export function createAiSpendService({
       const next = {
         ...data,
         totalUsd: round((Number(data.totalUsd) || 0) + (cost || 0)),
-        models: {
-          ...data.models,
+        providerModels: {
+          ...data.providerModels,
           [key]: {
             ...entry,
             calls: entry.calls + 1,
@@ -128,8 +150,17 @@ export function createAiSpendService({
     ]);
     const data = month?.data || {};
     const limitUsd = Number(settings?.data?.limitUsd) || DEFAULT_LIMIT_USD;
-    const models = Object.entries(data.models || {})
-      .map(([model, value]) => ({ model, ...value }))
+    const legacy = Object.entries(data.models || {}).map(([model, value]) => ({
+      ...value,
+      model,
+      provider: null,
+      legacy: true,
+    }));
+    const attributed = Object.values(data.providerModels || {}).map((value) => ({
+      ...value,
+      legacy: false,
+    }));
+    const models = [...attributed, ...legacy]
       .sort((a, b) => (b.usd || 0) - (a.usd || 0));
     const totalUsd = Number(data.totalUsd) || 0;
     return {

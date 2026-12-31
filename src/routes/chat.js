@@ -45,12 +45,12 @@ import {
   detectRepeatedAvatarCorrectionSuggestion,
 } from "../services/avatarLearningService.js";
 import {
+  automaticMemoryDraft,
   avatarTopicMemoryOffered,
   avatarTopicMemoryRule,
   explicitTopicMemoryCorrection,
   renderAvatarTopicReference,
   splitAvatarTopicMemoryReply,
-  topicMemoryDraft,
 } from "../services/avatarTopicMemory.js";
 import { loadWorkspaceState } from "../services/workspaceStateService.js";
 import {
@@ -244,6 +244,7 @@ import {
 import {
   isAuditSafetyError,
   recordAuditEvent,
+  evaluatePermission,
 } from "../services/permissionService.js";
 import {
   isWebSearchRequest,
@@ -254,6 +255,7 @@ import {
   ImageServiceError,
   validateImageInput,
 } from "../services/imageService.js";
+import { getImageGenerationService, ImageGenerationError } from "../services/imageGenerationService.js";
 import {
   CapabilityError,
   executeCapability,
@@ -378,6 +380,7 @@ import { googleConnectUrl as siteGoogleConnectUrl } from "../config/publicOrigin
 import {
   buildModeBehaviorRule,
   hasExplicitMediaIntent,
+  isImageEditRequest,
   inferChatSpecialist,
   resolveSmartModel,
   resolveAutoModelAttempts,
@@ -5509,6 +5512,67 @@ router.post("/chat", freeOnlyChatTurn, async (req, res) => {
     return note ? `${reply}\n\n${note}` : reply;
   };
 
+  // „Направи снимката по-хубава“ with a photo changes that photo; any other
+  // message with an attachment only reads it, below. So does a turn that may
+  // not make pictures: „Съвет“, no tools, a chosen specialist without them.
+  if (
+    image &&
+    image.mimeType !== "application/pdf" &&
+    !toolTextOnly &&
+    !councilRequested &&
+    !councilIntentId &&
+    (!explicitSpecialistChosen || assistantHasMediaTool) &&
+    isImageEditRequest(cleanMessage)
+  ) {
+    const audit = (outcome) => auditAction({
+      action: "image.edit",
+      decision: "allow",
+      outcome,
+      ownerId,
+      resource: "chat-image",
+      sessionId: cleanSessionId,
+    });
+    try {
+      const permission = evaluatePermission("image.edit");
+      if (permission.decision !== "allow") throw new ImageGenerationError(permission.reason, 403, "IMAGE_EDIT_FORBIDDEN");
+      const edited = await getImageGenerationService().edit(cleanMessage, image);
+      const english = useEnglishReplyFallback(language);
+      // The page says this only once the browser has shown the picture.
+      const editedReply = withMemoryReply(
+        english ? "🎨 I edited the photo as you asked." : "🎨 Редактирах снимката по твоята молба.",
+      );
+      await auditMemoryAction();
+      // Only the words are kept: neither picture goes to the history. They do
+      // not claim more than the server knows.
+      const conversationPersisted = await saveConversationTurnBestEffort(
+        cleanSessionId,
+        cleanMessage,
+        withMemoryReply(english
+          ? "🎨 I prepared an edit of the photo. Pictures are not kept in the chat."
+          : "🎨 Подготвих редакция на снимката. Снимките не се пазят в разговора."),
+        ownerId,
+      );
+      await audit("succeeded");
+      sendDone({
+        ok: true,
+        tool: "image.edit",
+        editedImage: edited.image,
+        editedReply,
+        ...getConversationPersistenceMetadata(conversationPersisted),
+      });
+    } catch (error) {
+      logSafeError("[Image edit] Chat request failure", error);
+      await audit("failed");
+      const known = error instanceof ImageGenerationError || error instanceof ProductError;
+      sendEvent("error", {
+        status: known ? error.status : 502,
+        message: known ? error.message : "Редакцията не стана. Опитай пак.",
+      });
+    }
+    res.end();
+    return;
+  }
+
   if (image) {
     try {
       const fullReply = withMemoryReply(
@@ -6741,7 +6805,7 @@ router.post("/chat", freeOnlyChatTurn, async (req, res) => {
       }
     }
     if (topicMemoryEnabled && !identityReply && !gmailTurn && (conversationPersisted || explicitCorrection) && !aiResponse.truncated &&
-        !abortController.signal.aborted && topicMemoryDraft(cleanMessage, topicReplyParts?.note)) {
+        !abortController.signal.aborted && automaticMemoryDraft(cleanMessage, topicReplyParts?.note)) {
       try {
         // Respect a pause set while the model was answering; never infer opt-in
         // from the request body or a stale chat setting.

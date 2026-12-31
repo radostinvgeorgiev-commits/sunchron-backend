@@ -122,6 +122,10 @@ export function createFirestoreMemoryStore({
         includeMetadata: true,
       });
     },
+    // At most one per known preference slot and scope.
+    listPreferenceSlotDocuments(ownerId) {
+      return store.queryEqual(profileCollection, "preferenceSlotOwnerId", ownerId, 50);
+    },
     searchAvatarTopicDocuments(keys, limit = 40) {
       return store.query(profileCollection, {
         filters: [{ field: "avatarAutoKeys", op: "ARRAY_CONTAINS_ANY", value: keys }],

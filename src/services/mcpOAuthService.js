@@ -2049,6 +2049,49 @@ export async function exchangeMcpAuthorizationCode(
   return createAccessAndRefreshTokens(grantPayload, env, now);
 }
 
+function mcpRefreshClientKind(clientId) {
+  const value = String(clientId || "");
+  if (isAntigravityClientId(value)) return "antigravity";
+  if (value === "synchron-gemini-cli") return "gemini-cli";
+  if (isClaudeClientId(value)) return "claude";
+  if (isAllowedOpenAiClientId(value)) return "openai";
+  return "unknown";
+}
+
+function logMcpRefreshRejected(reason, payload = null) {
+  console.warn("[MCP OAuth] refresh rejected", {
+    reason,
+    clientKind: mcpRefreshClientKind(payload?.clientId),
+  });
+}
+
+function resolveRefreshRejectReason(payload, input, env, now) {
+  if (!payload || payload.typ !== "refresh_token") return "decrypt_or_type";
+  if (payload.iss !== resolveMcpIssuerUrl(env)) return "issuer_mismatch";
+  if (!isAllowedMcpResourceUrl(payload.aud, env)) return "audience_not_allowed";
+  if (payload.exp <= now) return "expired";
+  if (input?.client_id === undefined) return "client_id_missing";
+  if (
+    typeof input.client_id !== "string" ||
+    !safeStringEqual(input.client_id, payload.clientId)
+  ) {
+    return "client_id_mismatch";
+  }
+  if (input?.resource === undefined) {
+    // Antigravity native OAuth clients omit `resource` on refresh_token; keep
+    // exact matching for every provided value and all other clients, and keep
+    // the rotated tokens bound strictly to the AEAD-authenticated payload.aud.
+    return isAntigravityClientId(payload.clientId) ? null : "resource_missing";
+  }
+  if (
+    typeof input.resource !== "string" ||
+    !safeStringEqual(input.resource, payload.aud)
+  ) {
+    return "resource_mismatch";
+  }
+  return null;
+}
+
 export async function exchangeMcpRefreshToken(
   input,
   env = process.env,
@@ -2060,32 +2103,36 @@ export async function exchangeMcpRefreshToken(
     grantVerificationSecrets(env),
   );
   const now = Math.floor(Date.now() / 1_000);
-  if (
-    !payload ||
-    payload.typ !== "refresh_token" ||
-    payload.iss !== resolveMcpIssuerUrl(env) ||
-    !isAllowedMcpResourceUrl(payload.aud, env) ||
-    payload.exp <= now ||
-    !safeStringEqual(input?.client_id, payload.clientId) ||
-    !safeStringEqual(input?.resource, payload.aud)
-  ) {
+  const rejectReason = resolveRefreshRejectReason(payload, input, env, now);
+  if (rejectReason) {
+    logMcpRefreshRejected(rejectReason, payload);
     throw new McpOAuthError(
       "Невалиден или изтекъл refresh token.",
       400,
       "invalid_grant",
     );
   }
-  assertClientAllowedForRole(payload.clientId, payload.role, "invalid_grant");
+  try {
+    assertClientAllowedForRole(payload.clientId, payload.role, "invalid_grant");
+  } catch (error) {
+    logMcpRefreshRejected("role_denied", payload);
+    throw error;
+  }
   const grantPayload = withMcpGrantId(payload);
   if (payload.grantId) {
-    await assertMcpGrantActive(payload, {
-      env,
-      firestoreStore,
-      touch: true,
-      now: now * 1_000,
-      expiresAt: (now + REFRESH_TOKEN_TTL_SECONDS) * 1_000,
-      errorCode: "invalid_grant",
-    });
+    try {
+      await assertMcpGrantActive(payload, {
+        env,
+        firestoreStore,
+        touch: true,
+        now: now * 1_000,
+        expiresAt: (now + REFRESH_TOKEN_TTL_SECONDS) * 1_000,
+        errorCode: "invalid_grant",
+      });
+    } catch (error) {
+      logMcpRefreshRejected("grant_inactive", payload);
+      throw error;
+    }
   } else {
     // Pre-grant refresh tokens get one replay-protected migration to a durable
     // grant. The deterministic ID makes a retry idempotent.
@@ -2104,6 +2151,7 @@ export async function exchangeMcpRefreshToken(
     firestoreStore,
   });
   if (!consumed) {
+    logMcpRefreshRejected("replay_or_consumed", payload);
     throw new McpOAuthError(
       "Невалиден или изтекъл refresh token.",
       400,

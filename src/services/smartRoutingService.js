@@ -137,6 +137,74 @@ export function hasExplicitMediaIntent(message) {
   return EXPLICIT_MEDIA_PATTERN.test(clean);
 }
 
+// A request to change the photo that came with the message. It needs both an
+// editing action and something in the picture, in the same part of the
+// message. What a part refuses („без да променяш лицата“, „don't crop“) is cut
+// away and does not cancel another part that asks for a change.
+const EDIT_QUOTED = /[„“"«][^„“”"«»]*[“”"»]/gu;
+const EDIT_PART = /[,.;!?:\n]+|\s(?:но|а|обаче|but|however)\s|\sи\s(?=(?:махни|премахни|смени|замени|добави|сложи|направи|изрежи|изсветли|подобри|изчисти|редактирай|ретуширай)(?!\p{L}))/iu;
+const EDIT_REFUSED =
+  /(?<!\p{L})(?:не\s+(?:искам|желая|трябва|бива|е\s+нужно|(?:я\s+|го\s+|ги\s+|ми\s+)?(?:редакт|ретуш|обработ|пром[еия]|пипа|мах|сме[ниея]|добав|изрязв|изреж|изтри|правя|прави))|недей|без\s+(?:да(?!\p{L})|редакц|промен|обработк|ретуш)|don['’]?t(?!\p{L})|do\s+not|never|no\s+need|not\s+to|without\s+(?:any\s+)?(?:\p{L}+ing|edits?|changes?))[\s\S]*$/iu;
+const EDIT_QUESTION =
+  /^(?:(?:а|и|моля|please)\s+)*(?:как(?:во|ви|ъв|ва)?|кой|коя|кое|кои|къде|кога|защо|колко|дали|опиши|прочети|преведи|what|who|where|when|why|which|how|describe|read|translate|should|is|are|does|do|did|will|(?:can|could)\s+i)(?!\p{L})/iu;
+// „Подобри ли се?“ asks; „Можеш ли да…“ requests.
+const EDIT_YES_NO = /(?<!\p{L})ли(?!\p{L})/iu;
+const EDIT_POLITE = /(?<!\p{L})(?:може(?:ш|те)?|бихте|би)(?!\p{L})/iu;
+// The result would be something other than the picture.
+const EDIT_OTHER_RESULT =
+  /(?<!\p{L})(?:описани|резюме|превод|таблиц|списък|списъка|анализ|задач|напомн|календар|паметта|бележк|контакт|имейл|поща|документ|разход|фактур|договор|профил|акаунт|разговор|сум[аи]|сметк|касов|drive|descri|summary|translat|table|list|task|remind|calendar|memory|note|contact|e-?mail|document|expense|invoice|contract|profile|account|conversation|receipt|recipe|total|numbers)/iu;
+const word = (list) => new RegExp(String.raw`(?<!\p{L})(?:${list})(?!\p{L})`, "iu");
+const EDIT_DIRECT = word("редактирай|редактираш|редактирате|ретуширай|ретушираш|разкраси|подмлади|отслаби|edit|retouch|enhance|photoshop|restyle|colori[sz]e|beautify");
+const EDIT_CHANGE = word("(?:добави|махни|премахни|смени|замени|промени|сложи|изрежи|оцвети|изсветли|подобри|изчисти)(?:те)?|добавиш|махнеш|премахнеш|смениш|замениш|промениш|сложиш|изрежеш|оцветиш|изсветлиш|подобриш|изчистиш|изтрий|изтриеш|обработи|add|remove|erase|delete|replace|change|swap|crop|improve|brighten|put");
+// Something one can see on a photo.
+const EDIT_SEEN = word(String.raw`(?:снимк|фото|фон|кадър|кадъра|картин|изображени|интериор|стая|неб[ое]|лиц|очи|кос|усмивк|зъб|дрех|риза|рокл|очила|шапк|украс|отблясък|отблясъц|сенк|петн|бръчк|пъпк|хора|човек|мъж|жен|дете|кола|куче|котк|маса|стол|стена|бутилк|чаш|надпис|лого|рамк|цвет|светлин|яркост|контраст|сняг|балон|дърв|шум)\p{L}*|зад\s+(?:нас|мен)|(?:photo|picture|image|background|backdrop|interior|room|sky|face|eye|hair|smile|teeth|tooth|cloth(?:es|ing)|shirt|dress|glasses|hat|decor(?:ation)?|glare|reflection|shadow|blemish|wrinkle|acne|person|people|man|woman|car|dog|cat|table\s?cloth|watermark|logo|frame|colou?r|lighting|lights?|brightness|contrast|snow|balloon|tree|wall|bottle|noise|blur|red[\s-]?eye)(?:s|es)?|behind\s+(?:us|me)`);
+// „Retouch it“, „Махни го“: the attached photo is what is pointed at.
+const EDIT_IT = /^(?:(?:а|и|моля|please|can\s+you|could\s+you|можеш\s+ли\s+да)\s+)*\p{L}+\s+(?:it|this|them|us|me|я|го|ги|ни|нас|ме|тази|тая)(?:\s+(?:please|моля|малко))*$/iu;
+// Words added to a picture („добави текст върху снимката“).
+const EDIT_TEXT = word(String.raw`текст\p{L}*|text|caption`);
+const EDIT_ON_PHOTO = /(?<!\p{L})(?:(?:върху|на|по|от|в)\s+(?:тази\s+)?(?:снимк|фото|картин|изображени)|(?:on|onto|to|in|from)\s+(?:the\s+|this\s+|my\s+|our\s+)?(?:photo|picture|image))/iu;
+// „Направи …“ changes the picture only when what follows is the picture, the
+// people on it or how it should look; „направи рецепта по тази снимка“ does not.
+const BG_MAKE = String.raw`(?:направи|направиш|направите|превърни)(?:\s+(?:ми|малко|тази|тая))*`;
+const BG_SCENE = String.raw`(?:снимк\p{L}*|фото\p{L}*|картин\p{L}*|фона|интериора)`;
+const BG_PERSON = "(?:я|го|ги|ни|нас|ме|мен)";
+const BG_ADJECTIVE = String.raw`(?:(?:по[\s-])(?:хубав|красив|млад|слаб|светл|тъмн|ярк|остр|ясн|цветн|весел|добр|празнич)\p{L}*|празнич\p{L}*|черно[\s-]?бял\p{L}*|цветн\p{L}*|в\s+стил|като\s+(?:рисунка|картина|портрет|анимация)|на\s+(?:рисунка|картина|портрет|анимация))`;
+const EN_MAKE = String.raw`(?:make|turn)\s+(?:me|us|it|them|this(?:\s+(?:photo|picture|image))?|(?:the|our|my)\s+(?:photo|picture|image|background|interior|room|sky|colou?rs))`;
+const EN_LOOK = String.raw`(?:younger|slimmer|thinner|better|nicer|prettier|brighter|darker|sharper|festive|black[\s-]and[\s-]white|more\s+\p{L}+|look|into)`;
+const EDIT_LOOK = new RegExp(
+  String.raw`(?<!\p{L})(?:${BG_MAKE}\s+(?:${BG_SCENE}(?!\p{L}).{0,60}?(?<!\p{L})(?:по-\p{L}+|${BG_ADJECTIVE})|${BG_PERSON}(?!\p{L}).{0,60}?(?<!\p{L})${BG_ADJECTIVE}|${BG_ADJECTIVE})|${EN_MAKE}(?!\p{L}).{0,60}?(?<!\p{L})${EN_LOOK})(?!\p{L})`,
+  "iu",
+);
+
+// Deleting the attached file or filing it away is not an edit of its pixels:
+// „изтрий снимката“, „добави я в албума“. „Махни снимката на стената“ and
+// „премахни човека от снимката“ name something else and stay edits.
+const FILE_PHOTO = String.raw`(?:(?:the|this|that|my|our|attached|uploaded|whole|тази|тая|моята|нашата|приложената|прикачената|качената|цялата|последната)\s+)*(?:снимк\p{L}*|фото\p{L}*|изображени\p{L}*|файл\p{L}*|photo(?:graph)?|image|picture|file)(?!\p{L})`;
+const FILE_PLACE = String.raw`(?:албум|галери|папк|библиотек|архив|колекци|любим|телефон|чат|album|gallery|folder|library|archive|collection|favou?rites|phone|chat|camera\s+roll)\p{L}*`;
+const FILE_DISCARD = "(?:изтрий|изтриеш|махни|махнеш|премахни|премахнеш|delete|remove|erase)";
+const FILE_MOVE = "(?:добави|добавиш|сложи|сложиш|премести|преместиш|запази|запазиш|качи|качиш|add|put|move|save|upload)";
+const FILE_MANAGEMENT = new RegExp(
+  String.raw`(?<!\p{L})(?:(?:${FILE_DISCARD}|${FILE_MOVE})\s+${FILE_PHOTO}\s+(?:от|в|във|към|from|to|in|into)\s+(?:\p{L}+\s+){0,2}?${FILE_PLACE}|${FILE_DISCARD}\s+${FILE_PHOTO}(?:\s+(?:моля|сега|веднага|напълно|завинаги|please|now|permanently|for\s+me))*$)`,
+  "iu",
+);
+
+function asksToEdit(part) {
+  if (!part || EDIT_QUESTION.test(part) || (EDIT_YES_NO.test(part) && !EDIT_POLITE.test(part))) return false;
+  if (EDIT_OTHER_RESULT.test(part) || FILE_MANAGEMENT.test(part)) return false;
+  if (EDIT_LOOK.test(part)) return true;
+  const change = EDIT_CHANGE.test(part);
+  if (!change && !EDIT_DIRECT.test(part)) return false;
+  return EDIT_SEEN.test(part) || (EDIT_IT.test(part) && !/(?<!\p{L})(?:изтрий|изтриеш|delete)(?!\p{L})/iu.test(part)) || (change && EDIT_TEXT.test(part) && EDIT_ON_PHOTO.test(part));
+}
+
+export function isImageEditRequest(message) {
+  if (typeof message !== "string") return false;
+  return message
+    .replace(EDIT_QUOTED, " ")
+    .split(EDIT_PART)
+    .some((part) => asksToEdit(part.replace(EDIT_REFUSED, " ").trim()));
+}
+
 const DIRECT_VIDEO_OR_CAMPAIGN_PATTERN =
   /(?:видео|клип|реклам|кампани|сценарий|video|clip|campaign|script)/iu;
 

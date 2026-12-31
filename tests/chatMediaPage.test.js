@@ -1287,6 +1287,33 @@ test("an English page shows and remembers the English lines", async (t) => {
   assert.deepEqual(page.remembered.at(-1), { role: "assistant", content: `🎨 Drew a picture: ${PICTURE_1}` });
 });
 
+test("an edited photo is shown in its answer and downloads with the right kind of file", async (t) => {
+  const page = generatorPage(t, { respond: picture });
+  // jsdom has no decoder; the UI robot decodes in a real browser.
+  let decodes = true;
+  page.window.HTMLImageElement.prototype.decode = async () => {
+    if (!decodes) throw new Error("EncodingError");
+  };
+  for (const [mime, file] of [["image/png", "png"], ["image/jpeg", "jpg"], ["image/webp", "webp"]]) {
+    const bubble = page.window.document.createElement("div");
+    bubble.textContent = "🎨 Редактирах снимката по твоята молба.";
+    const src = `data:${mime};base64,AAAA`;
+    assert.equal(await page.media.showImage(bubble, src, "молба"), true);
+    assert.match(bubble.textContent, /^🎨 Редактирах снимката/u);
+    assert.equal(bubble.querySelector(".generated-image img").getAttribute("src"), src);
+    const save = bubble.querySelector(".generated-image a");
+    assert.equal(save.getAttribute("href"), src);
+    assert.equal(save.getAttribute("download"), `novarium-kartinka.${file}`);
+  }
+  // Nothing but a picture is ever shown this way.
+  const bubble = page.window.document.createElement("div");
+  assert.equal(await page.media.showImage(bubble, "https://example.com/x.png", "молба"), false);
+  assert.equal(await page.media.showImage(bubble, "data:text/html;base64,AAAA", "молба"), false);
+  decodes = false;
+  assert.equal(await page.media.showImage(bubble, "data:image/png;base64,AAAA", "молба"), false);
+  assert.equal(bubble.childElementCount, 0);
+});
+
 test("from the chat it gives up after five minutes of a busy chat, without showing anything", async (t) => {
   const page = generatorPage(t, { busy: true, respond: picture });
   let now = 1_000_000;
@@ -1472,7 +1499,7 @@ test("the chat API, the English lines, the card's look and the new asset version
     app,
     /remember: \(role, text, options\) =>\n    rememberConversationMessage\(role, text, \{ page: true, typed: options\?\.typed === true \}\),/u,
   );
-  assert.match(dailyPlan, /globalThis\.SynchronMedia = \{ drawImage, makeVideo, joinScenes \};/u);
+  assert.match(dailyPlan, /globalThis\.SynchronMedia = \{ drawImage, makeVideo, joinScenes, showImage \};/u);
   for (const line of [
     "Картинки и видео|Pictures and video",
     "Картинка|Picture",
@@ -1533,7 +1560,7 @@ test("the chat API, the English lines, the card's look and the new asset version
     "/locale-en.js?v=20261228-browser-boundary",
     "/work-mode.js?v=20261201-compact-header",
     "/assets/20261127-media-v4/app.js",
-    "/daily-plan.js?v=20261224-scenes",
+    "/daily-plan.js?v=20261231-image-edit",
   ]) {
     assert.ok(index.includes(`src="${asset}"`), asset);
   }

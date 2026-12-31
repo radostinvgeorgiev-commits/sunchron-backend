@@ -10,6 +10,11 @@ import {
   resolveVertexAiModel,
   resolveVertexAiTimeoutMs,
 } from "./vertexAiGeminiService.js";
+import {
+  reportAiUsage,
+  setAiUsageRecorder,
+  withUsage,
+} from "./aiUsage.js";
 import { requestVertexOpenModel } from "./vertexOpenModelsService.js";
 import { claudeAuthHeaders, claudeFederationConfig, hasClaudeAccess } from "./claudeAuth.js";
 
@@ -43,32 +48,7 @@ export const DEFAULT_CLAUDE_CHAT_MODEL = "claude-sonnet-5-5";
 // choices here in code; only API keys belong in the runtime environment.
 export const DEFAULT_AI_PROVIDER = "gemini";
 
-// Token usage of every successful AI call is handed to one recorder, set at
-// startup (aiSpendService). It must never break or slow down a reply.
-let aiUsageRecorder = null;
-export function setAiUsageRecorder(recorder) {
-  aiUsageRecorder = typeof recorder === "function" ? recorder : null;
-}
-export function reportAiUsage(provider, model, inputTokens, outputTokens) {
-  return withUsage({ provider, model }, inputTokens, outputTokens).usage;
-}
-function withUsage(result, inputTokens, outputTokens) {
-  const usage = {
-    inputTokens: Math.max(0, Number(inputTokens) || 0),
-    outputTokens: Math.max(0, Number(outputTokens) || 0),
-  };
-  if (!usage.inputTokens && !usage.outputTokens) return result;
-  if (aiUsageRecorder) {
-    try {
-      Promise.resolve(
-        aiUsageRecorder({ provider: result.provider, model: result.model, ...usage }),
-      ).catch(() => {});
-    } catch {
-      // usage accounting is best effort
-    }
-  }
-  return { ...result, usage };
-}
+export { reportAiUsage, setAiUsageRecorder };
 
 export class NovariumError extends Error {
   constructor(message, code = "NOVARIUM_ERROR", status = 502) {
@@ -779,14 +759,9 @@ export async function requestAiResponse({ provider, ...options } = {}) {
     case "claude":
       return requestClaudeResponse(options);
     case "vertex-gemini": {
+      // The adapter has already counted the tokens.
       const { usage, ...response } =
         await requestVertexAiGeminiResponse(options);
-      reportAiUsage(
-        response.provider,
-        response.model,
-        usage?.inputTokens,
-        usage?.outputTokens,
-      );
       return response;
     }
     case "vertex-open":

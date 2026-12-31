@@ -1,3 +1,4 @@
+import { reportAiUsage } from "./aiUsage.js";
 import { assertPaidAiAllowed } from "./freeOnlyTurn.js";
 import {
   createGoogleAuthClient,
@@ -898,7 +899,16 @@ export async function requestVertexAiGeminiResponse({
   })();
 
   try {
-    return await Promise.race([operation, timeoutPromise, clientAbortPromise]);
+    const result = await Promise.race([operation, timeoutPromise, clientAbortPromise]);
+    // Counted here, once, for every caller. A call that failed, timed out or
+    // was cancelled never reaches this line.
+    reportAiUsage(
+      result.provider,
+      result.model,
+      result.usage?.inputTokens,
+      result.usage?.outputTokens,
+    );
+    return result;
   } finally {
     clearTimeout(timeoutHandle);
     signal?.removeEventListener("abort", abortFromClient);

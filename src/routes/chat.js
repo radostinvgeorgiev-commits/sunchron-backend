@@ -286,7 +286,6 @@ import {
   formatTaskConfirmation,
 } from "../services/taskConfirmationService.js";
 import { createTaskConfirmation } from "../services/confirmationService.js";
-import { FREE_ONLY_PROVIDERS, isFreeOnlyTurn, runFreeOnly } from "../services/freeOnlyTurn.js";
 import { claudeAgentTaskIntent } from "../services/claudeAgentIntent.js";
 import {
   CLAUDE_AGENT_CAPABILITY,
@@ -314,6 +313,7 @@ import {
   readPlainIntent,
   sofiaNow,
 } from "../services/plainIntentService.js";
+import { FREE_ONLY_PROVIDERS, isFreeOnlyTurn, runFreeOnly } from "../services/freeOnlyTurn.js";
 import { isVertexAiConfigured } from "../services/vertexAiGeminiService.js";
 import { myDayAlsoAsksCalendar, myDayIsWhole, myDaysAsked } from "../services/calendarService.js";
 import {

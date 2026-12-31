@@ -1,3 +1,4 @@
+import { FREE_ONLY_PROVIDERS } from "./freeOnlyTurn.js";
 import { claudeAgentTaskIntent } from "./claudeAgentIntent.js";
 import { copilotExistingIssueIntent } from "./copilotIssueIntent.js";
 const WORK_MODES = new Set(["chat", "work"]);
@@ -76,6 +77,11 @@ const AGENT_MODELS = Object.freeze({
     label: "Grok 4.5",
     provider: "grok",
     apiModel: "grok-4.5",
+  },
+  "groq-gpt-oss-20b": {
+    label: "GPT-OSS 20B (Groq)",
+    provider: "groq",
+    apiModel: "openai/gpt-oss-20b",
   },
   openai: {
     label: "GPT-5.3 Codex",
@@ -183,7 +189,10 @@ export function sanitizeWorkContext(value) {
       : "novarium",
   };
 
-  if (!project.name && !project.objective && !agent.purpose) return null;
+  // A context that names a free-only model is never dropped: losing the pick
+  // would hand the turn to a paid default.
+  if (!project.name && !project.objective && !agent.purpose &&
+      !FREE_ONLY_PROVIDERS.has(AGENT_MODELS[model]?.provider)) return null;
   return Object.freeze({
     project: Object.freeze(project),
     agent: Object.freeze(agent),
@@ -369,6 +378,7 @@ export const CHAT_MODEL_CHOICES = Object.freeze([
   { id: "claude-haiku", label: "Claude Haiku 5.5", hint: "Anthropic · бърз" },
   { id: "grok", label: "Grok 4.5", hint: "xAI · силен" },
   { id: "openai", label: "GPT-5.3 Codex", hint: "OpenAI · силен" },
+  { id: "groq-gpt-oss-20b", label: "GPT-OSS 20B (Groq)", hint: "Groq · безплатен лимит" },
   { id: "vertex-gemma-4-26b", label: "Vertex Gemma", hint: "Google Cloud · икономичен" },
   { id: "vertex-deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", hint: "Google Cloud · силен" },
 ]);
@@ -391,6 +401,7 @@ export const WORK_MODEL_CHOICES = Object.freeze([
   { id: "claude-haiku", label: "Claude Haiku 5.5", hint: "Anthropic" },
   { id: "grok", label: "Grok 4.5", hint: "xAI" },
   { id: "openai", label: "GPT-5.3 Codex", hint: "OpenAI" },
+  { id: "groq-gpt-oss-20b", label: "GPT-OSS 20B (Groq)", hint: "Groq" },
   { id: "vertex-gemma-4-26b", label: "Vertex Gemma", hint: "Google Cloud" },
   { id: "vertex-deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", hint: "Google Cloud" },
 ]);
@@ -430,6 +441,7 @@ const ENGINE_NAMES = Object.freeze({
   openai: "OpenAI",
   gemini: "Gemini",
   grok: "Grok",
+  groq: "Groq",
   claude: "Claude",
   "vertex-open": "DeepSeek",
 });

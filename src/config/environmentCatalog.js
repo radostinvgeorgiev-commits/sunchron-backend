@@ -181,6 +181,11 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
       { hasDefault: true },
     ),
     secret(
+      "GROQ_API_KEY",
+      "AI ядро",
+      "Незадължителен ключ за Groq (не Grok). Безплатен е само ако акаунтът е на безплатния план.",
+    ),
+    secret(
       "GROK_API_KEY",
       "AI ядро",
       "Незадължителен ключ за Grok разговори от xAI.",

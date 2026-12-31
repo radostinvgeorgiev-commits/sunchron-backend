@@ -1,3 +1,4 @@
+import { assertPaidAiAllowed } from "./freeOnlyTurn.js";
 import {
   createGoogleAuthClient,
   GOOGLE_CLOUD_PLATFORM_SCOPE,
@@ -673,6 +674,7 @@ export async function requestVertexAiGeminiResponse({
   googleAuthFactory,
   clientFactory,
 } = {}) {
+  assertPaidAiAllowed();
   const config = resolveRequestConfig(
     env,
     projectId,

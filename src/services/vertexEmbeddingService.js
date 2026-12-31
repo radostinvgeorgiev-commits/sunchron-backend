@@ -1,3 +1,4 @@
+import { assertPaidAiAllowed } from "./freeOnlyTurn.js";
 import { createGoogleAuthClient } from "./googleAdcAuth.js";
 import { isVertexAiConfigured, resolveVertexAiConfig } from "./vertexAiGeminiService.js";
 
@@ -50,6 +51,7 @@ export async function requestVertexEmbeddings({
   clientFactory,
   signal,
 } = {}) {
+  assertPaidAiAllowed();
   const config = resolveVertexAiConfig(env);
   if (!isVertexAiConfigured(env)) {
     throw new VertexEmbeddingError("Vertex AI embeddings не е конфигуриран.", "VERTEX_EMBEDDING_NOT_CONFIGURED", 503);

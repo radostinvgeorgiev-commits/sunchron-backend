@@ -1,3 +1,4 @@
+import { assertPaidAiAllowed } from "./freeOnlyTurn.js";
 import { reservePublicAiVideo } from "./publicAiBudget.js";
 import { logSafeError } from "../utils/safeLogging.js";
 import { createGoogleAuthClient } from "./googleAdcAuth.js";
@@ -164,6 +165,7 @@ export function createVideoGenerationService({
   }
 
   async function generateWithGemini(prompt, aspectRatio, durationSeconds, attempt) {
+    assertPaidAiAllowed();
     const model = env.GEMINI_OMNI_VIDEO_MODEL || DEFAULT_VIDEO_MODEL;
     beginAttempt(attempt, "gemini", model);
     const started = now();
@@ -206,6 +208,7 @@ export function createVideoGenerationService({
   }
 
   async function vertexJson(url, body, initialAttempt = null) {
+    assertPaidAiAllowed();
     const authorization = await vertexAuthorization(url);
     if (initialAttempt) initialAttempt.phase = "unknown";
     const response = await fetchImpl(url, {

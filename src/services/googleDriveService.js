@@ -1,3 +1,4 @@
+import { assertPaidAiAllowed } from "./freeOnlyTurn.js";
 import { beforeGmailUse, markGmailDataRead } from "./gmailRetentionService.js";
 import crypto from "node:crypto";
 import {
@@ -2296,6 +2297,7 @@ export async function analyzeDriveFile({
     process.env.GEMINI_MODEL ||
     DEFAULT_GEMINI_CHAT_MODEL,
 }) {
+  assertPaidAiAllowed();
   const instruction =
     prompt || "Обобщи този файл на български и посочи най-важното.";
   // An empty file has nothing to read; say so instead of asking a model,

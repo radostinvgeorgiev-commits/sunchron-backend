@@ -35,7 +35,7 @@ export async function modelPicker(browser, origin, requests) {
     await login.locator("#loginPassword").fill("synthetic-password");
     await login.locator("#loginBtn").click();
     await login.locator("#modelPickerBtn").waitFor({state:"visible"});
-    await login.waitForFunction(() => window.SynchronUi?.chatModels().length === 9);
+    await login.waitForFunction(() => window.SynchronUi?.chatModels().length === 10);
     releaseOld();
     await login.locator("#modelPickerBtn").click();
     const menu = login.locator("#modelPickerMenu");
@@ -70,7 +70,7 @@ export async function modelPicker(browser, origin, requests) {
         await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 24, left: 0, bottom: 34, right: 0 } }).catch(() => {});
       }
       await page.goto(origin + "/?lang=bg");
-      await page.waitForFunction(() => window.SynchronUi?.chatModels().length === 9 && window.SynchronChat?.busy() === false);
+      await page.waitForFunction(() => window.SynchronUi?.chatModels().length === 10 && window.SynchronChat?.busy() === false);
       const picker = page.locator("#modelPickerBtn");
       const menu = page.locator("#modelPickerMenu");
       const option = name => menu.getByRole("menuitemradio").filter({ hasText: name });
@@ -115,7 +115,7 @@ export async function modelPicker(browser, origin, requests) {
       assert.equal(modelCalls.length, 1, "switching to Auto must not trigger a request");
       await send("Тест автоматичен модел", "auto");
       await page.reload();
-      await page.waitForFunction(() => window.SynchronUi?.chatModels().length === 9 && window.SynchronChat?.busy() === false);
+      await page.waitForFunction(() => window.SynchronUi?.chatModels().length === 10 && window.SynchronChat?.busy() === false);
       await picker.click();
       assert.equal(await auto.getAttribute("aria-checked"), "true");
       await page.keyboard.press("End");

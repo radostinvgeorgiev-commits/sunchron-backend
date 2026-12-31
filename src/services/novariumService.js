@@ -1,3 +1,4 @@
+import { assertPaidAiAllowed } from "./freeOnlyTurn.js";
 import {
   fitPublicAiInput,
   publicAiOutputLimit,
@@ -183,6 +184,7 @@ export async function requestOpenAIResponse({
   maxOutputTokens,
   requireReportedModel = false,
 }) {
+  assertPaidAiAllowed();
   if (!apiKey) {
     throw new NovariumError(
       "OpenAI не е конфигуриран.",
@@ -275,6 +277,7 @@ export async function requestGeminiResponse({
   maxOutputTokens,
   requireReportedModel = false,
 }) {
+  assertPaidAiAllowed();
   if (!apiKey) {
     throw new NovariumError(
       "Gemini не е конфигуриран.",
@@ -373,6 +376,7 @@ export async function requestGrokResponse({
   maxOutputTokens,
   requireReportedModel = false,
 }) {
+  assertPaidAiAllowed();
   if (!apiKey) {
     throw new NovariumError(
       "Grok не е конфигуриран.",
@@ -539,6 +543,7 @@ export async function requestClaudeResponse({
   maxTokens = 2048,
   requireReportedModel = false,
 }) {
+  assertPaidAiAllowed();
   if (!apiKey && !claudeFederationConfig(env)) {
     throw new NovariumError(
       "Claude не е конфигуриран.",

@@ -43,6 +43,18 @@ test("an expired Google sign-in asks to connect again instead of showing broken 
   });
 });
 
+test("temporary renewal failure is shown as unavailable, not a request for new consent", async () => {
+  const results = await checkGoogleServices("session", {
+    calendar: async () => {
+      throw new GoogleDriveError("Google временно не може да обнови връзката. Опитай отново по-късно.", 503, "GOOGLE_RESTORE_INCOMPLETE");
+    },
+  });
+  assert.equal(results.calendar.ok, false);
+  assert.equal(results.calendar.status, 503);
+  assert.equal(results.calendar.connect, undefined);
+  assert.equal(results.calendar.reconnect, undefined);
+});
+
 test("checks that start together share one token refresh", async () => {
   const { createSession, listDriveFiles } = await import("../src/services/googleDriveService.js");
   const saved = { ...process.env };

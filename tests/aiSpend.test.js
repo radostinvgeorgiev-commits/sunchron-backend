@@ -42,6 +42,48 @@ test("prices resolve by model prefix and unknown models stay unpriced", () => {
   );
 });
 
+test("gemini 3.8 flash price doubles from 2027-01-01 and the record uses the call time", async () => {
+  const before = Date.UTC(2026, 11, 31, 23, 59, 59);
+  const after = Date.UTC(2027, 0, 1, 0, 0, 0);
+  assert.deepEqual(priceForModel("gemini-3.8-flash", before), [0.75, 3.75]);
+  assert.deepEqual(priceForModel("models/gemini-3.8-flash-001", after), [1.5, 7.5]);
+  assert.deepEqual(priceForModel("gemini-3.5-flash-lite", after), [0.3, 2.5]);
+  assert.equal(
+    estimateCostUsd("gemini-3.8-flash", { inputTokens: 1_000_000, outputTokens: 1_000_000, at: after }),
+    9,
+  );
+  const store = memoryStore();
+  const service = createAiSpendService({ store, now: () => after });
+  await service.record({ provider: "gemini", model: "gemini-3.8-flash", inputTokens: 1_000_000, outputTokens: 0 });
+  const summary = await service.summary();
+  assert.equal(summary.month, "2027-01");
+  assert.equal(summary.totalUsd, 1.5);
+});
+
+test("a December use written after midnight stays in December at the December price", async () => {
+  const store = memoryStore();
+  let clock = Date.UTC(2026, 11, 31, 23, 59, 59);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const slowStore = {
+    ...store,
+    async get(...args) {
+      await gate;
+      return store.get(...args);
+    },
+  };
+  const service = createAiSpendService({ store: slowStore, now: () => clock });
+  const pending = service.record({ provider: "gemini", model: "gemini-3.8-flash", inputTokens: 1_000_000, outputTokens: 1_000_000 });
+  clock = Date.UTC(2027, 0, 1, 0, 0, 5);
+  const january = service.record({ provider: "gemini", model: "gemini-3.8-flash", inputTokens: 1_000_000, outputTokens: 1_000_000 });
+  release();
+  await Promise.all([pending, january]);
+  const december = store.docs.get("synchron-ai-spend-v1/2026-12").data;
+  const jan = store.docs.get("synchron-ai-spend-v1/2027-01").data;
+  assert.equal(december.totalUsd, 4.5);
+  assert.equal(jan.totalUsd, 9);
+});
+
 test("concurrent calls are all counted and the ring percent uses the limit", async () => {
   const store = memoryStore();
   const service = createAiSpendService({ store, now: () => Date.UTC(2026, 10, 25) });

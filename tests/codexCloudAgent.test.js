@@ -3,7 +3,10 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 
-import { watchAgentRun } from "../src/services/agentRunCore.js";
+import {
+  agentRunIdFor, CLAUDE_RUN_KIND, CODEX_RUN_KIND, openAgentStores,
+  readAssignableTask, reserveAgentRun, watchAgentRun,
+} from "../src/services/agentRunCore.js";
 import { claudeAgentTaskIntent, codexAgentTaskIntent } from "../src/services/claudeAgentIntent.js";
 import {
   CODEX_CLOUD_CLI_VERSION,
@@ -71,7 +74,10 @@ function cli({ version = CODEX_CLOUD_CLI_VERSION, login = "Logged in using ChatG
   return { spawnImpl, calls, execs: () => calls.filter(({ args }) => args[0] === "exec") };
 }
 
-const started = (child) => child.event({ type: "thread.started", thread_id: THREAD });
+const started = (child) => {
+  child.event({ type: "thread.started", thread_id: THREAD });
+  child.event({ type: "turn.started" });
+};
 const answered = (child, text = "main е чист") => {
   child.event({ type: "item.completed", item: { type: "agent_message", text } });
   child.event({ type: "turn.completed" });
@@ -139,6 +145,7 @@ test("missing settings, Cloud Run, another repository or a temporary sign-in fol
     [{ CODEX_CLOUD_CLI: "codex" }, "CODEX_CLOUD_NOT_CONFIGURED"],
     [{ CODEX_CLOUD_HOME: "/tmp/codex" }, "CODEX_CLOUD_NOT_CONFIGURED"],
     [{ CODEX_CLOUD_ENVIRONMENT: "env_0123456789@someone/else" }, "CODEX_CLOUD_NOT_CONFIGURED"],
+    [{ CODEX_CLOUD_ENVIRONMENT: "--invalid@radostinvgeorgiev-commits/sunchron-backend" }, "CODEX_CLOUD_NOT_CONFIGURED"],
     [{ CODEX_CLOUD_ENVIRONMENT: "env_0123456789" }, "CODEX_CLOUD_NOT_CONFIGURED"],
   ]) {
     await assert.rejects(w.dispatch(fake, { env: { ...env, ...over } }), { code });
@@ -153,6 +160,7 @@ test("another CLI version or no ChatGPT sign-in starts nothing", async (t) => {
   const w = await world(t);
   for (const [options, code] of [
     [{ version: "codex-cli 0.181.0" }, "CODEX_CLOUD_CLI_UNSUPPORTED"],
+    [{ login: "Not Logged in using ChatGPT" }, "CODEX_CLOUD_NOT_SIGNED_IN"],
     [{ login: "" }, "CODEX_CLOUD_NOT_SIGNED_IN"],
     [{ login: "Logged in using an API key\n" }, "CODEX_CLOUD_NOT_SIGNED_IN"],
   ]) {
@@ -166,6 +174,9 @@ test("another CLI version or no ChatGPT sign-in starts nothing", async (t) => {
 test("only the owner can start, and only their own open task", async (t) => {
   const w = await world(t);
   const fake = cli();
+  await assert.rejects(w.dispatch(fake, { input: { ...w.input, sessionId: " " } }), {
+    code: "CODEX_CLOUD_SESSION_REQUIRED",
+  });
   await assert.rejects(w.dispatch(fake, { input: { ...w.input, role: "member" } }), {
     code: "CODEX_CLOUD_OWNER_REQUIRED",
   });
@@ -250,6 +261,8 @@ test("a sign-in refused at the start frees the task; nothing is reported as star
 test("a failed turn and a lost connection are said as they are, never as a result", async (t) => {
   for (const [end, state, again] of [
     [(child) => child.event({ type: "turn.failed", error: { message: "raw detail" } }), "failed", false],
+    [(child) => started(child), "lost", true],
+    [(child) => child.close(1, "Sign in with ChatGPT and reopen Codex to use Cloud"), "lost", true],
     [(child) => child.close(1, "socket closed"), "lost", true],
   ]) {
     const w = await world(t);
@@ -319,4 +332,67 @@ test("the chat sends the command to the one Codex tool, which refuses on the sit
   }).then(assert.fail, (caught) => caught);
   assert.equal(error.code, "CAPABILITY_NOT_CONFIGURED");
   assert.match(codexCloudFailureText(error), /не може да се пази трайно/u);
+});
+
+test("Claude and Codex both read empty slots before commit, only one reserves the task", async (t) => {
+  const { db, task } = await world(t);
+  const taskId = task.id;
+  const gate = Promise.withResolvers();
+  let arrived = 0;
+  const reserve = async (provider) => {
+    const kind = { ...provider, error: (message, status, code) => Object.assign(new Error(message), { status, code }) };
+    const stores = openAgentStores(kind, { env, documentStore: db });
+    const commit = stores.commit;
+    stores.commit = async (ops) => {
+      if (++arrived === 2) gate.resolve();
+      await gate.promise;
+      return commit(ops);
+    };
+    return reserveAgentRun(stores, kind, {
+      ownerId, taskId, sessionId: "chat-1", now: Date.now,
+      runId: agentRunIdFor(kind, ownerId, taskId),
+      ready: () => readAssignableTask(stores, kind, { ownerId, taskId }),
+    });
+  };
+  const outcomes = await Promise.allSettled([CLAUDE_RUN_KIND, CODEX_RUN_KIND].map(reserve));
+  assert.equal(outcomes.filter(({ value }) => value?.won).length, 1);
+  assert.equal(outcomes.find(({ reason }) => reason)?.reason.code, "TASK_BUSY");
+});
+
+test("text preceding the accepted thread cannot become its result", async (t) => {
+  const w = await world(t);
+  await w.dispatch(cli({ onExec(child) {
+    answered(child, "unrelated");
+    started(child);
+    child.event({ type: "turn.completed" });
+  } }));
+  await Promise.all(w.background);
+  assert.equal((await w.runs())[0].codexAgent.state, "failed");
+  assert.doesNotMatch(JSON.stringify(await w.messages()), /unrelated/u);
+});
+
+test("creating a thread alone is not proof of submission and cannot trigger a retry", async (t) => {
+  const w = await world(t);
+  const fake = cli({ onExec(child) {
+    child.event({ type: "thread.started", thread_id: THREAD });
+    child.close(1);
+  } });
+  await assert.rejects(w.dispatch(fake), { code: "CODEX_CLOUD_START_UNCERTAIN" });
+  await Promise.all(w.background);
+  const next = await w.dispatch(fake);
+  assert.equal(next.threadId, THREAD);
+  assert.equal(next.state, "lost");
+  assert.equal(fake.execs().length, 1);
+});
+
+test("commentary alone does not count as a final answer", async (t) => {
+  const w = await world(t);
+  await w.dispatch(cli({ onExec(child) {
+    started(child);
+    child.event({ type: "item.completed", item: { type: "agent_message", phase: "commentary", text: "working" } });
+    child.event({ type: "turn.completed" });
+  } }));
+  await Promise.all(w.background);
+  assert.equal((await w.runs())[0].codexAgent.state, "failed");
+  assert.doesNotMatch(JSON.stringify(await w.messages()), /working/u);
 });

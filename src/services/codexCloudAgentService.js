@@ -39,7 +39,7 @@ const PREFLIGHT_MS = 20_000;
 const MAX_RESULT_LENGTH = 4_000;
 const MAX_LINE = 1_000_000;
 const MAX_ATTEMPTS = 3;
-const ENVIRONMENT_ID = /^[A-Za-z0-9_-]{8,80}$/u;
+const ENVIRONMENT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{7,79}$/u;
 const THREAD_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
 const SIGN_IN_REQUIRED = /Sign in with ChatGPT and reopen Codex to use Cloud/u;
 // The client gets nothing else from the server's environment.
@@ -160,7 +160,7 @@ async function preflight(spawnImpl, config, env) {
     );
   }
   const login = await ask(spawnImpl, config.cli, ["login", "status"], clean);
-  if (login.code !== 0 || !/Logged in using ChatGPT/u.test(login.output)) {
+  if (login.code !== 0 || !login.output.split(/\r?\n/u).includes("Logged in using ChatGPT")) {
     throw blocker(
       "NOT_SIGNED_IN",
       "Codex не е пускан: няма действащ официален вход с ChatGPT (codex login --device-auth) в трайната папка.",
@@ -196,6 +196,7 @@ function openThread(spawnImpl, config, env, { prompt, cwd, startMs, runMs }) {
   });
   const ended = new Promise((done) => {
     let threadId = "";
+    let turnStarted = false;
     let answer = "";
     let buffer = "";
     let errors = "";
@@ -206,7 +207,7 @@ function openThread(spawnImpl, config, env, { prompt, cwd, startMs, runMs }) {
       settled = true;
       clearTimeout(startTimer);
       clearTimeout(runTimer);
-      if (!threadId) rejectStarted(outcome.refusal || uncertainStart());
+      if (!turnStarted) rejectStarted(outcome.refusal || uncertainStart());
       done({ ...outcome, threadId });
     };
     // A silent start is unknown; the client is left to finish it.
@@ -222,15 +223,23 @@ function openThread(spawnImpl, config, env, { prompt, cwd, startMs, runMs }) {
       } catch {
         return;
       }
-      if (event?.type === "thread.started" && !threadId && THREAD_ID.test(event.thread_id || "")) {
+      if (event?.type === "thread.started") {
+        if (threadId || typeof event.thread_id !== "string" || !THREAD_ID.test(event.thread_id)) {
+          return finish({ kind: "lost" });
+        }
+        // CLI 0.180 prints the thread ID before submitting TurnStart.
         threadId = event.thread_id;
+      } else if (threadId && event?.type === "turn.started") {
+        if (turnStarted) return finish({ kind: "lost" });
+        turnStarted = true;
         clearTimeout(startTimer);
         resolveStarted(threadId);
-      } else if (event?.type === "item.completed" && event.item?.type === "agent_message") {
-        answer = String(event.item.text || "");
-      } else if (threadId && event?.type === "turn.completed") {
+      } else if (turnStarted && event?.type === "item.completed" && event.item?.type === "agent_message") {
+        if (event.item.phase != null && event.item.phase !== "final_answer") return;
+        answer = typeof event.item.text === "string" ? event.item.text : "";
+      } else if (turnStarted && event?.type === "turn.completed") {
         finish(answer.trim() ? { kind: "answer", answer } : { kind: "failed" });
-      } else if (threadId && event?.type === "turn.failed") {
+      } else if (turnStarted && event?.type === "turn.failed") {
         finish({ kind: "failed" });
       }
     };
@@ -262,7 +271,7 @@ function openThread(spawnImpl, config, env, { prompt, cwd, startMs, runMs }) {
       if (buffer) read(buffer);
       finish({
         kind: "lost",
-        ...(SIGN_IN_REQUIRED.test(errors)
+        ...(!threadId && SIGN_IN_REQUIRED.test(errors)
           ? { refusal: blocker("NOT_SIGNED_IN", "Codex не започна работа: входът с ChatGPT вече не е действащ.") }
           : {}),
       });
@@ -402,6 +411,9 @@ export async function dispatchCodexCloudTask(
       403,
     );
   }
+  if (typeof sessionId !== "string" || !sessionId.trim()) {
+    throw blocker("SESSION_REQUIRED", "Липсва разговор за връщане на резултата. Codex не е пускан.", 400);
+  }
   const intent = codexAgentTaskIntent(message);
   if (intent?.kind !== "existing") {
     throw blocker(
@@ -512,7 +524,7 @@ export function formatCodexCloudDispatch(receipt) {
   }
   if (receipt.repeated) {
     return [
-      `Вече има старт на Codex по „${receipt.taskTitle}“ без резултат. Не пускам втора нишка.`,
+      `Има запазено изпълнение на Codex по „${receipt.taskTitle}“ без резултат. Не пускам втора нишка.`,
       task,
       ...thread,
       `Внимание: „Освободи“ освобождава задачата само тук и не спира работата в Codex. Първо провери в ${CODEX_URL} .`,

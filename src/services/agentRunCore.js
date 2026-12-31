@@ -74,13 +74,13 @@ export function openAgentStores(kind, { env, documentStore } = {}) {
       }
       return row;
     },
-    async run(ownerId, taskId, runId = agentRunIdFor(kind, ownerId, taskId)) {
+    async run(ownerId, taskId, runId = agentRunIdFor(kind, ownerId, taskId), expected = kind) {
       const row = await read(collections.runs, runId);
       if (!row) return null;
       if (
         row.data?.ownerHash !== ownerHash(ownerId) ||
-        row.data.mode !== kind.mode ||
-        row.data[kind.field]?.taskId !== taskId
+        row.data.mode !== expected.mode ||
+        row.data[expected.field]?.taskId !== taskId
       ) {
         throw kind.error("Изпълнението не съответства на задачата.", 409, "RUN_MISMATCH");
       }
@@ -166,6 +166,14 @@ export async function reserveAgentRun(stores, kind, { ownerId, taskId, sessionId
     const current = await stores.run(ownerId, taskId);
     if (current && !mayStartAgain(kind, current)) return { row: current, won: false };
     const { task, assignment, checks } = await ready();
+    // Keep existing run IDs and Watch subscriptions. Both reservations must
+    // read the other slot inside the commit, even when it does not exist yet.
+    const peer = RUN_KINDS.find(({ mode }) => mode !== kind.mode);
+    const peerId = agentRunIdFor(peer, ownerId, taskId);
+    const other = await stores.run(ownerId, taskId, peerId, peer);
+    if (other && !mayStartAgain(peer, other) && other.data.status !== "completed") {
+      throw kind.error(`Задачата е запазена за ${peer.name}. Не пускам ${kind.name}.`, 409, "TASK_BUSY");
+    }
     const at = new Date(now()).toISOString();
     const attemptId = randomUUID();
     const agent = { taskId, attemptId, state: "reserved", reservedAt: at };
@@ -203,6 +211,12 @@ export async function reserveAgentRun(stores, kind, { ownerId, taskId, sessionId
     try {
       await stores.commit([
         ...checks,
+        {
+          type: "verify",
+          collection: stores.collections.runs,
+          id: peerId,
+          ...(other ? { updateTime: other.updateTime } : { createOnly: true }),
+        },
         {
           type: "set",
           collection: stores.collections.runs,

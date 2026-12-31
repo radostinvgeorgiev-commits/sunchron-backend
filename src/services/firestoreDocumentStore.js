@@ -364,10 +364,11 @@ export function createFirestoreDocumentStore({
     const expected = new Map();
     for (const check of checks) {
       const precondition=writePrecondition(check);
-      if(!precondition?.updateTime)throw configurationError("Firestore verify изисква updateTime.","FIRESTORE_INVALID_PRECONDITION");
+      if (!precondition) throw configurationError("Firestore verify изисква версия или проверка за липса.", "FIRESTORE_INVALID_PRECONDITION");
+      const version = precondition.exists === false ? null : precondition.updateTime;
       const name=documentName(check.collection,check.id);
-      if(expected.has(name)&&expected.get(name)!==precondition.updateTime)throw configurationError("Несъвместими Firestore verify версии.","FIRESTORE_INVALID_PRECONDITION");
-      expected.set(name,precondition.updateTime);
+      if(expected.has(name)&&expected.get(name)!==version)throw configurationError("Несъвместими Firestore verify версии.","FIRESTORE_INVALID_PRECONDITION");
+      expected.set(name,version);
     }
     let transaction;
     try {
@@ -376,6 +377,10 @@ export function createFirestoreDocumentStore({
       if(typeof transaction!=="string"||!transaction)throw configurationError("Firestore transaction не е налична.","FIRESTORE_UNAVAILABLE");
       const rows=await request(`${documentsUrl}:batchGet`,{method:"POST",body:{documents:[...expected.keys()],transaction,mask:{fieldPaths:["grantId"]}}});
       const found=new Map((Array.isArray(rows)?rows:[]).filter(row=>row?.found?.name).map(row=>[row.found.name,row.found.updateTime]));
+      // Only an explicit missing response proves absence. An omitted row fails closed.
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (row?.missing) found.set(row.missing, null);
+      }
       if([...expected].some(([name,version])=>found.get(name)!==version)) {
         const error=configurationError("Firestore verify версията е променена.","FIRESTORE_INVALID_PRECONDITION");
         error.upstreamStatus=409;error.upstreamErrorStatus="FAILED_PRECONDITION";throw error;

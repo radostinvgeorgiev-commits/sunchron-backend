@@ -239,7 +239,7 @@ export function createLocalDocumentStore() {
         throw error;
       }
       for (const operation of operations) {
-        if (operation.type === "verify" && !operation.updateTime)throw invalidQuery("Firestore verify изисква updateTime.");
+        if (operation.type === "verify" && !operation.updateTime && !operation.createOnly)throw invalidQuery("Firestore verify изисква updateTime.");
         if (operation.type !== "set" && operation.type !== "delete" && operation.type!=="verify") {
           const error = new Error("Непозната Firestore write операция.");
           error.code = "FIRESTORE_INVALID_WRITE";

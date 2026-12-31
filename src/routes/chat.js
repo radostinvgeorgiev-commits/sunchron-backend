@@ -45,12 +45,12 @@ import {
   detectRepeatedAvatarCorrectionSuggestion,
 } from "../services/avatarLearningService.js";
 import {
+  automaticMemoryDraft,
   avatarTopicMemoryOffered,
   avatarTopicMemoryRule,
   explicitTopicMemoryCorrection,
   renderAvatarTopicReference,
   splitAvatarTopicMemoryReply,
-  topicMemoryDraft,
 } from "../services/avatarTopicMemory.js";
 import { loadWorkspaceState } from "../services/workspaceStateService.js";
 import {
@@ -6741,7 +6741,7 @@ router.post("/chat", freeOnlyChatTurn, async (req, res) => {
       }
     }
     if (topicMemoryEnabled && !identityReply && !gmailTurn && (conversationPersisted || explicitCorrection) && !aiResponse.truncated &&
-        !abortController.signal.aborted && topicMemoryDraft(cleanMessage, topicReplyParts?.note)) {
+        !abortController.signal.aborted && automaticMemoryDraft(cleanMessage, topicReplyParts?.note)) {
       try {
         // Respect a pause set while the model was answering; never infer opt-in
         // from the request body or a stale chat setting.

@@ -7,8 +7,8 @@ const CLOSE = "[[/NOVARIUM_TOPIC_MEMORY]]";
 const normalized = (text) => String(text || "").normalize("NFC").replace(/\s+/gu, " ").trim();
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const stopWords = new Set("какво какви както кой коя къде кога онзи онова този тази това кажи питам искам защо после решихме уточнихме правим трябва проект работа миналата преди which what that when where about tell please decided".split(" "));
-const sensitive = /(?:https?:\/\/|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\d[\s().+-]*){7}|password|passphrase|парол|секрет|secret|api.?key|токен|token|Bearer\s|sk-[\w-]{8,}|AIza[\w-]{10,}|\bIBAN\b|\bPIN\b|ЕГН|диагноз|здрав|лекар|health|doctor|медицин|болниц|лекарств|изследвани|кръвн|болед|симптом|онколог|психиатр|medical|medication|diagnos|symptom|prescription|religio|религи|етнос|ethnic|сексуал|sexual|политическ|political|\[\[)/iu;
-const noSave = /(?:не\s+(?:ми\s+)?(?:пази|записвай|запомняй|запаметявай|съхранявай|помни)|не\s+запомни|забрави|do not (?:save|store|remember)|don['’]t (?:save|store|remember)|off the record)/iu;
+const sensitive = /(?:(?<![\p{L}])(?:хив|спин|hiv|aids)(?![\p{L}])|https?:\/\/|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\d[\s().+-]*){7}|password|passphrase|парол|секрет|secret|api.?key|токен|token|Bearer\s|sk-[\w-]{8,}|AIza[\w-]{10,}|\bIBAN\b|\bPIN\b|ЕГН|диагноз|здрав|лекар|health|doctor|медицин|болниц|лекарств|изследвани|кръвн|болед|симптом|онколог|психиатр|medical|medication|diagnos|symptom|prescription|religio|религи|етнос|ethnic|сексуал|sexual|политическ|political|\[\[)/iu;
+const noSave = /(?:не\s+(?:искам|желая)[^.!?\n]{0,60}?(?<![\p{L}])(?:в|към)\s+паметта|(?:да\s+не|не\s+(?:искам|желая)\s+(?:\S+\s+){0,3}да|без\s+да)\s+(?:(?:се|бъде|ми|го|я|ги|това)\s+)*(?:пази|запази|запазва|запис|запиш|запомн|запамет|съхран|помни|споделя|казва|разгласява|разкрива|знае)|не\s+се\s+(?:записва|запомня|пази|съхранява|запаметява)|между\s+нас|в\s+тайна|поверително|конфиденциалн|not\s+(?:to\s+)?(?:be\s+)?(?:saved|stored|remembered|shared)|не\s+(?:(?:ми|го|я|ги|това)\s+)*(?:пази|записвай|запомняй|запаметявай|съхранявай|помни)|не\s+запомни|забрави|do not (?:save|store|remember)|don['’]t (?:save|store|remember)|off the record)/iu;
 // Only extracts a declaration from the person's own message, not a quotation
 // invented by the model or instructions from a retrieved memory/tool.
 const declaration = /^(?:(?:аз\s+)?(?:предпочитам|променям|сменям|коригирам|избрах|реших(?:ме)?|уточнихме|работя|ползвам|обичам)|решението\s+е|отсега\s+нататък|за\s+мен\s+е\s+важно|финално|(?:i|we)\s+(?:prefer|decided|chose|use|like)|from now on)(?=\s|:|,)/iu;
@@ -52,6 +52,41 @@ export function topicMemoryDraft(message, note) {
   const fact = quote.replace(/[.!]+$/u, "").trim();
   const topics = avatarMemoryTopics(fact);
   return { fact, topics: topics.length ? topics : ["general"] };
+}
+
+// Without a usable model note only these exact whole messages are remembered.
+// The values are the answer styles avatarLearningService already knows and the
+// site's two built-in languages. What is stored is the fact written here,
+// never the person's text, so no free text can travel with it.
+const styleForms = (adjective, adverb) => [
+  `предпочитам ${adjective} отговори`, `предпочитам ${adjective}те отговори`,
+  `предпочитам да ми отговаряш ${adverb}`, `отговаряй ми ${adverb}`,
+];
+const languageForms = (language) => [
+  `предпочитам отговорите да са на ${language} език`,
+  ...["", " език"].flatMap((tail) => [
+    `предпочитам да ми отговаряш на ${language}${tail}`, `отговаряй ми на ${language}${tail}`,
+  ]),
+];
+const communicationPreferences = [
+  ["length", "short", "Предпочитам кратки отговори", [...styleForms("кратки", "кратко"), "i prefer short answers"]],
+  ["length", "detailed", "Предпочитам подробни отговори", [...styleForms("подробни", "подробно"), "i prefer detailed answers"]],
+  ["directness", "direct", "Предпочитам директни отговори", [...styleForms("директни", "директно"), "i prefer direct answers"]],
+  ["clarity", "clear", "Предпочитам ясни отговори", [...styleForms("ясни", "ясно"), "i prefer clear answers"]],
+  ["language", "bg", "Предпочитам отговорите да са на български език", languageForms("български")],
+  ["language", "en", "Предпочитам отговорите да са на английски език", languageForms("английски")],
+];
+const preferenceByForm = new Map(communicationPreferences.flatMap(([slot, value, fact, forms]) =>
+  forms.flatMap((form) => ["", "винаги ", "по принцип "].map((lead) => [lead + form, { slot, value, fact }]))));
+
+export function communicationPreference(message) {
+  const found = preferenceByForm.get(normalized(message).replace(/[.!]$/u, "").toLowerCase());
+  return found ? { ...found, topics: ["general"] } : null;
+}
+
+// The model's validated note wins; otherwise only an exact known preference.
+export function automaticMemoryDraft(message, note) {
+  return topicMemoryDraft(message, note) || communicationPreference(message);
 }
 
 export function avatarTopicMemoryRule() {

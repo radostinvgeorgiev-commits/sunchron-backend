@@ -26,6 +26,7 @@ const oauth = await import("../src/services/mcpOAuthService.js");
 const { createTaskDraft, listTasks } = await import("../src/services/taskManagementService.js");
 const { executeCapability, resolveCapability } = await import("../src/tools/capabilityEngine.js");
 
+const realFetch = globalThis.fetch;
 const LOGIN = "radostinvgeorgiev-commits";
 const TOOL = "complete_claude_agent_task";
 const RESULT_SCOPE = "synchron:agent.result";
@@ -119,6 +120,23 @@ test("the result right is separate, off by default and never added to an old gra
   await assert.rejects(signIn({ role: "member" }));
 });
 
+test("the chat says which setting is missing and what to do", async (t) => {
+  const github = await createGitHubSession(
+    { access_token: "test-owner-token" },
+    async () => Response.json({ login: LOGIN }),
+  );
+  const token = process.env.CLAUDE_AGENT_ROUTINE_TOKEN;
+  process.env.CLAUDE_AGENT_ROUTINE_TOKEN = "Bearer hush-hush";
+  t.after(() => { process.env.CLAUDE_AGENT_ROUTINE_TOKEN = token; });
+  const { text } = await request(app)
+    .post("/chat/chat")
+    .set("Cookie", `synchron_github_session=${github.id}`)
+    .send({ sessionId: "claude-agent-unset", message: `Възложи задача ${id} на Claude агента` })
+    .expect(200);
+  assert.match(text, /Claude не е пускан.*CLAUDE_AGENT_ROUTINE_TOKEN.*възложи задачата пак/u);
+  assert.doesNotMatch(text, /hush|временно не е достъпен|agentRunId/u);
+});
+
 test("the return tool stays owner-only", async () => {
   const call = createMcpCapabilityHandler({
     audit: async () => {},
@@ -175,6 +193,20 @@ test("site chat → one start → POST /mcp → the result in the same task and 
   assert.match((await ask()).text, /Не пускам втора сесия/u);
   assert.equal(starts.length, 1);
 
+  // The conversation stays open and listens; nobody else can.
+  const server = app.listen(0);
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const events = (sessionId, headers = { Cookie: cookie }) =>
+    realFetch(`${origin}/api/task-runs/${done.agentRunId}/events?sessionId=${sessionId}`, { headers });
+  assert.equal((await events("claude-agent-first", {})).status, 401);
+  assert.equal((await events("claude-agent-other")).status, 404);
+  const open = await events("claude-agent-first");
+  assert.equal(open.status, 200);
+  assert.match(open.headers.get("content-type"), /^text\/event-stream/u);
+  assert.equal(open.headers.get("cache-control"), "no-store, no-transform");
+  const heard = open.text();
+
   const field = (name) => new RegExp(`^${name}: (.+)$`, "mu").exec(starts[0])[1];
   const send = (access) =>
     request(app)
@@ -212,6 +244,14 @@ test("site chat → one start → POST /mcp → the result in the same task and 
     .expect(200);
   const results = chat.body.items.filter(({ source }) => source === "claude-agent");
   assert.equal(results.length, 1);
+  // The stream names the saved message and ends; it carries no result text.
+  const told = await heard;
+  assert.match(told, /event: state\ndata: \{"state":"started"\}/u);
+  assert.equal(told.match(/event: ready/gu).length, 1);
+  assert.ok(told.includes(`"messageId":"${results[0].id}"`));
+  assert.doesNotMatch(told, /0d7291a/u);
+  // Connecting again after the result answers at once with the same message.
+  assert.ok((await (await events("claude-agent-first")).text()).includes(results[0].id));
   assert.equal(chat.body.items.at(-1).content, results[0].content);
   assert.match(results[0].content, /main е на 0d7291a/u);
   assert.equal(starts.length, 1);

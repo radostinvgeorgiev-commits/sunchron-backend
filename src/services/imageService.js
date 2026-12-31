@@ -1,3 +1,4 @@
+import { assertPaidAiAllowed } from "./freeOnlyTurn.js";
 import {
   DEFAULT_CLAUDE_CHAT_MODEL,
   DEFAULT_GEMINI_API_URL,
@@ -99,6 +100,7 @@ export async function analyzeImage({
   requestVertex = requestAiResponse,
   signal,
 }) {
+  assertPaidAiAllowed();
   const validated = validateImageInput(image);
   // On Cloud Run Vertex reads pictures and PDF through the service account, the
   // same way as meeting records; the API keys below are only the fallback.

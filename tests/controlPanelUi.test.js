@@ -3476,6 +3476,9 @@ test("owner Google account choice uses exact console body, confirmation and iden
   buttons()[0].click(); await panel.settle(); await panel.settle();
   const sent=panel.sent.find(x=>x.method==="POST"&&x.url===path);
   assert.deepEqual(JSON.parse(sent.body),{choiceId:id,expectedRevision:revision,consent:true});
+  selectedGrantState="missing";
+  await panel.run("GET",path);
+  assert.match(doc.body.textContent,/Ако няма друго валидно разрешение за същия профил, свържи го отново и потвърди новия избор тук/u);
   selectedGrantState="unknown";
   await panel.run("GET",path);
   assert.equal(buttons().length,1);

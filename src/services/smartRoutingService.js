@@ -270,7 +270,7 @@ export function resolveAutoModelAttempts({
 }
 
 const KNOWN_MODEL_REJECTIONS = new Set([
-  "OPENAI_NOT_CONFIGURED", "GEMINI_NOT_CONFIGURED", "GROK_NOT_CONFIGURED", "CLAUDE_NOT_CONFIGURED",
+  "OPENAI_NOT_CONFIGURED", "GEMINI_NOT_CONFIGURED", "GROK_NOT_CONFIGURED", "GROQ_NOT_CONFIGURED", "CLAUDE_NOT_CONFIGURED",
   "VERTEX_GEMINI_DISABLED", "VERTEX_GEMINI_API_DISABLED", "VERTEX_GEMINI_MODEL_NOT_FOUND",
   "VERTEX_GEMINI_UNAUTHORIZED", "VERTEX_GEMINI_ADC_AUTH_FAILED", "VERTEX_GEMINI_NOT_CONFIGURED",
   "VERTEX_OPEN_MODEL_DISABLED", "VERTEX_OPEN_MODEL_AUTH_FAILED", "VERTEX_OPEN_MODEL_NOT_FOUND",
@@ -281,7 +281,7 @@ const KNOWN_MODEL_REJECTIONS = new Set([
 export function isKnownAutoModelRejection(error) {
   if (!["NovariumError", "VertexAiGeminiError", "VertexOpenModelError"].includes(error?.name)) return false;
   return KNOWN_MODEL_REJECTIONS.has(error.code) ||
-    (error.status === 401 && /^(OPENAI|GEMINI|GROK|CLAUDE)_UPSTREAM_ERROR$/u.test(error.code || ""));
+    (error.status === 401 && /^(OPENAI|GEMINI|GROK|GROQ|CLAUDE)_UPSTREAM_ERROR$/u.test(error.code || ""));
 }
 
 // Whether an "auto" chat turn counts as plain talk. Plain talk stays free for

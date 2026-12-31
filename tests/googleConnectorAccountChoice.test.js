@@ -22,6 +22,7 @@ import {
   finishGoogleConnection,
   googleFetch,
   listDriveFiles,
+  listGoogleCalendarEvents,
   decryptGoogleSession,
   encryptGoogleSession,
 } from "../src/services/googleDriveService.js";
@@ -603,6 +604,56 @@ test("normal exact selected refresh rotates tokens, preserves omitted identity, 
   assert.ok(await googleConnectionFor(f.b, owner));
 });
 
+test("exact owner Calendar read refreshes once after transient failure, with no consent loss or cross-profile fallback", async () => {
+  const failures = [
+    () => Response.json({ error: "temporarily_unavailable" }, { status: 503 }),
+    () => Response.json({ error: "server_error" }, { status: 429 }),
+    () => Response.json({ error: "invalid_client" }, { status: 400 }),
+    () => Response.json({ error: "invalid-grant" }, { status: 400 }),
+    () => Response.json(null),
+    () => Response.json({ access_token: " " }),
+    () => { throw new Error("synthetic transport failure; never expose raw provider exception"); },
+  ];
+  for (const fail of failures) {
+    const f = await twoAccounts();
+    await chooseGoogleConnectorAccount(owner, await pick("per"));
+    await replaceGrant(f, f.a, { expiresAt: Date.now() - 1 });
+    const before = await f.store.getVersion(f.a);
+    const otherBefore = await f.store.getVersion(f.b);
+    const sessionId = await getLatestGoogleSessionId();
+    let failedCalls = 0;
+    await assert.rejects(listGoogleCalendarEvents(sessionId, 1, 1, async url => {
+      failedCalls++;
+      assert.equal(url, "https://oauth2.googleapis.com/token");
+      return fail();
+    }), { code: "GOOGLE_RESTORE_INCOMPLETE", status: 503 });
+    assert.equal(failedCalls, 1);
+    assert.deepEqual(await f.store.getVersion(f.a), before);
+    assert.deepEqual(await f.store.getVersion(f.b), otherBefore);
+    assert.equal((await selectedView()).selectedGrantState, "refresh-token-present");
+    assert.equal(await getLatestGoogleSessionId(), f.a);
+    const calls = [];
+    const events = await listGoogleCalendarEvents(f.a, 1, 1, async (url, init) => {
+      calls.push(url);
+      if (calls.length === 1) {
+        assert.equal(url, "https://oauth2.googleapis.com/token");
+        assert.equal(new URLSearchParams(init.body).get("grant_type"), "refresh_token");
+        return tokenReply({ access_token: "synthetic-recovered", expires_in: 3600 });
+      }
+      assert.match(url, /^https:\/\/www\.googleapis\.com\/calendar\/v3\/calendars\/primary\/events\?/u);
+      assert.equal(init.headers.Authorization, "Bearer synthetic-recovered");
+      return Response.json({ items: [{ id: "synthetic-event", summary: "Synthetic event" }] });
+    });
+    assert.equal(calls.length, 2);
+    assert.equal(events[0].id, "synthetic-event");
+    assert.equal((await grantSnapshot(f, f.a)).grant.id_token, decryptGoogleSession(before.payload).id_token);
+    assert.equal((await grantSnapshot(f, f.a)).grant.refresh_token, decryptGoogleSession(before.payload).refresh_token);
+    assert.equal((await grantSnapshot(f, f.a)).grant.scope, decryptGoogleSession(before.payload).scope);
+    assert.deepEqual(await f.store.getVersion(f.b), otherBefore);
+    assert.equal(await googleConnectionFor(f.a, member), null);
+  }
+});
+
 test("explicit refresh identity mismatch and malformed subject/azp never persists or uses bearer", async () => {
   const cases = [
     { iss: "https://wrong.invalid" }, { aud: "wrong-client" }, { sub: "different" }, { azp: "wrong-client" },
@@ -644,12 +695,71 @@ test("invalid grant or concurrent exact deletion during refresh never rebinds an
       calls++;
       if (removed) { f.deleteGrant(f.a); return tokenReply({ access_token: "synthetic-rotated", expires_in: 3600 }); }
       return Response.json({ error: "invalid_grant" }, { status: 400 });
-    }), { code: removed ? "GOOGLE_SESSION_PERSISTENCE_FAILED" : "REFRESH_FAILED" });
+    }), removed ? { code: "GOOGLE_SESSION_PERSISTENCE_FAILED" } : {
+      code: "REFRESH_FAILED", status: 401,
+      message: "Google отхвърли запазеното разрешение. Свържи отново същия Google профил.",
+    });
     assert.equal(calls, 1); assert.equal(await f.store.getVersion(f.a), null);
     const view = await selectedView(); assert.equal(view.selectedGrantState, "missing");
     assert.equal(view.candidates.find(row => row.sameVerifiedSubject).selected, false);
     await requirePending(); assert.ok(await googleConnectionFor(f.b, owner)); assert.ok(await googleConnectionFor(otherSame, owner));
   }
+});
+
+test("a deleted selected grant can be reauthorized explicitly by the same verified subject, without switching the connector", async () => {
+  const f = await twoAccounts();
+  await chooseGoogleConnectorAccount(owner, await pick("per"));
+  await replaceGrant(f, f.a, { expiresAt: Date.now() - 1 });
+  const otherBefore = await f.store.getVersion(f.b);
+  let calls = 0;
+  await assert.rejects(listGoogleCalendarEvents(await getLatestGoogleSessionId(), 1, 1, async url => {
+    calls++;
+    assert.equal(url, "https://oauth2.googleapis.com/token");
+    return Response.json({ error: "invalid_grant" }, { status: 400 });
+  }), {code: "REFRESH_FAILED", status: 401});
+  assert.equal(calls, 1);
+  assert.equal(await f.store.getVersion(f.a), null);
+  await requirePending();
+  const forbidden = () => assert.fail("fresh verified code grant must not refresh another grant");
+  await assert.rejects(restoreGoogleSignInConnection(grant("wrong", "subject-c", "personal@example.test"), owner, { fetchImpl: forbidden }), {code: "GOOGLE_ACCOUNT_MISMATCH"});
+  const fresh = await restoreGoogleSignInConnection(grant("reauthorized", "subject-a", "personal@example.test"), owner, { fetchImpl: forbidden });
+  assert.notEqual(fresh, f.a);
+  const view = await selectedView();
+  assert.equal(view.selectedGrantState, "missing");
+  assert.equal(view.selectedValid, false);
+  await requirePending();
+  const same = view.candidates.find(row => row.sameVerifiedSubject);
+  assert.ok(same);
+  assert.equal(same.selected, false);
+  await chooseGoogleConnectorAccount(owner, { choiceId: same.choiceId, expectedRevision: view.revision, consent: true });
+  assert.equal(await getLatestGoogleSessionId(), fresh);
+  const events = await listGoogleCalendarEvents(fresh, 1, 1, async (url, init) => {
+    calls++;
+    assert.match(url, /^https:\/\/www\.googleapis\.com\/calendar\/v3\/calendars\/primary\/events\?/u);
+    assert.equal(init.headers.Authorization, "Bearer synthetic-reauthorized");
+    return Response.json({ items: [{ id: "synthetic-restored" }] });
+  });
+  assert.equal(events[0].id, "synthetic-restored");
+  assert.equal(calls, 2);
+  assert.deepEqual(await f.store.getVersion(f.b), otherBefore);
+  assert.equal(await googleConnectionFor(fresh, member), null);
+});
+
+test("concurrent owner selection revoke prevents same-subject recovery from stale selection", async () => {
+  const f = await twoAccounts();
+  await chooseGoogleConnectorAccount(owner, await pick("per"));
+  f.deleteGrant(f.a);
+  const before = await selectedView();
+  const otherBefore = await f.store.getVersion(f.b);
+  f.beforeCommit(() => revokeGoogleConnectorAccount(owner, { expectedRevision: before.revision, consent: true }));
+  await assert.rejects(restoreGoogleSignInConnection(grant("reauthorized", "subject-a", "personal@example.test"), owner, {
+    fetchImpl: () => assert.fail("fresh code grant must not call refresh"),
+  }), {code: "GOOGLE_SESSION_PERSISTENCE_FAILED"});
+  assert.equal((await selectedView()).state, "blocked");
+  await requirePending();
+  assert.deepEqual(await f.store.getVersion(f.b), otherBefore);
+  const after = await f.store.listForAccount(googleAccountKey(owner.memoryOwnerId));
+  assert.deepEqual(after.rows.map(row => row.id), [f.b]);
 });
 
 test("independent same-subject fence makes exact selected unavailable; same email other subject is not same identity", async () => {

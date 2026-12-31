@@ -1,3 +1,4 @@
+import { assertPaidAiAllowed } from "./freeOnlyTurn.js";
 import { createGoogleAuthClient } from "./googleAdcAuth.js";
 import { resolveVertexAiConfig } from "./vertexAiGeminiService.js";
 
@@ -73,6 +74,7 @@ export async function requestVertexOpenModel({
   signal,
   requireReportedModel = false,
 } = {}) {
+  assertPaidAiAllowed();
   const config = resolveVertexAiConfig(env);
   if (!config.enabled || !config.projectId) {
     throw new VertexOpenModelError("Vertex AI не е включен.", "VERTEX_OPEN_MODEL_DISABLED", 503);

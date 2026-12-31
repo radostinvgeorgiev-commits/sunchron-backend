@@ -68,3 +68,25 @@ remain unchanged. Any missing, changed or unknown grant remains unavailable;
 no alternate subject/token is silently selected. Strict version reads
 distinguish a genuinely missing row from an unreadable/unversioned existing
 row. Diagnostic listing itself makes no provider request or OAuth change.
+
+A successful stored-grant lookup does not prove that the provider will renew
+it. A refresh response with the explicit OAuth error `invalid_grant` rejects
+that exact stored grant; its version-conditional deletion prevents repeated
+use. This does not establish why Google rejected it (for example expiration,
+revocation or provider-side policy). A network error, rate limit, other token
+endpoint error or malformed response instead leaves the stored grant intact
+and returns temporary unavailability, without requesting another consent or
+retrying the same request automatically. A later explicit tool request may
+refresh normally if the grant is still valid.
+
+If the selected main grant has been removed and the owner explicitly signs in
+again with the very same verified Google subject/client, the previously
+selected subject prevents an unrelated surviving browser profile from falsely
+blocking the new consent. The new session and its consent fence are written
+atomically against the prior choice revision; a concurrent choice or revoke
+fails closed. This is not a silent restoration of an absent credential. It
+requires a real verified sign-in; a durable refresh token may require the
+existing explicit Google connect/consent screen. Once a durable grant exists,
+refresh the owner panel's Google profile list and explicitly select the new
+same-subject candidate. An unrelated profile is never automatically selected.
+The ordinary live service read remains the final proof.

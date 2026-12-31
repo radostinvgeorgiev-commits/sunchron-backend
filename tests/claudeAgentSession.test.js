@@ -3,6 +3,11 @@ import test from "node:test";
 
 import { claudeAgentTaskIntent } from "../src/services/claudeAgentIntent.js";
 import {
+  ClaudeAgentError,
+  claudeAgentConfigurationProblem,
+  claudeAgentFailureText,
+  claudeAgentRunToFollow,
+  watchClaudeAgentRun,
   completeClaudeAgentTask,
   dispatchClaudeAgentTask,
   formatClaudeAgentDispatch,
@@ -10,6 +15,7 @@ import {
 } from "../src/services/claudeAgentSessionService.js";
 import { createFirestoreTaskRunStore } from "../src/services/firestoreTaskRunStore.js";
 import { createFirestoreTaskStore } from "../src/services/firestoreTaskStore.js";
+import { AuditSafetyError } from "../src/services/permissionService.js";
 import { createLocalDocumentStore } from "../src/services/localDocumentStore.js";
 import {
   addTaskNote,
@@ -293,15 +299,94 @@ test("a definite refusal is recorded as failed and may be tried again", async (t
   const w = await world(t);
   const good = w.fetchImpl;
   w.fetchImpl = async () =>
-    Response.json({ error: { message: "secret upstream text" } }, { status: 429 });
+    Response.json({ error: { message: "secret upstream text" } }, { status: 401 });
   await assert.rejects(w.run(), (error) => {
-    assert.equal(error.code, "CLAUDE_AGENT_LIMIT");
+    assert.equal(error.code, "CLAUDE_AGENT_AUTH_FAILED");
     assert.doesNotMatch(error.message, /upstream/u);
     return true;
   });
   assert.equal((await w.runs())[0].status, "failed");
   w.fetchImpl = good;
   assert.equal((await w.run()).agentSessionId, SESSION);
+});
+
+test("a reached limit is not taken as proof that nothing started", async (t) => {
+  const w = await world(t);
+  const good = w.fetchImpl;
+  w.fetchImpl = async () =>
+    Response.json({ error: { message: "secret upstream text" } }, { status: 429 });
+  let runId;
+  await assert.rejects(w.run(), (error) => {
+    assert.equal(error.code, "CLAUDE_AGENT_LIMIT");
+    assert.doesNotMatch(error.message, /upstream/u);
+    assert.match(error.message, /лимит.*Освободи/su);
+    runId = claudeAgentRunToFollow({ error });
+    return true;
+  });
+  const [run] = await w.runs();
+  assert.equal(run.claudeAgent.state, "uncertain");
+  assert.equal(runId, run.id);
+  w.fetchImpl = good;
+  assert.equal((await w.run()).repeated, true);
+  assert.equal(w.calls.length, 0);
+  await cancelTaskRun({ ownerId, runId });
+  assert.equal((await w.run()).agentSessionId, SESSION);
+});
+
+test("each refusal says why and what to do, without raw text or values", () => {
+  const { CLAUDE_AGENT_ROUTINE_TOKEN: _token, ...noToken } = env;
+  const missing = claudeAgentConfigurationProblem(noToken);
+  assert.match(missing, /разрешението за старт/u);
+  assert.doesNotMatch(missing, /номерът на задачата/u);
+  const odd = claudeAgentConfigurationProblem({ ...env, CLAUDE_AGENT_ROUTINE_TOKEN: "Bearer hush-hush" });
+  assert.equal(odd, missing);
+  assert.equal(claudeAgentConfigurationProblem(env), "");
+
+  const raw = Object.assign(new Error("ECONNRESET 10.0.0.1 hush-hush"), { code: "FIRESTORE_UNAVAILABLE" });
+  for (const english of [false, true]) {
+    assert.doesNotMatch(claudeAgentFailureText(raw, english), /hush|ECONN|10\.0/u);
+    const logged = claudeAgentFailureText(new AuditSafetyError("x", "AUDIT_OUTCOME_UNCERTAIN"), english);
+    assert.match(logged, /claude\.ai\/code/u);
+  }
+  assert.match(claudeAgentFailureText(raw), /Claude не е пускан/u);
+  for (const code of ["CLAUDE_AGENT_RETURN_NOT_CONNECTED", "CLAUDE_AGENT_START_UNCERTAIN", "CLAUDE_AGENT_FORBIDDEN"])
+    assert.doesNotMatch(
+      claudeAgentFailureText(new ClaudeAgentError("текст", 409, code), true).replace("Освободи", ""),
+      /[а-я]/iu,
+    );
+});
+
+test("only the owner's own conversation can follow its run", async (t) => {
+  const w = await world(t);
+  await w.run();
+  const { runId } = w.args();
+  const at = (over) =>
+    new Promise((resolve, reject) => {
+      const stop = watchClaudeAgentRun(
+        { ownerId, sessionId: "chat-1", runId, ...over },
+        (state) => { queueMicrotask(() => stop()); resolve(state); },
+        reject,
+        { env, documentStore: w.db },
+      );
+    });
+  assert.deepEqual(await at(), { state: "started", ended: false });
+  assert.equal(await at({ ownerId: "owner-2" }), null);
+  assert.equal(await at({ sessionId: "chat-2" }), null);
+  assert.equal(await at({ sessionId: undefined }), null);
+  assert.equal(await at({ runId: "../x" }), null);
+  await w.complete(w.args());
+  const done = await at();
+  assert.equal(done.ended, true);
+  assert.ok(await w.db.get(MESSAGES, done.messageId));
+  // Handed to another conversation meanwhile: the old one hears nothing more.
+  const seen = [];
+  const stop = watchClaudeAgentRun({ ownerId, sessionId: "chat-1", runId }, (run) => seen.push(run), assert.fail, { env, documentStore: w.db });
+  await new Promise(setImmediate);
+  await w.db.set(RUNS, runId, { ...(await w.db.get(RUNS, runId)).data, sessionId: "chat-2" });
+  await new Promise(setImmediate);
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1], null);
+  stop();
 });
 
 test("two results at once leave one result, one note and one message", async (t) => {

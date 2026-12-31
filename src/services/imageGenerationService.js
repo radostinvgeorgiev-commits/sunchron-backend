@@ -1,3 +1,4 @@
+import { assertPaidAiAllowed } from "./freeOnlyTurn.js";
 import { reservePublicAiImage } from "./publicAiBudget.js";
 import { requestAiResponse } from "./novariumService.js";
 import { isVertexAiConfigured, resolveVertexAiModel } from "./vertexAiGeminiService.js";
@@ -21,6 +22,7 @@ export function cleanImagePrompt(value) {
 
 export function createImageGenerationService({ env = process.env, fetchImpl = fetch, reserve = reservePublicAiImage, authClient } = {}) {
   async function generate(value) {
+    assertPaidAiAllowed();
     const prompt = cleanImagePrompt(value);
     if (!isVertexAiConfigured(env)) {
       throw new ImageGenerationError("Рисуването не е настроено.", 503, "IMAGE_NOT_CONFIGURED");

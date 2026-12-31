@@ -14,7 +14,7 @@ test("chat model picker offers Auto plus direct engine/model choices", () => {
   for (const choice of CHAT_MODEL_CHOICES.filter(({ id }) => id !== "auto")) {
     assert.ok(resolveWorkAgentProvider(choice.id), choice.id);
     assert.ok(
-      ["vertex-gemini", "claude", "grok", "openai", "vertex-open"].includes(
+      ["vertex-gemini", "claude", "grok", "groq", "openai", "vertex-open"].includes(
         resolveWorkAgentProvider(choice.id),
       ),
       choice.id,

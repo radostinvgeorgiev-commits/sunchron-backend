@@ -29,6 +29,8 @@ export async function askWithFallback(askAi, request, env = process.env) {
   try {
     return await askAi(request);
   } catch (error) {
+    // A free-only model never gets a paid stand-in.
+    if (FREE_ONLY_PROVIDERS.has(request.provider)) throw error;
     const fallback = getConfiguredAiProvider(env);
     if (!fallback || fallback === request.provider || !isAiProviderConfigured(fallback, env)) {
       throw error;
@@ -37,6 +39,7 @@ export async function askWithFallback(askAi, request, env = process.env) {
     return askAi({ ...request, provider: fallback, model: undefined });
   }
 }
+import { FREE_ONLY_PROVIDERS } from "./freeOnlyTurn.js";
 import { withGmailTurnScope } from "./gmailRetentionService.js";
 import { logSafeError } from "../utils/safeLogging.js";
 import { loadWorkspaceState } from "./workspaceStateService.js";

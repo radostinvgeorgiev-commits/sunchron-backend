@@ -313,6 +313,7 @@ import {
   readPlainIntent,
   sofiaNow,
 } from "../services/plainIntentService.js";
+import { FREE_ONLY_PROVIDERS, isFreeOnlyTurn, runFreeOnly } from "../services/freeOnlyTurn.js";
 import { isVertexAiConfigured } from "../services/vertexAiGeminiService.js";
 import { myDayAlsoAsksCalendar, myDayIsWhole, myDaysAsked } from "../services/calendarService.js";
 import {
@@ -3901,7 +3902,16 @@ async function answerShortYesToMedia(
   return true;
 }
 
-router.post("/chat", async (req, res) => {
+// A free-only model picked in Chat or as the Work agent's model makes the
+// whole turn free-only: no paid AI runs for it, also not as a backup.
+function freeOnlyChatTurn(req, res, next) {
+  const { mode, model, workContext } = req.body || {};
+  const picked = normalizeInteractionMode(mode) === "work" ? workContext?.agent?.model : model;
+  return FREE_ONLY_PROVIDERS.has(resolveWorkAgentProvider(picked)) ? runFreeOnly(next) : next();
+}
+
+router.post("/chat", freeOnlyChatTurn, async (req, res) => {
+  const freeOnly = isFreeOnlyTurn();
   const openAiApiKey = process.env.OPENAI_API_KEY;
   const geminiApiKey = process.env.GEMINI_API_KEY;
   const {
@@ -4004,7 +4014,7 @@ router.post("/chat", async (req, res) => {
   );
   const pickedChatProvider = resolveWorkAgentProvider(pickedChatModel);
   const explicitChatModel =
-    pickedChatProvider && isAiProviderConfigured(pickedChatProvider)
+    pickedChatProvider && (freeOnly || isAiProviderConfigured(pickedChatProvider))
       ? pickedChatModel
       : undefined;
   const inferredSpecialistId =
@@ -4068,6 +4078,14 @@ router.post("/chat", async (req, res) => {
     return res.status(413).json({
       error: `Съобщението трябва да е до ${MAX_CHAT_MESSAGE_LENGTH} знака.`,
       code: "CHAT_MESSAGE_TOO_LONG",
+    });
+  }
+  if (freeOnly && image) {
+    return res.status(400).json({
+      error: useEnglishReplyFallback(language)
+        ? "The free Groq model reads text only, so that no paid model runs. Pick another model for pictures."
+        : "Безплатният модел на Groq чете само текст, за да не тръгне платен модел. За снимки избери друг модел.",
+      code: "GROQ_TEXT_ONLY",
     });
   }
   if (googleLookupUnavailable && (
@@ -5922,7 +5940,7 @@ router.post("/chat", async (req, res) => {
   // answered „Като съветник не мога да генерирам видео“). The Council never
   // gets this chat's turns, and neither does the reader then.
   const councilMedia = councilRequested && !image ? mediaAsked(cleanMessage) : "";
-  const readingPlainWords = !councilRequested || Boolean(councilMedia);
+  const readingPlainWords = !freeOnly && (!councilRequested || Boolean(councilMedia));
   const scopedContinuation = quotedCommandFromTrustedStep(continuation.step) || continuation.step;
   const continuationTextOnly = Boolean(scopedContinuation) && toolIntentTextOnly(scopedContinuation);
   const blockToolExecution = toolTextOnly || contactTextOnly || continuationTextOnly;
@@ -6045,6 +6063,18 @@ router.post("/chat", async (req, res) => {
     !hasExplicitNoAdditionalToolsBoundary(cleanMessage) &&
     asksForLatestProjectRevision(cleanMessage);
   const respondWithCouncil = async () => {
+    // The Council asks paid engines; a free-only pick never starts them.
+    if (freeOnly) {
+      sendEvent("error", {
+        status: 400,
+        code: "GROQ_TEXT_ONLY",
+        message: useEnglishReplyFallback(language)
+          ? "The Council asks paid models, so it did not start. Turn the Council off or pick another model."
+          : "Съветът пита платени модели, затова не тръгна. Изключи Съвета или избери друг модел.",
+      });
+      res.end();
+      return;
+    }
     // A picture or a video was asked for, but not as an order the reader
     // recognised: the answer says so, and the page shows the button that
     // sends the same words without „Съвет“.
@@ -6498,10 +6528,12 @@ router.post("/chat", async (req, res) => {
       }
     }
   }
+  // The free-only pick is the only attempt: a refusal is said, not replaced.
+  if (freeOnly) attempts = aiProviderConfigured ? [{ provider: aiProvider, model: preferredModel }] : [];
   // In the chat Vertex AI stands behind every other engine (Work has its own
   // chain above and keeps its tool results with the picked engine).
   const ownBackups = attempts.length;
-  if (!isWork && !autoModelTurn) {
+  if (!isWork && !autoModelTurn && !freeOnly) {
     attempts = withVertexBackup(attempts, { configured: isAiProviderConfigured("vertex-gemini") });
   }
   const vertexAdded = attempts.length > ownBackups;
@@ -6534,8 +6566,10 @@ router.post("/chat", async (req, res) => {
     }
     sendEvent("error", {
       status: 503,
-      message:
-        "AI разговорът временно не е конфигуриран. Независимите инструменти остават достъпни.",
+      ...(freeOnly ? { code: "GROQ_NOT_CONFIGURED" } : {}),
+      message: freeOnly
+        ? "Groq не е настроен на сървъра. Не пуснах друг модел. Избери друг модел."
+        : "AI разговорът временно не е конфигуриран. Независимите инструменти остават достъпни.",
     });
     res.end();
     return;
@@ -6822,6 +6856,8 @@ router.post("/chat", async (req, res) => {
     }
     sendDone({
       ok: true,
+      // Which engine really answered a free-only pick.
+      ...(freeOnly ? { provider: aiResponse.provider, model: aiResponse.model } : {}),
       memoryCount: visibleMemories.length,
       autoMemoryCount,
       ...(autoMemoryIssue ? { autoMemoryIssue } : {}),
@@ -6888,7 +6924,11 @@ router.post("/chat", async (req, res) => {
         ? { upstreamStatus: error.status }
         : {}),
       message:
-        timedOut || attemptTimedOut
+        freeOnly
+          ? error?.status === 429
+            ? "Groq отказа заявката с 429 (достигнат лимит за този акаунт). Не пуснах друг модел. Опитай по-късно или избери друг модел."
+            : "Groq не отговори. Не пуснах друг модел. Опитай по-късно или избери друг модел."
+          : timedOut || attemptTimedOut
           ? "AI ядрото се забави прекалено. Опитай отново."
           : isWork
             ? "Работният чат не получи отговор от наличните AI модели. Опитай отново."

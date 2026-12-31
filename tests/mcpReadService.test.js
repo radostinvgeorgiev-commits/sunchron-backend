@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  MCP_PROTOCOL_VERSION,
   MCP_TOOLS,
   createMcpRequestHandler,
   isValidMcpToken,
@@ -71,6 +72,30 @@ test("MCP initialization describes the confirmation boundary", async () => {
     response.result.instructions,
     /DigitalOcean|Cloudflare|Copilot/iu,
   );
+});
+
+test("MCP initialize states the current autonomy rules without waiving confirmation", async () => {
+  const handle = createMcpRequestHandler({ audit: async () => {} });
+  const { result } = await handle({ jsonrpc: "2.0", id: 3, method: "initialize" });
+  const text = result.instructions;
+  // The technical gate stays; task approval never replaces it.
+  assert.match(text, /само след еднократно потвърждение от owner/u);
+  assert.match(text, /не отменя и не заобикаля prepare\/confirm/u);
+  // Green CI alone is no longer presented as enough to merge.
+  for (const condition of [
+    /точен head SHA и зелени CI проверки/u,
+    /зеленият CI сам не стига/u,
+    /отделен координатор/u,
+    /независим преглед на точния head/u,
+    /нерешен съществен риск или регресия/u,
+    /приемателен план/u,
+    /изрично одобрение/u,
+    /Автономна работа по одобрени задачи/u,
+  ]) assert.match(text, condition);
+  assert.equal(result.protocolVersion, MCP_PROTOCOL_VERSION);
+  assert.deepEqual(result.capabilities, { tools: { listChanged: false } });
+  const listed = await handle({ jsonrpc: "2.0", id: 4, method: "tools/list" });
+  assert.equal(listed.result.tools, MCP_TOOLS);
 });
 
 test("talk_to_novarium returns a drawn picture as the picture itself, not as text", async () => {

@@ -89,9 +89,9 @@ import {
   prepareCodeTask,
 } from "../services/codeTaskService.js";
 import {
+  claudeAgentConfigurationProblem,
   dispatchClaudeAgentTask,
   formatClaudeAgentDispatch,
-  isClaudeAgentConfigured,
 } from "../services/claudeAgentSessionService.js";
 import { copilotExistingIssueIntent } from "../services/copilotIssueIntent.js";
 import {
@@ -241,8 +241,8 @@ export function getToolRuntimeAvailability(
       );
     case "claude-code-agent":
       return configured(
-        isClaudeAgentConfigured(env),
-        "Claude агентът чака еднократното разрешение за старт от акаунта на собственика.",
+        !claudeAgentConfigurationProblem(env),
+        claudeAgentConfigurationProblem(env),
         "CAPABILITY_NOT_CONFIGURED",
       );
     case "github-confirmed-write":

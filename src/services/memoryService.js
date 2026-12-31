@@ -19,6 +19,8 @@ import {
   explicitTopicMemoryCorrection,
   matchingCorrectionMemories,
   rankAvatarTopicMemories,
+  automaticMemoryDraft,
+  communicationPreference,
   topicMemoryDraft,
   topicMemoryLookupKeys,
 } from "./avatarTopicMemory.js";
@@ -1353,6 +1355,141 @@ export async function findCognitiveMemories(
   });
 }
 
+// One known preference slot (per person and scope) holds one value per project
+// boundary, whoever writes: chat, „Запомни“, a confirmation, an approval or an
+// edit. Every such write reads this fence BEFORE it reads the memories and
+// sets it in the same commit, so of two writers that did not see each other one
+// fails its precondition and reads again. The fence holds no memory and no
+// pointer. It deliberately has no ownerId, so it takes no place in any bounded
+// memory query; clearing the account finds it by its own owner field.
+async function preferenceSlotFence(store, ownerId, scope, slot) {
+  const id = profileMemoryDocumentId(ownerId, `slot:${scope}:${slot}`);
+  const current = await store.getProfileDocument(id, { includeMetadata: true });
+  return {
+    id,
+    data: {
+      preferenceSlotOwnerId: ownerId,
+      preferenceSlot: slot,
+      scope,
+      updatedAt: new Date().toISOString(),
+      // Makes every commit a new version.
+      nonce: randomUUID(),
+    },
+    ...(current ? { updateTime: current.updateTime } : { createOnly: true }),
+  };
+}
+
+// The active memories that hold a value of this slot.
+async function preferenceSlotHolders(ownerId, { slot, scope, projectId }) {
+  const records = await listCognitiveRetrievalRecords(ownerId, {
+    includeAutomatic: true, all: true, projectId,
+  });
+  return records.filter((record) => activeCognitiveMemory(record) &&
+    (record.scope || "personal") === scope &&
+    communicationPreference(record.fact || "")?.slot === slot);
+}
+
+// For the person's own write or edit, which wins over what the slot held.
+async function explicitSlotWrite(store, ownerId, fact, scope, projectId) {
+  const slot = communicationPreference(fact)?.slot;
+  if (!slot) return { fence: null, replacedIds: [] };
+  const fence = await preferenceSlotFence(store, ownerId, scope, slot);
+  const holders = await preferenceSlotHolders(ownerId, { slot, scope, projectId });
+  return {
+    fence,
+    replacedIds: holders
+      .filter((record) => cleanProjectId(record.projectId) === projectId)
+      .map(({ id }) => id),
+  };
+}
+
+async function saveCommunicationPreference({
+  ownerId, preference, fact, topics, sessionId, projectId, fromNote,
+  existingMemories, env, embed, signal, onConflict,
+}) {
+  const store = getFirestoreStoreOrThrow();
+  const normalizedFact = normalizeFact(fact);
+  const project = projectId ? `${projectId}:` : "";
+  const avatarAutoKeys = topicMemoryLookupKeys(ownerId, fact, { forWrite: true });
+  if (!avatarAutoKeys.length) return false;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const fence = await preferenceSlotFence(store, ownerId, "personal", preference.slot);
+    const records = await listCognitiveRetrievalRecords(ownerId, {
+      includeAutomatic: true, all: true, projectId,
+    });
+    const personal = records.filter((record) =>
+      activeCognitiveMemory(record) && (record.scope || "personal") === "personal");
+    if (personal.some((record) => normalizeFact(record.fact || "") === normalizedFact)) return false;
+    const held = personal
+      .map((record) => ({ record, known: communicationPreference(record.fact || "") }))
+      .filter(({ known }) => known?.slot === preference.slot);
+    if (held.some(({ known }) => known.value === preference.value)) return false;
+    const cognitive = buildCognitiveMemoryMetadata({
+      fact,
+      category: topics[0],
+      topics,
+      indexHints: topics.map(avatarMemoryTopicLabel),
+      scope: "personal",
+      source: AVATAR_AUTO_MEMORY_SOURCE,
+      confidence: "user-stated",
+      status: "active",
+      sourceRefs: sessionId ? [{ type: "conversation", id: String(sessionId).slice(0, 200) }] : [],
+      projectId,
+    });
+    const embedding = fromNote
+      ? await enrichWithPersistentEmbedding(fact, null, {
+          env, embed, signal, source: AVATAR_AUTO_MEMORY_SOURCE,
+        })
+      : {};
+    const conflicts = held.map(({ record }) => ({ id: record.id, fact: record.fact, score: 1 }));
+    if (!conflicts.length && fromNote) {
+      conflicts.push(...(await findCognitiveMemoryConflicts(
+        [...existingMemories, ...records],
+        { ...cognitive, ...embedding, fact, topics, ...(projectId ? { projectId } : {}) },
+        { env, embed, signal },
+      )).map(({ record, score }) => ({ id: record.id, fact: record.fact, score })));
+    }
+    if (conflicts.length) {
+      if (typeof onConflict === "function") await onConflict({ fact, scope: "personal", conflicts });
+      return false;
+    }
+    // The usual id of this fact may still hold its own superseded history.
+    let id = profileMemoryDocumentId(ownerId, `auto:${project}${normalizedFact}`);
+    // History is never rewritten, so a repeat takes a fresh id; the fence
+    // above still allows only one writer of the slot.
+    if (await store.getProfileDocument(id)) {
+      id = profileMemoryDocumentId(ownerId, `auto:${project}${normalizedFact}:after:${randomUUID()}`);
+    }
+    const now = new Date().toISOString();
+    try {
+      await store.commitProfileDocument({
+        id,
+        data: {
+          avatarAutoOwnerId: ownerId,
+          avatarAutoKeys,
+          fact,
+          topics,
+          normalizedFact,
+          scope: "personal",
+          source: AVATAR_AUTO_MEMORY_SOURCE,
+          createdAt: now,
+          updatedAt: now,
+          ...cognitive,
+          ...embedding,
+          ...(projectId ? { projectId } : {}),
+        },
+        createOnly: true,
+        versions: [fence],
+      });
+      return true;
+    } catch (error) {
+      // Another writer got there first: read again and judge what it wrote.
+      if (!isProfileMemoryPreconditionConflict(error)) throw error;
+    }
+  }
+  return false;
+}
+
 export async function saveAutomaticAvatarMemory({
   ownerId,
   message,
@@ -1367,12 +1504,23 @@ export async function saveAutomaticAvatarMemory({
   onCorrection,
 }) {
   if (typeof ownerId !== "string" || !ownerId.trim()) return false;
-  const draft = topicMemoryDraft(message, note);
+  const draft = automaticMemoryDraft(message, note);
   if (!draft) return false;
   const { fact, topics } = draft;
+  const preference = communicationPreference(fact);
   const correction = explicitTopicMemoryCorrection(message);
   const normalizedFact = normalizeFact(fact);
   if (!correction && existingMemories.some((item) => normalizeFact(item.fact || "") === normalizedFact)) return false;
+  if (preference && !correction) {
+    return saveCommunicationPreference({
+      ownerId, preference, fact, topics, sessionId, env, embed, signal, onConflict,
+      projectId: cleanProjectId(projectId),
+      // Only a note from the model is indexed with an embedding; a fixed value
+      // recognised without it costs no provider call.
+      fromNote: Boolean(topicMemoryDraft(message, note)),
+      existingMemories,
+    });
+  }
   const retrievalRecords = await listCognitiveRetrievalRecords(ownerId, {
     includeAutomatic: true,
     ...(correction ? { all: true, projectId: cleanProjectId(projectId) } : {}),
@@ -1634,9 +1782,11 @@ async function saveProfileMemoryAttempt(
       requestedProjectId,
     ),
   };
+  const store = getFirestoreStoreOrThrow();
+  // The fence is read before any memory (see preferenceSlotFence).
+  const slotWrite = await explicitSlotWrite(store, ownerId, cleanFact, scope, requestedProjectId);
   const hits = await fetchProfileHits(ownerId, { all: true });
   const hydrated = hits.map(hydrateMemory).filter(Boolean);
-  const store = getFirestoreStoreOrThrow();
   const requestedId = profileMemoryDocumentId(
     ownerId,
     requestedMetadata.memoryKey,
@@ -1704,9 +1854,10 @@ async function saveProfileMemoryAttempt(
       updateTime: requestedDocument.updateTime || null,
     });
   }
-  for (const value of Array.isArray(supersedeIds)
-    ? [...new Set(supersedeIds)]
-    : []) {
+  for (const value of new Set([
+    ...(Array.isArray(supersedeIds) ? supersedeIds : []),
+    ...slotWrite.replacedIds,
+  ])) {
     const supersededId = String(value || "").trim();
     if (!supersededId || supersededId === id) continue;
     const current = await store.getProfileDocument(supersededId, {
@@ -1814,7 +1965,7 @@ async function saveProfileMemoryAttempt(
   await store.commitProfileDocument({
     id,
     data: document,
-    versions,
+    versions: slotWrite.fence ? [...versions, slotWrite.fence] : versions,
     ...(requestedDocument?.updateTime
       ? { updateTime: requestedDocument.updateTime }
       : !requestedDocument
@@ -1899,6 +2050,11 @@ async function updateProfileMemoryByIdAttempt(
     requestedScope,
   );
   const store = getFirestoreStoreOrThrow();
+  // The fence is read before any memory (see preferenceSlotFence). The edited
+  // memory's project decides the boundary; it is read again below.
+  const slotProjectId = cleanProjectId(projectId ||
+    (await store.getProfileDocument(cleanId))?.data?.projectId || "");
+  const slotWrite = await explicitSlotWrite(store, ownerId, cleanFact, scope, slotProjectId);
   const existingDocument = await store.getProfileDocument(cleanId, {
     includeMetadata: true,
   });
@@ -1971,6 +2127,14 @@ async function updateProfileMemoryByIdAttempt(
   const predecessors = destinationPrevious
     ? [previous, destinationPrevious]
     : [previous];
+  for (const holderId of slotWrite.replacedIds) {
+    if (holderId === cleanId || holderId === nextId) continue;
+    const holder = await store.getProfileDocument(holderId, { includeMetadata: true });
+    if (holder && activeCognitiveMemory(holder.data) &&
+        (holder.data.ownerId === ownerId || ownedAutomaticMemory(holder, ownerId))) {
+      predecessors.push({ id: holderId, ...holder.data, updateTime: holder.updateTime || null });
+    }
+  }
   const versions = predecessors.map((record) => {
     const archivedInDestination = record.id === nextId;
     const id = archivedInDestination
@@ -2035,7 +2199,7 @@ async function updateProfileMemoryByIdAttempt(
   await store.commitProfileDocument({
     id: nextId,
     data: body,
-    versions,
+    versions: slotWrite.fence ? [...versions, slotWrite.fence] : versions,
     ...(destinationDocument?.updateTime
       ? { updateTime: destinationDocument.updateTime }
       : !destinationDocument
@@ -2191,12 +2355,15 @@ export async function deleteProfileMemoryByFact(
           normalizedFact,
     );
   const store = getFirestoreStoreOrThrow();
-  const autoId = profileMemoryDocumentId(ownerId, `auto:${normalizedFact}`);
-  const auto = requestedScope === "personal" && store.listAvatarTopicDocuments
-    ? await store.getProfileDocument(autoId)
-    : null;
   const ids = matching.map((memory) => memory.id);
-  if (ownedAutomaticMemory(auto, ownerId) && auto.data.normalizedFact === normalizedFact) ids.push(autoId);
+  if (requestedScope === "personal" && store.listAvatarTopicDocuments) {
+    for (const item of await listAutomaticMemories(ownerId)) {
+      if (normalizeFact(item.fact || "") === normalizedFact &&
+          memoryDocumentMatchesScope(item, { ...project })) {
+        ids.push(item.id);
+      }
+    }
+  }
   if (!ids.length) return 0;
   const chainIds = await memoryChainIds(store, ownerId, ids, {
     scope: requestedScope,
@@ -2343,7 +2510,14 @@ export async function clearProfileMemories(
     }
   }
   const total = ids.size;
-  if (total) await store.deleteProfileDocuments([...ids]);
+  // The slot fences hold no memory and are not counted. A clear limited to a
+  // project keeps them, as writes elsewhere still rely on them.
+  if (store.listPreferenceSlotDocuments && !project.projectFiltered) {
+    for (const item of await store.listPreferenceSlotDocuments(ownerId)) {
+      if (memoryDocumentMatchesScope(item.data, boundary)) ids.add(item.id);
+    }
+  }
+  if (ids.size) await store.deleteProfileDocuments([...ids]);
   if (total) await announceMemoryChange(ownerId);
   return total;
 }

@@ -98,6 +98,7 @@ test("the available personal-agent models are explicit and server-owned", () => 
       "claude-opus",
       "claude-haiku",
       "grok",
+      "groq-gpt-oss-20b",
       "openai",
       "vertex-gemma-4-26b",
       "vertex-deepseek-v4.1-flash",

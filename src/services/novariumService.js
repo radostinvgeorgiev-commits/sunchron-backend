@@ -1,3 +1,4 @@
+import { assertPaidAiAllowed } from "./freeOnlyTurn.js";
 import {
   fitPublicAiInput,
   publicAiOutputLimit,
@@ -16,11 +17,17 @@ const DEFAULT_OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
 export const DEFAULT_GEMINI_API_URL =
   "https://generativelanguage.googleapis.com/v1beta";
 const DEFAULT_GROK_API_URL = "https://api.x.ai/v1/chat/completions";
+// Groq (not Grok): one fixed official address and only these models, so no
+// setting can point the key at a paid proxy, tool system or another model.
+const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
+export const GROQ_MODELS = Object.freeze(["openai/gpt-oss-20b", "openai/gpt-oss-120b"]);
+export const DEFAULT_GROQ_CHAT_MODEL = GROQ_MODELS[0];
 const DEFAULT_AI_TIMEOUT_MS = 120_000;
 export const AI_PROVIDERS = new Set([
   "openai",
   "gemini",
   "grok",
+  "groq",
   "claude",
   "vertex-gemini",
   "vertex-open",
@@ -177,6 +184,7 @@ export async function requestOpenAIResponse({
   maxOutputTokens,
   requireReportedModel = false,
 }) {
+  assertPaidAiAllowed();
   if (!apiKey) {
     throw new NovariumError(
       "OpenAI не е конфигуриран.",
@@ -269,6 +277,7 @@ export async function requestGeminiResponse({
   maxOutputTokens,
   requireReportedModel = false,
 }) {
+  assertPaidAiAllowed();
   if (!apiKey) {
     throw new NovariumError(
       "Gemini не е конфигуриран.",
@@ -367,6 +376,7 @@ export async function requestGrokResponse({
   maxOutputTokens,
   requireReportedModel = false,
 }) {
+  assertPaidAiAllowed();
   if (!apiKey) {
     throw new NovariumError(
       "Grok не е конфигуриран.",
@@ -433,6 +443,73 @@ export async function requestGrokResponse({
   );
 }
 
+// One request, no retry and no other model: a reached free limit (429) is
+// reported as it is and the caller's existing backup rules decide.
+export async function requestGroqResponse({
+  apiKey = process.env.GROQ_API_KEY,
+  input,
+  model = DEFAULT_GROQ_CHAT_MODEL,
+  fetchImpl = fetch,
+  signal,
+  jsonMode = false,
+  maxOutputTokens,
+  requireReportedModel = false,
+}) {
+  if (!apiKey) {
+    throw new NovariumError("Groq не е конфигуриран.", "GROQ_NOT_CONFIGURED", 503);
+  }
+  if (!GROQ_MODELS.includes(model)) {
+    throw new NovariumError("Този Groq модел не е разрешен.", "GROQ_MODEL_NOT_ALLOWED", 400);
+  }
+
+  const outputLimit = outputTokenLimit(maxOutputTokens);
+  await reservePublicAiCall(input, "groq", model);
+  const response = await fetchImpl(GROQ_API_URL, {
+    method: "POST",
+    redirect: "error",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages: normalizeChatMessages(input),
+      stream: false,
+      ...(outputLimit ? { max_completion_tokens: outputLimit } : {}),
+      ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
+    }),
+    signal,
+  });
+
+  if (!response.ok) {
+    console.error(`[Groq] Upstream request failed: ${response.status}`);
+    throw new NovariumError(
+      response.status === 429
+        ? "Безплатният лимит на Groq е достигнат."
+        : `Groq върна грешка ${response.status}.`,
+      "GROQ_UPSTREAM_ERROR",
+      response.status,
+    );
+  }
+
+  const data = await response.json();
+  const text = extractGrokOutputText(data);
+  if (!text.trim()) {
+    throw new NovariumError("Groq не върна текстов отговор.", "GROQ_EMPTY_RESPONSE");
+  }
+  return withUsage(
+    {
+      text,
+      ...(data?.choices?.[0]?.finish_reason === "length" ? { truncated: true } : {}),
+      provider: "groq",
+      ...(requireReportedModel ? { reportedModel: typeof data?.model === "string" ? data.model : null } : {}),
+      model: typeof data?.model === "string" && data.model.trim() ? data.model.trim() : model,
+    },
+    data?.usage?.prompt_tokens,
+    data?.usage?.completion_tokens,
+  );
+}
+
 // Claude rejects (400) a conversation that starts with an assistant turn or
 // ends with one (newer models do not support assistant prefill). Merge
 // consecutive turns of the same role and keep the last turn from the user.
@@ -466,6 +543,7 @@ export async function requestClaudeResponse({
   maxTokens = 2048,
   requireReportedModel = false,
 }) {
+  assertPaidAiAllowed();
   if (!apiKey && !claudeFederationConfig(env)) {
     throw new NovariumError(
       "Claude не е конфигуриран.",
@@ -603,6 +681,8 @@ export function isAiProviderConfigured(provider, env = process.env) {
       return Boolean(env.GEMINI_API_KEY);
     case "grok":
       return Boolean(env.GROK_API_KEY);
+    case "groq":
+      return Boolean(env.GROQ_API_KEY);
     case "claude":
       return hasClaudeAccess(env);
     case "vertex-gemini":
@@ -665,6 +745,7 @@ export function getDefaultChatModel(provider, env = process.env) {
     openai: env.OPENAI_CHAT_MODEL || DEFAULT_OPENAI_CHAT_MODEL,
     gemini: env.GEMINI_MODEL || DEFAULT_GEMINI_CHAT_MODEL,
     grok: env.GROK_MODEL || DEFAULT_GROK_CHAT_MODEL,
+    groq: DEFAULT_GROQ_CHAT_MODEL,
     claude: env.ANTHROPIC_MODEL || DEFAULT_CLAUDE_CHAT_MODEL,
     "vertex-gemini": resolveVertexAiModel(env),
     "vertex-open": DEFAULT_VERTEX_OPEN_MODEL,
@@ -693,6 +774,8 @@ export async function requestAiResponse({ provider, ...options } = {}) {
       return requestGeminiResponse(options);
     case "grok":
       return requestGrokResponse(options);
+    case "groq":
+      return requestGroqResponse(options);
     case "claude":
       return requestClaudeResponse(options);
     case "vertex-gemini": {

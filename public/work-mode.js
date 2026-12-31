@@ -23,6 +23,7 @@
     "claude-haiku": "Claude Haiku 5.5 · Anthropic",
     grok: "Grok 4.5 · xAI",
     openai: "GPT-5.3 Codex · OpenAI",
+    "groq-gpt-oss-20b": "GPT-OSS 20B · Groq",
     "vertex-gemma-4-26b": "Vertex Gemma · Google Cloud",
     "vertex-deepseek-v4.1-flash": "DeepSeek V4.1 Flash · Google Cloud",
   });

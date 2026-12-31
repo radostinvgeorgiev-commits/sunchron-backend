@@ -1,3 +1,4 @@
+import { assertPaidAiAllowed } from "./freeOnlyTurn.js";
 import {
   createGoogleAuthClient,
   GOOGLE_CLOUD_PLATFORM_SCOPE,
@@ -111,6 +112,7 @@ function safeReportedModel(value) {
 }
 
 async function callGemini(body, { target, fetchImpl, signal, label, accessTokenImpl }) {
+  assertPaidAiAllowed();
   const { endpoint, provider, model } = target;
   assertGeminiToolActive(signal, label);
   let headers;

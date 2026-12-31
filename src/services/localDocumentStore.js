@@ -62,6 +62,7 @@ const OPERATORS = Object.freeze({
 
 export function createLocalDocumentStore() {
   const collections = new Map();
+  const watchers = new Set();
   let clock = 0;
 
   const records = (collection) => {
@@ -99,6 +100,7 @@ export function createLocalDocumentStore() {
     const collection = records(operation.collection);
     if (operation.type === "delete") {
       collection.delete(String(operation.id));
+      tell(operation);
       return;
     }
     const existing = collection.get(String(operation.id));
@@ -109,6 +111,11 @@ export function createLocalDocumentStore() {
       sequence: existing?.sequence ?? clock,
       updateTime: time,
     });
+    tell(operation);
+  };
+  const tell = ({ collection, id }) => {
+    for (const watcher of watchers)
+      if (watcher.collection === String(collection) && watcher.id === String(id)) watcher.show();
   };
 
   return Object.freeze({
@@ -196,6 +203,22 @@ export function createLocalDocumentStore() {
       });
       apply({ type: "delete", collection, id });
       return { writeResults: [{}] };
+    },
+    // The same contract as Firestore's change events, inside this process.
+    watch(collection, id, onRow) {
+      const watcher = {
+        collection: String(collection),
+        id: String(id),
+        show: () =>
+          queueMicrotask(() => {
+            if (!watchers.has(watcher)) return;
+            const record = records(collection).get(watcher.id);
+            onRow(record ? result(watcher.id, record) : null);
+          }),
+      };
+      watchers.add(watcher);
+      watcher.show();
+      return () => watchers.delete(watcher);
     },
     async increment(collection, id, fields = {}) {
       const record = records(collection).get(String(id));

@@ -5,7 +5,7 @@ import {
   googleConnectionFor, restoreGoogleSignInConnection, resetGoogleSessionsForTests,
   setFirestoreGoogleSessionStoreForTests, googleAccountKey, hasSession, linkSaveSession, saveSessionFor,
   getLatestGoogleSessionId, GOOGLE_PENDING_SESSION_ID, forgetLinkedSession,
-  disconnectGoogleAccount, finishGoogleConnection, publishSessionFor,
+  disconnectGoogleAccount, finishGoogleConnection, publishSessionFor, listGoogleCalendarEvents,
 } from "../src/services/googleDriveService.js";
 import { resolveVerifiedUserIdentity } from "../src/services/userAuthService.js";
 import { createGoogleSignInCallbackHandler } from "../src/routes/userAuthRouter.js";
@@ -130,6 +130,27 @@ test("invalid grant drops old credentials; callback cannot resurrect without exp
   }), {code: "REFRESH_FAILED"});
   assert.equal(await hasSession(old), false);
   assert.equal(await accountGoogleSession("",owner),null);
+});
+
+test("transient refresh rejection keeps the existing local grant for a later successful read", async () => {
+  const id = await createSession({ ...grant("old"), expires_in: 1 }, owner);
+  let calls = 0;
+  await assert.rejects(listGoogleCalendarEvents(id, 1, 1, async () => {
+    calls++;
+    return Response.json({ error: "temporarily_unavailable" }, { status: 503 });
+  }), {code: "GOOGLE_RESTORE_INCOMPLETE", status: 503});
+  assert.equal(calls, 1);
+  assert.ok(await hasSession(id));
+  const events = await listGoogleCalendarEvents(id, 1, 1, async (url, init) => {
+    calls++;
+    if (url === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "synthetic-new", expires_in: 3600 });
+    assert.equal(init.headers.Authorization, "Bearer synthetic-new");
+    return Response.json({ items: [] });
+  });
+  assert.deepEqual(events, []);
+  assert.equal(calls, 3);
+  assert.ok(await googleConnectionFor(id, owner));
+  assert.equal(await googleConnectionFor(id, maria), null);
 });
 
 function indexedStore() {

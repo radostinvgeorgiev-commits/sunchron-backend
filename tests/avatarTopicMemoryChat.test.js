@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import express from "express";
 import request from "supertest";
 
 process.env.NODE_ENV = "test";
@@ -13,10 +14,12 @@ process.env.AVATAR_DRIVE_MEMORY_PILOT = "true";
 process.env.AVATAR_DRIVE_MEMORY_PILOT_ACCOUNTS = "primary-user";
 
 const { default: app } = await import("../server.js");
+const { default: chatRouter } = await import("../src/routes/chat.js");
+const { createPublicAiBudgetContext } = await import("../src/services/publicAiBudget.js");
 const { createGitHubSession } = await import("../src/services/githubOAuthService.js");
 const { saveWorkspaceState } = await import("../src/services/workspaceStateService.js");
-const { deleteProfileMemory, listConversationMessages } = await import("../src/services/memoryService.js");
-const { setMemorySuggestionStoreForTests } =
+const { deleteProfileMemory, findAutomaticAvatarMemories, listConversationMessages } = await import("../src/services/memoryService.js");
+const { listMemorySuggestions, setMemorySuggestionStoreForTests } =
   await import("../src/services/memorySuggestionService.js");
 
 function memorySuggestionStore() {
@@ -186,4 +189,123 @@ test("signed-in chat recalls the decision across conversations and providers, on
     JSON.stringify(calls.at(-1).body),
     /червената примамка/u,
   );
+});
+
+test("without a model marker only exact known communication preferences are remembered", async (t) => {
+  setMemorySuggestionStoreForTests(memorySuggestionStore());
+  t.after(() => setMemorySuggestionStoreForTests(null));
+  const provider = process.env.AI_CORE_PROVIDER;
+  process.env.AI_CORE_PROVIDER = "openai";
+  process.env.OPENAI_API_KEY = "test-openai-key";
+  t.after(() => { process.env.AI_CORE_PROVIDER = provider; });
+
+  const chatAs = (identity) => {
+    const local = express();
+    local.use(express.json());
+    local.use("/chat", (req, _res, next) => { req.owner = identity; next(); },
+      createPublicAiBudgetContext({ reserve: async () => "reservation", refund: async () => true }),
+      chatRouter);
+    return local;
+  };
+  const people = {
+    owner: { id: "owner", login: "owner", role: "owner", memoryOwnerId: "decision-owner" },
+    member: { id: "decision-member", role: "member", authProvider: "identity-platform",
+      memoryOwnerId: "identity-platform:decision-member" },
+  };
+  const apps = { owner: chatAs(people.owner), member: chatAs(people.member) };
+
+  let marker = "";
+  let fail = false;
+  let lastBody = "";
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(new URL(url).hostname, "api.openai.com");
+    lastBody = String(options.body);
+    if (fail) return Response.json({ error: { message: "Synthetic failure" } }, { status: 500 });
+    return Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: "Разбрах." + marker }] }] });
+  });
+  let turn = 0;
+  const send = async (who, message) => (await request(apps[who]).post("/chat/chat")
+    .send({ sessionId: `${who}-decision-${++turn}`, message }).expect(200)).text;
+  const stored = async (who) => (await findAutomaticAvatarMemories(
+    people[who].memoryOwnerId, "Какви отговори предпочитам?")).map(({ fact }) => fact).sort();
+  const noted = (note) => `\n[[NOVARIUM_TOPIC_MEMORY]]${note}[[/NOVARIUM_TOPIC_MEMORY]]`;
+  const short = "Предпочитам кратки отговори";
+
+  // Confirm-only (the default) and disabled never write.
+  assert.match(await send("member", "Отговаряй ми кратко."), /"autoMemoryCount":0/u);
+  await saveWorkspaceState(people.member.memoryOwnerId, { preferences: { memoryMode: "disabled" } });
+  assert.match(await send("member", "Отговаряй ми кратко."), /"autoMemoryCount":0/u);
+  assert.deepEqual(await stored("member"), []);
+
+  for (const who of ["owner", "member"]) {
+    await saveWorkspaceState(people[who].memoryOwnerId, { preferences: { memoryMode: "automatic" } });
+  }
+
+  // Unknown, compound, quoted, negated, opted out or merely similar text:
+  // nothing is stored and no suggestion holds it.
+  const refused = [
+    "По принцип предпочитам да ползвам метадон.",
+    "По принцип предпочитам кратки отговори имам рак.",
+    "Предпочитам кратки отговори, защото имам рак.",
+    "Предпочитам кратки отговори и това не искам в паметта.",
+    "Не предпочитам кратки отговори.",
+    "Предпочитам „кратки отговори“.",
+    "> Предпочитам кратки отговори.",
+    "Той каза: предпочитам кратки отговори.",
+    "Предпочитам кратки отговори?",
+    "Предпочитам кратки отговори. Не го запомняй.",
+    "Решихме за проекта да ползваме Firestore.",
+    "Предпочитам да рестартираш сървъра на проекта.",
+  ];
+  for (const message of refused) {
+    assert.match(await send("member", message), /"autoMemoryCount":0/u, message);
+  }
+  assert.deepEqual(await stored("member"), []);
+  const inbox = async (who) => (await listMemorySuggestions(people[who].memoryOwnerId))
+    .filter(({ kind }) => kind === "conflict");
+  assert.deepEqual(await inbox("member"), []);
+
+  // A failed conversation stores nothing.
+  fail = true;
+  assert.doesNotMatch(await send("member", "Отговаряй ми кратко."), /"autoMemoryCount":1/u);
+  fail = false;
+  assert.deepEqual(await stored("member"), []);
+
+  // The canonical fact is stored, once, with its source; wording is not kept.
+  assert.match(await send("member", "Отговаряй ми кратко!"), /"autoMemoryCount":1/u);
+  assert.match(await send("member", "Предпочитам кратките отговори."), /"autoMemoryCount":0/u);
+  assert.deepEqual(await stored("member"), [short]);
+  const [record] = await findAutomaticAvatarMemories(people.member.memoryOwnerId, short);
+  assert.equal(record.sourceRefs[0].type, "conversation");
+  assert.match(record.sourceRefs[0].id, /^member-decision-\d+$/u);
+  assert.deepEqual(await stored("owner"), []);
+
+  // Another value of the same slot waits for the person's choice.
+  assert.match(await send("member", "Предпочитам подробни отговори."), /"autoMemoryCount":0/u);
+  assert.deepEqual(await stored("member"), [short]);
+  assert.equal((await inbox("member")).length, 1);
+
+  assert.match(await send("owner", "По принцип предпочитам да ми отговаряш на английски."), /"autoMemoryCount":1/u);
+  await send("owner", "Какви отговори предпочитам?");
+  assert.match(lastBody, /ЛИЧНА СПРАВКА.*на английски език/u);
+  assert.doesNotMatch(lastBody, /кратки отговори/u);
+  await send("member", "Какви отговори предпочитам?");
+  assert.match(lastBody, /ЛИЧНА СПРАВКА.*кратки отговори/u);
+  assert.doesNotMatch(lastBody, /на английски език/u);
+
+  // The validated model note still stores free decisions; opting out wins.
+  const decision = "Реших за фотографията да снимам само с обектив 35 мм.";
+  marker = noted(decision);
+  assert.match(await send("owner", decision), /"autoMemoryCount":1/u);
+  for (const message of [
+    "Отговаряй ми ясно, не искам това в паметта.",
+    "Предпочитам това да не се записва в паметта.",
+    "Предпочитам да не споделям, че имам ХИВ.",
+  ]) {
+    marker = noted(message);
+    assert.match(await send("member", message), /"autoMemoryCount":0/u, `marker: ${message}`);
+  }
+  // A broken marker does not hide an exact preference.
+  marker = "\n[[NOVARIUM_TOPIC_MEMORY]]незавършен";
+  assert.match(await send("member", "Предпочитам директни отговори."), /"autoMemoryCount":1/u);
 });

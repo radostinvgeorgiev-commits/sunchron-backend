@@ -624,6 +624,126 @@ async function showWelcomeMessage() {
   welcome.closest(".assistant-turn")?.classList.add("welcome-turn");
 }
 
+// A run handed to a real agent goes on after the chat answered. While its
+// conversation is open, the page listens for the saved result and shows that
+// message once. Listening only reads; it never starts the agent.
+const AGENT_WAIT_MS = 30 * 60_000;
+const agentRuns = new Map();
+const shownAgentMessages = new Set();
+
+function stopAgentRuns() {
+  for (const run of agentRuns.values()) {
+    run.source?.close();
+    clearTimeout(run.timer);
+  }
+  agentRuns.clear();
+}
+
+function followAgentRun(runId) {
+  if (typeof EventSource !== "function" || agentRuns.has(runId)) return;
+  const run = { runId, sessionId: state.sessionId, failures: 0 };
+  agentRuns.set(runId, run);
+  listenToAgentRun(run);
+}
+
+function listenToAgentRun(run) {
+  clearTimeout(run.timer);
+  run.source?.close();
+  run.until = Date.now() + AGENT_WAIT_MS;
+  const source = new EventSource(
+    `/api/task-runs/${encodeURIComponent(run.runId)}/events?sessionId=${encodeURIComponent(run.sessionId)}`,
+  );
+  run.source = source;
+  const rest = () => {
+    source.close();
+    if (run.source === source) run.source = null;
+  };
+  // Three more tries when something is missing; a return to the page tries again.
+  const again = () => {
+    rest();
+    run.failures += 1;
+    if (run.failures <= 3 && agentRuns.get(run.runId) === run)
+      run.timer = setTimeout(() => listenToAgentRun(run), run.failures * 5_000);
+  };
+  source.addEventListener("state", () => { run.failures = 0; });
+  source.addEventListener("closed", () => {
+    rest();
+    if (agentRuns.get(run.runId) === run) agentRuns.delete(run.runId);
+  });
+  source.addEventListener("ready", async (event) => {
+    rest();
+    try {
+      await showAgentResult(run, JSON.parse(event.data).messageId);
+      if (agentRuns.get(run.runId) === run) agentRuns.delete(run.runId);
+    } catch {
+      again();
+    }
+  });
+  source.addEventListener("error", () => {
+    if (Date.now() > run.until) rest();
+    else if (source.readyState === 2) again();
+  });
+}
+
+async function showAgentResult(run, messageId) {
+  const response = await fetch(
+    "/memory/conversation/" + encodeURIComponent(run.sessionId),
+    { cache: "no-store" },
+  );
+  if (!response.ok) throw new Error("CONVERSATION_UNAVAILABLE");
+  const { items } = await response.json();
+  const message = (Array.isArray(items) ? items : []).find(({ id }) => id === messageId);
+  // Saved together with the run, but this reading may not have it yet: the
+  // run stays followed and the history is read again.
+  if (!message) throw new Error("AGENT_MESSAGE_NOT_YET");
+  // An answer being written now stays whole; the result comes after it.
+  while (state.chatBusy) await new Promise((resolve) => setTimeout(resolve, 300));
+  if (agentRuns.get(run.runId) !== run || shownAgentMessages.has(messageId)) return;
+  shownAgentMessages.add(messageId);
+  appendMessage("agent", localizedNextLines(message.content), null, { remember: false });
+  rememberConversationMessage("assistant", message.content);
+  logAction("Агентът върна резултат");
+  void loadTaskRuns();
+}
+
+// After a reload: the runs of this conversation that still wait, or whose
+// result was saved after the history was read.
+async function followUnfinishedAgentRuns(sessionId, newest) {
+  try {
+    const response = await fetch("/api/task-runs?limit=50", { cache: "no-store" });
+    if (!response.ok) return;
+    const { items } = await response.json();
+    if (state.sessionId !== sessionId) return;
+    const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
+    for (const run of Array.isArray(items) ? items : []) {
+      if (run.mode !== "claude-agent" || run.sessionId !== sessionId) continue;
+      if (run.status === "completed" ? newest && run.updatedAt > newest : run.status === "running" && run.updatedAt > dayAgo)
+        followAgentRun(run.id);
+    }
+  } catch {
+    // The result is in the history at the next opening anyway.
+  }
+}
+
+function resumeAgentRuns() {
+  if (document.hidden) return;
+  for (const run of agentRuns.values()) {
+    if (run.source && run.source.readyState !== 2) continue;
+    run.failures = 0;
+    listenToAgentRun(run);
+  }
+}
+
+document.addEventListener("novarium:conversation-session-changed", stopAgentRuns);
+document.addEventListener("visibilitychange", resumeAgentRuns);
+globalThis.addEventListener("pageshow", resumeAgentRuns);
+globalThis.addEventListener("pagehide", () => {
+  for (const run of agentRuns.values()) {
+    clearTimeout(run.timer);
+    run.source?.close();
+  }
+});
+
 async function restoreConversation() {
   const sessionId = state.sessionId;
   state.recentConversationMessages = [];
@@ -636,6 +756,10 @@ async function restoreConversation() {
     const data = await response.json();
     if (state.sessionId !== sessionId) return;
     const items = Array.isArray(data.items) ? data.items : [];
+    if (state.authenticatedUser?.role === "owner") {
+      for (const { id } of items) if (id?.startsWith("claude-agent-")) shownAgentMessages.add(id);
+      void followUnfinishedAgentRuns(sessionId, items.at(-1)?.createdAt);
+    }
     if (items.length === 0) {
       await showWelcomeMessage();
       return;
@@ -2097,6 +2221,7 @@ const PROVIDER_LABELS = Object.freeze({
   openai: "OpenAI",
   gemini: "Gemini",
   grok: "Grok",
+  groq: "Groq",
   claude: "Claude",
 });
 
@@ -3726,6 +3851,7 @@ function showAiResponseSource(message, provider, model, linkedProjectContext) {
     gemini: "Gemini",
     "vertex-gemini": "Vertex Gemini",
     grok: "Grok",
+    groq: "Groq",
     claude: "Claude",
   };
   source.textContent = [
@@ -3764,7 +3890,7 @@ function showCodeReadExecutionReceipt(message, receipt) {
   const outcome = outcomes.get(receipt.outcome);
   if (!origin || !outcome) return;
   const planner = receipt.planner;
-  const provider = new Map([["vertex-gemini", "Vertex Gemini"], ["gemini", "Gemini"], ["openai", "OpenAI"], ["grok", "Grok"], ["vertex-open", "Vertex AI"], ["claude", "Claude"]]).get(planner?.provider);
+  const provider = new Map([["vertex-gemini", "Vertex Gemini"], ["gemini", "Gemini"], ["openai", "OpenAI"], ["grok", "Grok"], ["groq", "Groq"], ["vertex-open", "Vertex AI"], ["claude", "Claude"]]).get(planner?.provider);
   const model = planner?.modelReported === true && provider && typeof planner.reportedModel === "string" &&
     /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u.test(planner.reportedModel) ? planner.reportedModel : null;
   const plannerStatus = new Map([["completed", "Планът върнат"], ["failed", "Планът не е върнат"], ["not_used", "Без AI планиране"]]).get(planner?.status);
@@ -5825,6 +5951,7 @@ async function sendMessage({
             }
             logAction("Получен отговор от AI Council");
           }
+          if (parsed.data?.agentRunId) followAgentRun(parsed.data.agentRunId);
           if (parsed.data?.taskRunId || parsed.data?.task?.taskRunId) {
             void loadTaskRuns();
           }

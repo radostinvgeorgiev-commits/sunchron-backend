@@ -422,6 +422,7 @@ test("NovariumAI defaults to Gemini and only explicitly selects configured Verte
         { id: "openai", configured: false },
         { id: "gemini", configured: false },
         { id: "grok", configured: false },
+        { id: "groq", configured: false },
         { id: "claude", configured: false },
       { id: "vertex-gemini", configured: true },
       { id: "vertex-open", configured: true },
@@ -430,7 +431,7 @@ test("NovariumAI defaults to Gemini and only explicitly selects configured Verte
   );
   assert.deepEqual(
     [...AI_PROVIDERS],
-    ["openai", "gemini", "grok", "claude", "vertex-gemini", "vertex-open"],
+    ["openai", "gemini", "grok", "groq", "claude", "vertex-gemini", "vertex-open"],
   );
 });
 

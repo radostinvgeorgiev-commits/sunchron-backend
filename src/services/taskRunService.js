@@ -602,7 +602,9 @@ export async function recordTaskRunCheckpoint(
     // Stopping here frees the task; it cannot stop a session at Claude.
     message:
       effectiveStatus === "cancelled" && current.claudeAgent
-        ? "Задачата е освободена само тук. Сесията в Claude може още да работи; спира се от claude.ai/code."
+        ? current.claudeAgent.state === "reserved"
+          ? "Спряно преди изпращането към Claude."
+          : "Спряно само тук. Сесията в Claude може още да работи; спри я в claude.ai/code и го потвърди в чата, за да се освободи задачата."
         : effectiveMessage,
     source,
     stepKey: cleanStepKey,

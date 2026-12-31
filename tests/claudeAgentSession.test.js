@@ -232,13 +232,16 @@ test("an unknown start stays locked for good, until its result or the owner's st
   assert.equal(attempts, 1);
 });
 
-test("the owner's stop frees the task and kills the old grant", async (t) => {
+test("a local stop keeps the turn; the confirmed release frees it and kills the old grant", async (t) => {
   const w = await world(t);
   await w.run();
   const old = w.args();
   assert.match(formatClaudeAgentDispatch(await w.run()), /не спира сесията в Claude/u);
   const stopped = await cancelTaskRun({ ownerId, runId: old.runId });
-  assert.match(stopped.checkpoints.at(-1).message, /освободена само тук/u);
+  assert.match(stopped.checkpoints.at(-1).message, /Спряно само тук/u);
+  assert.equal((await w.run()).repeated, true);
+  assert.equal(w.calls.length, 1);
+  await w.run(w.db, { ...w.input, message: `Потвърждавам, че сесията по задача ${w.task.id} за Claude агента е спряна` });
   await assert.rejects(w.complete(old), { code: "CLAUDE_AGENT_RESULT_REJECTED" });
   await w.run();
   assert.equal(w.calls.length, 2);
@@ -268,14 +271,14 @@ test("a start whose receipt cannot be saved is shown, stays locked and recovers"
   const w = await world(t);
   let commits = 0;
   const broken = wrap(w.db, async (operations) => {
-    if ((commits += 1) > 1) throw lost();
+    if ((commits += 1) > 2) throw lost();
     return w.db.commitOperations(operations);
   });
   const receipt = await w.run(broken);
   assert.equal(receipt.notSaved, true);
   assert.match(formatClaudeAgentDispatch(receipt), new RegExp(`${SESSION}[^]*не можа да се запише`, "u"));
   w.clock.at += 10 * HOUR;
-  assert.equal((await w.run()).state, "reserved");
+  assert.equal((await w.run()).state, "sending");
   assert.equal(w.calls.length, 1);
   await w.complete(w.args());
   assert.equal((await w.runs())[0].claudeAgent.agentSessionId, SESSION);
@@ -319,7 +322,7 @@ test("a reached limit is not taken as proof that nothing started", async (t) => 
   await assert.rejects(w.run(), (error) => {
     assert.equal(error.code, "CLAUDE_AGENT_LIMIT");
     assert.doesNotMatch(error.message, /upstream/u);
-    assert.match(error.message, /лимит.*Освободи/su);
+    assert.match(error.message, /лимит.*е спряна/su);
     runId = claudeAgentRunToFollow({ error });
     return true;
   });
@@ -329,7 +332,10 @@ test("a reached limit is not taken as proof that nothing started", async (t) => 
   w.fetchImpl = good;
   assert.equal((await w.run()).repeated, true);
   assert.equal(w.calls.length, 0);
+  // A local stop is not enough; the owner's confirmation is.
   await cancelTaskRun({ ownerId, runId });
+  assert.equal((await w.run()).repeated, true);
+  await w.run(w.db, { ...w.input, message: `Потвърждавам, че сесията по задача ${w.task.id} за Claude агента е спряна` });
   assert.equal((await w.run()).agentSessionId, SESSION);
 });
 

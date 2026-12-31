@@ -335,6 +335,93 @@ test("a stop or pause saved just before the start keeps it from being sent", asy
   }
 });
 
+// Runs `change` once, right after the n-th read of one task document.
+const afterTaskRead = (db, taskId, n, change) => {
+  let reads = 0;
+  return { ...db, get: async (collection, id, options) => {
+    const row = await db.get(collection, id, options);
+    if (collection === TASKS && id === taskId && (reads += 1) === n) await change();
+    return row;
+  } };
+};
+
+test("an edit between the queue's two reads of a task sends nothing", async (t) => {
+  for (const nth of [1, 2]) {
+    const w = await world(t);
+    w.gate = undefined;
+    const a = await w.task("А");
+    await w.approve(a);
+    // Read 1 finds it open, read 2 is the one the reservation verifies.
+    await w.say("Продължи одобрените задачи за Claude агента",
+      afterTaskRead(w.db, a, nth, () => w.setTask(a, { title: "Подменено задание" })));
+    assert.equal(w.calls.length, 0, `edit after read ${nth}`);
+    assert.equal((await w.state(a)).claudeAgent.state, "approved");
+  }
+});
+
+test("a direct start of an approved task honours its change, dependency and pause", async (t) => {
+  const w = await world(t);
+  w.gate = undefined;
+  const [a, b, c] = [await w.task("А"), await w.task("Б"), await w.task("В")];
+  const assign = (id, store) => w.say(`Възложи задача ${id} на Claude агента`, store);
+  await w.approve(a);
+  await w.approve(b, a);
+  await w.approve(c);
+  await assert.rejects(assign(b), { code: "CLAUDE_AGENT_DEPENDENCY_WAITING" });
+  await pauseTaskRun({ ownerId, runId: (await w.state(c)).id, reason: "Стой" });
+  await assert.rejects(assign(c), { code: "CLAUDE_AGENT_PAUSED" });
+  // Edited while the direct start is reading it.
+  await assert.rejects(
+    assign(a, afterTaskRead(w.db, a, 2, () => w.setTask(a, { title: "Подменено" }))),
+    (error) => ["CLAUDE_AGENT_APPROVAL_CHANGED", "CLAUDE_AGENT_RESERVATION_FAILED"].includes(error.code),
+  );
+  await assert.rejects(assign(a), { code: "CLAUDE_AGENT_APPROVAL_CHANGED" });
+  assert.equal(w.calls.length, 0);
+  await w.approve(a);
+  await assign(a);
+  assert.equal(w.calls.length, 1);
+});
+
+test("a stop after the sending fence never frees the turn by itself", async (t) => {
+  const release = (id) => `Потвърждавам, че сесията по задача ${id} за Claude агента е спряна`;
+  for (const answer of [null, () => new Response("{}", { status: 500 })]) {
+    const w = await world(t);
+    const [a, b] = [await w.task("А"), await w.task("Б")];
+    const assign = (id) => w.say(`Възложи задача ${id} на Claude агента`);
+    const send = w.fetchImpl;
+    // The stop lands between the last read and the provider's answer.
+    w.fetchImpl = async (...args) => {
+      await cancelTaskRun({ ownerId, runId: (await w.state(a)).id });
+      w.fetchImpl = send;
+      w.answer = answer;
+      return send(...args);
+    };
+    await assign(a).catch((error) => assert.equal(error.code, "CLAUDE_AGENT_START_UNCERTAIN"));
+    w.answer = null;
+    const state = await w.state(a);
+    assert.equal(state.status, "cancelled");
+    assert.equal(state.claudeAgent.state, answer ? "uncertain" : "started");
+    await assert.rejects(assign(b), { code: "CLAUDE_AGENT_BUSY" });
+    assert.equal((await assign(a)).repeated, true);
+    assert.equal((await w.approve(b)).next.outcome, "busy");
+    assert.equal(w.calls.length, 1);
+    await w.say(release(a));
+    await assert.rejects(w.say(release(a)), { code: "CLAUDE_AGENT_NOTHING_TO_RELEASE" });
+    await assign(b);
+    assert.equal(w.calls.length, 2);
+  }
+});
+
+test("the result of a locally stopped session is the proof that ends its turn", async (t) => {
+  const w = await world(t);
+  const [a, b] = [await w.task("А"), await w.task("Б")];
+  await w.say(`Възложи задача ${a} на Claude агента`);
+  await cancelTaskRun({ ownerId, runId: (await w.state(a)).id });
+  await w.finish(0);
+  await w.say(`Възложи задача ${b} на Claude агента`);
+  assert.equal(w.calls.length, 2);
+});
+
 test("the stop reads again when a start wins the same moment, and nothing comes back", async (t) => {
   const w = await world(t);
   const [a, b] = [await w.task("А"), await w.task("Б")];
@@ -394,7 +481,7 @@ test("two competing events send one start, also for two different tasks", async 
   const a = await w.task("А");
   w.answer = () => new Response("{}", { status: 500 });
   await w.approve(a);
-  await cancelTaskRun({ ownerId, runId: (await w.state(a)).id });
+  await w.say(`Потвърждавам, че сесията по задача ${a} за Claude агента е спряна`);
   w.answer = null;
   w.calls.length = 0;
   const b = await w.task("Б");

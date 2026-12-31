@@ -40,6 +40,13 @@ queuePatterns.push([
     "iu",
   ),
 ]);
+queuePatterns.push([
+  "release",
+  new RegExp(
+    `^${PREFIX}(?:потвърждавам\\s*,?\\s+че\\s+сесията\\s+(?:по|на)|confirm\\s+the\\s+session\\s+of)\\s+${TASK}${TASK_ID}\\s+${FOR_AGENT}\\s+(?:е\\s+спряна|is\\s+stopped)[.!\\s]*$`,
+    "iu",
+  ),
+]);
 const TASKLESS = [
   ["continue", new RegExp(`^${PREFIX}(?:продължи|continue)\\s+(?:одобрените\\s+задачи|the\\s+approved\\s+tasks)\\s+${FOR_AGENT}[.!\\s]*$`, "iu")],
   ["stop", new RegExp(`^${PREFIX}(?:спри|stop)\\s+(?:одобрените\\s+задачи|the\\s+approved\\s+tasks)\\s+${FOR_AGENT}[.!\\s]*$`, "iu")],

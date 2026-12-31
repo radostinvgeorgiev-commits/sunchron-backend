@@ -252,8 +252,9 @@ const UNCLEAR_STARTS = new Set(["CLAUDE_AGENT_START_UNCERTAIN", "CLAUDE_AGENT_LI
 // Only a definite refusal by Claude or the owner's own stop frees the task.
 // An unknown start stays locked however much time passes. An approved task
 // has not been started at all.
-function mayStartAgain({ data }) {
-  return data.status === "cancelled" || ["refused", "approved"].includes(data.claudeAgent.state);
+function mayStartAgain(row) {
+  const { data } = row;
+  return !holdsTurn(row) && (data.status === "cancelled" || ["refused", "approved"].includes(data.claudeAgent.state));
 }
 
 function receiptFor(row, extra = {}) {
@@ -286,7 +287,7 @@ function assignmentFor(task) {
 async function fire({ routineId, token }, text, fetchImpl) {
   const uncertain = (status) =>
     new ClaudeAgentError(
-      "Не е сигурно дали Claude сесията е започнала. Не пускам втора. Ако няма резултат, провери и спри сесията в https://claude.ai/code , после натисни „Освободи“ при това изпълнение, преди да възложиш пак.",
+      "Не е сигурно дали Claude сесията е започнала. Не пускам втора. Ако няма резултат, провери и спри сесията в https://claude.ai/code , после напиши „Потвърждавам, че сесията по задача task-… за Claude агента е спряна“.",
       status,
       "CLAUDE_AGENT_START_UNCERTAIN",
     );
@@ -319,7 +320,7 @@ async function fire({ routineId, token }, text, fetchImpl) {
         401: ["Claude не започна работа: разрешението за старт е невалидно или сменено. Направи нов токен в https://claude.ai/code/routines , сложи го в Secret Manager и възложи пак.", "CLAUDE_AGENT_AUTH_FAILED"],
         403: ["Claude не започна работа: акаунтът няма право да пуска агент. Провери плана и достъпа в https://claude.ai/code , после възложи пак.", "CLAUDE_AGENT_FORBIDDEN"],
         404: ["Claude не започна работа: записаната задача за старт не съществува. Провери я в https://claude.ai/code/routines и поправи номера ѝ в настройките на сървъра.", "CLAUDE_AGENT_ROUTINE_NOT_FOUND"],
-        429: ["Claude отговори, че лимитът за стартове или употреба е достигнат. Не е сигурно дали сесия е започнала, затова не пускам втора. Провери в https://claude.ai/code ; ако няма сесия, натисни „Освободи“ при това изпълнение и възложи пак, когато лимитът се поднови.", "CLAUDE_AGENT_LIMIT"],
+        429: ["Claude отговори, че лимитът за стартове или употреба е достигнат. Не е сигурно дали сесия е започнала, затова не пускам втора. Провери в https://claude.ai/code ; ако няма сесия, напиши „Потвърждавам, че сесията по задача task-… за Claude агента е спряна“ и възложи пак, когато лимитът се поднови.", "CLAUDE_AGENT_LIMIT"],
       }[response.status] || ["Claude отказа старта и не започна работа. Провери записаната задача в https://claude.ai/code/routines , после възложи пак.", "CLAUDE_AGENT_REJECTED"];
     throw new ClaudeAgentError(message, response.status, code);
   }
@@ -397,10 +398,15 @@ async function readyToStart(stores, { ownerId, taskId, now }) {
   };
 }
 
-// Reserved, started or unknown: a session may be working. Only a result, a
-// definite refusal or the owner's own release ends the turn.
+// From the moment a start may have reached Claude, only Claude ends the turn
+// (a result or a definite refusal) or the owner's separate confirmation that
+// the session is stopped. A local stop alone does not: the session may work on.
+// A reservation that was stopped before it was sent holds nothing.
 function holdsTurn({ data }) {
-  return data.status !== "cancelled" && ["reserved", "started", "uncertain"].includes(data.claudeAgent?.state);
+  const agent = data.claudeAgent;
+  if (!agent || agent.released) return false;
+  if (["sending", "uncertain", "started"].includes(agent.state)) return true;
+  return agent.state === "reserved" && data.status !== "cancelled";
 }
 
 async function activeHolders(stores, slot) {
@@ -491,7 +497,7 @@ async function reserve(stores, { ownerId, taskId, sessionId, runId, now }) {
     const busy = (await activeHolders(stores, slot)).filter((holder) => holder.runId !== runId);
     if (busy.length) {
       throw new ClaudeAgentError(
-        `Claude още работи по задача ${busy[0].taskId}. Не пускам втора сесия. Изчакай резултата или спри сесията в https://claude.ai/code и натисни „Освободи“ при онова изпълнение.`,
+        `Claude още работи по задача ${busy[0].taskId}. Не пускам втора сесия. Изчакай резултата или спри сесията в https://claude.ai/code и напиши „Потвърждавам, че сесията по задача ${busy[0].taskId} за Claude агента е спряна“.`,
         409,
         "CLAUDE_AGENT_BUSY",
       );
@@ -507,11 +513,26 @@ async function reserve(stores, { ownerId, taskId, sessionId, runId, now }) {
         "CLAUDE_AGENT_DEPENDENCY_WAITING",
       );
     }
+    if (approved && !["queued", "running"].includes(current.data.status)) {
+      throw new ClaudeAgentError(
+        "Одобрената задача е на пауза. Не я пускам, докато не я продължиш или не я одобриш пак.",
+        409,
+        "CLAUDE_AGENT_PAUSED",
+      );
+    }
     const { task, assignment, checks } = await readyToStart(stores, {
       ownerId,
       taskId,
       now,
     });
+    // Compared with the very read whose version the commit verifies.
+    if (approved && current.data.claudeAgent.approvalHash !== approvalHashFor(task.data, current.data.claudeAgent.dependsOn)) {
+      throw new ClaudeAgentError(
+        "Задачата е променена след одобрението. Одобри я пак, преди да я пуснеш.",
+        409,
+        "CLAUDE_AGENT_APPROVAL_CHANGED",
+      );
+    }
     const { data, attemptId } = reservedRun({ current, ownerId, taskId, sessionId, runId, task, now });
     try {
       await stores.commit([
@@ -554,13 +575,14 @@ async function recordStart(stores, { ownerId, taskId, attemptId, now }, change) 
     try {
       const row = await stores.run(ownerId, taskId);
       const agent = row?.data.claudeAgent;
-      if (agent?.attemptId !== attemptId || row.data.status === "cancelled")
-        return null;
+      if (agent?.attemptId !== attemptId || agent.released) return null;
       // Already saved by an earlier try, or the session was faster.
-      if (agent.state !== "reserved") return row;
+      if (!["reserved", "sending"].includes(agent.state)) return row;
       const data = withCheckpoint(row.data, {
         at: new Date(now()).toISOString(),
         ...change,
+        // A stop or pause stays; what Claude answered is still kept.
+        ...(["cancelled", "paused"].includes(row.data.status) ? { status: row.data.status } : {}),
       });
       await stores.commit([
         {
@@ -579,23 +601,38 @@ async function recordStart(stores, { ownerId, taskId, attemptId, now }, change) 
   return null;
 }
 
+// The durable fence before the request leaves: "sending" is saved only over a
+// reservation that nobody stopped or paused. From then on the turn is held even
+// if this server dies or the answer never comes.
+async function markSending(stores, { ownerId, taskId, attemptId, now }) {
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    const row = await stores.run(ownerId, taskId).catch(() => null);
+    const agent = row?.data.claudeAgent;
+    if (agent?.attemptId !== attemptId) return false;
+    if (agent.state === "sending") return true; // our write, its answer was lost
+    if (agent.state !== "reserved") return false;
+    const stopped = ["cancelled", "paused"].includes(row.data.status);
+    const next = stopped ? { state: "refused" } : { state: "sending", sentAt: new Date(now()).toISOString() };
+    try {
+      await stores.commit([{ type: "set", collection: stores.collections.runs, id: row.id, updateTime: row.updateTime,
+        data: { ...row.data, claudeAgent: { ...agent, ...next } } }]);
+      return !stopped;
+    } catch {
+      // Read again: a stop, a pause or our own saved write.
+    }
+  }
+  return false;
+}
+
 // The one start request for a reservation this call has won.
 async function startSession(stores, config, { ownerId, taskId, row, assignment, fetchImpl, now }) {
   const runId = row.id;
   const { attemptId } = row.data.claudeAgent;
   const own = { ownerId, taskId, attemptId, now };
   const ticket = ticketFor(config.token, ownerId, taskId, { runId, attemptId });
-  // A stop or pause saved after the reservation: nothing is sent.
-  const latest = await stores.run(ownerId, taskId).catch(() => null);
-  if (!latest || latest.data.claudeAgent.attemptId !== attemptId || ["cancelled", "paused"].includes(latest.data.status)) {
-    if (latest?.data.claudeAgent.attemptId === attemptId) {
-      await stores
-        .commit([{ type: "set", collection: stores.collections.runs, id: runId, updateTime: latest.updateTime,
-          data: { ...latest.data, claudeAgent: { ...latest.data.claudeAgent, state: "refused" } } }])
-        .catch(() => {});
-    }
+  if (!(await markSending(stores, own))) {
     throw new ClaudeAgentError(
-      "Изпълнението беше спряно или не можа да се провери преди старта. Claude не е пускан.",
+      "Изпълнението беше спряно или стартът не можа да се запази преди изпращането. Claude не е пускан.",
       409,
       "CLAUDE_AGENT_STOPPED_BEFORE_START",
     );
@@ -681,11 +718,6 @@ async function advanceQueue(stores, context) {
       waiting.push({ taskId, reason: "closed" });
       continue;
     }
-    if (approvalHash !== approvalHashFor(own.data, dependsOn)) {
-      await note(stores, current, "Задачата е променена след одобрението. Одобри я пак.", now);
-      waiting.push({ taskId, reason: "changed" });
-      continue;
-    }
     const dependencies = await dependencyChecks(stores, ownerId, dependsOn);
     if (!dependencies) {
       waiting.push({ taskId, reason: "dependency" });
@@ -699,6 +731,13 @@ async function advanceQueue(stores, context) {
       // Said on the run itself; it stays approved until the next event.
       await note(stores, current, error.message, now);
       return { outcome: "blocked", taskId, reason: error.message };
+    }
+    // Compared with the very read whose version the reservation verifies, so
+    // an edit between two reads cannot send another assignment.
+    if (approvalHash !== approvalHashFor(ready.task.data, dependsOn)) {
+      await note(stores, current, "Задачата е променена след одобрението. Одобри я пак.", now);
+      waiting.push({ taskId, reason: "changed" });
+      continue;
     }
     if (!ownerStart) {
       const gate = await quotaGate({ ownerId, taskId });
@@ -974,6 +1013,30 @@ async function acceptTask(stores, { ownerId, intent, now, readPullRequest, readS
   return receiptFor({ id: run.id, data }, { action, acceptance });
 }
 
+// The owner's separate statement that the session at Claude is stopped. Only
+// this, a result or a definite refusal ends a turn after a start was sent. It
+// also kills the old ticket.
+async function releaseTask(stores, { ownerId, intent, now }) {
+  const { taskId } = intent;
+  const run = await stores.run(ownerId, taskId);
+  if (!run || !holdsTurn({ data: { ...run.data, status: "running" } })) {
+    throw refusal("По тази задача няма сесия, която да държи реда. Не променям нищо.", "CLAUDE_AGENT_NOTHING_TO_RELEASE");
+  }
+  const at = new Date(now()).toISOString();
+  const data = withCheckpoint(run.data, {
+    at,
+    status: "cancelled",
+    message: "Собственикът потвърди, че сесията в Claude е спряна. Задачата е освободена.",
+    source: "user",
+    nextAction: null,
+    agent: { released: { at } },
+  });
+  await stores.commit([
+    { type: "set", collection: stores.collections.runs, id: run.id, data, updateTime: run.updateTime },
+  ]);
+  return { action: "release", taskId };
+}
+
 // The stop empties the queue and cancels what was not started. A start that
 // wins the same moment makes it read again, so the stop is not lost.
 async function stopQueue(stores, { ownerId, now }) {
@@ -1004,7 +1067,7 @@ async function queueCommand(intent, context) {
   const { ownerId, sessionId, env, documentStore, executeWrite, now, readPullRequest, readStatuses } = context;
   const stores = openStores(env, documentStore);
   // Stopping must work even when the start settings are broken.
-  if (intent.action !== "stop") configuration(env);
+  if (!["stop", "release"].includes(intent.action)) configuration(env);
   const audited = (execute) =>
     executeWrite({
       action: CLAUDE_AGENT_ACTION,
@@ -1024,6 +1087,7 @@ async function queueCommand(intent, context) {
       receipt = await audited(() => acceptTask(stores, { ownerId, intent, now, readPullRequest, readStatuses }));
     }
     if (intent.action === "stop") return await audited(() => stopQueue(stores, { ownerId, now }));
+    if (intent.action === "release") return await audited(() => releaseTask(stores, { ownerId, intent, now }));
   } catch (error) {
     if (!isFirestoreWriteConflict(error)) throw error;
     throw refusal("Нещо се промени в същия момент. Нищо не е записано; напиши командата пак.", "CLAUDE_AGENT_QUEUE_CONFLICT");
@@ -1048,7 +1112,7 @@ function formatNext(next) {
   }
   if (next.outcome === "busy") return `Claude още работи по ${next.activeTaskId}; следващата чака резултата.`;
   if (next.outcome === "failed" || next.outcome === "blocked") return `Следващата задача не е пусната: ${next.reason}`;
-  if (next.outcome === "raced") return "Друга заявка вече пуска следващата задача; втора не пускам.";
+  if (next.outcome === "raced") return "Нещо се промени в същия момент (задачата или друг старт), затова не пуснах нищо. Напиши „Продължи одобрените задачи за Claude агента“ пак.";
   const why = { dependency: "чака приета зависимост", closed: "е затворена или блокирана", changed: "е променена след одобрението" };
   return next.waiting.length
     ? `Нищо не тръгва: ${next.waiting.map(({ taskId, reason }) => `${taskId} ${why[reason]}`).join("; ")}.`
@@ -1056,6 +1120,9 @@ function formatNext(next) {
 }
 
 function formatQueue(receipt) {
+  if (receipt.action === "release") {
+    return `Освободих задача ${receipt.taskId} по твоето потвърждение. Нищо не е пуснато.`;
+  }
   if (receipt.action === "stop") {
     const running = receipt.running.length ? ` Още работи: ${receipt.running.join(", ")}.` : "";
     return `Спрях ${receipt.stopped} одобрени, още непуснати задачи.${running} Вече пуснатите сесии се спират от https://claude.ai/code .`;
@@ -1154,7 +1221,7 @@ export function formatClaudeAgentDispatch(receipt) {
         : `Вече има старт на Claude по „${receipt.taskTitle}“, но още не е потвърдено дали сесията е тръгнала. Не пускам втора.`,
       task,
       ...session,
-      "Внимание: „Освободи“ при това изпълнение освобождава задачата само тук и не спира сесията в Claude. Ако възложиш пак, може да работят две сесии. Първо спри старата в https://claude.ai/code , после натисни „Освободи“ и възложи задачата отново.",
+      `Внимание: „Освободи“ при изпълнението не спира сесията в Claude и не освобождава задачата за нов старт. Първо спри сесията в https://claude.ai/code , после напиши „Потвърждавам, че сесията по задача ${receipt.taskId} за Claude агента е спряна“.`,
     ].join("\n");
   }
   return [
@@ -1181,6 +1248,9 @@ const ENGLISH_FAILURES = {
   CLAUDE_AGENT_BUSY: "Claude is still working on another task, so no second session was started.",
   CLAUDE_AGENT_DEPENDENCY_WAITING: "The task was approved to wait for tasks that are not accepted yet. It was not started.",
   CLAUDE_AGENT_STOPPED_BEFORE_START: "The run was stopped or could not be checked before the start. Claude was not started.",
+  CLAUDE_AGENT_PAUSED: "The approved task is paused. Resume it or approve it again before it can start.",
+  CLAUDE_AGENT_APPROVAL_CHANGED: "The task changed after its approval. Approve it again before it can start.",
+  CLAUDE_AGENT_NOTHING_TO_RELEASE: "No session holds the turn for this task. Nothing was changed.",
   CLAUDE_AGENT_QUEUE_FULL: "Too many approved tasks are already waiting.",
   CLAUDE_AGENT_ACCEPT_NOT_PUBLISHED: "Publishing of that commit is not confirmed yet, so no live test was recorded.",
   CLAUDE_AGENT_QUEUE_CONFLICT: "Something changed at the same moment. Nothing was saved; send the command again.",
@@ -1197,8 +1267,8 @@ const ENGLISH_FAILURES = {
   CLAUDE_AGENT_AUTH_FAILED: "Claude did not start: the start permission is invalid or was replaced. Make a new token at https://claude.ai/code/routines , put it in Secret Manager and assign the task again.",
   CLAUDE_AGENT_FORBIDDEN: "Claude did not start: the account may not start an agent. Check the plan and access at https://claude.ai/code , then assign the task again.",
   CLAUDE_AGENT_ROUTINE_NOT_FOUND: "Claude did not start: the saved routine does not exist. Check it at https://claude.ai/code/routines and correct its number in the server settings.",
-  CLAUDE_AGENT_LIMIT: "Claude says its start or usage limit is reached. It is not certain whether a session started, so no second one is started. Check https://claude.ai/code ; if there is none, press “Освободи” (release) on this run and assign the task again when the limit renews.",
-  CLAUDE_AGENT_START_UNCERTAIN: "It is not certain whether the Claude session started. No second one is started. If no result comes, check and stop the session at https://claude.ai/code , then press “Освободи” (release) on this run before assigning the task again.",
+  CLAUDE_AGENT_LIMIT: "Claude says its start or usage limit is reached. It is not certain whether a session started, so no second one is started. Check https://claude.ai/code ; if there is none, write “Confirm the session of task task-… for the Claude agent is stopped” and assign the task again when the limit renews.",
+  CLAUDE_AGENT_START_UNCERTAIN: "It is not certain whether the Claude session started. No second one is started. If no result comes, check and stop the session at https://claude.ai/code , then write “Confirm the session of task task-… for the Claude agent is stopped” before assigning it again.",
 };
 
 // Why an assignment did not go through and what to do next, never the raw
@@ -1414,7 +1484,7 @@ export async function completeClaudeAgentTask(
     const agent = run.data.claudeAgent;
     // A repeat after a lost answer returns the first result, never a new one.
     if (agent.state === "completed") return saved(answer(run, true));
-    if (agent.state === "reserved" && now() - Date.parse(agent.reservedAt) < START_ANSWER_MS) {
+    if (["reserved", "sending"].includes(agent.state) && now() - Date.parse(agent.reservedAt) < START_ANSWER_MS) {
       throw new ClaudeAgentError(
         "Стартът още се записва. Върни същия резултат пак след една минута.",
         409,

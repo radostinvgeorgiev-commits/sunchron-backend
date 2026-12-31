@@ -5,6 +5,7 @@ import { ProductError } from "./productPlansService.js";
 import { requestAiResponse } from "./novariumService.js";
 import { isVertexAiConfigured, resolveVertexAiModel } from "./vertexAiGeminiService.js";
 import { logSafeError } from "../utils/safeLogging.js";
+import { isDecodableImage } from "../utils/imageStructure.js";
 
 export const DEFAULT_GEMINI_IMAGE_MODEL = "gemini-3.1-flash-image";
 
@@ -99,7 +100,10 @@ export function createImageGenerationService({ env = process.env, fetchImpl = (.
       }
       // The same byte, size and signature check the upload passed.
       const result = validateImageInput({ dataUrl: `data:${mimeType};base64,${data}`, mimeType });
-      if (result.mimeType === "application/pdf") throw new ImageGenerationError("Редакцията не стана. Опитай пак.");
+      // A matching signature is not yet a picture.
+      if (!isDecodableImage(Buffer.from(data, "base64"), result.mimeType)) {
+        throw new ImageGenerationError("Редакцията не стана. Опитай пак.");
+      }
       return { image: result.dataUrl, mimeType, model: response.model || model };
     } catch (error) {
       if (error instanceof ImageGenerationError || error instanceof ProductError) throw error;

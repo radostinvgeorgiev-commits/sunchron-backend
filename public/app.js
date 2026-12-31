@@ -5800,6 +5800,7 @@ async function sendMessage({
     let fullText = "";
     let completed = false;
     let avatarClarification = false;
+    let edited = null;
 
     const processEvents = () => {
       streamBuffer = streamBuffer.replace(/\r\n/g, "\n");
@@ -5904,11 +5905,7 @@ async function sendMessage({
             );
           }
           if (parsed.data?.mode !== "avatar-drive") showNextStep(responseBubble, fullText, parsed.data);
-          // An edited photo, after the text is drawn so it is not replaced.
-          if (parsed.data?.editedImage) {
-            globalThis.SynchronMedia?.showImage?.(responseBubble, parsed.data.editedImage, messageText);
-            scrollChatToBottom();
-          }
+          if (parsed.data?.editedImage) edited = parsed.data;
           // The server's own reply to a yes: the next yes looks past it to
           // the card above when it has no card of its own.
           if (parsed.data?.mode === "media-yes") assistantTurn.turn.classList.add("media-yes-reply");
@@ -5979,6 +5976,16 @@ async function sendMessage({
     if (streamBuffer.trim()) {
       streamBuffer += "\n\n";
       processEvents();
+    }
+
+    // An edited photo: the words of success come only once it is on screen.
+    if (completed && edited) {
+      removeTypingIndicator();
+      renderAgentText(responseBubble, String(edited.editedReply || ""));
+      const shown = await globalThis.SynchronMedia?.showImage?.(responseBubble, edited.editedImage, messageText);
+      if (!shown) throw new Error(chatText("Картинката не стана. Опитай пак."));
+      fullText = responseBubble.dataset.rawText || String(edited.editedReply || "");
+      scrollChatToBottom();
     }
 
     if (!completed || !fullText.trim()) {

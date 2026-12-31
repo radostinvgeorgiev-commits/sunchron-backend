@@ -5513,11 +5513,15 @@ router.post("/chat", freeOnlyChatTurn, async (req, res) => {
   };
 
   // „Направи снимката по-хубава“ with a photo changes that photo; any other
-  // message with an attachment only reads it, below.
+  // message with an attachment only reads it, below. So does a turn that may
+  // not make pictures: „Съвет“, no tools, a chosen specialist without them.
   if (
     image &&
     image.mimeType !== "application/pdf" &&
     !toolTextOnly &&
+    !councilRequested &&
+    !councilIntentId &&
+    (!explicitSpecialistChosen || assistantHasMediaTool) &&
     isImageEditRequest(cleanMessage)
   ) {
     const audit = (outcome) => auditAction({
@@ -5532,25 +5536,28 @@ router.post("/chat", freeOnlyChatTurn, async (req, res) => {
       const permission = evaluatePermission("image.edit");
       if (permission.decision !== "allow") throw new ImageGenerationError(permission.reason, 403, "IMAGE_EDIT_FORBIDDEN");
       const edited = await getImageGenerationService().edit(cleanMessage, image);
-      const fullReply = withMemoryReply(
-        useEnglishReplyFallback(language)
-          ? "🎨 I edited the photo as you asked."
-          : "🎨 Редактирах снимката по твоята молба.",
+      const english = useEnglishReplyFallback(language);
+      // The page says this only once the browser has shown the picture.
+      const editedReply = withMemoryReply(
+        english ? "🎨 I edited the photo as you asked." : "🎨 Редактирах снимката по твоята молба.",
       );
       await auditMemoryAction();
-      // Only the words are kept: neither picture goes to the history.
+      // Only the words are kept: neither picture goes to the history. They do
+      // not claim more than the server knows.
       const conversationPersisted = await saveConversationTurnBestEffort(
         cleanSessionId,
         cleanMessage,
-        fullReply,
+        withMemoryReply(english
+          ? "🎨 I prepared an edit of the photo. Pictures are not kept in the chat."
+          : "🎨 Подготвих редакция на снимката. Снимките не се пазят в разговора."),
         ownerId,
       );
       await audit("succeeded");
-      sendEvent("token", { token: fullReply });
       sendDone({
         ok: true,
         tool: "image.edit",
         editedImage: edited.image,
+        editedReply,
         ...getConversationPersistenceMetadata(conversationPersisted),
       });
     } catch (error) {

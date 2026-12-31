@@ -318,6 +318,18 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
       figure.locator("a[download]").click(),
     ]);
     expect(download.suggestedFilename() === "novarium-kartinka.png", `име: ${download.suggestedFilename()}`);
+    // A picture the browser cannot decode is a failure, never a success.
+    await page.setInputFiles("#imageInput", {
+      name: "synthetic.png",
+      mimeType: "image/png",
+      buffer: Buffer.from("iVBORw0KGgo=", "base64"),
+    });
+    await page.locator("#attachmentPreview").waitFor({ state: "visible", timeout: 5000 });
+    await send("Направи снимката по-празнична (счупена)");
+    await page.waitForFunction(() => [...document.querySelectorAll(".assistant-turn")].at(-1)?.innerText.includes("❌"));
+    const failedText = await last().innerText();
+    expect(!failedText.includes("Редактирах"), `успех при счупена картинка: ${failedText}`);
+    expect((await last().locator(".generated-image").count()) === 0, "показана е счупена картинка");
   });
   await step(`${label}: две видеа в чата се слепват в едно с бутона`, async () => {
     const before = await page.locator("figure.generated-video").count();

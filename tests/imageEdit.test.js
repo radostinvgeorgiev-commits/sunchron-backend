@@ -26,9 +26,11 @@ const { evaluatePermission } = await import("../src/services/permissionService.j
 const REPORTED =
   "направи снимката по хубава да изглеждаме по млади и по слаби, интериора по празнично";
 
-// Synthetic bytes with real container signatures; no photo of anyone.
-const PNG = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from("synthetic-original")]);
-const EDITED = Buffer.concat([Buffer.from([255, 216, 255]), Buffer.from("synthetic-edited")]);
+// Real one-colour pictures; no photo of anyone.
+const fx = await import("./fixtures-images.mjs");
+const { isDecodableImage } = await import("../src/utils/imageStructure.js");
+const PNG = Buffer.from(fx.png, "base64");
+const EDITED = Buffer.from(fx.jpeg, "base64");
 const dataUrl = (mime, bytes) => `data:${mime};base64,${bytes.toString("base64")}`;
 const photo = { dataUrl: dataUrl("image/png", PNG), mimeType: "image/png", name: "private-name.png" };
 const pdf = { dataUrl: dataUrl("application/pdf", Buffer.from("%PDF-1.4\n")), mimeType: "application/pdf" };
@@ -140,6 +142,10 @@ test("no picture, a broken picture, the original back or a cut off answer is an 
     () => imageReply(EDITED, "image/png"),
     () => imageReply(EDITED, "image/gif"),
     () => imageReply(PNG, "image/png"),
+    // A signature alone and a cut off file are not pictures.
+    () => imageReply(Buffer.from([255, 216, 255, 1, 2, 3]), "image/jpeg"),
+    () => imageReply(EDITED.subarray(0, EDITED.length - 8), "image/jpeg"),
+    () => imageReply(PNG.subarray(0, 40), "image/png"),
     () => imageReply(EDITED, "image/jpeg", { finishReason: "MAX_TOKENS" }),
     () => new Response("", { status: 500 }),
   ]) {
@@ -171,6 +177,13 @@ test("an explicit request to change the attached photo is recognised in Bulgaria
     "Направи ни по-млади",
     "Направи фона по празничен",
     "Turn this into a painting",
+    "Смени фона, без да променяш лицата.",
+    "Can you remove glare without changing the faces?",
+    "Добави текст върху снимката.",
+    "Add the text Happy New Year to the photo",
+    "Не променяй лицата и махни фона",
+    "Бих искал да махнеш шапката",
+    "Искам да редактираш снимката",
     "Retouch it",
   ]) assert.equal(isImageEditRequest(message), true, message);
 });
@@ -199,6 +212,19 @@ test("questions, reading, other work and refusals are not edit requests", () => 
     "Make me a recipe like the one in this photo",
     "Add up the numbers on this receipt",
     "Събери и добави сумите от касовата бележка",
+    "Не искам да редактираш снимката, само я разгледай.",
+    "Please don't crop the photo.",
+    "Изтрий този профил.",
+    "Махни срещата от утре.",
+    "Изтрий този разговор",
+    "Delete my account",
+    "Remove tomorrow's meeting",
+    "Change my password",
+    "Edit my profile",
+    "Подобри отговора си",
+    "Направи по-кратко",
+    "Never edit this photo",
+    "Недей да пипаш снимката",
     "What is in this photo?",
     "Describe the picture",
     "How do I edit this photo?",
@@ -243,7 +269,9 @@ for (const [language, message] of [["Bulgarian", REPORTED], ["English", "Make us
     assert.equal(run.calls[0].body.contents[0].parts[1].inlineData.data, PNG.toString("base64"));
     assert.equal(run.done.tool, "image.edit");
     assert.equal(run.done.editedImage, dataUrl("image/jpeg", EDITED));
-    assert.match(run.text, /event: token/u);
+    // No success words are streamed: the page says them once it shows the picture.
+    assert.doesNotMatch(run.text, /event: token/u);
+    assert.match(run.done.editedReply, /edited|Редактирах/u);
   });
 }
 
@@ -279,3 +307,83 @@ test("the free-only model never reaches the paid image model", async (t) => {
     .send({ sessionId: "image-edit-free", message: REPORTED, image: photo, model: "groq-gpt-oss-20b" })
     .expect(400);
 });
+
+test("real PNG, JPEG and WebP files pass the output check; broken ones do not", () => {
+  const cases = [["png", "image/png"], ["edited", "image/png"], ["jpeg", "image/jpeg"], ["webp", "image/webp"], ["webpLossless", "image/webp"]];
+  for (const [name, mime] of cases) {
+    const bytes = Buffer.from(fx[name], "base64");
+    assert.equal(isDecodableImage(bytes, mime), true, name);
+    assert.equal(isDecodableImage(bytes.subarray(0, 12), mime), false, `${name} signature only`);
+    assert.equal(isDecodableImage(bytes.subarray(0, bytes.length - 6), mime), false, `${name} cut off`);
+    assert.equal(isDecodableImage(bytes, mime === "image/png" ? "image/jpeg" : "image/png"), false, `${name} other type`);
+  }
+  const damaged = Buffer.from(PNG);
+  damaged[damaged.length - 20] ^= 0xff;
+  assert.equal(isDecodableImage(damaged, "image/png"), false);
+});
+
+// The real chat route with a signed-in member and the real budget context.
+const { createRequireOwnerSession } = await import("../src/middleware/ownerAuth.js");
+const { default: chatRouter } = await import("../src/routes/chat.js");
+async function memberChat(t, body) {
+  t.mock.method(GoogleAuth.prototype, "getClient", async () => ({
+    getRequestHeaders: async () => new Headers({ authorization: "Bearer synthetic" }),
+  }));
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    calls.push(String(url));
+    return String(url).includes("flash-image")
+      ? imageReply()
+      : Response.json({ candidates: [{ content: { parts: [{ text: "Описание." }] } }], output: [{ type: "message", content: [{ type: "output_text", text: "Описание." }] }] });
+  });
+  const reserved = [];
+  const member = express();
+  member.use(
+    express.json({ limit: "8mb" }),
+    createRequireOwnerSession({
+      getUserSession: async () => ({ user: { id: "synthetic-member", role: "member", memoryOwnerId: "identity-platform:synthetic-member" } }),
+      getSession: async () => null,
+    }),
+    createPublicAiBudgetContext({ reserve: async (_identity, units, details) => reserved.push({ units, ...details }) }),
+  );
+  member.use("/chat", chatRouter);
+  const response = await request(member)
+    .post("/chat/chat")
+    .send({ sessionId: `member-edit-${Math.random().toString(36).slice(2)}`, image: photo, ...body });
+  const done = response.text.match(/event: done\ndata: (.*)/u)?.[1];
+  return {
+    reserved,
+    done: done ? JSON.parse(done) : null,
+    imageCalls: calls.filter((url) => url.includes("flash-image")).length,
+    imageUnits: reserved.filter((item) => /flash-image/u.test(item.model)),
+  };
+}
+
+for (const [name, body] of [
+  ["a Bulgarian request", { message: "Смени фона, без да променяш лицата." }],
+  ["an English request", { message: "Can you remove glare without changing the faces?", language: "en" }],
+  ["a specialist who makes pictures", { message: REPORTED, assistant: "marketing" }],
+]) {
+  test(`member route: ${name} makes one image call for exactly 2 units`, async (t) => {
+    const run = await memberChat(t, body);
+    assert.equal(run.imageCalls, 1);
+    assert.deepEqual(run.reserved, [{ units: 2, provider: "vertex-gemini", model: "gemini-3.1-flash-image" }]);
+    assert.equal(run.done.tool, "image.edit");
+  });
+}
+
+for (const [name, body] of [
+  ["a refusal", { message: "Не искам да редактираш снимката, само я разгледай." }],
+  ["an unrelated action", { message: "Изтрий този профил." }],
+  ["the Council", { message: REPORTED, council: true }],
+  ["a Council asked for in words", { message: "Попитай трите модела и направи снимката по-хубава" }],
+  ["no tools", { message: "Направи снимката по-хубава без инструменти" }],
+  ["a specialist without pictures", { message: REPORTED, assistant: "lawyer" }],
+]) {
+  test(`member route: ${name} never edits or charges for an image`, async (t) => {
+    const run = await memberChat(t, body);
+    assert.equal(run.imageCalls, 0);
+    assert.deepEqual(run.imageUnits, []);
+    assert.equal(run.done?.editedImage, undefined);
+  });
+}

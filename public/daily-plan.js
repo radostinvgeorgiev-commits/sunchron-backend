@@ -150,8 +150,17 @@
   };
   // The edited copy of an attached photo (done.editedImage, app.js), under
   // the words of its answer.
-  function showImage(bubble, src, alt) {
-    if (/^data:image\/(?:png|jpeg|webp);base64,/u.test(String(src))) bubble.append(pictureFigure(src, alt));
+  // False when the browser cannot decode it: then nothing is shown.
+  async function showImage(bubble, src, alt) {
+    if (!/^data:image\/(?:png|jpeg|webp);base64,/u.test(String(src))) return false;
+    const figure = pictureFigure(src, alt);
+    try {
+      await figure.querySelector("img").decode();
+    } catch {
+      return false;
+    }
+    bubble.append(figure);
+    return true;
   }
 
   // "Нарисувай картинка": the description becomes a picture.

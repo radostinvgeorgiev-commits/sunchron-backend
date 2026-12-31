@@ -192,7 +192,8 @@ test("an automatic value returns after every replacement and keeps its history",
   for (const projectId of ["", "alpha"]) {
     const { documents, save, active } = setup(t);
     const owner = `restore-${projectId || "global"}`;
-    const rows = () => documents.queryEqual("synchron-profile-memory-v1", "ownerId", owner, 100);
+    // Archived history carries cognitiveHistoryOwnerId instead of ownerId.
+    const rows = () => documents.queryEqual("synchron-profile-memory-v1", "cognitiveHistoryOwnerId", owner, 100);
     const restore = () => save(owner, "Отговаряй ми кратко.", { projectId });
     const replace = async () => {
       // An archive's history id is unique per millisecond.
@@ -204,6 +205,7 @@ test("an automatic value returns after every replacement and keeps its history",
     for (const round of [1, 2]) {
       await replace();
       const history = await rows();
+      assert.equal(history.length, 2 * round);
       assert.equal(await restore(), true, `restore ${round}`);
       assert.deepEqual(await active(owner), [SHORT]);
       const after = new Map((await rows()).map((row) => [row.id, row.data]));

@@ -365,6 +365,14 @@ async function readyToStart(stores, { ownerId, taskId, now }) {
       "CLAUDE_AGENT_TASK_CLOSED",
     );
   }
+  // Checked on the very read whose version the start verifies.
+  if (task.data.status === "blocked") {
+    throw new ClaudeAgentError(
+      "Задачата е блокирана. Първо отстрани пречката.",
+      409,
+      "CLAUDE_AGENT_TASK_BLOCKED",
+    );
+  }
   const assignment = assignmentFor(task.data);
   if (SECRET_PATTERN.test(assignment)) {
     throw new ClaudeAgentError(
@@ -815,9 +823,6 @@ async function approveTask(stores, { ownerId, sessionId, intent, now }) {
   const current = await stores.run(ownerId, taskId);
   if (current && !mayStartAgain(current)) return receiptFor(current, { action: "approve", repeated: true });
   const { task, checks } = await readyToStart(stores, { ownerId, taskId, now });
-  if (task.data.status === "blocked") {
-    throw refusal("Задачата е блокирана. Първо отстрани пречката.", "CLAUDE_AGENT_TASK_BLOCKED");
-  }
   if (dependsOn.length > MAX_DEPENDENCIES) {
     throw refusal("Най-много 5 зависимости за една задача.", "CLAUDE_AGENT_DEPENDENCY_INVALID", 400);
   }
@@ -1236,7 +1241,7 @@ export function formatClaudeAgentDispatch(receipt) {
 }
 
 const ENGLISH_FAILURES = {
-  CLAUDE_AGENT_TASK_BLOCKED: "The task is blocked or cancelled. Nothing was approved or accepted.",
+  CLAUDE_AGENT_TASK_BLOCKED: "The task is blocked or cancelled. Nothing was started, approved or accepted.",
   CLAUDE_AGENT_DEPENDENCY_INVALID: "The dependencies are circular or more than five. Nothing was approved.",
   CLAUDE_AGENT_DEPENDENCY_MISSING: "A dependency is missing or cancelled. Nothing was approved.",
   CLAUDE_AGENT_ACCEPT_NEEDS_PR: "Say what you accept: a result with no code, or the PR number and the exact head SHA.",

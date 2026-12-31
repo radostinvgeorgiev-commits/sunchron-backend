@@ -382,6 +382,28 @@ test("a direct start of an approved task honours its change, dependency and paus
   assert.equal(w.calls.length, 1);
 });
 
+test("a blocked task is never sent: direct, approved or blocked between the two reads", async (t) => {
+  const w = await world(t);
+  w.gate = undefined;
+  const [a, b] = [await w.task("А"), await w.task("Б")];
+  const assign = (id, store) => w.say(`Възложи задача ${id} на Claude агента`, store);
+  const block = (id) => () => w.setTask(id, { status: "blocked" });
+  await block(a)();
+  await assert.rejects(assign(a), { code: "CLAUDE_AGENT_TASK_BLOCKED" });
+  await w.setTask(a, { status: "ready" });
+  await w.approve(a);
+  // Open at the first read, blocked at the one the reservation verifies.
+  const go = await w.say("Продължи одобрените задачи за Claude агента", afterTaskRead(w.db, a, 1, block(a)));
+  assert.equal(go.next.outcome, "blocked");
+  assert.match(go.next.reason, /блокирана/u);
+  await assert.rejects(assign(a), { code: "CLAUDE_AGENT_TASK_BLOCKED" });
+  assert.equal((await w.state(a)).claudeAgent.state, "approved");
+  // Blocked while a direct start is reading it.
+  await assert.rejects(assign(b, afterTaskRead(w.db, b, 2, block(b))), (error) =>
+    ["CLAUDE_AGENT_TASK_BLOCKED", "CLAUDE_AGENT_RESERVATION_FAILED"].includes(error.code));
+  assert.equal(w.calls.length, 0);
+});
+
 test("a stop after the sending fence never frees the turn by itself", async (t) => {
   const release = (id) => `Потвърждавам, че сесията по задача ${id} за Claude агента е спряна`;
   for (const answer of [null, () => new Response("{}", { status: 500 })]) {

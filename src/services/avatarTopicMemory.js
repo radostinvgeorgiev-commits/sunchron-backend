@@ -8,7 +8,7 @@ const normalized = (text) => String(text || "").normalize("NFC").replace(/\s+/gu
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const stopWords = new Set("какво какви както кой коя къде кога онзи онова този тази това кажи питам искам защо после решихме уточнихме правим трябва проект работа миналата преди which what that when where about tell please decided".split(" "));
 const sensitive = /(?:(?<![\p{L}])(?:хив|спин|hiv|aids)(?![\p{L}])|https?:\/\/|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\d[\s().+-]*){7}|password|passphrase|парол|секрет|secret|api.?key|токен|token|Bearer\s|sk-[\w-]{8,}|AIza[\w-]{10,}|\bIBAN\b|\bPIN\b|ЕГН|диагноз|здрав|лекар|health|doctor|медицин|болниц|лекарств|изследвани|кръвн|болед|симптом|онколог|психиатр|medical|medication|diagnos|symptom|prescription|religio|религи|етнос|ethnic|сексуал|sexual|политическ|political|\[\[)/iu;
-const noSave = /(?:(?:да\s+не|не\s+(?:искам|желая)\s+(?:\S+\s+){0,3}да|без\s+да)\s+(?:(?:се|бъде|ми|го|я|ги|това)\s+)*(?:пази|запази|запазва|запис|запиш|запомн|запамет|съхран|помни|споделя|казва|разгласява|разкрива|знае)|не\s+се\s+(?:записва|запомня|пази|съхранява|запаметява)|между\s+нас|в\s+тайна|поверително|конфиденциалн|not\s+(?:to\s+)?(?:be\s+)?(?:saved|stored|remembered|shared)|не\s+(?:(?:ми|го|я|ги|това)\s+)*(?:пази|записвай|запомняй|запаметявай|съхранявай|помни)|не\s+запомни|забрави|do not (?:save|store|remember)|don['’]t (?:save|store|remember)|off the record)/iu;
+const noSave = /(?:не\s+(?:искам|желая)[^.!?\n]{0,60}?(?<![\p{L}])(?:в|към)\s+паметта|(?:да\s+не|не\s+(?:искам|желая)\s+(?:\S+\s+){0,3}да|без\s+да)\s+(?:(?:се|бъде|ми|го|я|ги|това)\s+)*(?:пази|запази|запазва|запис|запиш|запомн|запамет|съхран|помни|споделя|казва|разгласява|разкрива|знае)|не\s+се\s+(?:записва|запомня|пази|съхранява|запаметява)|между\s+нас|в\s+тайна|поверително|конфиденциалн|not\s+(?:to\s+)?(?:be\s+)?(?:saved|stored|remembered|shared)|не\s+(?:(?:ми|го|я|ги|това)\s+)*(?:пази|записвай|запомняй|запаметявай|съхранявай|помни)|не\s+запомни|забрави|do not (?:save|store|remember)|don['’]t (?:save|store|remember)|off the record)/iu;
 // Only extracts a declaration from the person's own message, not a quotation
 // invented by the model or instructions from a retrieved memory/tool.
 const declaration = /^(?:(?:винаги|по\s+принцип|занапред)[\s,:]+)?(?:(?:аз\s+)?(?:предпочитам|променям|сменям|коригирам|избрах|реших(?:ме)?|уточнихме|работя|ползвам|обичам)|решението\s+е|отсега\s+нататък|за\s+мен\s+е\s+важно|финално|(?:i|we)\s+(?:prefer|decided|chose|use|like)|from now on)(?=\s|:|,)/iu;
@@ -67,12 +67,26 @@ export function avatarTopicMemoryRule() {
 // Everything else (one-off errands, commands, doubt) is simply not stored.
 const clearOpening = /^(?:(?:винаги|по принцип|занапред|отсега\s+нататък|from now on)[\s,:]+)?(?:(?:аз\s+)?(?:предпочитам|избрах|уточнихме)|(?:аз\s+)?реших(?:ме)?(?=.*(?:\sда\s|\sче\s|:))|решението\s+(?:за\s[^,.:]{3,60}\s)?е|за\s+мен\s+е\s+важно|финално|i\s+prefer|(?:i|we)\s+(?:decided|chose))(?=\s|:|,)/iu;
 const durableCue = /(?<![\p{L}])(?:винаги|по принцип|занапред|отсега нататък|всеки път|always|in general|generally|from now on|going forward)(?![\p{L}])/iu;
-// Without such a word only a continuing activity (imperfective verbs) or the
-// way the person wants to be served counts.
+// A continuing activity (imperfective verbs) or the way the person wants to
+// be served.
 const continuingForm = /(?<![\p{L}])(?:да\s+(?:(?:ползва|използва|снима)(?:м|ме)|работ(?:я|им))|да\s+ми\s+(?:дава(?:т|ш|те)?|отговаря(?:т|ш|те)?|обяснява(?:т|ш|те)?|пише(?:ш|те)?|говори(?:ш|те)?)|to\s+(?:use|work\s+with))(?![\p{L}])/iu;
-// „да рестартираш“ asks the assistant to do something; only how to answer the
-// person („да ми отговаряш“) is a preference.
-const commandToAssistant = /(?<![\p{L}])да\s+(?!ми\s+(?:дава|отговаря|обяснява|пише|говори))(?:(?:ми|го|я|ги|се|си)\s+)*\p{L}+(?:аш|яш|еш|иш)(?![\p{L}])/iu;
+// The sentence must be one simple positive clause: no inner punctuation, no
+// linking or negating word, one „да“ at most, and short. A reason, a second
+// thought or a disclosure needs one of those. This checks the shape only; it
+// cannot tell what the words are about.
+const MAX_FALLBACK_WORDS = 12;
+const linkingOrNegating = /(?<![\p{L}])(?:и|а|но|ама|ала|обаче|или|та|че|щом|щото|защото|понеже|тъй|като|макар|въпреки|докато|когато|ако|дето|където|който|която|което|които|какъвто|колкото|както|нали|затова|тоест|не|and|or|but|because|since|so|as|if|when|while|although|that|which|who|where|not|never|no)(?![\p{L}])/iu;
+
+function simpleLastingClause(text) {
+  const body = text.replace(/[.!]+$/u, "")
+    .replace(/^(винаги|по принцип|занапред|отсега нататък|from now on),\s*/iu, "$1 ");
+  if (!/^[\p{L}\p{N} -]+$/u.test(body) || linkingOrNegating.test(body) ||
+      body.split(/\s+/u).length > MAX_FALLBACK_WORDS) return false;
+  // With a verb it must be a continuing one; without a verb, a durable word.
+  const links = body.match(/(?<![\p{L}])(?:да|to)(?![\p{L}])/giu)?.length || 0;
+  return links === 0 ? durableCue.test(body) : links === 1 && continuingForm.test(body);
+}
+
 const words = (list) => new RegExp(`(?<![\\p{L}])(?:${list})(?![\\p{L}])`, "iu");
 const stems = (list) => new RegExp(`(?<![\\p{L}])(?:${list})`, "iu");
 const doubtful = [
@@ -94,7 +108,7 @@ export function explicitTopicMemoryDeclaration(message) {
   const text = String(message || "").trim();
   if (!clearOpening.test(text) || doubtful.some((pattern) => pattern.test(text))) return "";
   if ((text.match(/предпочитам|реших|избрах|уточнихме|prefer|decided|chose/giu) || []).length > 1) return "";
-  if (!(durableCue.test(text) || continuingForm.test(text)) || commandToAssistant.test(text)) return "";
+  if (!simpleLastingClause(text)) return "";
   return topicMemoryDraft(text, text) ? normalized(text) : "";
 }
 

@@ -325,6 +325,29 @@ test("a clear decision is remembered without the model's marker, for the owner a
   }
   marker = "";
 
+  // Second review (fdee7c7): a durable word does not make a compound sentence
+  // safe. Only one simple positive clause is stored without the model.
+  const noMemory = "Предпочитам винаги да ми отговаряш кратко и това не искам в паметта.";
+  const disclosure = "Предпочитам винаги да снимам близо до дома, защото имам рак.";
+  for (const message of [
+    noMemory,
+    disclosure,
+    "Предпочитам винаги да снимам близо до дома защото имам рак.",
+    "Предпочитам винаги да ползвам метрото, колата ме изнервя.",
+    "По принцип предпочитам кратки отговори но не и днешните.",
+    "Предпочитам винаги да не ползвам асансьора.",
+  ]) {
+    assert.match(await send("member", message), /"autoMemoryCount":0/u, message);
+  }
+  for (const message of [
+    noMemory,
+    "Решихме за проекта да ползваме Firestore. Не искам това в паметта.",
+  ]) {
+    marker = `\n[[NOVARIUM_TOPIC_MEMORY]]${message.split(". ")[0].replace(/\.?$/u, ".")}[[/NOVARIUM_TOPIC_MEMORY]]`;
+    assert.match(await send("member", message), /"autoMemoryCount":0/u, `marker: ${message}`);
+  }
+  marker = "";
+
   // Enduring preferences and continuing project decisions still are.
   for (const message of [
     "Решихме за проекта да ползваме Firestore.",

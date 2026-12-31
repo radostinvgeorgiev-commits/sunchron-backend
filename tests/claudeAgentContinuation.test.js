@@ -394,14 +394,75 @@ test("a blocked task is never sent: direct, approved or blocked between the two 
   await w.approve(a);
   // Open at the first read, blocked at the one the reservation verifies.
   const go = await w.say("Продължи одобрените задачи за Claude агента", afterTaskRead(w.db, a, 1, block(a)));
-  assert.equal(go.next.outcome, "blocked");
-  assert.match(go.next.reason, /блокирана/u);
+  assert.deepEqual(go.next.waiting, [{ taskId: a, reason: "closed" }]);
+  assert.match((await w.state(a)).nextAction, /блокирана/u);
   await assert.rejects(assign(a), { code: "CLAUDE_AGENT_TASK_BLOCKED" });
   assert.equal((await w.state(a)).claudeAgent.state, "approved");
   // Blocked while a direct start is reading it.
   await assert.rejects(assign(b, afterTaskRead(w.db, b, 2, block(b))), (error) =>
     ["CLAUDE_AGENT_TASK_BLOCKED", "CLAUDE_AGENT_RESERVATION_FAILED"].includes(error.code));
   assert.equal(w.calls.length, 0);
+});
+
+test("a task refused between the two reads is skipped and the next one starts once", async (t) => {
+  for (const [change, reason, noted] of [
+    [{ status: "blocked" }, "closed", /блокирана/u],
+    [{ status: "cancelled" }, "closed", /приключена/u],
+    [{ title: "парола: синтетична" }, "secret", /тайна/u],
+  ]) {
+    const w = await world(t);
+    w.gate = undefined;
+    const [a, b] = [await w.task("Първа"), await w.task("Независима")];
+    await w.approve(a);
+    await w.approve(b);
+    let reads = 0;
+    const counted = { ...w.db, get: (collection, id, options) => {
+      if (collection === TASKS && id === b) reads += 1;
+      return w.db.get(collection, id, options);
+    } };
+    const go = await w.say("Продължи одобрените задачи за Claude агента",
+      afterTaskRead(counted, a, 1, () => w.setTask(a, change)));
+    assert.equal(go.next.outcome, "started", reason);
+    assert.equal(go.next.taskId, b);
+    assert.equal(reads, 2, "B is evaluated once: its two reads");
+    assert.equal(w.calls.length, 1);
+    assert.match(w.calls[0], /Независима/u);
+    assert.doesNotMatch(w.calls[0], /Първа|парола/u);
+    assert.match((await w.state(a)).nextAction, noted);
+    assert.equal((await w.state(a)).claudeAgent.state, "approved");
+  }
+});
+
+test("a refusal that is not the task's own stops the whole pass", async (t) => {
+  const w = await world(t);
+  w.gate = undefined;
+  const [a, b] = [await w.task("Първа"), await w.task("Независима")];
+  await w.approve(a);
+  await w.approve(b);
+  let readsOfB = 0;
+  const counted = { ...w.db, get: (collection, id, options) => {
+    if (collection === TASKS && id === b) readsOfB += 1;
+    return w.db.get(collection, id, options);
+  } };
+  const go = () => w.say("Продължи одобрените задачи за Claude агента", counted);
+  // No right to return a result.
+  const grant = { ...identity, subject: identity.id, expiresAt: "2030-01-01T00:00:00Z" };
+  await w.db.set(GRANTS, identity.grantId, { ...grant, revokedAt: "2026-12-31T00:00:00Z" });
+  assert.match((await go()).next.reason, /няма активно право/u);
+  // No quota proof: an event that is not the owner's own start.
+  await w.db.set(GRANTS, identity.grantId, { ...grant, revokedAt: null });
+  const c = await w.task("Трета");
+  const approval = await w.say(`Одобри задача ${c} за Claude агента`, counted);
+  assert.equal(approval.next.outcome, "blocked");
+  assert.match(approval.next.reason, /квотата/u);
+  assert.equal(readsOfB, 0);
+  assert.equal(w.calls.length, 0);
+  // An unclear start is not followed by another one.
+  w.answer = () => new Response("{}", { status: 500 });
+  assert.equal((await go()).next.outcome, "failed");
+  assert.equal((await go()).next.outcome, "busy");
+  assert.equal(w.calls.length, 1);
+  assert.equal(readsOfB, 0);
 });
 
 test("a stop after the sending fence never frees the turn by itself", async (t) => {

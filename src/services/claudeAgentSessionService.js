@@ -688,6 +688,13 @@ async function startSession(stores, config, { ownerId, taskId, row, assignment, 
 // and only of a task the owner approved, unchanged since then, after every
 // task it depends on was accepted.
 
+// Refusals that concern one task only: the queue notes it and looks at the
+// next one. Every other refusal (rights, quota, unknown) stops the whole pass.
+const TASK_LOCAL_REFUSALS = new Map([
+  ["CLAUDE_AGENT_TASK_BLOCKED", "closed"],
+  ["CLAUDE_AGENT_TASK_CLOSED", "closed"],
+  ["CLAUDE_AGENT_SECRET_BLOCKED", "secret"],
+]);
 const MAX_DEPENDENCIES = 5;
 const MAX_QUEUE = 20;
 
@@ -738,6 +745,10 @@ async function advanceQueue(stores, context) {
       if (!(error instanceof ClaudeAgentError)) throw error;
       // Said on the run itself; it stays approved until the next event.
       await note(stores, current, error.message, now);
+      if (TASK_LOCAL_REFUSALS.has(error.code)) {
+        waiting.push({ taskId, reason: TASK_LOCAL_REFUSALS.get(error.code) });
+        continue;
+      }
       return { outcome: "blocked", taskId, reason: error.message };
     }
     // Compared with the very read whose version the reservation verifies, so
@@ -1118,7 +1129,7 @@ function formatNext(next) {
   if (next.outcome === "busy") return `Claude още работи по ${next.activeTaskId}; следващата чака резултата.`;
   if (next.outcome === "failed" || next.outcome === "blocked") return `Следващата задача не е пусната: ${next.reason}`;
   if (next.outcome === "raced") return "Нещо се промени в същия момент (задачата или друг старт), затова не пуснах нищо. Напиши „Продължи одобрените задачи за Claude агента“ пак.";
-  const why = { dependency: "чака приета зависимост", closed: "е затворена или блокирана", changed: "е променена след одобрението" };
+  const why = { dependency: "чака приета зависимост", closed: "е затворена или блокирана", changed: "е променена след одобрението", secret: "прилича на съдържание с тайна и не се изпраща" };
   return next.waiting.length
     ? `Нищо не тръгва: ${next.waiting.map(({ taskId, reason }) => `${taskId} ${why[reason]}`).join("; ")}.`
     : "Няма друга одобрена задача.";

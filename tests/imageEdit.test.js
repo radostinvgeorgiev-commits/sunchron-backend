@@ -485,3 +485,62 @@ test("member route: a plain command still edits once for 2 units", async (t) => 
   assert.deepEqual(run.reserved, [{ units: 2, provider: "vertex-gemini", model: "gemini-3.1-flash-image" }]);
   assert.equal(run.done.tool, "image.edit");
 });
+
+// The six the review found, then their Bulgarian and English neighbours.
+const REVIEWED_ADVICE = [
+  ["en", "Tell me how to remove the background, change the colors and crop this photo."],
+  ["en", "Explain how to crop the photo, change the background and make the faces brighter."],
+  ["en", "Tell me if I should remove the background."],
+  ["en", "Can you tell me whether to crop this photo?"],
+  ["en", "I want to know whether I should remove the background."],
+  ["en", "I would like to know what happens if I change the background."],
+  ["bg", "Обясни ми как се маха фон, как се сменят цветовете и как се изрязва снимката."],
+  ["bg", "Кажи ми дали да махна фона."],
+  ["bg", "Искам да знам какво ще стане, ако сменя фона."],
+];
+
+test("a question about a list of actions, or whether and what if, edits nothing", () => {
+  for (const message of [
+    ...REVIEWED_ADVICE.map(([, message]) => message),
+    "Let me know if it is worth it to crop the photo, remove the man and brighten the faces",
+    "What if we change the background?",
+    "I wonder whether to add flowers, remove the chair and crop the photo",
+    "Do you think I should remove the background",
+    "Would you recommend that we change the colors",
+    "I need your advice: is it better to crop this photo, change the background or both",
+    "I'm not sure if removing the background is a good idea, change of colors too",
+    "Кажи ми как да махна фона, да сменя цветовете и да изрежа снимката",
+    "Чудя се дали, ако смениш фона, ще е по-добре",
+    "Какво ще стане, ако смениш фона",
+    "Какво би станало ако махнеш стола, смениш цвета и изрежеш снимката",
+    "Мислиш ли, че трябва да сменя фона",
+    "Струва ли си да изрежа снимката",
+    "Посъветвай ме дали да махна очилата, да сменя фона или и двете",
+    "Не съм сигурен дали да изрежа снимката",
+    "Да махна ли фона, или да го сменя",
+  ]) assert.equal(isImageEditRequest(message), false, message);
+});
+
+test("a clear order of its own, before or after the question, still edits", () => {
+  for (const message of [
+    "Смени фона, без да променяш лицата",
+    "Please crop this photo",
+    "Не знам как да махна фона, махни го",
+    "I don't know how to do it, please remove the background",
+    "Crop this photo. Then tell me whether I should change the colors.",
+    "I wonder how it was taken, but remove the background",
+    "Чудя се дали е хубава, но махни фона",
+    "Make us look wonderful and remove the background",
+    "Remove the background and let me know",
+  ]) assert.equal(isImageEditRequest(message), true, message);
+});
+
+for (const [language, message] of REVIEWED_ADVICE) {
+  test(`member route: „${message}“ only reads the photo`, async (t) => {
+    const run = await memberChat(t, { message, language });
+    assert.equal(run.imageCalls, 0);
+    assert.deepEqual(run.imageUnits, []);
+    assert.equal(run.done.tool, "vision");
+    assert.equal(run.done.editedImage, undefined);
+  });
+}

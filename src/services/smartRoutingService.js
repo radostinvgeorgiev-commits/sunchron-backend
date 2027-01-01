@@ -142,14 +142,17 @@ export function hasExplicitMediaIntent(message) {
 // message. What a part refuses („без да променяш лицата“, „don't crop“) is cut
 // away and does not cancel another part that asks for a change.
 const EDIT_QUOTED = /[„“"«][^„“”"«»]*[“”"»]|(?<!\p{L})['‘][^'‘’]*['’](?!\p{L})/gu;
-// Asking how it is done is not asking to have it done. The advice reaches to
-// the end of its sentence, or to where an order starts again („…, махни го“,
-// „…, please remove it“, „но смени фона“).
-const ADVICE_ASKED = String.raw`как\s+(?:да|се|мога|може|можеш|става|бих|трябва)|как\s+(?:човек\s+)?(?:маха|сменя|изрязва|добавя|редактира)|по\s+какъв\s+начин|обясни(?:ш|те)?|научи\s+ме|(?:инструкции|упътване)|(?:стъпки(?:те)?|съвети?)\s+(?:за|как)|how\s+(?:to|do|does|can|could|would|should|might|i|you|one|we)|explain|instructions|teach\s+me|walk\s+me\s+through|(?:give|list|show|tell)\s+me\s+(?:the\s+)?steps|(?:tips|guide)\s+(?:on|for|to|me)|(?:what\s+is|what['’]s)\s+(?:the|a)\s+(?:best\s+)?way`;
+// Asking how it is done, whether to do it or what would happen is not asking
+// to have it done. The question reaches to the end of its sentence, with every
+// action it lists, unless a clear order of its own starts: „но…“, „…, please
+// …“, or a Bulgarian imperative („…, махни го“). An English verb after a comma
+// stays part of the question.
+const ASKS_HOW = String.raw`как\s+(?:да|се|мога|може|можеш|става|бих|трябва)|как\s+(?:човек\s+)?(?:маха|сменя|изрязва|добавя|редактира)|по\s+какъв\s+начин|обясни(?:ш|те)?|научи\s+ме|инструкции|упътване|(?:стъпки(?:те)?|съвети?)\s+(?:за|как)|how(?!\s+(?:we|it|i|they)\s+(?:would|will|might)\s+look)\s+(?:to|do|does|can|could|would|should|might|i|you|one|we)|explain|instructions|teach\s+me|walk\s+me\s+through|(?:give|list|show|tell)\s+me\s+(?:the\s+)?steps|(?:tips|guide)\s+(?:on|for|to|me)|(?:what\s+is|what['’]s)\s+(?:the|a)\s+(?:best\s+)?way`;
+const ASKS_WHETHER = String.raw`дали|какво\s+(?:ще|би)\s+(?:стане|станало|се\s+случи)|какво\s+ако|какво\s+(?:мислиш|смяташ|ще\s+кажеш)|(?:мислиш|смяташ|препоръчваш|трябва|струва|по-добре|добре)\s+ли|да\s+\p{L}+\s+ли|посъветвай\p{L}*|чудя\s+се|не\s+съм\s+сигур\p{L}*|(?:искам|бих\s+искал[а]?)\s+да\s+(?:знам|разбера|науча)|(?:мнението|съвета)\s+ти|whether|(?:tell|ask)\p{L}*\s+(?:me\s+)?if|if\s+(?:i|we)\s+should|should\s+(?:i|we)|what\s+if|what\s+(?:would\s+|will\s+)?happens?|(?:want|like|need)\s+to\s+know|let\s+me\s+know|wonder(?:ing|ed)?|not\s+sure|do\s+you\s+(?:think|recommend)|would\s+you\s+(?:recommend|suggest)|is\s+it\s+(?:a\s+good|better|worth)|advice|opinion`;
 const ORDER_AGAIN_BG = "(?:махни|премахни|смени|замени|добави|сложи|направи|изрежи|изсветли|подобри|изчисти|редактирай|ретуширай)";
-const ADVICE_ENDS = String.raw`[.!?;\n]|\s(?:но|а|обаче|but|however|instead)\s|,\s*(?:(?:and|и)\s+)?(?=(?:please|just|now|then\s+please|can\s+you|could\s+you|change|моля|можеш|можете|а\s+сега|сега|${ORDER_AGAIN_BG})(?!\p{L}))|\s(?:и|and)\s+(?=(?:please|моля|${ORDER_AGAIN_BG})(?!\p{L}))`;
+const ADVICE_ENDS = String.raw`[.!?;\n]|\s(?:но|а|обаче|but|however|instead)\s|,\s*(?:(?:and|и)\s+)?(?=(?:please|just|now|then\s+please|can\s+you|could\s+you|моля|можеш|можете|а\s+сега|сега|${ORDER_AGAIN_BG})(?!\p{L}))|\s(?:и|and)\s+(?=(?:please|моля|${ORDER_AGAIN_BG})(?!\p{L}))`;
 const EDIT_ADVICE = new RegExp(
-  String.raw`(?<!\p{L})(?:${ADVICE_ASKED})(?!\p{L})[\s\S]*?(?=${ADVICE_ENDS}|$)`,
+  String.raw`(?<!\p{L})(?:${ASKS_HOW}|${ASKS_WHETHER})(?!\p{L})[\s\S]*?(?=${ADVICE_ENDS}|$)`,
   "giu",
 );
 // „I want to crop this, how do I do that?“ is the question, not an order.

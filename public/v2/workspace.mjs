@@ -1,22 +1,26 @@
 // The v2 layout on a computer (wider than 900px), like a code editor with an
 // agent: three columns side by side.
 //   Left:   the existing sidebar, which folds with «. The four v2 sections
-//           (Чат, Моят ден, Хора, Още) sit at its top; "История" is a folded
+//           (Чат, Проекти, Моят ден, Профил) sit at its top; "История" is a folded
 //           button, so the list of conversations never covers the buttons.
 //   Middle: the chat, with "Моят аватар" always visible above it.
 //   Right:  the work area (public/split-screen.js, width set by its divider).
-//           "Моят ден", "Хора" and "Още" open there; a link pressed in the
+//           Personal sections and the separate community open there; a link pressed in the
 //           chat opens in the internal browser there (public/web-panel.js).
 // The agent may also ask to open something there, but only the person opens
 // it: propose() shows the request above the message box with "Отвори" and
 // "Не сега", and nothing happens until "Отвори" is pressed.
 // Loaded by app-v2.js only when v2 is on. Text is set with textContent only.
 
+import { navigationText } from "./sheet.mjs";
+
 const DESKTOP = "(min-width: 901px)";
 const PANELS = Object.freeze({
   day: { label: "Моят ден", sheet: "day" },
   people: { label: "Хора", sheet: "people" },
-  more: { label: "Още", sheet: "more" },
+  more: { label: "Профил", sheet: "more" },
+  projects: { label: "Проекти", sheet: "projects" },
+  connections: { label: "Свързани приложения", sheet: "connections" },
   media: { label: "Медия", event: "novarium:media" },
   market: { label: "Пазар", event: "novarium:market" },
 });
@@ -156,7 +160,7 @@ function describe(request) {
   }
   const panel = PANELS[request?.panel];
   if (!panel) return null;
-  return { target: { panel: request.panel }, label: panel.label, detail: "" };
+  return { target: { panel: request.panel }, label: navigationText(panel.label), detail: "" };
 }
 
 function finish(answer) {
@@ -178,12 +182,12 @@ export function propose(request, context) {
   bar.className = "v2-propose";
   bar.dataset.v2Propose = "";
   bar.setAttribute("role", "alertdialog");
-  bar.setAttribute("aria-label", "Агентът иска да отвори нещо вдясно");
+  bar.setAttribute("aria-label", navigationText("Агентът иска да отвори нещо вдясно"));
   const text = doc.createElement("p");
   text.className = "v2-propose-text";
   const what = doc.createElement("strong");
   what.textContent = asked.label;
-  text.append("Агентът предлага да отвори вдясно: ", what);
+  text.append(navigationText("Агентът предлага да отвори вдясно:") + " ", what);
   if (asked.detail && asked.detail !== asked.label) {
     const where = doc.createElement("small");
     where.textContent = asked.detail;
@@ -193,12 +197,12 @@ export function propose(request, context) {
   yes.type = "button";
   yes.className = "v2-propose-yes";
   yes.dataset.v2ProposeAnswer = "yes";
-  yes.textContent = "Отвори";
+  yes.textContent = navigationText("Отвори");
   const no = doc.createElement("button");
   no.type = "button";
   no.className = "v2-propose-no";
   no.dataset.v2ProposeAnswer = "no";
-  no.textContent = "Не сега";
+  no.textContent = navigationText("Не сега");
   bar.append(text, yes, no);
   const answered = new Promise((resolve) => {
     pending = { bar, resolve };

@@ -117,7 +117,7 @@ test("Моят ден, Хора, Услуги, История и Плъгини 
   const window = run("https://novariumai.com/?ui=v2");
   assert.deepEqual(
     [...window.NovariumV2.modules],
-    ["day", "people", "more", "ownerTools", "avatar", "memory", "specialists", "history", "search", "trust", "workspace"],
+    ["day", "projects", "connections", "people", "more", "ownerTools", "avatar", "memory", "specialists", "history", "search", "trust", "workspace"],
   );
   for (const name of [
     "day",
@@ -223,19 +223,22 @@ test("„Още“ has secondary destinations; chat history/search and connectio
   assert.match(more, /sheet: "avatar"/u);
   assert.match(more, /options: \{ skillsOnly: true \}/u);
   assert.match(more, /options: \{ advisorOnly: true \}/u);
-  assert.match(more, /sheet: "ownerTools"/u);
+  assert.match(readFileSync(new URL("../public/v2/day.mjs", import.meta.url), "utf8"), /openSheet\("ownerTools"\)/u);
   assert.match(more, /novarium:knowledge-files/u);
   assert.match(more, /novarium:avatar-profile/u);
   assert.doesNotMatch(more, /section: "channels"/u); // Channels are in People, not a second preview route.
   assert.doesNotMatch(more, /sheet: "(?:history|search|day)"/u);
   assert.doesNotMatch(more, /profileStatusBtn|sidebarLogoutBtn|"\/plans"|"\/privacy"|clickId: "toolsBtn"|clickId: "connectionsBtn"/u);
-  assert.match(more, /createSheet\("Още"\)/u);
+  assert.match(more, /createNavigationSheet\("Профил"\)/u);
   assert.match(index, /id="profileToolsBtn"/u);
   assert.match(index, /id="profileConnectionsBtn"/u);
   assert.match(index, /id="toolsBtn"/u);
   assert.match(index, /id="connectionsBtn"/u);
-  assert.match(more, /document.body.dataset.userRole === "owner"/u);
+  assert.match(readFileSync(new URL("../public/v2/owner-access.mjs", import.meta.url), "utf8"), /document.body.dataset.userRole === "owner"/u);
   assert.match(rail, /id: "nvRailMore"/u);
+  assert.match(more, /sheet: "connections"/u);
+  assert.match(more, /clickId: "profileToolsBtn"/u);
+  assert.match(more, /clickId: "profileConnectionsBtn"/u);
 });
 
 test("„Още“ opens Център за доверие as a screen of its own; Търсене is in the left bar", () => {
@@ -247,6 +250,60 @@ test("„Още“ opens Център за доверие as a screen of its own
     );
   }
   assert.match(rail, /openSheet\("search"/u);
+});
+
+test("mobile Community has senior-mode token-sized width and height", () => {
+  const sidebarCss = readFileSync(new URL("../public/nv-sidebar.css", import.meta.url), "utf8");
+  const rule = sidebarCss.match(/#nvChatActions #nvRailPeople\s*\{([^}]+)\}/u)?.[1];
+  assert.ok(rule);
+  assert.match(rule, /flex:\s*0 0 var\(--v2-tap, 44px\)/u);
+  assert.match(rule, /min-width:\s*var\(--v2-tap, 44px\)/u);
+  assert.match(rule, /min-height:\s*var\(--v2-tap, 44px\)/u);
+});
+
+test("Profile settings survives its original bubbling click and still closes outside", async () => {
+  const dom = new JSDOM(index, { url: "https://novariumai.com/", runScripts: "outside-only" });
+  const w = dom.window;
+  const previous = new Map();
+  for (const [name, value] of Object.entries({
+    document: w.document, MutationObserver: w.MutationObserver,
+    location: w.location, matchMedia: () => ({ matches: true }),
+  })) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  }
+  try {
+    w.document.documentElement.dataset.ui = "v2";
+    w.document.body.dataset.userRole = "member";
+    w.document.getElementById("appShell").hidden = false;
+    w.fetch = async () => ({ ok: false });
+    w.eval(readFileSync(new URL("../public/ui-refresh.js", import.meta.url), "utf8"));
+    const { open } = await import("../public/v2/more.mjs?profile-settings-regression");
+    const sheet = open({ closeMobileMenu() {}, openSheet() {}, dispatch() {} });
+    const settings = Array.from(sheet.querySelectorAll("button")).find(b => b.textContent === "Настройки на профила");
+    settings.click();
+    const menu = w.document.getElementById("brandAccountMenu");
+    const logo = w.document.getElementById("brandAccountBtn");
+    assert.equal(sheet.hidden, true);
+    assert.equal(menu.hidden, false);
+    assert.equal(logo.getAttribute("aria-expanded"), "true");
+    for (const id of ["profileStatusBtn", "themeSwitcher", "seniorModeBtn", "sidebarLogoutBtn"]) {
+      assert.ok(menu.querySelector("#" + id));
+    }
+    assert.ok(menu.querySelector('a[href="/plans"]'));
+    assert.ok(menu.querySelector('a[href="/privacy"]'));
+    assert.ok(menu.querySelector("#profileToolsBtn").hidden);
+    assert.ok(menu.querySelector("#profileConnectionsBtn").hidden);
+    w.document.body.click();
+    assert.equal(menu.hidden, true);
+    assert.equal(logo.getAttribute("aria-expanded"), "false");
+  } finally {
+    dom.window.close();
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  }
 });
 
 test("on a computer the left bar scrolls once and its menu is never boxed in", () => {

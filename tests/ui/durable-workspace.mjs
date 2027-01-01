@@ -162,7 +162,7 @@ async function open(role, viewport) {
 const desktop = { width: 1280, height: 800 };
 const mobile = { width: 390, height: 844 };
 const day = async (page) => {
-  await page.locator("#nvRailDay").click();
+  await page.locator("#nvRailProjects").click();
   await page.locator("[data-v2-day-runs]").waitFor({ state: "visible" });
 };
 try {

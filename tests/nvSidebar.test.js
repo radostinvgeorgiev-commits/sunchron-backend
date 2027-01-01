@@ -21,14 +21,14 @@ test("one rail has the four primary sections; New/History/Search are one header 
   const { dom, opened } = await page("https://cloudaicore.com/");
   const doc = dom.window.document;
   const ids = [...doc.querySelectorAll("#nvRail .nv-rail-main button")].map((node) => node.id);
-  assert.deepEqual(ids, ["nvRailChat", "nvRailDay", "nvRailPeople", "nvRailMore"]);
-  assert.deepEqual([...doc.querySelectorAll("#nvChatActions button")].map((node) => node.id), ["nvRailNew", "nvRailAll", "nvRailSearch"]);
+  assert.deepEqual(ids, ["nvRailChat", "nvRailProjects", "nvRailDay", "nvRailMore"]);
+  assert.deepEqual([...doc.querySelectorAll("#nvChatActions button")].map((node) => node.id), ["nvRailPeople", "nvRailNew", "nvRailAll", "nvRailSearch"]);
   assert.equal(doc.querySelectorAll("#nvRailNew, #nvRailAll, #nvRailSearch").length, 3);
   let newChat = 0;
   doc.getElementById("newChatBtn").addEventListener("click", () => newChat++);
-  for (const id of [...ids, "nvRailNew", "nvRailAll", "nvRailSearch"]) doc.getElementById(id).click();
+  for (const id of [...ids, "nvRailPeople", "nvRailNew", "nvRailAll", "nvRailSearch"]) doc.getElementById(id).click();
   await Promise.resolve();
-  assert.deepEqual(opened, ["chat", "day", "people", "more", "chat", "history", "search"]);
+  assert.deepEqual(opened, ["chat", "projects", "day", "more", "people", "chat", "history", "search"]);
   assert.equal(newChat, 1);
   for (const button of doc.querySelectorAll("#nvRail button, #nvChatActions button")) assert.ok(button.getAttribute("aria-label"));
 });
@@ -36,10 +36,11 @@ test("one rail has the four primary sections; New/History/Search are one header 
 test("owner controls do not appear in the primary navigation", async () => {
   for (const [site, role] of [["https://novariumai.com/", "owner"], ["https://cloudaicore.com/", "member"]]) {
     const { dom } = await page(site, role);
-    const owner = dom.window.document.querySelector(".nv-rail-owner");
-    assert.equal(owner.hidden,true);
-    dom.window.document.getElementById("nvRailControl").click();
-    assert.equal(owner.hidden,true);
+    const doc = dom.window.document;
+    assert.equal(doc.querySelector(".nv-rail-owner"), null);
+    assert.equal(doc.querySelector("#nvRailControl"), null);
+    assert.equal(doc.querySelectorAll("#nvRailProjects").length, 1);
+    doc.getElementById("nvRailProjects").click();
   }
 });
 

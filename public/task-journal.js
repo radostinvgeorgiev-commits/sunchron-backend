@@ -461,16 +461,17 @@
   function renderPersistentWork() {
     const section = createElement("section", "task-persistent-work");
     if (remoteError) section.appendChild(createElement("p", "task-remote-error", remoteError));
-    // The full AI runs and result evidence live in My Day, not a second
+    // The full AI runs and result evidence live in Projects, not a second
     // incomplete read-only board. Preserve the journal's real reminders and
     // local tasks; this is a navigation-only change.
-    const results = createElement("button", "task-reminder-delivered", "AI задачи и резултати в „Моят ден“");
+    const label = "AI задачи и резултати в „Проекти“";
+    const results = createElement("button", "task-reminder-delivered", globalThis.NovariumLocale?.text?.(label) ?? label);
     results.type = "button";
     results.addEventListener("click", () => {
       document.getElementById("closeDataDrawerBtn")?.click();
       drawer.hidden = true;
       backdrop.hidden = true;
-      if (globalThis.NovariumV2?.openSheet) void globalThis.NovariumV2.openSheet("day");
+      if (globalThis.NovariumV2?.openSheet) void globalThis.NovariumV2.openSheet("projects");
       else document.dispatchEvent(new CustomEvent("novarium:daily-plan"));
     });
     section.appendChild(results);

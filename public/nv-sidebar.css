@@ -369,16 +369,9 @@ html[data-ui="v2"] #appShell #chat-container.chatPanel > #brandAccountBar {
   flex: 0 0 auto;
 }
 
-/* Owner navigation: left on desktop; one compact Work entry inside More on phones. */
-.nv-rail-owner[hidden], .nv-owner-mobile-only[hidden] { display: none !important; }
+/* Folded or long localized avatar labels must remain scrollable. */
 @media (min-width: 901px) {
   .nv-rail { overflow-y: auto; }
-  .nv-rail-owner { display: flex; flex-direction: column; gap: 4px; padding-top: 12px; border-top: 1px solid var(--v2-border); }
-  .nv-owner-mobile-only { display: none !important; }
-  body:has(.nv-rail-owner:not([hidden])) [data-owner-rail-shortcut] { display: none !important; }
-}
-@media (max-width: 900px) {
-  .nv-rail-owner { display: none !important; }
 }
 /* The orchestra is a distinct, visible opt-in, not a model setting. */
 html[data-ui="v2"] #appShell #chat-container .composer-pickers #councilModeBtn {
@@ -449,9 +442,8 @@ html[data-ui="v2"] #appShell #chat-container .council-chip {
   border: 1px solid var(--v2-border);
 }
 
-/* The cockpit already has its owner-only left rail (desktop) or Work tile
-   (phone). Hide the redundant profile shortcut only when that route exists. */
-body:has(.nv-rail-owner:not([hidden])) #brandAccountMenu a[href="/owner"] {
+/* Owner cockpit is inside Projects → Work and control center. */
+html[data-ui="v2"] #brandAccountMenu a[data-work-center-only][href="/owner"] {
   display: none !important;
 }
 
@@ -643,6 +635,21 @@ html[data-ui="v2"] [data-v2-dot-slot] #dotBridgePanel textarea {
   box-sizing: border-box;
 }
 
-@media (min-width: 901px) {
-  body:has(.nv-rail-owner:not([hidden])) .nv-memory-hub-group { display: none !important; }
+/* Project-owner routes are optional, not part of personal navigation. */
+[data-v2-project-owner][hidden], #profileToolsBtn[hidden], #profileConnectionsBtn[hidden] {
+  display: none !important;
+}
+@media (max-width: 900px) {
+  #nvChatActions #nvRailPeople {
+    flex: 0 0 var(--v2-tap, 44px);
+    min-width: var(--v2-tap, 44px);
+    min-height: var(--v2-tap, 44px);
+  }
+  #brandAccountBar .brand-account-btn { min-width: 0; }
+  #brandAccountBar .brand-account-text { min-width: 0; }
+  #brandAccountBar .brand-account-text strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }

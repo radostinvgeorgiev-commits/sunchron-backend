@@ -147,6 +147,12 @@ ${draft}`)) return;
       if (key === "day") document.dispatchEvent(new CustomEvent("novarium:daily-plan"));
       if (key === "week") document.dispatchEvent(new CustomEvent("novarium:weekly-plan"));
       if (key === "todos") document.dispatchEvent(new CustomEvent("novarium:todos"));
+      if (key === "projects" || key === "connections") {
+        Promise.resolve(globalThis.NovariumV2?.openSheet?.(key)).catch(() => {
+          const status = document.getElementById("nvNavigationStatus");
+          if (status) status.textContent = text("Разделът не се зареди. Опитай отново.");
+        });
+      }
       if (key === "google") $("googleDriveBtn")?.click();
       if (key === "addons") document.dispatchEvent(new CustomEvent("novarium:addons"));
       if (key === "causes") document.dispatchEvent(new CustomEvent("novarium:causes"));
@@ -177,6 +183,8 @@ ${draft}`)) return;
       ["Моят ден", "day"],
       ["Моята седмица", "week"],
       ["Моите задачи", "todos"],
+      ["Отвори проектите", "projects"],
+      ["Отвори свързаните приложения", "connections"],
       ["Моят Google", "google"],
       ["Добавки", "addons"],
       ["Отвори общността", "community"],
@@ -189,6 +197,7 @@ ${draft}`)) return;
         phrase === label.toLowerCase() || phrase === text(label).toLowerCase(),
       ) ?? [];
       if (!match) return;
+      if (["projects", "connections"].includes(match) && !globalThis.NovariumV2?.openSheet) return;
       event.preventDefault();
       run(match);
     });

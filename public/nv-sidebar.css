@@ -640,7 +640,11 @@ html[data-ui="v2"] [data-v2-dot-slot] #dotBridgePanel textarea {
   display: none !important;
 }
 @media (max-width: 900px) {
-  #nvChatActions #nvRailPeople { flex: 0 0 44px; }
+  #nvChatActions #nvRailPeople {
+    flex: 0 0 var(--v2-tap, 44px);
+    min-width: var(--v2-tap, 44px);
+    min-height: var(--v2-tap, 44px);
+  }
   #brandAccountBar .brand-account-btn { min-width: 0; }
   #brandAccountBar .brand-account-text { min-width: 0; }
   #brandAccountBar .brand-account-text strong {

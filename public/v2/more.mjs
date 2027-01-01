@@ -60,7 +60,10 @@ function appendItems(container, items, dialog, context) {
       sheetButton(
         item.label,
         item.icon,
-        () => {
+        (event) => {
+          // The original click would otherwise reach the account menu's
+          // outside-click listener after its synthetic logo click opens it.
+          if (item.clickId === "brandAccountBtn") event.stopPropagation();
           if (dialog === ownerToolsSheet && !ownerAllowed()) { dialog.close(); return; }
           dialog.close();
           context.closeMobileMenu();

@@ -252,6 +252,60 @@ test("„Още“ opens Център за доверие as a screen of its own
   assert.match(rail, /openSheet\("search"/u);
 });
 
+test("mobile Community has senior-mode token-sized width and height", () => {
+  const sidebarCss = readFileSync(new URL("../public/nv-sidebar.css", import.meta.url), "utf8");
+  const rule = sidebarCss.match(/#nvChatActions #nvRailPeople\s*\{([^}]+)\}/u)?.[1];
+  assert.ok(rule);
+  assert.match(rule, /flex:\s*0 0 var\(--v2-tap, 44px\)/u);
+  assert.match(rule, /min-width:\s*var\(--v2-tap, 44px\)/u);
+  assert.match(rule, /min-height:\s*var\(--v2-tap, 44px\)/u);
+});
+
+test("Profile settings survives its original bubbling click and still closes outside", async () => {
+  const dom = new JSDOM(index, { url: "https://novariumai.com/", runScripts: "outside-only" });
+  const w = dom.window;
+  const previous = new Map();
+  for (const [name, value] of Object.entries({
+    document: w.document, MutationObserver: w.MutationObserver,
+    location: w.location, matchMedia: () => ({ matches: true }),
+  })) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  }
+  try {
+    w.document.documentElement.dataset.ui = "v2";
+    w.document.body.dataset.userRole = "member";
+    w.document.getElementById("appShell").hidden = false;
+    w.fetch = async () => ({ ok: false });
+    w.eval(readFileSync(new URL("../public/ui-refresh.js", import.meta.url), "utf8"));
+    const { open } = await import("../public/v2/more.mjs?profile-settings-regression");
+    const sheet = open({ closeMobileMenu() {}, openSheet() {}, dispatch() {} });
+    const settings = Array.from(sheet.querySelectorAll("button")).find(b => b.textContent === "Настройки на профила");
+    settings.click();
+    const menu = w.document.getElementById("brandAccountMenu");
+    const logo = w.document.getElementById("brandAccountBtn");
+    assert.equal(sheet.hidden, true);
+    assert.equal(menu.hidden, false);
+    assert.equal(logo.getAttribute("aria-expanded"), "true");
+    for (const id of ["profileStatusBtn", "themeSwitcher", "seniorModeBtn", "sidebarLogoutBtn"]) {
+      assert.ok(menu.querySelector("#" + id));
+    }
+    assert.ok(menu.querySelector('a[href="/plans"]'));
+    assert.ok(menu.querySelector('a[href="/privacy"]'));
+    assert.ok(menu.querySelector("#profileToolsBtn").hidden);
+    assert.ok(menu.querySelector("#profileConnectionsBtn").hidden);
+    w.document.body.click();
+    assert.equal(menu.hidden, true);
+    assert.equal(logo.getAttribute("aria-expanded"), "false");
+  } finally {
+    dom.window.close();
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else delete globalThis[name];
+    }
+  }
+});
+
 test("on a computer the left bar scrolls once and its menu is never boxed in", () => {
   // pr6-split-screen.css boxes #sidebarMore with three IDs; the v2 rule must
   // carry the same IDs and more to win.

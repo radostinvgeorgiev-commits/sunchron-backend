@@ -226,8 +226,23 @@ async function verifyViewport(page, origin, viewport) {
     await page.keyboard.press("Escape");
     await page.evaluate(() => document.getElementById("closeDataDrawerBtn")?.click());
 
+    // Profile opens the real menu without instantly closing it on the
+    // originating sheet click. Preserve all original account affordances.
+    await page.locator("#nvRailMore").click();
+    await sheet.getByRole("button", { name: "Настройки на профила", exact: true }).click();
+    await accountMenu.waitFor({ state: "visible", timeout: 5000 });
+    assert.equal(await logoBtn.getAttribute("aria-expanded"), "true");
+    for (const id of ["#profileStatusBtn", "#themeSwitcher", "#seniorModeBtn", "#sidebarLogoutBtn"]) {
+      assert.equal(await accountMenu.locator(id).isVisible(), true);
+    }
+    for (const [label, pathname] of [["Планове", "/plans"], ["Поверителност", "/privacy"]]) {
+      const link = accountMenu.getByRole("link", { name: label, exact: true });
+      assert.equal(await link.isVisible(), true);
+      assert.equal(await link.evaluate(node => new URL(node.href).pathname), pathname);
+    }
+    assert.equal(await accountMenu.locator("#profileToolsBtn").isVisible(), false);
+    assert.equal(await accountMenu.locator("#profileConnectionsBtn").isVisible(), false);
     // The themes and Режим за възрастни stay in the NovariumAI menu.
-    await page.locator("#brandAccountBtn").click();
     await page.locator('#themeSwitcher [data-theme-choice="day"]').click();
     assert.equal(
       await page.evaluate(() => document.documentElement.dataset.theme),
@@ -243,6 +258,15 @@ async function verifyViewport(page, origin, viewport) {
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#nvRailDay").isVisible(), true);
     assert.ok((await page.locator("#nvRailDay").boundingBox()).height >= 44);
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.seniorMode), "true");
+    if (viewport.width <= 900) {
+      const communityTarget = await page.locator("#nvRailPeople").boundingBox();
+      assert.ok(communityTarget.width >= 56 && communityTarget.height >= 56, "Senior Community action must provide a 56×56 target");
+      assert.ok(communityTarget.x >= 0 && communityTarget.x + communityTarget.width <= viewport.width, "Community target must remain in viewport");
+      const headerActions = await page.locator("#nvChatActions").boundingBox();
+      const logoBox = await logoBtn.boundingBox();
+      assert.ok(logoBox.x + logoBox.width <= headerActions.x && headerActions.x + headerActions.width <= viewport.width, "Senior header actions and logo must fit without overlapping");
+    }
     await page.locator("#chatInput").fill("Проверка Старши режим");
     assert.equal(await page.locator("#chatInput").inputValue(), "Проверка Старши режим");
     await page.locator("#chatInput").clear();

@@ -462,6 +462,19 @@ function approvalHashFor(task, dependsOn) {
     .digest("hex");
 }
 
+// The exact text a start sends, so a result is never taken for another one.
+function assignmentHashFor(task) {
+  return createHash("sha256").update(assignmentFor(task)).digest("hex");
+}
+
+// True when the task is no longer what was sent or approved for this run.
+function resultIsStale(agent, task) {
+  return Boolean(
+    (agent.assignmentHash && agent.assignmentHash !== assignmentHashFor(task)) ||
+      (agent.approvalHash && agent.approvalHash !== approvalHashFor(task, agent.dependsOn)),
+  );
+}
+
 function newRun({ ownerId, taskId, sessionId, runId, task, at }) {
   return newTaskRunDocument(
     {
@@ -492,7 +505,10 @@ function reservedRun({ current, ownerId, taskId, sessionId, runId, task, now }) 
   const approval = current && isApprovedWaiting(current.data)
     ? { approvalHash: current.data.claudeAgent.approvalHash, dependsOn: current.data.claudeAgent.dependsOn }
     : {};
-  const agent = { taskId, attemptId, state: "reserved", reservedAt: at, ...approval };
+  const agent = {
+    taskId, attemptId, state: "reserved", reservedAt: at,
+    assignmentHash: assignmentHashFor(task.data), ...approval,
+  };
   const base = current?.data || newRun({ ownerId, taskId, sessionId, runId, task, at });
   const data = withCheckpoint(
     {
@@ -759,14 +775,17 @@ async function noIndependentEvidence() {
   return null;
 }
 
-// Evidence counts only when it names exactly what was observed, with both
-// verdicts, from someone other than the agent that did the work.
+// Evidence counts only when it names every identity of what was observed
+// (repository, owner, task, run, pull request, head, merge commit and approved
+// version) exactly, with both verdicts, from someone other than the agent. A
+// value that is missing on either side is a refusal.
 function independentlyProven(evidence, expected) {
+  const known = (value) => (typeof value === "string" && value !== "") || Number.isInteger(value);
   const passed = (part, verdict) =>
     part?.verdict === verdict && typeof part.reviewer === "string" && part.reviewer.trim() !== "" && part.reviewer !== SOURCE;
   return Boolean(
     evidence &&
-      ["taskId", "runId", "headSha", "mergeSha"].every((key) => evidence[key] === expected[key]) &&
+      Object.entries(expected).every(([key, value]) => known(value) && evidence[key] === value) &&
       passed(evidence.review, "approved") &&
       passed(evidence.live, "passed"),
   );
@@ -775,8 +794,8 @@ function independentlyProven(evidence, expected) {
 async function observe({ run, task, readPullRequest, readStatuses }) {
   const agent = run.data.claudeAgent;
   const waiting = (blocker, extra = {}) => ({ stage: "waiting", ...extra, blocker });
-  if (approvalHashFor(task.data, agent.dependsOn) !== agent.approvalHash) {
-    return waiting("Задачата е променена след одобрението. Приеми резултата ръчно.");
+  if (resultIsStale(agent, task.data)) {
+    return waiting("Задачата е променена след одобрението. Резултатът е за старото задание и не се приема.");
   }
   const accepted = agent.acceptance?.pull ? agent.acceptance : null;
   const link = accepted ? { pull: accepted.pull, shas: [accepted.headSha] } : receiptLink(agent.result);
@@ -787,7 +806,8 @@ async function observe({ run, task, readPullRequest, readStatuses }) {
   if (!link.shas.includes(pull.headShaFull)) {
     return waiting(`Head на PR #${link.pull} вече не е този от резултата. Приеми новия head ръчно.`, { pull: link.pull });
   }
-  const seen = { pull: link.pull, headSha: pull.headShaFull };
+  // The version of the task these facts were observed against.
+  const seen = { pull: link.pull, headSha: pull.headShaFull, taskHash: assignmentHashFor(task.data) };
   if (!requiredChecksGreen(pull.checks)) return waiting(`Задължителните CI проверки на PR #${link.pull} не са всички успешни.`, seen);
   if (!pull.merged || pull.base !== "main") return waiting(`PR #${link.pull} още не е слят в main.`, seen);
   const published = await isPublished(pull.mergeSha, readStatuses);
@@ -812,12 +832,16 @@ async function reconcileRun(stores, context, { runId, taskId }) {
   const observation = await observe({ run, task, readPullRequest, readStatuses });
   let acceptance;
   if (observation.stage === "published") {
-    const expected = { ownerId, taskId, runId, pull: observation.pull, headSha: observation.headSha, mergeSha: observation.mergeSha };
+    const expected = {
+      repository: getConfiguredRepository(), ownerId, taskId, runId, pull: observation.pull,
+      headSha: observation.headSha, mergeSha: observation.mergeSha, approvalHash: agent.approvalHash,
+    };
     const evidence = await readIndependentEvidence(expected);
     if (independentlyProven(evidence, expected)) {
       acceptance = {
         stage: "live", by: "independent-evidence", at: new Date(now()).toISOString(),
         pull: observation.pull, headSha: observation.headSha, mergeSha: observation.mergeSha,
+        taskHash: observation.taskHash,
         reviewer: evidence.review.reviewer, liveReviewer: evidence.live.reviewer,
       };
       observation.blocker = null;
@@ -1140,8 +1164,8 @@ async function acceptTask(stores, { ownerId, intent, now, readPullRequest, readS
   // The live test may follow what the server itself already saw as merged.
   const seen = agent?.observation;
   if (!before && intent.action === "live" && ["merged", "published"].includes(seen?.stage)) {
-    const { stage, pull, headSha, mergeSha } = seen;
-    before = { stage, pull, headSha, mergeSha };
+    const { stage, pull, headSha, mergeSha, taskHash } = seen;
+    before = { stage, pull, headSha, mergeSha, taskHash };
   }
   const action = intent.action;
   if (before && SATISFYING_STAGES.has(before.stage)) return receiptFor(run, { action, repeated: true, acceptance: before });
@@ -1151,11 +1175,31 @@ async function acceptTask(stores, { ownerId, intent, now, readPullRequest, readS
   if (["cancelled", "blocked"].includes(task.data.status)) {
     throw refusal("Задачата е отказана или блокирана. Не я приемам.", "CLAUDE_AGENT_TASK_BLOCKED");
   }
+  // Checked against the very read whose version the commit verifies: an edit
+  // before it refuses here, an edit after it fails the write.
+  const taskHash = assignmentHashFor(task.data);
+  const stale = () =>
+    refusal(
+      "Задачата е променена след старта или след проверката. Резултатът не е за сегашното задание и не я приемам.",
+      "CLAUDE_AGENT_ACCEPT_STALE",
+    );
+  if (resultIsStale(agent, task.data) || (before && before.taskHash !== taskHash)) throw stale();
   const at = new Date(now()).toISOString();
   let acceptance;
   if (action === "live") {
     if (!before) {
       throw refusal("Първо приеми кода с PR и head SHA, после потвърди живата проба.", "CLAUDE_AGENT_ACCEPT_NEEDS_PR");
+    }
+    // The observed pull request is read again, not trusted from the record.
+    const pull = await fromGitHub(() => readPullRequest(before.pull));
+    if (
+      pull.headShaFull !== before.headSha || pull.mergeSha !== before.mergeSha ||
+      !pull.merged || pull.base !== "main" || !requiredChecksGreen(pull.checks)
+    ) {
+      throw refusal(
+        `PR #${before.pull} вече не отговаря на провереното (head, сливане или CI). Не отбелязвам жива проба.`,
+        "CLAUDE_AGENT_ACCEPT_PR_MISMATCH",
+      );
     }
     if (!(await isPublished(before.mergeSha, readStatuses))) {
       throw refusal(
@@ -1169,7 +1213,7 @@ async function acceptTask(stores, { ownerId, intent, now, readPullRequest, readS
     if (before && (intent.pull !== before.pull || intent.sha !== before.headSha)) {
       throw refusal(`Тази задача вече е приета с PR #${before.pull} на ${before.headSha}.`, "CLAUDE_AGENT_ACCEPT_PR_MISMATCH");
     }
-    acceptance = { at, ...(await verifiedPull(intent, agent.result, { readPullRequest, readStatuses })) };
+    acceptance = { at, taskHash, ...(await verifiedPull(intent, agent.result, { readPullRequest, readStatuses })) };
   }
   const data = withCheckpoint(run.data, {
     at,
@@ -1436,6 +1480,7 @@ const ENGLISH_FAILURES = {
   CLAUDE_AGENT_APPROVAL_CHANGED: "The task changed after its approval. Approve it again before it can start.",
   CLAUDE_AGENT_NOTHING_TO_RELEASE: "No session holds the turn for this task. Nothing was changed.",
   CLAUDE_AGENT_QUEUE_FULL: "Too many approved tasks are already waiting.",
+  CLAUDE_AGENT_ACCEPT_STALE: "The task changed after the start or the check, so the result is not for its present text. Nothing was accepted.",
   CLAUDE_AGENT_ACCEPT_NOT_PUBLISHED: "Publishing of that commit is not confirmed yet, so no live test was recorded.",
   CLAUDE_AGENT_QUEUE_CONFLICT: "Something changed at the same moment. Nothing was saved; send the command again.",
   CLAUDE_AGENT_OWNER_REQUIRED: "The Claude agent works through the owner's own account and only for the owner.",

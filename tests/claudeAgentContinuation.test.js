@@ -65,7 +65,7 @@ async function world(t) {
   w.reads = 0;
   w.evidence = async () => null;
   const github = () => ({
-    readPullRequest: async () => { w.reads += 1; return w.pull; },
+    readPullRequest: async () => { w.reads += 1; await w.onRead?.(); return w.pull; },
     readStatuses: async () => w.statuses,
     readIndependentEvidence: (expected) => w.evidence(expected),
   });
@@ -463,6 +463,16 @@ test("without independent evidence nothing releases B, and the exact blocker is 
     { headSha: "b".repeat(40) },
     { mergeSha: "d".repeat(40) },
     { taskId: w.b },
+    { ownerId: "owner-2" },
+    { ownerId: undefined },
+    { pull: 13 },
+    { pull: "12" },
+    { pull: undefined },
+    { runId: "run-00000000-0000-0000-0000-000000000000" },
+    { repository: "someone/else" },
+    { repository: undefined },
+    { approvalHash: "0".repeat(64) },
+    { approvalHash: undefined },
     { live: { verdict: "passed", reviewer: "claude-agent" } },
     { review: { verdict: "commented", reviewer: "x" } },
   ]) {
@@ -496,6 +506,47 @@ test("a stale approval, an unclear result or an unclear run is never reconciled"
   await open.say("Продължи одобрените задачи за Claude агента");
   assert.equal(open.reads, 0);
   assert.equal((await open.run()).claudeAgent.observation, undefined);
+});
+
+test("a task edited after the check is not closed by an old live confirmation", async (t) => {
+  const live = (w) => w.say(`Потвърждавам жива проба на задача ${w.a} за Claude агента`);
+  const observed = async () => {
+    const w = await codeAndDependent(t);
+    Object.assign(w, { pull: w.good, statuses: w.smoke, gate: async () => ({ allowed: true }) });
+    await w.again();
+    assert.equal((await w.run()).claudeAgent.observation.stage, "published");
+    return w;
+  };
+  const untouched = async (w) => {
+    assert.notEqual(await w.taskStatus(), "completed");
+    assert.equal((await w.run()).claudeAgent.acceptance, undefined);
+    assert.equal(w.calls.length, 1);
+  };
+  // Edited between the observation and the confirmation.
+  const before = await observed();
+  await before.setTask(before.a, { title: "Друго задание" });
+  await assert.rejects(live(before), { code: "CLAUDE_AGENT_ACCEPT_STALE" });
+  await assert.rejects(before.accept(before.a, ` с PR #12 на ${SHA}`), { code: "CLAUDE_AGENT_ACCEPT_STALE" });
+  await untouched(before);
+  // Edited while the confirmation is reading GitHub: the write fails.
+  const during = await observed();
+  during.onRead = async () => { during.onRead = null; await during.setTask(during.a, { title: "Друго задание" }); };
+  await assert.rejects(live(during), { code: "CLAUDE_AGENT_QUEUE_CONFLICT" });
+  await untouched(during);
+  // The pull request no longer matches what was observed.
+  const moved = await observed();
+  moved.pull = { ...moved.good, mergeSha: "d".repeat(40) };
+  await assert.rejects(live(moved), { code: "CLAUDE_AGENT_ACCEPT_PR_MISMATCH" });
+  await untouched(moved);
+});
+
+test("a result of a task started by hand is not accepted after the task changes", async (t) => {
+  const w = await world(t);
+  const a = await w.task("Ръчна");
+  await w.say(`Възложи задача ${a} на Claude агента`);
+  await w.finish(0);
+  await w.setTask(a, { title: "Сменена" });
+  await assert.rejects(w.accept(a), { code: "CLAUDE_AGENT_ACCEPT_STALE" });
 });
 
 test("another person's evidence and events do not touch the owner's tasks", async (t) => {

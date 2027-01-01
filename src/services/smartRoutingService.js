@@ -141,7 +141,19 @@ export function hasExplicitMediaIntent(message) {
 // editing action and something in the picture, in the same part of the
 // message. What a part refuses („без да променяш лицата“, „don't crop“) is cut
 // away and does not cancel another part that asks for a change.
-const EDIT_QUOTED = /[„“"«][^„“”"«»]*[“”"»]/gu;
+const EDIT_QUOTED = /[„“"«][^„“”"«»]*[“”"»]|(?<!\p{L})['‘][^'‘’]*['’](?!\p{L})/gu;
+// Asking how it is done is not asking to have it done. The advice reaches to
+// the end of its sentence, or to where an order starts again („…, махни го“,
+// „…, please remove it“, „но смени фона“).
+const ADVICE_ASKED = String.raw`как\s+(?:да|се|мога|може|можеш|става|бих|трябва)|как\s+(?:човек\s+)?(?:маха|сменя|изрязва|добавя|редактира)|по\s+какъв\s+начин|обясни(?:ш|те)?|научи\s+ме|(?:инструкции|упътване)|(?:стъпки(?:те)?|съвети?)\s+(?:за|как)|how\s+(?:to|do|does|can|could|would|should|might|i|you|one|we)|explain|instructions|teach\s+me|walk\s+me\s+through|(?:give|list|show|tell)\s+me\s+(?:the\s+)?steps|(?:tips|guide)\s+(?:on|for|to|me)|(?:what\s+is|what['’]s)\s+(?:the|a)\s+(?:best\s+)?way`;
+const ORDER_AGAIN_BG = "(?:махни|премахни|смени|замени|добави|сложи|направи|изрежи|изсветли|подобри|изчисти|редактирай|ретуширай)";
+const ADVICE_ENDS = String.raw`[.!?;\n]|\s(?:но|а|обаче|but|however|instead)\s|,\s*(?:(?:and|и)\s+)?(?=(?:please|just|now|then\s+please|can\s+you|could\s+you|change|моля|можеш|можете|а\s+сега|сега|${ORDER_AGAIN_BG})(?!\p{L}))|\s(?:и|and)\s+(?=(?:please|моля|${ORDER_AGAIN_BG})(?!\p{L}))`;
+const EDIT_ADVICE = new RegExp(
+  String.raw`(?<!\p{L})(?:${ADVICE_ASKED})(?!\p{L})[\s\S]*?(?=${ADVICE_ENDS}|$)`,
+  "giu",
+);
+// „I want to crop this, how do I do that?“ is the question, not an order.
+const EDIT_OWN_WISH = /^i(?:\s+(?:want|need)|\s+would\s+like|['’]d\s+like)\s+to(?!\p{L})/iu;
 const EDIT_PART = /[,.;!?:\n]+|\s(?:но|а|обаче|but|however)\s|\sи\s(?=(?:махни|премахни|смени|замени|добави|сложи|направи|изрежи|изсветли|подобри|изчисти|редактирай|ретуширай)(?!\p{L}))/iu;
 const EDIT_REFUSED =
   /(?<!\p{L})(?:не\s+(?:искам|желая|трябва|бива|е\s+нужно|(?:я\s+|го\s+|ги\s+|ми\s+)?(?:редакт|ретуш|обработ|пром[еия]|пипа|мах|сме[ниея]|добав|изрязв|изреж|изтри|правя|прави))|недей|без\s+(?:да(?!\p{L})|редакц|промен|обработк|ретуш)|don['’]?t(?!\p{L})|do\s+not|never|no\s+need|not\s+to|without\s+(?:any\s+)?(?:\p{L}+ing|edits?|changes?))[\s\S]*$/iu;
@@ -199,10 +211,12 @@ function asksToEdit(part) {
 
 export function isImageEditRequest(message) {
   if (typeof message !== "string") return false;
-  return message
-    .replace(EDIT_QUOTED, " ")
+  const quoted = message.replace(EDIT_QUOTED, " ");
+  const ordered = quoted.replace(EDIT_ADVICE, " ");
+  return ordered
     .split(EDIT_PART)
-    .some((part) => asksToEdit(part.replace(EDIT_REFUSED, " ").trim()));
+    .map((part) => part.replace(EDIT_REFUSED, " ").trim())
+    .some((part) => !(ordered !== quoted && EDIT_OWN_WISH.test(part)) && asksToEdit(part));
 }
 
 const DIRECT_VIDEO_OR_CAMPAIGN_PATTERN =

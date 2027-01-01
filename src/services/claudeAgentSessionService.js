@@ -4,6 +4,7 @@ import {
   randomUUID,
   timingSafeEqual,
 } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import { claudeAgentTaskIntent } from "./claudeAgentIntent.js";
 import { buildCognitiveMemoryMetadata } from "./cognitiveMemoryRecord.js";
@@ -15,7 +16,7 @@ import {
 import { createFirestoreMemoryStore } from "./firestoreMemoryStore.js";
 import { createFirestoreTaskRunStore } from "./firestoreTaskRunStore.js";
 import { createFirestoreTaskStore, listAllOwnerDocuments } from "./firestoreTaskStore.js";
-import { getCommitStatuses, getPullRequestDetails } from "./githubService.js";
+import { getCommitStatuses, getConfiguredRepository, getPullRequestDetails } from "./githubService.js";
 import {
   isClaudeClientId,
   MCP_AGENT_RESULT_SCOPE,
@@ -206,14 +207,17 @@ function openStores(env, documentStore) {
           .map(({ id: runId, data }) => ({ runId, taskId: data.claudeAgent.taskId }));
       }
       const queue = row?.data.queue || [];
+      // Approved runs that were started and still await acceptance.
+      const watch = row?.data.watch || [];
       return {
         holders,
         queue,
+        watch,
         write: (changes) => ({
           type: "set",
           collection: collections.runs,
           id,
-          data: { ownerHash: hash, mode: AGENT_SLOT_MODE, turn: randomUUID(), holders, queue, ...changes },
+          data: { ownerHash: hash, mode: AGENT_SLOT_MODE, turn: randomUUID(), holders, queue, watch, ...changes },
           ...(row ? { updateTime: row.updateTime } : { createOnly: true }),
         }),
       };
@@ -472,10 +476,23 @@ function newRun({ ownerId, taskId, sessionId, runId, task, at }) {
   );
 }
 
+function isApprovedWaiting(data) {
+  return data.claudeAgent.state === "approved" && ["queued", "running"].includes(data.status);
+}
+
+function watched(slot, runId, taskId) {
+  return [...slot.watch.filter((item) => item.runId !== runId), { runId, taskId }].slice(-MAX_QUEUE);
+}
+
 function reservedRun({ current, ownerId, taskId, sessionId, runId, task, now }) {
   const at = new Date(now()).toISOString();
   const attemptId = randomUUID();
-  const agent = { taskId, attemptId, state: "reserved", reservedAt: at };
+  // The approval this start honours stays with the run: its result is later
+  // reconciled only while the task is still the approved one.
+  const approval = current && isApprovedWaiting(current.data)
+    ? { approvalHash: current.data.claudeAgent.approvalHash, dependsOn: current.data.claudeAgent.dependsOn }
+    : {};
+  const agent = { taskId, attemptId, state: "reserved", reservedAt: at, ...approval };
   const base = current?.data || newRun({ ownerId, taskId, sessionId, runId, task, at });
   const data = withCheckpoint(
     {
@@ -549,6 +566,7 @@ async function reserve(stores, { ownerId, taskId, sessionId, runId, now }) {
         slot.write({
           holders: [{ runId, taskId }],
           queue: slot.queue.filter((item) => item.runId !== runId),
+          ...(approved ? { watch: watched(slot, runId, taskId) } : {}),
         }),
         {
           type: "set",
@@ -717,6 +735,131 @@ async function note(stores, row, nextAction, now) {
     .catch(() => {});
 }
 
+// --- Reconciliation -----------------------------------------------------
+// On an authenticated event (a returned result or an owner command) the server
+// reads GitHub itself for each approved, started, unaccepted task and saves what
+// it observed. The agent's text only names what to look up; it proves nothing.
+// Merged, green and published never mean live: a dependent task is released
+// only by independent review and live evidence bound to that exact task, head
+// and merge commit.
+
+// The one pull request of this repository and the commits the result names.
+function receiptLink(result) {
+  const repository = getConfiguredRepository().replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const pulls = new Set(
+    [...result.matchAll(new RegExp(`github\\.com/${repository}/pull/(\\d{1,6})(?!\\d)`, "giu"))].map((match) => Number(match[1])),
+  );
+  const shas = (result.match(/(?<![a-f0-9])[a-f0-9]{40}(?![a-f0-9])/giu) || []).map((sha) => sha.toLowerCase());
+  return pulls.size === 1 && shas.length ? { pull: [...pulls][0], shas } : null;
+}
+
+// Production has no such source: pull requests, merges and reviews of this
+// repository come from one GitHub account, so nothing there is independent.
+async function noIndependentEvidence() {
+  return null;
+}
+
+// Evidence counts only when it names exactly what was observed, with both
+// verdicts, from someone other than the agent that did the work.
+function independentlyProven(evidence, expected) {
+  const passed = (part, verdict) =>
+    part?.verdict === verdict && typeof part.reviewer === "string" && part.reviewer.trim() !== "" && part.reviewer !== SOURCE;
+  return Boolean(
+    evidence &&
+      ["taskId", "runId", "headSha", "mergeSha"].every((key) => evidence[key] === expected[key]) &&
+      passed(evidence.review, "approved") &&
+      passed(evidence.live, "passed"),
+  );
+}
+
+async function observe({ run, task, readPullRequest, readStatuses }) {
+  const agent = run.data.claudeAgent;
+  const waiting = (blocker, extra = {}) => ({ stage: "waiting", ...extra, blocker });
+  if (approvalHashFor(task.data, agent.dependsOn) !== agent.approvalHash) {
+    return waiting("Задачата е променена след одобрението. Приеми резултата ръчно.");
+  }
+  const accepted = agent.acceptance?.pull ? agent.acceptance : null;
+  const link = accepted ? { pull: accepted.pull, shas: [accepted.headSha] } : receiptLink(agent.result);
+  if (!link) {
+    return waiting("Резултатът не назовава точно един PR на хранилището и неговия head SHA. Приеми го ръчно.");
+  }
+  const pull = await readPullRequest(link.pull);
+  if (!link.shas.includes(pull.headShaFull)) {
+    return waiting(`Head на PR #${link.pull} вече не е този от резултата. Приеми новия head ръчно.`, { pull: link.pull });
+  }
+  const seen = { pull: link.pull, headSha: pull.headShaFull };
+  if (!requiredChecksGreen(pull.checks)) return waiting(`Задължителните CI проверки на PR #${link.pull} не са всички успешни.`, seen);
+  if (!pull.merged || pull.base !== "main") return waiting(`PR #${link.pull} още не е слят в main.`, seen);
+  const published = await isPublished(pull.mergeSha, readStatuses);
+  return {
+    stage: published ? "published" : "merged",
+    ...seen,
+    mergeSha: pull.mergeSha || null,
+    blocker: published
+      ? "Няма независима проверка на прегледа и на работата на живо за точно тази задача. Потвърди живата проба."
+      : "Пускането на слетия commit още не е потвърдено от пробата на сайта.",
+  };
+}
+
+async function reconcileRun(stores, context, { runId, taskId }) {
+  const { ownerId, now, readPullRequest, readStatuses, readIndependentEvidence = noIndependentEvidence } = context;
+  const run = await stores.run(ownerId, taskId, runId);
+  const agent = run?.data.claudeAgent;
+  // Only a returned result of an approved start; an unknown run proves nothing.
+  if (agent?.state !== "completed" || !agent.approvalHash || SATISFYING_STAGES.has(agent.acceptance?.stage)) return null;
+  const task = await ownTask(stores, ownerId, taskId);
+  if (!task || ["completed", "cancelled", "blocked"].includes(task.data.status)) return null;
+  const observation = await observe({ run, task, readPullRequest, readStatuses });
+  let acceptance;
+  if (observation.stage === "published") {
+    const expected = { ownerId, taskId, runId, pull: observation.pull, headSha: observation.headSha, mergeSha: observation.mergeSha };
+    const evidence = await readIndependentEvidence(expected);
+    if (independentlyProven(evidence, expected)) {
+      acceptance = {
+        stage: "live", by: "independent-evidence", at: new Date(now()).toISOString(),
+        pull: observation.pull, headSha: observation.headSha, mergeSha: observation.mergeSha,
+        reviewer: evidence.review.reviewer, liveReviewer: evidence.live.reviewer,
+      };
+      observation.blocker = null;
+    }
+  }
+  const { observedAt, ...known } = agent.observation || {};
+  // The same facts again write nothing.
+  if (!acceptance && isDeepStrictEqual(known, observation)) return { taskId, ...observation };
+  const at = new Date(now()).toISOString();
+  const data = withCheckpoint(run.data, {
+    at,
+    status: "completed",
+    message: acceptance ? STAGE_TEXT.live_evidence : `Проверка в GitHub: ${observation.blocker}`,
+    source: "orchestrator",
+    nextAction: observation.blocker,
+    agent: { observation: { ...observation, observedAt: at }, ...(acceptance ? { acceptance } : {}) },
+  });
+  await stores.commit([
+    { type: "set", collection: stores.collections.runs, id: run.id, data, updateTime: run.updateTime },
+    acceptance
+      ? { type: "set", collection: stores.collections.tasks, id: taskId, updateTime: task.updateTime,
+          data: { ...task.data, status: "completed", updatedAt: at } }
+      : { type: "verify", collection: stores.collections.tasks, id: taskId, updateTime: task.updateTime },
+  ]);
+  return { taskId, ...observation, ...(acceptance ? { stage: "live" } : {}) };
+}
+
+// A read or write that fails changes nothing; the next event reads again.
+async function reconcile(stores, context) {
+  const observed = [];
+  try {
+    const slot = await stores.slot(context.ownerId);
+    for (const item of slot.watch) {
+      const seen = await reconcileRun(stores, context, item).catch(() => null);
+      if (seen) observed.push(seen);
+    }
+  } catch {
+    // Nothing observed this time.
+  }
+  return observed;
+}
+
 async function advanceQueue(stores, context) {
   const { ownerId, env, fetchImpl, now, executeWrite, ownerStart, quotaGate = noQuotaGate } = context;
   const config = configuration(env);
@@ -788,6 +931,7 @@ async function advanceQueue(stores, context) {
             slot.write({
               holders: [{ runId, taskId }],
               queue: slot.queue.filter((item) => item.runId !== runId),
+              watch: watched(slot, runId, taskId),
             }),
             { type: "set", collection: stores.collections.runs, id: runId, data, updateTime: current.updateTime },
           ]);
@@ -816,10 +960,14 @@ async function advanceQueue(stores, context) {
 // An event must stand even when the next start cannot: the failure is told,
 // never thrown over the approval, acceptance or result already saved.
 async function advanceSafely(stores, context) {
+  // First what was done, then what may start: no start setting or quota gate
+  // stands in the way of the checking.
+  const observed = await reconcile(stores, context);
   try {
-    return await advanceQueue(stores, context);
+    return { ...(await advanceQueue(stores, context)), observed };
   } catch (error) {
     return {
+      observed,
       outcome: "blocked",
       reason: error instanceof ClaudeAgentError
         ? error.message
@@ -909,6 +1057,16 @@ export const REQUIRED_CHECKS = Object.freeze([
 ]);
 const SMOKE_CONTEXT = "synchron/production-smoke";
 
+function requiredChecksGreen(checks) {
+  return Boolean(
+    checks &&
+      REQUIRED_CHECKS.every((name) => checks.some((check) => check.name === name)) &&
+      checks.every((check) =>
+        check.status === "completed" &&
+        (REQUIRED_CHECKS.includes(check.name) ? ["success"] : ["success", "neutral", "skipped"]).includes(check.conclusion)),
+  );
+}
+
 async function fromGitHub(read) {
   try {
     return await read();
@@ -948,13 +1106,7 @@ async function verifiedPull(intent, result, { readPullRequest, readStatuses }) {
   if (pull.headShaFull !== intent.sha) {
     throw refusal(`Head на PR #${intent.pull} не е ${intent.sha}.`, "CLAUDE_AGENT_ACCEPT_PR_MISMATCH");
   }
-  const checks = pull.checks || [];
-  const green =
-    REQUIRED_CHECKS.every((name) => checks.some((check) => check.name === name)) &&
-    checks.every((check) =>
-      check.status === "completed" &&
-      (REQUIRED_CHECKS.includes(check.name) ? ["success"] : ["success", "neutral", "skipped"]).includes(check.conclusion));
-  if (!green) {
+  if (!requiredChecksGreen(pull.checks)) {
     throw refusal(`Задължителните CI проверки на PR #${intent.pull} не са всички успешни.`, "CLAUDE_AGENT_ACCEPT_CI");
   }
   if (!pull.merged || pull.base !== "main") {
@@ -976,6 +1128,7 @@ const STAGE_TEXT = {
   merged: "Кодът е прегледан и слят, CI е успешен. Още не е потвърдено пускането; зависимите задачи чакат.",
   published: "Слят и пуснат (пробата на сайта след пускане мина). Чака твоята жива проба; зависимите задачи чакат.",
   live: "Пуснат и потвърден от собственика с жива проба.",
+  live_evidence: "Приет по независима проверка на прегледа и на живата проба.",
 };
 
 async function acceptTask(stores, { ownerId, intent, now, readPullRequest, readStatuses }) {
@@ -983,7 +1136,13 @@ async function acceptTask(stores, { ownerId, intent, now, readPullRequest, readS
   const task = await stores.task(ownerId, taskId);
   const run = await stores.run(ownerId, taskId);
   const agent = run?.data.claudeAgent;
-  const before = agent?.acceptance;
+  let before = agent?.acceptance;
+  // The live test may follow what the server itself already saw as merged.
+  const seen = agent?.observation;
+  if (!before && intent.action === "live" && ["merged", "published"].includes(seen?.stage)) {
+    const { stage, pull, headSha, mergeSha } = seen;
+    before = { stage, pull, headSha, mergeSha };
+  }
   const action = intent.action;
   if (before && SATISFYING_STAGES.has(before.stage)) return receiptFor(run, { action, repeated: true, acceptance: before });
   if (!run || agent.state !== "completed") {
@@ -1122,6 +1281,13 @@ async function queueCommand(intent, context) {
   });
 }
 
+function formatObserved(observed = []) {
+  return observed
+    .map(({ taskId, stage, blocker }) =>
+      stage === "live" ? `\n${taskId}: приета по независима проверка.` : `\n${taskId}: ${blocker}`)
+    .join("");
+}
+
 function formatNext(next) {
   if (next.outcome === "started") {
     return `Пуснах следващата одобрена задача „${next.receipt.taskTitle}“ (${next.taskId}). Сесия: ${next.receipt.agentSessionId}\n${next.receipt.agentSessionUrl}`;
@@ -1153,7 +1319,7 @@ function formatQueue(receipt) {
     live: () => `„${receipt.taskTitle}“: ${STAGE_TEXT[receipt.acceptance.stage]}`,
     continue: () => "Проверих одобрените задачи.",
   }[receipt.action]();
-  return `${first}\n${formatNext(receipt.next)}`;
+  return `${first}\n${formatNext(receipt.next)}${formatObserved(receipt.next.observed)}`;
 }
 
 export async function dispatchClaudeAgentTask(
@@ -1167,6 +1333,7 @@ export async function dispatchClaudeAgentTask(
     readPullRequest = (number) => getPullRequestDetails(number),
     readStatuses = (sha) => getCommitStatuses(sha),
     quotaGate,
+    readIndependentEvidence,
   } = {},
 ) {
   requireOwner(role, ownerId);
@@ -1181,6 +1348,7 @@ export async function dispatchClaudeAgentTask(
   if (intent.action) {
     return queueCommand(intent, {
       ownerId, sessionId, env, documentStore, executeWrite, now, fetchImpl, readPullRequest, readStatuses, quotaGate,
+      readIndependentEvidence,
     });
   }
   const config = configuration(env);
@@ -1417,6 +1585,9 @@ export async function completeClaudeAgentTask(
     fetchImpl = fetch,
     executeWrite = executeAuditedWriteAction,
     quotaGate,
+    readPullRequest = (number) => getPullRequestDetails(number),
+    readStatuses = (sha) => getCommitStatuses(sha),
+    readIndependentEvidence,
   } = {},
 ) {
   const ownerId = identity?.memoryOwnerId;
@@ -1478,7 +1649,9 @@ export async function completeClaudeAgentTask(
   // the next approved task may start. A repeat of the result recovers a start
   // that was missed; it cannot start the same one twice.
   const saved = async (value) => {
-    await advanceSafely(stores, { ownerId, env, fetchImpl, now, executeWrite, quotaGate });
+    await advanceSafely(stores, {
+      ownerId, env, fetchImpl, now, executeWrite, quotaGate, readPullRequest, readStatuses, readIndependentEvidence,
+    });
     return value;
   };
   // Everything that decides about the result is read again on every try.

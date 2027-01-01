@@ -62,11 +62,17 @@ async function world(t) {
     if (w.answer) return w.answer();
     return Response.json({ type: "routine_fire", claude_code_session_id: `session_01TESTSESSION${calls.length}` });
   };
+  w.reads = 0;
+  w.evidence = async () => null;
+  const github = () => ({
+    readPullRequest: async () => { w.reads += 1; return w.pull; },
+    readStatuses: async () => w.statuses,
+    readIndependentEvidence: (expected) => w.evidence(expected),
+  });
   const deps = (documentStore) => ({
     env, documentStore, executeWrite, now,
     fetchImpl: (...args) => w.fetchImpl(...args),
-    readPullRequest: async () => w.pull,
-    readStatuses: async () => w.statuses,
+    ...github(),
     quotaGate: w.gate,
   });
   w.say = (message, documentStore = db, over = {}) =>
@@ -80,7 +86,7 @@ async function world(t) {
     return completeClaudeAgentTask(
       identity,
       { taskId: field("taskId"), runId: field("runId"), ticket: field("ticket"), sessionId: `session_01TESTSESSION${call + 1}`, result },
-      { env, documentStore, now, executeWrite, quotaGate: w.gate, fetchImpl: (...args) => w.fetchImpl(...args) },
+      { env, documentStore, now, executeWrite, quotaGate: w.gate, ...github(), fetchImpl: (...args) => w.fetchImpl(...args) },
     );
   };
   w.state = async (taskId) =>
@@ -380,6 +386,132 @@ test("a direct start of an approved task honours its change, dependency and paus
   await w.approve(a);
   await assign(a);
   assert.equal(w.calls.length, 1);
+});
+
+// Two exact tasks: A's result names its PR and head, B waits for A.
+async function codeAndDependent(t, { result } = {}) {
+  const w = await world(t);
+  w.a = await w.task("А: код");
+  w.b = await w.task("Б: след А");
+  w.gate = undefined;
+  await w.approve(w.a);
+  await w.approve(w.b, w.a);
+  await w.say("Продължи одобрените задачи за Claude агента");
+  const checks = REQUIRED_CHECKS.map((name) => ({ name, status: "completed", conclusion: "success" }));
+  w.good = { headShaFull: SHA, mergeSha: "c".repeat(40), base: "main", merged: true, checks };
+  w.smoke = [{ context: "synchron/production-smoke", state: "success" }];
+  w.proof = async (expected) => ({
+    ...expected,
+    review: { verdict: "approved", reviewer: "independent-reviewer" },
+    live: { verdict: "passed", reviewer: "independent-live-probe" },
+  });
+  w.report = result || `Готово: https://github.com/radostinvgeorgiev-commits/sunchron-backend/pull/12 head ${SHA}`;
+  w.again = () => w.finish(0, w.report);
+  w.run = () => w.state(w.a);
+  w.taskStatus = async () => (await listTasks({ ownerId }, { client: w.client })).find(({ id }) => id === w.a).status;
+  return w;
+}
+
+test("independent review and live evidence accept A once and make B eligible without a person", async (t) => {
+  for (const gate of [undefined, async () => ({ allowed: true })]) {
+    const w = await codeAndDependent(t);
+    Object.assign(w, { pull: w.good, statuses: w.smoke, evidence: w.proof, gate });
+    // The same event twice at the same moment: one of them saves.
+    await Promise.all([w.again(), w.again()]);
+    assert.equal((await w.run()).claudeAgent.acceptance.by, "independent-evidence");
+    assert.equal((await w.run()).checkpoints.filter(({ message }) => /независима проверка/u.test(message)).length, 1);
+    assert.equal(await w.taskStatus(), "completed");
+    const accepted = (await w.run()).claudeAgent.acceptance.at;
+    const checkpoints = (await w.run()).checkpoints.length;
+    // The same event again changes nothing and starts nothing more.
+    await w.again();
+    await w.again();
+    assert.equal((await w.run()).claudeAgent.acceptance.at, accepted);
+    assert.equal((await w.run()).checkpoints.length, checkpoints);
+    assert.equal(w.calls.length, gate ? 2 : 1, gate ? "one start of B" : "closed gate fires nothing");
+    assert.equal((await w.state(w.b)).claudeAgent.state, gate ? "started" : "approved");
+    if (!gate) assert.match((await w.state(w.b)).nextAction, /квотата/u);
+  }
+});
+
+test("without independent evidence nothing releases B, and the exact blocker is kept", async (t) => {
+  const w = await codeAndDependent(t);
+  w.gate = async () => ({ allowed: true });
+  const waits = async (blocker, stage) => {
+    await w.again();
+    const { claudeAgent, nextAction } = await w.run();
+    assert.equal(claudeAgent.observation.stage, stage);
+    assert.match(nextAction, blocker);
+    assert.equal(claudeAgent.acceptance, undefined);
+    assert.notEqual(await w.taskStatus(), "completed");
+    assert.equal(w.calls.length, 1);
+  };
+  w.pull = { ...w.good, headShaFull: "b".repeat(40) };
+  await waits(/вече не е този/u, "waiting");
+  w.pull = { ...w.good, merged: false };
+  await waits(/не е слят/u, "waiting");
+  w.pull = w.good;
+  await waits(/още не е потвърдено/u, "merged");
+  w.statuses = w.smoke;
+  // CI, merge and smoke together are still not a live proof.
+  await waits(/Няма независима проверка/u, "published");
+  const checkpoints = (await w.run()).checkpoints.length;
+  await waits(/Няма независима проверка/u, "published");
+  assert.equal((await w.run()).checkpoints.length, checkpoints, "unchanged facts write nothing");
+  // Evidence for another head, task or from the agent itself does not count.
+  for (const bad of [
+    { headSha: "b".repeat(40) },
+    { mergeSha: "d".repeat(40) },
+    { taskId: w.b },
+    { live: { verdict: "passed", reviewer: "claude-agent" } },
+    { review: { verdict: "commented", reviewer: "x" } },
+  ]) {
+    w.evidence = async (expected) => ({ ...(await w.proof(expected)), ...bad });
+    await waits(/Няма независима проверка/u, "published");
+  }
+  // The owner's one live confirmation follows what the server saw.
+  const live = await w.say(`Потвърждавам жива проба на задача ${w.a} за Claude агента`);
+  assert.equal(live.next.taskId, w.b);
+  assert.equal(await w.taskStatus(), "completed");
+});
+
+test("a stale approval, an unclear result or an unclear run is never reconciled", async (t) => {
+  const stale = await codeAndDependent(t);
+  Object.assign(stale, { pull: stale.good, statuses: stale.smoke, evidence: stale.proof });
+  await stale.setTask(stale.a, { title: "Сменено задание" });
+  await stale.again();
+  assert.match((await stale.run()).nextAction, /променена след одобрението/u);
+  assert.equal((await stale.run()).claudeAgent.acceptance, undefined);
+  assert.equal(stale.reads, 0);
+
+  const vague = await codeAndDependent(t, { result: `Готово, PR #12, head ${SHA}` });
+  Object.assign(vague, { pull: vague.good, statuses: vague.smoke, evidence: vague.proof });
+  await vague.again();
+  assert.match((await vague.run()).nextAction, /не назовава точно един PR/u);
+  assert.equal(vague.reads, 0);
+
+  // Started, no result yet: an owner command observes nothing.
+  const open = await codeAndDependent(t);
+  Object.assign(open, { pull: open.good, statuses: open.smoke, evidence: open.proof });
+  await open.say("Продължи одобрените задачи за Claude агента");
+  assert.equal(open.reads, 0);
+  assert.equal((await open.run()).claudeAgent.observation, undefined);
+});
+
+test("another person's evidence and events do not touch the owner's tasks", async (t) => {
+  const w = await codeAndDependent(t);
+  Object.assign(w, { pull: w.good, statuses: w.smoke });
+  await w.again();
+  w.evidence = w.proof;
+  await assert.rejects(w.say("Продължи одобрените задачи за Claude агента", w.db, { role: "member" }), {
+    code: "CLAUDE_AGENT_OWNER_REQUIRED",
+  });
+  const other = await w.say("Продължи одобрените задачи за Claude агента", w.db, { ownerId: "owner-2" });
+  assert.deepEqual(other.next.observed, []);
+  assert.equal((await w.run()).claudeAgent.acceptance, undefined);
+  const mine = await w.say("Продължи одобрените задачи за Claude агента");
+  assert.equal(mine.next.observed[0].stage, "live");
+  assert.match(formatClaudeAgentDispatch(mine), /приета по независима проверка/u);
 });
 
 test("a blocked task is never sent: direct, approved or blocked between the two reads", async (t) => {

@@ -1,5 +1,7 @@
 // On-demand secondary destinations. Day and People have their own primary tabs.
 import { createSheet, heading, sheetButton, show } from "./sheet.mjs";
+import { ownerAllowed } from "./owner-access.mjs";
+export { isCustomerSite, isWorkCenterSite } from "./owner-access.mjs";
 
 const MEMORY_DATA = [
   { label: "Запомнени факти", icon: "fa-brain", clickId: "memoryBtn" },
@@ -17,24 +19,26 @@ const COMMUNITY = [
 ];
 
 const OWNER_TOOLS = [
-  { label: "Табло и асистенти", icon: "fa-briefcase", href: "/owner", ownerRailShortcut: true },
-  { label: "Проекти", icon: "fa-folder-tree", clickId: "projectsMenuBtn", ownerRailShortcut: true },
+  { label: "Табло и асистенти", icon: "fa-briefcase", href: "/owner" },
   { label: "Код", icon: "fa-code", clickId: "codeMenuBtn" },
-  { label: "Работен център и връзки", icon: "fa-table-cells-large", clickId: "workCenterBtn" },
+  { label: "Работен център", icon: "fa-table-cells-large", clickId: "workCenterBtn" },
   { label: "Работа / Чат", icon: "fa-briefcase", clickId: "workModeToolbarBtn" },
   { label: "Система", icon: "fa-gear", clickId: "systemConfigurationBtn" },
   { label: "Активност", icon: "fa-chart-column", clickId: "activityBtn" },
   { label: "Разширен контролен панел", icon: "fa-sliders", href: "/panel" },
 ];
 
-// Account, connections, themes, senior mode and logout stay in the logo menu.
+// Profile owns connection management. Its two underlying drawers remain
+// unchanged, including their scopes, status and explicit disconnect actions.
 const ACCOUNT = [
+  { label: "Свързани приложения", icon: "fa-plug", sheet: "connections" },
   { label: "Аватар", icon: "fa-user-astronaut", sheet: "avatar" },
+  { label: "Настройки на профила", icon: "fa-gear", clickId: "brandAccountBtn" },
   { label: "Помощ и връзки", icon: "fa-circle-question", href: "/help" },
 ];
 
 let sheet = null;
-let ownerSection = null;
+let connectedAppsSheet = null;
 let ownerToolsSheet = null;
 let avatarSheet = null;
 let memorySheet = null;
@@ -44,17 +48,6 @@ const AVATAR = [
   { label: "Добавки и плъгини", icon: "fa-puzzle-piece", clickId: "sidebarPluginsBtn" },
   { label: "Настройки на аватара", icon: "fa-user-astronaut", event: "novarium:avatar-profile" },
 ];
-
-// novariumai.com is the clean site for customers: the owner's tools above
-// are shown only on the work center, cloudaicore.com, and on a local copy
-// (РАДКО, 14.12.2026).
-export function isCustomerSite(hostname = globalThis.location?.hostname) {
-  return /^(?:www\.)?novariumai\.com\.?$/iu.test(String(hostname || ""));
-}
-
-export function isWorkCenterSite(hostname = globalThis.location?.hostname) {
-  return /^(?:(?:www\.)?cloudaicore\.com|localhost|127\.0\.0\.1|\[::1\])\.?$/iu.test(String(hostname || ""));
-}
 
 function appendItems(container, items, dialog, context) {
   for (const item of items) {
@@ -83,7 +76,7 @@ function appendItems(container, items, dialog, context) {
             globalThis.location.assign(item.href);
           }
         },
-        { ...dataset, ...(item.ownerRailShortcut ? { ownerRailShortcut: "" } : {}), ...(item.clickId === "inboxBtn" ? { memoryInboxShortcut: "" } : {}) },
+        { ...dataset, ...(item.clickId === "inboxBtn" ? { memoryInboxShortcut: "" } : {}) },
       ),
     );
   }
@@ -100,41 +93,33 @@ function buildGroup(title, items, dialog, context) {
 }
 
 function build(context) {
-  const dialog = createSheet("Още");
-  ownerSection = !isWorkCenterSite()
-    ? null
-    : buildGroup("Собственик", [{ label: "Работа", icon: "fa-briefcase", sheet: "ownerTools" }], dialog, context);
-  if (ownerSection) ownerSection.classList.add("nv-owner-mobile-only");
-  const memoryGroup = buildGroup("Данни", [{label: "Памет", icon: "fa-brain", sheet: "memory"}], dialog, context);
-  memoryGroup.classList.add("nv-memory-hub-group");
+  const dialog = createSheet("Профил");
   dialog.append(
-    ...(ownerSection ? [ownerSection] : []),
-    memoryGroup,
+    buildGroup("Данни", [{label: "Памет", icon: "fa-brain", sheet: "memory"}], dialog, context),
+    buildGroup("Аватар и настройки", ACCOUNT, dialog, context),
     buildGroup("Инструменти", WORK_TOOLS, dialog, context),
-    buildGroup("Аватар и помощ", ACCOUNT, dialog, context),
   );
-  new MutationObserver(refreshOwnerSection).observe(document.body, { attributes: true, attributeFilter: ["data-user-role"] });
   const shell = document.getElementById("appShell");
-  if (shell) new MutationObserver(() => { if (shell.hidden) { if (ownerSection) ownerSection.hidden = true; dialog.close(); } }).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
+  if (shell) new MutationObserver(() => { if (shell.hidden) dialog.close(); }).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
   return dialog;
-}
-
-function refreshOwnerSection() {
-  if (ownerSection) {
-    ownerSection.hidden = !ownerAllowed();
-  }
 }
 
 export function open(context) {
   if (!sheet) sheet = build(context);
-  refreshOwnerSection();
   return show(sheet);
 }
 
-function ownerAllowed() {
-  const button = document.getElementById("projectsMenuBtn");
-  return isWorkCenterSite() && document.body.dataset.userRole === "owner"
-    && !document.getElementById("appShell")?.hidden && button?.hidden === false;
+export function openConnectedApps(context) {
+  if (!connectedAppsSheet) {
+    connectedAppsSheet = createSheet("Свързани приложения");
+    connectedAppsSheet.append(buildGroup("Връзки и разрешения", [
+      { label: "Инструменти и разрешения", icon: "fa-plug", clickId: "profileToolsBtn" },
+      { label: "Свързани AI асистенти", icon: "fa-link", clickId: "profileConnectionsBtn" },
+    ], connectedAppsSheet, context));
+    const shell = document.getElementById("appShell");
+    if (shell) new MutationObserver(() => { if (shell.hidden) connectedAppsSheet.close(); }).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
+  }
+  return show(connectedAppsSheet);
 }
 
 export function openOwnerTools(context) {
@@ -147,6 +132,8 @@ export function openOwnerTools(context) {
     const refresh = () => { if (!ownerAllowed()) ownerToolsSheet.close(); };
     new MutationObserver(refresh).observe(document.body, { attributes: true, attributeFilter: ["data-user-role"] });
     new MutationObserver(refresh).observe(document.getElementById("appShell"), { attributes: true, attributeFilter: ["hidden"] });
+    const projectControl = document.getElementById("projectsMenuBtn");
+    if (projectControl) new MutationObserver(refresh).observe(projectControl, { attributes: true, attributeFilter: ["hidden"] });
   }
   return show(ownerToolsSheet);
 }

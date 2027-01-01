@@ -25,7 +25,7 @@ try{
     await page.route("**/api/routines",route=>route.fulfill({json:{items:[],starters:[],schedules:[]}}));
     await page.goto(fixture.origin+"/?lang=bg");
     await page.locator("#chatInput").waitFor({state:"visible"});
-    await page.locator("#nvRailDay").click();
+    await page.locator("#nvRailProjects").click();
     await page.locator('[data-v2-day="routines"]').click();
     const dialog=page.locator(".routines-dialog");
     await dialog.waitFor({state:"visible"});

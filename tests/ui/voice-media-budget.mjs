@@ -50,7 +50,7 @@ try {
       },{platform});
       await page.goto(fixture.origin+"/?lang=bg");
       await page.locator("#chatInput").waitFor({state:"visible"});
-      await page.locator("#nvRailDay").click();
+      await page.locator("#nvRailProjects").click();
       await page.locator('[data-v2-day="todos"]').click();
       const dialog=page.locator(".todo-dialog");
       await dialog.waitFor({state:"visible"});

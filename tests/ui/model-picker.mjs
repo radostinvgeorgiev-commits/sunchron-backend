@@ -46,9 +46,9 @@ export async function modelPicker(browser, origin, requests) {
     // menu has its fresh catalog rather than the old anonymous data.
     for (let i=0; i<20 && !staleDelivered; i++) await login.waitForTimeout(50);
     assert.equal(staleDelivered, true);
-    await login.locator("#nvRailMore").click();
+    await login.locator("#nvRailProjects").click();
     const more = login.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
-    await more.getByRole("button", {name:"Работа", exact:true}).click();
+    await more.getByRole("button", {name:"Работа и контролен център", exact:true}).click();
     await more.getByRole("button", {name:"Работа / Чат", exact:true}).click();
     await login.waitForFunction(() => document.body.dataset.interactionMode === "work");
     await login.locator("#modelPickerBtn").click();

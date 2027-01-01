@@ -31,5 +31,5 @@ test("the owner's work buttons are marked for the work center and hidden on the 
   // The same test of the name in both places.
   const pattern = /\/\^\(\?:www\\\.\)\?novariumai\\\.com\\\.\?\$\/iu/u;
   assert.match(app, pattern);
-  assert.match(readFileSync(new URL("../public/v2/more.mjs", import.meta.url), "utf8"), pattern);
+  assert.match(readFileSync(new URL("../public/v2/owner-access.mjs", import.meta.url), "utf8"), pattern);
 });

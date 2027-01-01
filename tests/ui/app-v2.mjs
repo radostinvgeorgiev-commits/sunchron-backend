@@ -26,8 +26,8 @@ async function verifyViewport(page, origin, viewport) {
     );
     assert.equal(await page.locator(".v2-tabbar").count(), 0); // no duplicate rail
     assert.equal(await page.locator("#sidebar").isVisible(), false);
-    assert.deepEqual(await page.locator("#nvRail .nv-rail-main button").evaluateAll((buttons) => buttons.map((button) => button.textContent.trim())), ["Чат", "Моят ден", "Общност", "Още"]);
-    for (const id of ["#nvRailChat", "#nvRailDay", "#nvRailPeople", "#nvRailMore", "#nvRailNew", "#nvRailAll", "#nvRailSearch"]) assert.equal(await page.locator(id).isVisible(), true);
+    assert.deepEqual(await page.locator("#nvRail .nv-rail-main button").evaluateAll((buttons) => buttons.map((button) => button.textContent.trim())), ["Чат", "Проекти", "Моят ден", "Профил"]);
+    for (const id of ["#nvRailChat", "#nvRailProjects", "#nvRailDay", "#nvRailPeople", "#nvRailMore", "#nvRailNew", "#nvRailAll", "#nvRailSearch"]) assert.equal(await page.locator(id).isVisible(), true);
     const rail = await page.locator("#nvRail").boundingBox();
     const compose = await page.locator("#chatInput").boundingBox();
     assert.ok(viewport.width < 901 ? rail.y >= compose.y + compose.height : compose.x >= rail.x + rail.width, "rail covers input");
@@ -39,8 +39,8 @@ async function verifyViewport(page, origin, viewport) {
     const accountMenu = page.locator("#brandAccountMenu");
     await accountMenu.waitFor({ state: "visible", timeout: 5000 });
     assert.equal(await accountMenu.locator("#profileStatusBtn").isVisible(), true);
-    assert.equal(await accountMenu.locator("#profileToolsBtn").isVisible(), true);
-    assert.equal(await accountMenu.locator("#profileConnectionsBtn").isVisible(), true);
+    assert.equal(await accountMenu.locator("#profileToolsBtn").isVisible(), false);
+    assert.equal(await accountMenu.locator("#profileConnectionsBtn").isVisible(), false);
     for (const [label, pathname] of [["Планове", "/plans"], ["Поверителност", "/privacy"]]) {
       const link = accountMenu.getByRole("link", { name: label, exact: true });
       assert.equal(await link.isVisible(), true, `${label}: visible profile link`);
@@ -89,6 +89,20 @@ async function verifyViewport(page, origin, viewport) {
     await page.waitForFunction(()=>document.querySelector("#councilModeBtn").getAttribute("aria-pressed")==="false" && document.querySelector("#sendBtn").getAttribute("aria-label")!=="Спри",null,{timeout:10000});
     page.off("request", watchRequest);
 
+    // One Projects entry owns routines, tasks and real run history; the
+    // separate My Day view does not load or duplicate that history.
+    await page.locator("#nvRailProjects").click();
+    const projectsSheet = page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
+    await projectsSheet.locator("[data-v2-day-runs]").waitFor();
+    await projectsSheet.locator('[data-v2-day="routines"]').waitFor();
+    assert.equal(await page.locator("#nvRailProjects").count(), 1);
+    assert.equal(await projectsSheet.getByRole("button",{name:"Покажи деня ми"}).count(),0);
+    await projectsSheet.locator(".v2-sheet-close").click();
+    await page.locator("#nvRailDay").click();
+    await page.getByRole("button",{name:"Покажи деня ми"}).waitFor();
+    assert.equal(await page.locator(".v2-sheet[open] [data-v2-day-runs],.v2-panel:not([hidden]) [data-v2-day-runs]").count(),0);
+    await page.locator(".v2-sheet[open],.v2-panel:not([hidden])").first().locator(".v2-sheet-close").click();
+
     // Advice presets stay searchable and execution is not assumed.
     const sheet = page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
     await page.locator("#composerPluginsBtn").click();
@@ -121,7 +135,7 @@ async function verifyViewport(page, origin, viewport) {
     assert.equal(await sheet.locator('[data-v2-sheet="search"]').count(), 0);
     assert.equal(await sheet.locator('[data-v2-sheet="trust"]').count(), 0);
     assert.equal(await sheet.locator('[data-v2-sheet="memory"]').count(), 1);
-    assert.equal(await sheet.locator('[data-v2-sheet="memory"]').isVisible(), viewport.width < 901);
+    assert.equal(await sheet.locator('[data-v2-sheet="memory"]').isVisible(), true);
     assert.equal(await sheet.locator('[data-v2-sheet="specialists"]').count(), 0);
     assert.equal(await sheet.locator('[data-v2-sheet="history"]').count(), 0);
     assert.equal(await sheet.getByRole("button", { name: "Библиотека", exact: true }).count(), 0);
@@ -158,8 +172,31 @@ async function verifyViewport(page, origin, viewport) {
     await sheet.locator(".v2-sheet-close").click();
     await page.locator("#chatInput").clear();
     await page.locator("#nvRailMore").click();
-    if (viewport.width >=901) await page.locator("#nvRailMemory").click();
-    else await sheet.getByRole("button",{name:"Памет",exact:true}).click();
+    await sheet.getByRole("button",{name:"Свързани приложения",exact:true}).click();
+    await sheet.getByRole("button",{name:"Свързани AI асистенти",exact:true}).waitFor();
+    let revoked = 0;
+    const fakeConnections = async route => {
+      if (route.request().method()==="POST") {
+        assert.equal(route.request().postDataJSON().grantId, "synthetic-grant");
+        revoked++;
+        return route.fulfill({json:{ok:true}});
+      }
+      return route.fulfill({json:{configured:true,connections:revoked?[]:[{client:"Robot AI",grantId:"synthetic-grant",issuedAt:"2026-12-29T00:00:00Z"}]}});
+    };
+    await page.route(/\/api\/connections(?:\/revoke)?$/u,fakeConnections);
+    await sheet.getByRole("button",{name:"Свързани AI асистенти",exact:true}).click();
+    await page.locator(".connection-item").filter({hasText:"Robot AI"}).waitFor();
+    page.once("dialog", dialog=>dialog.dismiss());
+    await page.locator("[data-revoke-connection]").click();
+    assert.equal(revoked,0);
+    page.once("dialog", dialog=>dialog.accept());
+    await page.locator("[data-revoke-connection]").click();
+    await page.locator(".connection-empty").waitFor();
+    assert.equal(revoked,1);
+    await page.unroute(/\/api\/connections(?:\/revoke)?$/u,fakeConnections);
+    await page.locator("#closeDataDrawerBtn").click();
+    await page.locator("#nvRailMore").click();
+    await sheet.getByRole("button",{name:"Памет",exact:true}).click();
     for(const label of ["Запомнени факти","Библиотека","Предложения за памет","Моите данни и доверие"]) await sheet.getByRole("button",{name:label,exact:true}).waitFor({state:"visible"});
     await sheet.getByRole("button",{name:"Моите данни и доверие",exact:true}).click();
     await sheet.getByRole("button",{name:"Моите данни и управление на профила",exact:true}).click();
@@ -167,11 +204,12 @@ async function verifyViewport(page, origin, viewport) {
     assert.equal(await page.locator('#dataDrawer a[href="/api/account/export"]').isVisible(),true);
     assert.equal(await page.locator("#accountDeleteConfirm").isVisible(),true);
     await page.locator("#closeDataDrawerBtn").click();
-    await page.locator("#brandAccountBtn").click();
     let probes = 0;
     const observeProbe = req => { if(new URL(req.url()).pathname==="/api/tools/check") probes++; };
     page.on("request",observeProbe);
-    await page.locator("#profileToolsBtn").click();
+    await page.locator("#nvRailMore").click();
+      await sheet.getByRole("button",{name:"Свързани приложения",exact:true}).click();
+      await sheet.getByRole("button",{name:"Инструменти и разрешения",exact:true}).click();
     await page.waitForFunction(() => document.querySelector("[data-tool-card]"), null, { timeout: 8000 });
     assert.equal(probes,0);
     if(await page.locator("[data-confirm-core-probe]").isVisible()){
@@ -262,12 +300,13 @@ async function verifyViewport(page, origin, viewport) {
     assert.equal(await browserPanel.locator('[data-web="plugins"]').count(),0);
     await browserPanel.locator('[data-web="close"]').click();
     await browserPanel.waitFor({ state: "hidden", timeout: 5000 });
-    await page.locator("#brandAccountBtn").click();
     let dedicatedToolProbes=0;
     const observeDedicatedProbe=req=>{if(new URL(req.url()).pathname==="/api/tools/check")dedicatedToolProbes++;};
     page.on("request",observeDedicatedProbe);
     try {
-      await page.locator("#profileToolsBtn").click();
+      await page.locator("#nvRailMore").click();
+      await sheet.getByRole("button",{name:"Свързани приложения",exact:true}).click();
+      await sheet.getByRole("button",{name:"Инструменти и разрешения",exact:true}).click();
       await page.locator("#dataDrawer [data-tool-card]").first().waitFor({state:"visible",timeout:8000});
       assert.equal(dedicatedToolProbes,0);
     } finally { page.off("request",observeDedicatedProbe); }
@@ -275,19 +314,16 @@ async function verifyViewport(page, origin, viewport) {
     await page.locator("#dataDrawer").waitFor({state:"hidden"});
 
     await page.evaluate(() => { document.getElementById("projectsMenuBtn").hidden = true; });
-    await page.locator("#nvRailMore").click();
+    await page.locator("#nvRailProjects").click();
     await sheet.waitFor({ timeout: 5000 });
-    assert.equal(await sheet.getByRole("button", { name: "Работа", exact: true }).isVisible(), false);
-    assert.equal(await page.locator("#nvRailControl").isVisible(), false);
+    assert.equal(await sheet.getByRole("button", { name: "Работа и контролен център", exact: true }).isVisible(), false);
+    assert.equal(await sheet.getByRole("button", { name: "Управлявай проектите", exact: true }).isVisible(), false);
+    assert.equal(await page.locator("#nvRailControl").count(), 0);
     await sheet.locator(".v2-sheet-close").click();
 
     await page.evaluate(() => { document.getElementById("projectsMenuBtn").hidden = false; });
-    if (viewport.width >= 901) {
-      await page.locator("#nvRailControl").click();
-    } else {
-      await page.locator("#nvRailMore").click();
-      await sheet.getByRole("button", { name: "Работа", exact: true }).click();
-    }
+    await page.locator("#nvRailProjects").click();
+    await sheet.getByRole("button", { name: "Работа и контролен център", exact: true }).click();
     const controlPanel = sheet.getByRole("button", { name: "Разширен контролен панел", exact: true });
     await controlPanel.waitFor({state: "visible"});
     await controlPanel.click();
@@ -419,7 +455,7 @@ async function personalSkillFlow(browser, origin) {
     await memberSheet.locator("[data-v2-personal-skill]").first().waitFor();
     assert.equal(await other.locator("#dotBridgePanel").isVisible(),false);
     await memberSheet.locator(".v2-sheet-close").click();
-    await other.locator("#nvRailDay").click();
+    await other.locator("#nvRailProjects").click();
     await other.getByText("Няма задачи в този списък.").last().waitFor();
     assert.equal(await other.locator('[data-v2-day-run]').filter({ hasText: "Чернова на имейл" }).count(), 0);
     assert.equal((await other.request.get(new URL(path, origin).href)).status(), 404);
@@ -441,7 +477,7 @@ async function verifyEnglishNavigation(browser, origin) {
     await page.evaluate(() => window.NovariumLocale.ready);
     await page.locator("#nvRailChat").waitFor({ state: "visible" });
     const labels = await page.locator("#nvRail .nv-rail-main button").evaluateAll((buttons) => buttons.map((button) => ({ text: button.textContent.trim(), aria: button.getAttribute("aria-label") })));
-    assert.deepEqual(labels, ["Chat", "My day", "Community", "More"].map((label) => ({ text: label, aria: label })));
+    assert.deepEqual(labels, ["Chat", "Projects", "My day", "Account"].map((label) => ({ text: label, aria: label })));
   } finally { await page.close(); }
 }
 

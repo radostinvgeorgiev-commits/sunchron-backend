@@ -685,12 +685,12 @@ test("avatar task form prepares once and leaves execution to My Day", async () =
     assert.deepEqual(calls[0].data.permissions, ["calendar.read"]);
     assert.match(
       form.querySelector('[role="status"]').textContent,
-      /Моят ден/u,
+      /Проекти/u,
     );
     Array.from(form.querySelectorAll("button"))
       .find((x) => x.textContent === "Виж задачите ми")
       .click();
-    assert.equal(opened, "day");
+    assert.equal(opened, "projects");
   } finally {
     globalThis.document = priorDoc;
     globalThis.fetch = priorFetch;
@@ -904,7 +904,7 @@ test("avatar draft form first previews, reopens with exact frozen inputs, explic
     assert.equal(calls[1].body.previewDigest,previewFixture.previewDigest);
     assert.deepEqual(calls[1].body.input,calls[0].body.input);
     assert.equal(calls[1].body.idempotencyKey,calls[0].body.idempotencyKey);
-    assert.match(form.querySelector('[role="status"]').textContent,/Моят ден/u);
+    assert.match(form.querySelector('[role="status"]').textContent,/Проекти/u);
   }finally{globalThis.document=priorDoc;globalThis.fetch=priorFetch;dom.window.close()}
 });
 test("invalid proposal or account change never permits preparing; preview-only edit creates no durable job",async()=>{

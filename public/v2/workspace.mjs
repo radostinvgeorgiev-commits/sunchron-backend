@@ -1,11 +1,11 @@
 // The v2 layout on a computer (wider than 900px), like a code editor with an
 // agent: three columns side by side.
 //   Left:   the existing sidebar, which folds with «. The four v2 sections
-//           (Чат, Моят ден, Хора, Още) sit at its top; "История" is a folded
+//           (Чат, Проекти, Моят ден, Профил) sit at its top; "История" is a folded
 //           button, so the list of conversations never covers the buttons.
 //   Middle: the chat, with "Моят аватар" always visible above it.
 //   Right:  the work area (public/split-screen.js, width set by its divider).
-//           "Моят ден", "Хора" and "Още" open there; a link pressed in the
+//           Personal sections and the separate community open there; a link pressed in the
 //           chat opens in the internal browser there (public/web-panel.js).
 // The agent may also ask to open something there, but only the person opens
 // it: propose() shows the request above the message box with "Отвори" and
@@ -16,7 +16,9 @@ const DESKTOP = "(min-width: 901px)";
 const PANELS = Object.freeze({
   day: { label: "Моят ден", sheet: "day" },
   people: { label: "Хора", sheet: "people" },
-  more: { label: "Още", sheet: "more" },
+  more: { label: "Профил", sheet: "more" },
+  projects: { label: "Проекти", sheet: "projects" },
+  connections: { label: "Свързани приложения", sheet: "connections" },
   media: { label: "Медия", event: "novarium:media" },
   market: { label: "Пазар", event: "novarium:market" },
 });

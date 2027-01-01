@@ -946,7 +946,7 @@ test("avatar accountant request reaches My Day and downloads the exact verified 
     assert.deepEqual(await getJobs("alice"), []);
     approve.click();
     approve.click();
-    await waitFor(() => form.querySelector("[role=status]").textContent.includes("Моят ден"));
+    await waitFor(() => form.querySelector("[role=status]").textContent.includes("Проекти"));
     assert.deepEqual(calls, ["/api/personal-skills/assistant/preview", "/api/personal-skills/assistant/prepare"]);
     const [ready] = await getJobs("alice");
     assert.equal(ready.status, "ready");

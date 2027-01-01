@@ -59,6 +59,7 @@ test("chat shortcuts open panels in the chosen language and leave normal chat al
     try {
       window.eval(uiRefresh);
       const events = [];
+      window.NovariumV2 = { openSheet: name => events.push(name) };
       window.document.addEventListener("novarium:avatar-profile", () => events.push("profile"));
       window.document.addEventListener("novarium:dm", () => events.push("chat"));
       const send = (detail) => window.document.dispatchEvent(
@@ -67,7 +68,12 @@ test("chat shortcuts open panels in the chosen language and leave normal chat al
       assert.equal(send(profile), false);
       assert.equal(send(peopleChat), false);
       assert.equal(send(language === "bg" ? "Кой съм аз" : "Who am I"), true);
-      assert.deepEqual(events, ["profile", "chat"]);
+      assert.equal(send(language === "bg" ? "Отвори проектите" : "Open projects"), false);
+      assert.equal(send(language === "bg" ? "Отвори свързаните приложения" : "Open connected apps"), false);
+      assert.equal(send("Как да отворя проектите?"), true);
+      assert.deepEqual(events, ["profile", "chat", "projects", "connections"]);
+      delete window.NovariumV2;
+      assert.equal(send("Отвори проектите"), true);
     } finally {
       window.close();
     }
@@ -214,9 +220,9 @@ test("each additional language offered has a bundled catalog", async () => {
 test("all four rail labels and their accessible names use the selected language", async () => {
   const sidebar = await readPublic("nv-sidebar.js");
   for (const [language, labels] of [
-    ["bg", ["Чат", "Моят ден", "Общност", "Още"]],
-    ["en", ["Chat", "My day", "Community", "More"]],
-    ["de", ["Chat", "Mein Tag", "Gemeinschaft", "Mehr"]],
+    ["bg", ["Чат", "Проекти", "Моят ден", "Профил"]],
+    ["en", ["Chat", "Projects", "My day", "Account"]],
+    ["de", ["Chat", "Projekte", "Mein Tag", "Konto"]],
   ]) {
     const { window } = await render('<!doctype html><body><div id="brandAccountBar"></div></body>', { path: `/?lang=${language}` });
     try {

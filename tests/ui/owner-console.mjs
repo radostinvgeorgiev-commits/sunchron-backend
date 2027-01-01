@@ -114,27 +114,19 @@ export async function ownerConsole(browser, origin) {
         }
         await page.evaluate(() => { NovariumTheme.setTheme("cosmos"); NovariumTheme.setSeniorMode(false); });
         await page.locator("#closeDataDrawerBtn").click();
-        const ownerNav = page.locator(".nv-rail-owner");
-        assert.equal(await ownerNav.isVisible(), viewport.width >= 901);
+        assert.equal(await page.locator(".nv-rail-owner").count(), 0);
+        const projectsButton = page.locator("#nvRailProjects");
+        assert.ok(await projectsButton.isVisible() && await projectsButton.getAttribute("aria-label"));
         if (viewport.width >= 901) {
-          for (const id of ["nvRailProjects", "nvRailAssistants", "nvRailMemory", "nvRailControl"]) {
-            const button = page.locator("#" + id);
-            assert.ok(await button.isVisible() && await button.getAttribute("aria-label"));
-          }
           await page.locator("#nvRailFold").click();
-          assert.equal(await page.locator("#nvRailControl span").isVisible(), true);
+          assert.equal(await projectsButton.locator("span").isVisible(), true);
           await page.locator("#nvRailFold").click();
-          await page.locator("#nvRailProjects").focus();
+          await projectsButton.focus();
           await page.keyboard.press("Enter");
-          await page.locator("#dataDrawer").waitFor({state:"visible"});
-          await page.locator("#closeDataDrawerBtn").click();
-        } else {
-          await page.locator("#nvRailMore").click();
-          await page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first().getByRole("button",{name:"Работа",exact:true}).click();
-          await page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first().getByRole("button",{name:"Проекти",exact:true}).click();
-          await page.locator("#dataDrawer").waitFor({state:"visible"});
-          await page.locator("#closeDataDrawerBtn").click();
-        }
+        } else await projectsButton.click();
+        await page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first().getByRole("button",{name:"Управлявай проектите",exact:true}).click();
+        await page.locator("#dataDrawer").waitFor({state:"visible"});
+        await page.locator("#closeDataDrawerBtn").click();
         if (viewport.width === 390 || viewport.width === 1280) {
           await page.goto(consoleOrigin + "/?owner_workspace=integrations");
           await page.locator("#dataDrawer").waitFor({ state: "visible" });
@@ -159,11 +151,8 @@ export async function ownerConsole(browser, origin) {
           }
           await page.evaluate(()=>{NovariumTheme.setTheme("cosmos");NovariumTheme.setSeniorMode(false)});
           await page.locator("#closeDataDrawerBtn").click();
-          if(viewport.width>=901) await page.locator("#nvRailControl").click();
-          else {
-            await page.locator("#nvRailMore").click();
-            await page.locator(".v2-sheet[open],.v2-panel:not([hidden])").first().getByRole("button",{name:"Работа",exact:true}).click();
-          }
+          await page.locator("#nvRailProjects").click();
+          await page.locator(".v2-sheet[open],.v2-panel:not([hidden])").first().getByRole("button",{name:"Работа и контролен център",exact:true}).click();
           await page.locator(".v2-sheet[open],.v2-panel:not([hidden])").first().getByRole("button",{name:"Активност",exact:true}).click();
           await page.locator(".activity-totals > div").first().waitFor();
           for(const theme of ["cosmos","day"]) {
@@ -227,8 +216,12 @@ export async function ownerConsole(browser, origin) {
       await memberPage.locator("#chatInput").waitFor({state:"visible"});
       await memberPage.waitForFunction(() => document.body.dataset.userRole === "member");
       assert.equal(await memberPage.locator(".nv-rail-owner").isVisible(), false);
-      await memberPage.locator("#nvRailDay").click();
-      await memberPage.locator(".v2-sheet[open], .v2-panel:not([hidden])").first().waitFor();
+      await memberPage.locator("#nvRailProjects").click();
+      const memberProjects = memberPage.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
+      await memberProjects.waitFor();
+      assert.equal(await memberProjects.getByRole("button",{name:"Управлявай проектите",exact:true}).isVisible(),false);
+      assert.equal(await memberProjects.getByRole("button",{name:"Работа и контролен център",exact:true}).isVisible(),false);
+      await memberProjects.locator('[data-v2-day="routines"]').waitFor();
     } finally { await memberPage.close(); }
   } finally { await scopedBrowser.close(); server.close(); }
 }

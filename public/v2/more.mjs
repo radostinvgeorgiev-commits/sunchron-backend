@@ -1,5 +1,5 @@
 // On-demand secondary destinations. Day and People have their own primary tabs.
-import { createSheet, heading, sheetButton, show } from "./sheet.mjs";
+import { createSheet, createNavigationSheet, navigationText, heading, sheetButton, show } from "./sheet.mjs";
 import { ownerAllowed } from "./owner-access.mjs";
 export { isCustomerSite, isWorkCenterSite } from "./owner-access.mjs";
 
@@ -49,7 +49,7 @@ const AVATAR = [
   { label: "Настройки на аватара", icon: "fa-user-astronaut", event: "novarium:avatar-profile" },
 ];
 
-function appendItems(container, items, dialog, context) {
+function appendItems(container, items, dialog, context, localize) {
   for (const item of items) {
     const dataset = item.sheet
       ? { v2Sheet: item.sheet }
@@ -58,7 +58,7 @@ function appendItems(container, items, dialog, context) {
         : {};
     container.append(
       sheetButton(
-        item.label,
+        localize ? navigationText(item.label) : item.label,
         item.icon,
         (event) => {
           // The original click would otherwise reach the account menu's
@@ -85,22 +85,22 @@ function appendItems(container, items, dialog, context) {
   }
 }
 
-function buildGroup(title, items, dialog, context) {
+function buildGroup(title, items, dialog, context, localize = false) {
   const wrap = document.createElement("div");
   wrap.className = "v2-services-group";
   const list = document.createElement("div");
   list.className = "v2-sheet-list v2-more-grid";
-  appendItems(list, items, dialog, context);
-  wrap.append(heading(title), list);
+  appendItems(list, items, dialog, context, localize);
+  wrap.append(heading(localize ? navigationText(title) : title), list);
   return wrap;
 }
 
 function build(context) {
-  const dialog = createSheet("Профил");
+  const dialog = createNavigationSheet("Профил");
   dialog.append(
-    buildGroup("Данни", [{label: "Памет", icon: "fa-brain", sheet: "memory"}], dialog, context),
-    buildGroup("Аватар и настройки", ACCOUNT, dialog, context),
-    buildGroup("Инструменти", WORK_TOOLS, dialog, context),
+    buildGroup("Данни", [{label: "Памет", icon: "fa-brain", sheet: "memory"}], dialog, context, true),
+    buildGroup("Аватар и настройки", ACCOUNT, dialog, context, true),
+    buildGroup("Инструменти", WORK_TOOLS, dialog, context, true),
   );
   const shell = document.getElementById("appShell");
   if (shell) new MutationObserver(() => { if (shell.hidden) dialog.close(); }).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
@@ -114,11 +114,11 @@ export function open(context) {
 
 export function openConnectedApps(context) {
   if (!connectedAppsSheet) {
-    connectedAppsSheet = createSheet("Свързани приложения");
+    connectedAppsSheet = createNavigationSheet("Свързани приложения");
     connectedAppsSheet.append(buildGroup("Връзки и разрешения", [
       { label: "Инструменти и разрешения", icon: "fa-plug", clickId: "profileToolsBtn" },
       { label: "Свързани AI асистенти", icon: "fa-link", clickId: "profileConnectionsBtn" },
-    ], connectedAppsSheet, context));
+    ], connectedAppsSheet, context, true));
     const shell = document.getElementById("appShell");
     if (shell) new MutationObserver(() => { if (shell.hidden) connectedAppsSheet.close(); }).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
   }
@@ -128,8 +128,8 @@ export function openConnectedApps(context) {
 export function openOwnerTools(context) {
   if (!ownerAllowed()) return;
   if (!ownerToolsSheet) {
-    ownerToolsSheet = createSheet("Контролен център");
-    const group = buildGroup("Работа и система", OWNER_TOOLS, ownerToolsSheet, context);
+    ownerToolsSheet = createNavigationSheet("Контролен център");
+    const group = buildGroup("Работа и система", OWNER_TOOLS, ownerToolsSheet, context, true);
     group.classList.add("nv-owner-tools");
     ownerToolsSheet.append(group);
     const refresh = () => { if (!ownerAllowed()) ownerToolsSheet.close(); };

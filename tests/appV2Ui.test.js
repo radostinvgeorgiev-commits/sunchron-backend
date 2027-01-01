@@ -229,7 +229,7 @@ test("„Още“ has secondary destinations; chat history/search and connectio
   assert.doesNotMatch(more, /section: "channels"/u); // Channels are in People, not a second preview route.
   assert.doesNotMatch(more, /sheet: "(?:history|search|day)"/u);
   assert.doesNotMatch(more, /profileStatusBtn|sidebarLogoutBtn|"\/plans"|"\/privacy"|clickId: "toolsBtn"|clickId: "connectionsBtn"/u);
-  assert.match(more, /createSheet\("Профил"\)/u);
+  assert.match(more, /createNavigationSheet\("Профил"\)/u);
   assert.match(index, /id="profileToolsBtn"/u);
   assert.match(index, /id="profileConnectionsBtn"/u);
   assert.match(index, /id="toolsBtn"/u);

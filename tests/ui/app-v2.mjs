@@ -502,6 +502,53 @@ async function verifyEnglishNavigation(browser, origin) {
     await page.locator("#nvRailChat").waitFor({ state: "visible" });
     const labels = await page.locator("#nvRail .nv-rail-main button").evaluateAll((buttons) => buttons.map((button) => ({ text: button.textContent.trim(), aria: button.getAttribute("aria-label") })));
     assert.deepEqual(labels, ["Chat", "Projects", "My day", "Account"].map((label) => ({ text: label, aria: label })));
+    // Lazy modules are created after the document translation completes:
+    // their headings, accessible names and controls must opt in explicitly.
+    await page.locator("#nvRailProjects").click();
+    const projects = page.getByRole("dialog", { name: "Projects", exact: true });
+    await projects.getByRole("heading", { name: "Projects and tasks" }).waitFor();
+    await projects.getByRole("button", { name: /Personal checklist/u }).waitFor();
+    await projects.getByRole("button", { name: /Routines/u }).waitFor();
+    await projects.getByRole("heading", { name: "Avatar AI tasks" }).waitFor();
+    const ownerAllowed = await page.evaluate(() => document.body.dataset.userRole === "owner" && !document.getElementById("projectsMenuBtn").hidden);
+    assert.equal(await projects.getByRole("button", { name: "Manage projects", exact: true }).isVisible(), ownerAllowed);
+    assert.equal(await projects.getByRole("button", { name: "Work and control center", exact: true }).isVisible(), ownerAllowed);
+    if (ownerAllowed) {
+      await projects.getByRole("button", { name: "Work and control center", exact: true }).click();
+      const control = page.getByRole("dialog", { name: "Control center", exact: true });
+      await control.getByRole("button", { name: "Work center", exact: true }).waitFor();
+      await control.getByRole("button", { name: "Close", exact: true }).click();
+    } else await projects.getByRole("button", { name: "Close", exact: true }).click();
+    await page.locator("#nvRailDay").click();
+    const day = page.getByRole("dialog", { name: "My day", exact: true });
+    await day.getByRole("button", { name: "Show my day", exact: true }).waitFor();
+    await day.getByRole("button", { name: "My week", exact: true }).waitFor();
+    await day.getByRole("button", { name: "Calendar", exact: true }).click();
+    await page.locator("#dataDrawer").waitFor({ state: "visible" });
+    await page.locator("#closeDataDrawerBtn").click();
+    await page.locator("#nvRailMore").click();
+    const profile = page.getByRole("dialog", { name: "Account", exact: true });
+    await profile.getByRole("heading", { name: "Avatar and settings" }).waitFor();
+    await profile.getByRole("button", { name: "Account settings", exact: true }).waitFor();
+    await profile.getByRole("button", { name: "Connected apps", exact: true }).click();
+    const connected = page.getByRole("dialog", { name: "Connected apps", exact: true });
+    await connected.getByRole("heading", { name: "Connections and permissions" }).waitFor();
+    await connected.getByRole("button", { name: "Tools and permissions", exact: true }).waitFor();
+    await connected.getByRole("button", { name: "Connected AI assistants", exact: true }).waitFor();
+    await connected.getByRole("button", { name: "Close", exact: true }).click();
+    // Exact English navigation command is local, not a provider request.
+    const chatPosts = [];
+    const onChat = req => { if (req.method() === "POST" && new URL(req.url()).pathname === "/chat/chat") chatPosts.push(req.url()); };
+    page.on("request", onChat);
+    await page.locator("#chatInput").fill("Open projects");
+    await page.locator("#sendBtn").click();
+    await projects.getByRole("heading", { name: "Projects and tasks" }).waitFor();
+    await projects.getByRole("button", { name: "Close", exact: true }).click();
+    await page.locator("#chatInput").fill("Open connected apps");
+    await page.locator("#sendBtn").click();
+    await connected.getByRole("heading", { name: "Connections and permissions" }).waitFor();
+    assert.deepEqual(chatPosts, []);
+    page.off("request", onChat);
   } finally { await page.close(); }
 }
 

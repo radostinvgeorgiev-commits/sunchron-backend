@@ -464,7 +464,8 @@
     // The full AI runs and result evidence live in Projects, not a second
     // incomplete read-only board. Preserve the journal's real reminders and
     // local tasks; this is a navigation-only change.
-    const results = createElement("button", "task-reminder-delivered", "AI задачи и резултати в „Проекти“");
+    const label = "AI задачи и резултати в „Проекти“";
+    const results = createElement("button", "task-reminder-delivered", globalThis.NovariumLocale?.text?.(label) ?? label);
     results.type = "button";
     results.addEventListener("click", () => {
       document.getElementById("closeDataDrawerBtn")?.click();

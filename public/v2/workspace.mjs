@@ -12,6 +12,8 @@
 // "Не сега", and nothing happens until "Отвори" is pressed.
 // Loaded by app-v2.js only when v2 is on. Text is set with textContent only.
 
+import { navigationText } from "./sheet.mjs";
+
 const DESKTOP = "(min-width: 901px)";
 const PANELS = Object.freeze({
   day: { label: "Моят ден", sheet: "day" },
@@ -158,7 +160,7 @@ function describe(request) {
   }
   const panel = PANELS[request?.panel];
   if (!panel) return null;
-  return { target: { panel: request.panel }, label: panel.label, detail: "" };
+  return { target: { panel: request.panel }, label: navigationText(panel.label), detail: "" };
 }
 
 function finish(answer) {
@@ -180,12 +182,12 @@ export function propose(request, context) {
   bar.className = "v2-propose";
   bar.dataset.v2Propose = "";
   bar.setAttribute("role", "alertdialog");
-  bar.setAttribute("aria-label", "Агентът иска да отвори нещо вдясно");
+  bar.setAttribute("aria-label", navigationText("Агентът иска да отвори нещо вдясно"));
   const text = doc.createElement("p");
   text.className = "v2-propose-text";
   const what = doc.createElement("strong");
   what.textContent = asked.label;
-  text.append("Агентът предлага да отвори вдясно: ", what);
+  text.append(navigationText("Агентът предлага да отвори вдясно:") + " ", what);
   if (asked.detail && asked.detail !== asked.label) {
     const where = doc.createElement("small");
     where.textContent = asked.detail;
@@ -195,12 +197,12 @@ export function propose(request, context) {
   yes.type = "button";
   yes.className = "v2-propose-yes";
   yes.dataset.v2ProposeAnswer = "yes";
-  yes.textContent = "Отвори";
+  yes.textContent = navigationText("Отвори");
   const no = doc.createElement("button");
   no.type = "button";
   no.className = "v2-propose-no";
   no.dataset.v2ProposeAnswer = "no";
-  no.textContent = "Не сега";
+  no.textContent = navigationText("Не сега");
   bar.append(text, yes, no);
   const answered = new Promise((resolve) => {
     pending = { bar, resolve };

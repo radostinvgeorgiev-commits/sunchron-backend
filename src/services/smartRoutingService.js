@@ -161,7 +161,7 @@ const EDIT_PART = /[,.;!?:\n]+|\s(?:но|а|обаче|but|however)\s|\sи\s(?=(
 const EDIT_REFUSED =
   /(?<!\p{L})(?:не\s+(?:искам|желая|трябва|бива|е\s+нужно|(?:я\s+|го\s+|ги\s+|ми\s+)?(?:редакт|ретуш|обработ|пром[еия]|пипа|мах|сме[ниея]|добав|изрязв|изреж|изтри|правя|прави))|недей|без\s+(?:да(?!\p{L})|редакц|промен|обработк|ретуш)|don['’]?t(?!\p{L})|do\s+not|never|no\s+need|not\s+to|without\s+(?:any\s+)?(?:\p{L}+ing|edits?|changes?))[\s\S]*$/iu;
 const EDIT_QUESTION =
-  /^(?:(?:а|и|моля|please)\s+)*(?:как(?:во|ви|ъв|ва)?|кой|коя|кое|кои|къде|кога|защо|колко|дали|опиши|прочети|преведи|what|who|where|when|why|which|how|describe|read|translate|should|is|are|does|do|did|will|(?:can|could)\s+i)(?!\p{L})/iu;
+  /^(?:(?:а|и|моля|please)\s+)*(?:как(?:во|ви|ъв|ва)?|кой|коя|кое|кои|къде|кога|защо|колко|дали|опиши|прочети|преведи|what|who|where|when|why|which|how|describe|read|translate|should|is|are|does|do|did|will|might|may|would(?!\s+you)|could(?!\s+(?:you|we))|can\s+i|could\s+i)(?!\p{L})/iu;
 // „Подобри ли се?“ asks; „Можеш ли да…“ requests.
 const EDIT_YES_NO = /(?<!\p{L})ли(?!\p{L})/iu;
 const EDIT_POLITE = /(?<!\p{L})(?:може(?:ш|те)?|бихте|би)(?!\p{L})/iu;
@@ -212,9 +212,33 @@ function asksToEdit(part) {
   return EDIT_SEEN.test(part) || (EDIT_IT.test(part) && !/(?<!\p{L})(?:изтрий|изтриеш|delete)(?!\p{L})/iu.test(part)) || (change && EDIT_TEXT.test(part) && EDIT_ON_PHOTO.test(part));
 }
 
+// An order is an imperative or a polite request. A part with a condition („if…“,
+// „ако…“) is a supposition, and a sentence that ends in „?“ asks something
+// unless it is worded as a request. When in doubt the photo is only read.
+const EDIT_POLITE_IF = /(?<!\p{L})(?:if\s+(?:you\s+(?:can|could|like)|possible)|ако\s+(?:може(?:ш|те)?|обичаш|е\s+възможно))(?=\s*(?:[,.;!?]|$))/giu;
+const EDIT_SUPPOSED = /(?<!\p{L})(?:(?<!as\s)(?<!even\s)if|unless|ако|щеше)(?!\p{L})/iu;
+const EDIT_REQUEST = /(?<!\p{L})(?:(?:can|could|will|would)\s+(?:you|we)|please|pls|моля|(?:можеш|можете|може|бихте|би)\s+ли)(?!\p{L})/iu;
+const EDIT_CONTRAST = /(\s(?:но|а|обаче|but|however|instead)\s)/iu;
+
+// The message without its suppositions and its questions.
+function withoutSuppositions(text) {
+  return (text.replace(EDIT_POLITE_IF, " ").match(/[^.!?\n]+[.!?]*|[.!?\n]+/gu) || [])
+    .map((sentence) => {
+      const parts = sentence.split(EDIT_CONTRAST);
+      return parts
+        .map((part, index) => {
+          if (index % 2) return part;
+          const asked = index === parts.length - 1 && part.includes("?") && !EDIT_REQUEST.test(part);
+          return asked || EDIT_SUPPOSED.test(part) ? "." : part;
+        })
+        .join("");
+    })
+    .join(" ");
+}
+
 export function isImageEditRequest(message) {
   if (typeof message !== "string") return false;
-  const quoted = message.replace(EDIT_QUOTED, " ");
+  const quoted = withoutSuppositions(message.replace(EDIT_QUOTED, " "));
   const ordered = quoted.replace(EDIT_ADVICE, " ");
   return ordered
     .split(EDIT_PART)

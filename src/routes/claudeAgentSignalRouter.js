@@ -21,7 +21,8 @@ export function createClaudeAgentSignalRouter({
     if (!signal) return res.status(401).json({ code: "SIGNAL_REFUSED" });
     try {
       const { status } = await reconcile({ ownerId: primaryMemoryOwnerId(env), ...signal }, { env });
-      const code = { processed: 200, replayed: 409, not_confirmed: 503 }[status];
+      // 503: send the same token again.
+      const code = { processed: 200, replayed: 409, in_progress: 503, not_confirmed: 503 }[status];
       return res.status(code).json({ status });
     } catch (error) {
       logSafeError("[Claude agent signal] Reconciliation failed", error);

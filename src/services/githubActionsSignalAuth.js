@@ -75,10 +75,12 @@ export function createGitHubSignalVerifier({ fetchImpl = (...args) => globalThis
         // A merge to main. Scheduled and manual runs are not publications.
         event_name: "push",
         workflow_ref: workflow,
-        job_workflow_ref: workflow,
         runner_environment: "github-hosted",
       };
       if (Object.entries(exact).some(([name, value]) => claims[name] !== value)) return null;
+      // GitHub documents this claim for jobs of a reusable workflow. The smoke
+      // job is direct, so it may be missing; any other workflow is refused.
+      if (claims.job_workflow_ref !== undefined && claims.job_workflow_ref !== workflow) return null;
       if (
         !/^[a-f0-9]{40}$/u.test(claims.sha || "") ||
         typeof claims.jti !== "string" || !claims.jti || claims.jti.length > 200 ||

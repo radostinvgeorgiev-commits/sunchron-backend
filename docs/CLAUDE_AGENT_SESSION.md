@@ -188,7 +188,13 @@ GitHub webhook; workers за напомняния и лични умения с�
 на GitHub Actions, подписано от `https://token.actions.githubusercontent.com`:
 точната аудитория, хранилището и номерът му, `production-smoke.yml` на `main`,
 събитие `push`, runner на GitHub, свеж и неизползван токен. Тялото на заявката
-не се чете. Сървърът прочита от GitHub, че smoke за този commit е успешен, и
+не се чете. `job_workflow_ref` се проверява, ако го има (директната задача
+може да е без него). Един токен се обработва от една заявка наведнъж: записва се
+като зает преди четенето; повторна едновременна получава 503, приключен — 409.
+Неуспешната обработка връща токена; ако сървърът спре по средата, той може да
+се поеме пак след 2 минути. Ако обработка трае повече от това, втора може да
+тръгне; тогава пазят само условните записи на изпълнението и задачата.
+Сървърът прочита от GitHub, че smoke за този commit е успешен, и
 прави същата проверка като при другите събития. Отговорът не носи данни за
 задачи. Без двете настройки маршрутът връща 404.
 
@@ -225,7 +231,7 @@ GitHub webhook; workers за напомняния и лични умения с�
           token="$(curl --fail --silent --show-error \
             --header "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
             "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUDIENCE}" | jq -r .value)"
-          curl --fail --silent --show-error --retry 3 --retry-all-errors --retry-delay 20 \
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 45 \
             --request POST --header "Authorization: Bearer ${token}" "${AUDIENCE}"
 ```
 

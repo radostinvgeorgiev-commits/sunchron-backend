@@ -1030,10 +1030,51 @@ async function advanceSafely(stores, context) {
   }
 }
 
+// One token is worked on by one call at a time. The claim is a record created
+// or replaced under a precondition before anything is read. It ends as "done",
+// or as "retry" when the work could not be finished; a claim left behind by a
+// server that died can be taken over after the lease.
+const SIGNAL_LEASE_MS = 120_000;
+
+async function claimSignal(stores, id, fields, now) {
+  const row = await stores.runById(id);
+  if (row?.data.state === "done") return { status: "replayed" };
+  if (row?.data.state === "processing" && now() - Date.parse(row.data.claimedAt) < SIGNAL_LEASE_MS) {
+    return { status: "in_progress" };
+  }
+  const data = { ...fields, state: "processing", claim: randomUUID(), claimedAt: new Date(now()).toISOString() };
+  try {
+    await stores.commit([
+      { type: "set", collection: stores.collections.runs, id, data,
+        ...(row ? { updateTime: row.updateTime } : { createOnly: true }) },
+    ]);
+  } catch (error) {
+    // The answer of our own write may be lost although it was saved.
+    if ((await stores.runById(id))?.data.claim !== data.claim) {
+      if (isFirestoreWriteConflict(error)) return { status: "in_progress" };
+      throw error;
+    }
+  }
+  return { claim: data.claim };
+}
+
+// A claim that cannot be closed here stays until its lease ends.
+async function closeSignal(stores, id, claim, state) {
+  try {
+    const row = await stores.runById(id);
+    if (row?.data.claim !== claim) return;
+    await stores.commit([
+      { type: "set", collection: stores.collections.runs, id, updateTime: row.updateTime, data: { ...row.data, state } },
+    ]);
+  } catch {
+    // Nothing to undo: processing the same facts again changes nothing.
+  }
+}
+
 // A verified „this merge passed the smoke check“ from GitHub Actions. It proves
 // nothing by itself: the commit's status is read back from GitHub, then the
-// same reconciliation runs as on any other event. One token is used once; one
-// that could not be fully processed may be sent again.
+// same reconciliation runs as on any other event. A token is used up only by
+// work that finished.
 export async function reconcilePublication(
   { ownerId, commitSha, jti } = {},
   {
@@ -1052,25 +1093,23 @@ export async function reconcilePublication(
   const db = documentStore || createFirestoreDocumentStore({ env });
   const stores = openStores(env, db);
   const id = `claude-agent-signal-${createHash("sha256").update(jti).digest("hex").slice(0, 32)}`;
-  if (await stores.runById(id)) return { status: "replayed" };
-  if (!(await isPublished(commitSha, readStatuses).catch(() => false))) return { status: "not_confirmed" };
-  const next = await advanceSafely(stores, {
-    ownerId, env, fetchImpl, now, executeWrite, readPullRequest, readStatuses, readReviews,
-    readIndependentEvidence, quotaGate,
-  });
-  if (next.observed.some(({ failed }) => failed)) return { status: "not_confirmed" };
+  const { claim, status } = await claimSignal(
+    stores, id, { ownerHash: ownerHash(ownerId), mode: AGENT_SIGNAL_MODE, commitSha }, now,
+  );
+  if (!claim) return { status };
+  let finished = false;
   try {
-    await stores.commit([
-      {
-        type: "set", collection: stores.collections.runs, id, createOnly: true,
-        data: { ownerHash: ownerHash(ownerId), mode: AGENT_SIGNAL_MODE, commitSha, createdAt: new Date(now()).toISOString() },
-      },
-    ]);
-  } catch (error) {
-    if (!isFirestoreWriteConflict(error)) throw error;
-    return { status: "replayed" };
+    if (await isPublished(commitSha, readStatuses).catch(() => false)) {
+      const next = await advanceSafely(stores, {
+        ownerId, env, fetchImpl, now, executeWrite, readPullRequest, readStatuses, readReviews,
+        readIndependentEvidence, quotaGate,
+      });
+      finished = !next.observed.some(({ failed }) => failed);
+    }
+  } finally {
+    await closeSignal(stores, id, claim, finished ? "done" : "retry");
   }
-  return { status: "processed" };
+  return { status: finished ? "processed" : "not_confirmed" };
 }
 
 async function approveTask(stores, { ownerId, sessionId, intent, now }) {

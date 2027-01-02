@@ -69,6 +69,7 @@ function world(t) {
     }
     if (w.down) return new Response("{}", { status: 502 });
     if (url.includes("/status")) {
+      await w.hold?.();
       return Response.json({ statuses: [{ context: "synchron/production-smoke", state: w.smoke }] });
     }
     if (url.includes("/check-runs")) {
@@ -131,6 +132,10 @@ test("only the exact workflow identity of a push to main is accepted", async (t)
   const config = githubSignalConfig();
   const ok = await verify(token({ jti: "one" }), config);
   assert.deepEqual(ok, { commitSha: MERGE, jti: "one" });
+  // A direct job, as the smoke workflow is, may carry no reusable-workflow claim.
+  assert.deepEqual(await verify(token({ jti: "direct", job_workflow_ref: undefined }), config), {
+    commitSha: MERGE, jti: "direct",
+  });
   const seconds = Math.floor(Date.now() / 1000);
   for (const [name, authorization] of Object.entries({
     forged: token({}, { key: other }),
@@ -192,6 +197,87 @@ test("a signal GitHub does not confirm, or that cannot be read, is not used up",
   const signal = { ownerId: OWNER, commitSha: MERGE, jti: "same" };
   assert.equal((await restarted.reconcilePublication(signal, { env, documentStore: w.db, executeWrite })).status, "processed");
   assert.equal((await reconcilePublication(signal, { env, documentStore: w.db, executeWrite })).status, "replayed");
+  assert.equal((await w.run(w.a)).claudeAgent.observation.stage, "published");
+});
+
+// Counts the reconciliations: each reads the pull request of A once.
+function counting(w) {
+  const pulls = () => globalThis.fetch.mock.calls.filter(({ arguments: [url] }) => /\/pulls\/12$/u.test(String(url))).length;
+  const start = pulls();
+  return () => pulls() - start;
+}
+
+test("the same token sent twice at once is worked on once", async (t) => {
+  const w = await returned(t);
+  const reconciled = counting(w);
+  const sent = token();
+  // The first call is held inside its work while the same token arrives again.
+  let entered;
+  let finish;
+  const inside = new Promise((resolve) => { entered = resolve; });
+  const held = new Promise((resolve) => { finish = resolve; });
+  w.hold = () => { w.hold = null; entered(); return held; };
+  const first = w.post(sent).then((answer) => answer);
+  await inside;
+  const second = await w.post(sent);
+  assert.deepEqual([second.status, second.body], [503, { status: "in_progress" }]);
+  assert.equal(reconciled(), 0);
+  finish();
+  assert.equal((await first).status, 200);
+  assert.equal(reconciled(), 1);
+  // Both past the first read at once: the conditional claim lets one through.
+  const other = token();
+  const both = await Promise.all([w.post(other), w.post(other)]);
+  assert.equal(both.filter(({ status }) => status === 200).length, 1);
+  assert.equal(reconciled(), 2);
+  assert.equal((await w.post(sent)).status, 409);
+  assert.equal(reconciled(), 2);
+});
+
+// The claim itself, with two servers that both saw no record.
+test("two servers that both saw an unused token: one works", async (t) => {
+  const w = await returned(t);
+  const reconciled = counting(w);
+  let waiting = 0;
+  let open;
+  const both = new Promise((resolve) => { open = resolve; });
+  const server = () => {
+    let first = true;
+    return { ...w.db, commitOperations: async (operations) => {
+      if (first) { first = false; if ((waiting += 1) === 2) open(); await both; }
+      return w.db.commitOperations(operations);
+    } };
+  };
+  const signal = { ownerId: OWNER, commitSha: MERGE, jti: "twice" };
+  const restarted = await import("../src/services/claudeAgentSessionService.js?server=b");
+  const answers = await Promise.all([
+    reconcilePublication(signal, { env, documentStore: server(), executeWrite }),
+    restarted.reconcilePublication(signal, { env, documentStore: server(), executeWrite }),
+  ]);
+  assert.equal(waiting, 2);
+  assert.deepEqual(answers.map(({ status }) => status).sort(), ["in_progress", "processed"]);
+  assert.equal(reconciled(), 1);
+});
+
+test("a token whose work failed or whose server died is not lost", async (t) => {
+  const w = await returned(t);
+  const signal = { ownerId: OWNER, commitSha: MERGE, jti: "crash" };
+  let clock = Date.now();
+  const run = (over = {}) => reconcilePublication(signal, { env, documentStore: w.db, executeWrite, now: () => clock, ...over });
+  // Work that does not finish gives the claim back at once.
+  assert.equal((await run({ readStatuses: async () => { throw new Error("github"); } })).status, "not_confirmed");
+  w.down = true;
+  assert.equal((await run()).status, "not_confirmed");
+  w.down = false;
+  // A server that never finishes keeps the claim only for the lease.
+  let reached;
+  const entered = new Promise((resolve) => { reached = resolve; });
+  run({ readStatuses: () => { reached(); return new Promise(() => {}); } });
+  await entered;
+  assert.equal((await run()).status, "in_progress");
+  clock += 121_000;
+  assert.equal((await run()).status, "processed");
+  assert.equal((await run()).status, "replayed");
   assert.equal((await w.run(w.a)).claudeAgent.observation.stage, "published");
 });
 

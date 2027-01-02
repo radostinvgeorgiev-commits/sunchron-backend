@@ -182,6 +182,57 @@ GitHub webhook; workers за напомняния и лични умения с�
 присъда (преглед и жива проба), обвързана с горните идентичности. Това иска
 отделно разрешение (акаунт или право) и код за приемането ѝ.
 
+### Сигнал „пуснато“ и доверен проверяващ (изключени)
+
+`POST /api/internal/claude-agent/published` приема само удостоверението (OIDC)
+на GitHub Actions, подписано от `https://token.actions.githubusercontent.com`:
+точната аудитория, хранилището и номерът му, `production-smoke.yml` на `main`,
+събитие `push`, runner на GitHub, свеж и неизползван токен. Тялото на заявката
+не се чете. Сървърът прочита от GitHub, че smoke за този commit е успешен, и
+прави същата проверка като при другите събития. Отговорът не носи данни за
+задачи. Без двете настройки маршрутът връща 404.
+
+Довереният проверяващ е отделен GitHub акаунт (номер в
+`CLAUDE_AGENT_REVIEWER_GITHUB_ID`), различен от автора на PR и от собственика на
+хранилището. Брои се последното му решение: `APPROVED` за точния head. Това е
+само прегледът. **За пробата на живо няма доверен машинен източник**, затова
+зависимата задача пак чака „Потвърждавам жива проба…“.
+
+Какво трябва отделно да се разреши (нищо от него не е направено):
+
+1. Настройки в Cloud Run:
+   `GITHUB_SIGNAL_OIDC_AUDIENCE=https://novariumai.com/api/internal/claude-agent/published`,
+   `GITHUB_SIGNAL_REPOSITORY_ID=1123899492` и номерът на проверяващия.
+2. Втори (машинен) GitHub акаунт за преглед; за преглед на публично хранилище
+   не му трябва право за запис.
+3. Отделна задача в `production-smoke.yml` с единственото ново право
+   `id-token: write`:
+
+```yaml
+  signal:
+    needs: smoke
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - name: Tell the site that this commit is published
+        env:
+          AUDIENCE: https://novariumai.com/api/internal/claude-agent/published
+        run: |
+          set -euo pipefail
+          token="$(curl --fail --silent --show-error \
+            --header "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${AUDIENCE}" | jq -r .value)"
+          curl --fail --silent --show-error --retry 3 --retry-all-errors --retry-delay 20 \
+            --request POST --header "Authorization: Bearer ${token}" "${AUDIENCE}"
+```
+
+Не е проверено на живо: ключовете и формата на токена на GitHub (средата тук
+няма достъп до тях). Ограничение: `production-smoke` спира по-стария си ход при
+ново сливане, затова две бързи сливания оставят първото без успешен статус.
+
 **Приемателен план.**
 
 | Стъпка | Доказано с | Още липсва на живо |

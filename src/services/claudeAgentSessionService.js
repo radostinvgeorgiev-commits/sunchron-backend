@@ -16,7 +16,12 @@ import {
 import { createFirestoreMemoryStore } from "./firestoreMemoryStore.js";
 import { createFirestoreTaskRunStore } from "./firestoreTaskRunStore.js";
 import { createFirestoreTaskStore, listAllOwnerDocuments } from "./firestoreTaskStore.js";
-import { getCommitStatuses, getConfiguredRepository, getPullRequestDetails } from "./githubService.js";
+import {
+  getCommitStatuses,
+  getConfiguredRepository,
+  getPullRequestDetails,
+  listPullRequestReviews,
+} from "./githubService.js";
 import {
   isClaudeClientId,
   MCP_AGENT_RESULT_SCOPE,
@@ -24,7 +29,7 @@ import {
 } from "./mcpOAuthService.js";
 import { executeAuditedWriteAction, isAuditSafetyError } from "./permissionService.js";
 import { ASSISTANT_RELAY_TASK_TYPE } from "./taskManagementService.js";
-import { AGENT_SLOT_MODE, newTaskRunDocument, ownerHash } from "./taskRunService.js";
+import { AGENT_SIGNAL_MODE, AGENT_SLOT_MODE, newTaskRunDocument, ownerHash } from "./taskRunService.js";
 
 // Hands one existing NovariumAI task to a real Claude Code cloud session on
 // the owner's own claude.ai plan (no Anthropic Messages API call, no model
@@ -791,7 +796,23 @@ function independentlyProven(evidence, expected) {
   );
 }
 
-async function observe({ run, task, readPullRequest, readStatuses }) {
+// A review by the one separately configured GitHub account, for exactly this
+// head. That account may not be the author of the pull request or the owner of
+// the repository, which is whom the agent writes as. Its latest decision
+// counts. Unset: there is no trusted reviewer.
+async function trustedReview(pull, { env, readReviews }) {
+  const reviewerId = Number(env.CLAUDE_AGENT_REVIEWER_GITHUB_ID || 0);
+  if (!Number.isInteger(reviewerId) || reviewerId <= 0) return undefined;
+  if (!pull.authorId || !pull.baseOwnerId || [pull.authorId, pull.baseOwnerId].includes(reviewerId)) return null;
+  const latest = (await readReviews(pull.number))
+    .filter((review) => review.user?.id === reviewerId && review.user.type === "User" && review.state !== "COMMENTED")
+    .at(-1);
+  return latest?.state === "APPROVED" && latest.commit_id === pull.headShaFull
+    ? { reviewerId, reviewId: latest.id }
+    : null;
+}
+
+async function observe({ run, task, readPullRequest, readStatuses, readReviews, env }) {
   const agent = run.data.claudeAgent;
   const waiting = (blocker, extra = {}) => ({ stage: "waiting", ...extra, blocker });
   if (resultIsStale(agent, task.data)) {
@@ -811,25 +832,33 @@ async function observe({ run, task, readPullRequest, readStatuses }) {
   if (!requiredChecksGreen(pull.checks)) return waiting(`Задължителните CI проверки на PR #${link.pull} не са всички успешни.`, seen);
   if (!pull.merged || pull.base !== "main") return waiting(`PR #${link.pull} още не е слят в main.`, seen);
   const published = await isPublished(pull.mergeSha, readStatuses);
+  const review = await trustedReview({ ...pull, number: link.pull }, { env, readReviews });
+  const missing = {
+    undefined: "Няма независима проверка на прегледа и на работата на живо за точно тази задача. Потвърди живата проба.",
+    null: "Няма одобрен преглед от доверения проверяващ за точно този head. Няма и доверен източник за проба на живо.",
+  }[review] || "Прегледът е от доверения проверяващ. Няма доверен източник за проба на живо. Потвърди живата проба.";
   return {
     stage: published ? "published" : "merged",
     ...seen,
     mergeSha: pull.mergeSha || null,
-    blocker: published
-      ? "Няма независима проверка на прегледа и на работата на живо за точно тази задача. Потвърди живата проба."
-      : "Пускането на слетия commit още не е потвърдено от пробата на сайта.",
+    ...(review === undefined ? {} : { review }),
+    blocker: published ? missing : "Пускането на слетия commit още не е потвърдено от пробата на сайта.",
   };
 }
 
 async function reconcileRun(stores, context, { runId, taskId }) {
-  const { ownerId, now, readPullRequest, readStatuses, readIndependentEvidence = noIndependentEvidence } = context;
+  const {
+    ownerId, now, env, readPullRequest, readStatuses,
+    readReviews = (number) => listPullRequestReviews(number),
+    readIndependentEvidence = noIndependentEvidence,
+  } = context;
   const run = await stores.run(ownerId, taskId, runId);
   const agent = run?.data.claudeAgent;
   // Only a returned result of an approved start; an unknown run proves nothing.
   if (agent?.state !== "completed" || !agent.approvalHash || SATISFYING_STAGES.has(agent.acceptance?.stage)) return null;
   const task = await ownTask(stores, ownerId, taskId);
   if (!task || ["completed", "cancelled", "blocked"].includes(task.data.status)) return null;
-  const observation = await observe({ run, task, readPullRequest, readStatuses });
+  const observation = await observe({ run, task, readPullRequest, readStatuses, readReviews, env });
   let acceptance;
   if (observation.stage === "published") {
     const expected = {
@@ -869,17 +898,18 @@ async function reconcileRun(stores, context, { runId, taskId }) {
   return { taskId, ...observation, ...(acceptance ? { stage: "live" } : {}) };
 }
 
-// A read or write that fails changes nothing; the next event reads again.
+// A read or write that fails changes nothing; the next event reads again. The
+// failure is marked, so that an event can ask to be sent once more.
 async function reconcile(stores, context) {
   const observed = [];
   try {
     const slot = await stores.slot(context.ownerId);
     for (const item of slot.watch) {
-      const seen = await reconcileRun(stores, context, item).catch(() => null);
+      const seen = await reconcileRun(stores, context, item).catch(() => ({ taskId: item.taskId, failed: true }));
       if (seen) observed.push(seen);
     }
   } catch {
-    // Nothing observed this time.
+    observed.push({ failed: true });
   }
   return observed;
 }
@@ -998,6 +1028,49 @@ async function advanceSafely(stores, context) {
         : "Следващата задача не можа да се провери. Напиши „Продължи одобрените задачи за Claude агента“.",
     };
   }
+}
+
+// A verified „this merge passed the smoke check“ from GitHub Actions. It proves
+// nothing by itself: the commit's status is read back from GitHub, then the
+// same reconciliation runs as on any other event. One token is used once; one
+// that could not be fully processed may be sent again.
+export async function reconcilePublication(
+  { ownerId, commitSha, jti } = {},
+  {
+    env = process.env,
+    now = Date.now,
+    documentStore,
+    fetchImpl = fetch,
+    executeWrite = executeAuditedWriteAction,
+    readPullRequest = (number) => getPullRequestDetails(number),
+    readStatuses = (sha) => getCommitStatuses(sha),
+    readReviews,
+    readIndependentEvidence,
+    quotaGate,
+  } = {},
+) {
+  const db = documentStore || createFirestoreDocumentStore({ env });
+  const stores = openStores(env, db);
+  const id = `claude-agent-signal-${createHash("sha256").update(jti).digest("hex").slice(0, 32)}`;
+  if (await stores.runById(id)) return { status: "replayed" };
+  if (!(await isPublished(commitSha, readStatuses).catch(() => false))) return { status: "not_confirmed" };
+  const next = await advanceSafely(stores, {
+    ownerId, env, fetchImpl, now, executeWrite, readPullRequest, readStatuses, readReviews,
+    readIndependentEvidence, quotaGate,
+  });
+  if (next.observed.some(({ failed }) => failed)) return { status: "not_confirmed" };
+  try {
+    await stores.commit([
+      {
+        type: "set", collection: stores.collections.runs, id, createOnly: true,
+        data: { ownerHash: ownerHash(ownerId), mode: AGENT_SIGNAL_MODE, commitSha, createdAt: new Date(now()).toISOString() },
+      },
+    ]);
+  } catch (error) {
+    if (!isFirestoreWriteConflict(error)) throw error;
+    return { status: "replayed" };
+  }
+  return { status: "processed" };
 }
 
 async function approveTask(stores, { ownerId, sessionId, intent, now }) {
@@ -1327,6 +1400,7 @@ async function queueCommand(intent, context) {
 
 function formatObserved(observed = []) {
   return observed
+    .filter(({ failed }) => !failed)
     .map(({ taskId, stage, blocker }) =>
       stage === "live" ? `\n${taskId}: приета по независима проверка.` : `\n${taskId}: ${blocker}`)
     .join("");

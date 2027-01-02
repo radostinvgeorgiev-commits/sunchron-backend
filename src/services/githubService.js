@@ -368,6 +368,26 @@ export async function listOpenPullRequests(
   }));
 }
 
+// Every submitted review of one pull request, oldest first.
+export async function listPullRequestReviews(
+  number,
+  repository = configuredRepository(),
+  readOptions = {},
+) {
+  assertAllowedRepository(repository);
+  const reviews = [];
+  for (let page = 1; page <= 10; page += 1) {
+    const rows = await githubRequest(
+      `/repos/${repository}/pulls/${Number(number)}/reviews?per_page=100&page=${page}`,
+      {},
+      readOptions,
+    );
+    reviews.push(...rows);
+    if (rows.length < 100) return reviews;
+  }
+  throw new GitHubServiceError("Прегледите са твърде много за проверка.", 502, "GITHUB_REVIEWS_TOO_MANY");
+}
+
 // The latest status of each context on one commit.
 export async function getCommitStatuses(
   sha,
@@ -417,6 +437,8 @@ export async function getPullRequestDetails(
     headSha: headSha.slice(0, 7),
     headShaFull: headSha.toLowerCase(),
     mergeSha: data.merged_at ? data.merge_commit_sha || null : null,
+    authorId: data.user?.id ?? null,
+    baseOwnerId: data.base?.repo?.owner?.id ?? null,
     url: data.html_url,
     additions: data.additions || 0,
     deletions: data.deletions || 0,

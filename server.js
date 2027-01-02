@@ -29,6 +29,7 @@ import {
 
 import chatRouter from "./src/routes/chat.js";
 import { createDotBridgeRouter } from "./src/routes/dotBridgeRouter.js";
+import { createClaudeAgentSignalRouter } from "./src/routes/claudeAgentSignalRouter.js";
 import healthRouter from "./src/routes/health.js";
 import { checkCoreTools } from "./src/services/toolLiveCheckService.js";
 import { summarizeRegisteredAccounts } from "./src/services/registeredAccountsService.js";
@@ -464,6 +465,8 @@ app.use(
 );
 app.use("/api/personal-skills", requireOwnerSession, privateApiRateLimiter, createPersonalSkillsRouter());
 app.use("/api/internal/personal-skills", privateApiRateLimiter, createPersonalSkillWorkerRouter());
+// GitHub Actions only, with its own identity token; off until configured.
+app.use("/api/internal/claude-agent", privateApiRateLimiter, createClaudeAgentSignalRouter());
 app.use(
   "/api/live",
   requireOwnerSession,

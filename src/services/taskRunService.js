@@ -37,7 +37,8 @@ const STATUS_SET = new Set(TASK_RUN_STATUSES);
 // The lock record of the Claude agent queue lives beside the runs (so account
 // deletion takes it too) but is not a run of the person.
 export const AGENT_SLOT_MODE = "claude-agent-slot";
-const isRun = ({ data }) => data?.mode !== AGENT_SLOT_MODE;
+export const AGENT_SIGNAL_MODE = "claude-agent-signal";
+const isRun = ({ data }) => ![AGENT_SLOT_MODE, AGENT_SIGNAL_MODE].includes(data?.mode);
 const TERMINAL_STATUSES = new Set(["completed", "cancelled"]);
 const TRANSITIONS = Object.freeze({
   queued: new Set(["planning", "running", "paused", "waiting_input", "cancelled"]),

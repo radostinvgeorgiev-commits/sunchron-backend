@@ -417,3 +417,184 @@ for (const [name, body] of [
     assert.equal(run.done?.editedImage, undefined);
   });
 }
+
+test("asking how to do it is advice, not an order to change the photo", () => {
+  for (const message of [
+    "Tell me how to remove the background",
+    "Please explain how to crop this photo",
+    "Can you explain how to remove the background?",
+    "Искам да знам как да смениш фона.",
+    "Обясни ми как да махна фона",
+    "Кажи ми как се изрязва тази снимка",
+    "Можеш ли да ми покажеш как да сменя фона?",
+    "Научи ме да редактирам тази снимка",
+    "Дай ми инструкции да направиш снимката по-светла",
+    "По какъв начин се добавя надпис на снимка",
+    "Не знам как да махна фона",
+    "Could you walk me through removing the background and crop the photo?",
+    "I would like to know how you remove a person from a photo",
+    "Give me the steps to retouch this picture",
+    "Teach me to edit this photo",
+    "What is the best way to remove the background?",
+    "Show me how to add flowers to the image, then I will try",
+    "Tell me how to select the people and remove the background",
+    "I want to crop this photo, how do I do that?",
+    "Say 'remove the background' in Bulgarian",
+    "Обясни какво значи „махни фона“",
+    "Обясни как да махна фона, но не го прави",
+    "Don't remove anything, just explain how to crop this photo",
+  ]) assert.equal(isImageEditRequest(message), false, message);
+});
+
+test("a command stays a command, also next to a question or an explanation", () => {
+  for (const message of [
+    "Смени фона, без да променяш лицата",
+    "Please crop this photo",
+    "Can you remove the background?",
+    "Махни фона и ми обясни как го направи",
+    "Remove the background and explain how you did it",
+    "Не знам как да махна фона, махни го",
+    "I don't know how to do it, please remove the background",
+    "Обясни после, а сега смени фона",
+    "Кажи ми как да изрежа снимката. Добави цветя към снимката.",
+    "Кажи ми как да изрежа снимката и махни фона",
+    "Please don't explain, just remove the background",
+    "Show me how we would look with a festive background, change the background",
+    "Добави надпис „как да бъдем щастливи“ върху снимката",
+  ]) assert.equal(isImageEditRequest(message), true, message);
+});
+
+for (const [language, message] of [
+  ["bg", "Искам да знам как да смениш фона."],
+  ["en", "Tell me how to remove the background"],
+  ["en", "Please explain how to crop this photo"],
+  ["en", "Can you explain how to remove the background?"],
+]) {
+  test(`member route: advice „${message}“ reserves, calls and debits no image`, async (t) => {
+    const run = await memberChat(t, { message, language });
+    assert.equal(run.imageCalls, 0);
+    assert.deepEqual(run.imageUnits, []);
+    assert.equal(run.done.tool, "vision");
+    assert.equal(run.done.editedImage, undefined);
+  });
+}
+
+test("member route: a plain command still edits once for 2 units", async (t) => {
+  const run = await memberChat(t, { message: "Please crop this photo" });
+  assert.equal(run.imageCalls, 1);
+  assert.deepEqual(run.reserved, [{ units: 2, provider: "vertex-gemini", model: "gemini-3.1-flash-image" }]);
+  assert.equal(run.done.tool, "image.edit");
+});
+
+// The six the review found, then their Bulgarian and English neighbours.
+const REVIEWED_ADVICE = [
+  ["en", "Tell me how to remove the background, change the colors and crop this photo."],
+  ["en", "Explain how to crop the photo, change the background and make the faces brighter."],
+  ["en", "Tell me if I should remove the background."],
+  ["en", "Can you tell me whether to crop this photo?"],
+  ["en", "I want to know whether I should remove the background."],
+  ["en", "I would like to know what happens if I change the background."],
+  ["bg", "Обясни ми как се маха фон, как се сменят цветовете и как се изрязва снимката."],
+  ["bg", "Кажи ми дали да махна фона."],
+  ["bg", "Искам да знам какво ще стане, ако сменя фона."],
+];
+
+test("a question about a list of actions, or whether and what if, edits nothing", () => {
+  for (const message of [
+    ...REVIEWED_ADVICE.map(([, message]) => message),
+    "Let me know if it is worth it to crop the photo, remove the man and brighten the faces",
+    "What if we change the background?",
+    "I wonder whether to add flowers, remove the chair and crop the photo",
+    "Do you think I should remove the background",
+    "Would you recommend that we change the colors",
+    "I need your advice: is it better to crop this photo, change the background or both",
+    "I'm not sure if removing the background is a good idea, change of colors too",
+    "Кажи ми как да махна фона, да сменя цветовете и да изрежа снимката",
+    "Чудя се дали, ако смениш фона, ще е по-добре",
+    "Какво ще стане, ако смениш фона",
+    "Какво би станало ако махнеш стола, смениш цвета и изрежеш снимката",
+    "Мислиш ли, че трябва да сменя фона",
+    "Струва ли си да изрежа снимката",
+    "Посъветвай ме дали да махна очилата, да сменя фона или и двете",
+    "Не съм сигурен дали да изрежа снимката",
+    "Да махна ли фона, или да го сменя",
+  ]) assert.equal(isImageEditRequest(message), false, message);
+});
+
+test("a clear order of its own, before or after the question, still edits", () => {
+  for (const message of [
+    "Смени фона, без да променяш лицата",
+    "Please crop this photo",
+    "Не знам как да махна фона, махни го",
+    "I don't know how to do it, please remove the background",
+    "Crop this photo. Then tell me whether I should change the colors.",
+    "I wonder how it was taken, but remove the background",
+    "Чудя се дали е хубава, но махни фона",
+    "Make us look wonderful and remove the background",
+    "Remove the background and let me know",
+  ]) assert.equal(isImageEditRequest(message), true, message);
+});
+
+for (const [language, message] of REVIEWED_ADVICE) {
+  test(`member route: „${message}“ only reads the photo`, async (t) => {
+    const run = await memberChat(t, { message, language });
+    assert.equal(run.imageCalls, 0);
+    assert.deepEqual(run.imageUnits, []);
+    assert.equal(run.done.tool, "vision");
+    assert.equal(run.done.editedImage, undefined);
+  });
+}
+
+// A condition or a question about the effect is not an order.
+const CONDITIONAL = [
+  ["en", "Would it look better if you remove the background?"],
+  ["en", "Would removing the background make this photo look better?"],
+  ["bg", "Ако смениш фона, ще изглежда ли по-добре?"],
+];
+
+test("a condition or a question about the effect edits nothing", () => {
+  for (const message of [
+    ...CONDITIONAL.map(([, message]) => message),
+    "Would removing the chair improve the photo",
+    "If you crop this photo it looks better",
+    "Removing the background makes it better?",
+    "Wouldn't it be nicer to change the background?",
+    "Might it help to brighten the faces",
+    "Could the photo look better when you remove the background?",
+    "Махни фона и ще бъде ли по-красиво?",
+    "Ако махнеш стола, снимката става по-хубава",
+    "Ако сменим фона и добавим цветя",
+    "Щеше да е по-добре, ако изрежеш снимката",
+    "А ако смениш фона?",
+    "Смени фона?",
+  ]) assert.equal(isImageEditRequest(message), false, message);
+});
+
+test("clear orders and polite requests still edit", () => {
+  for (const message of [
+    "Can you remove the background?",
+    "Could you please make it brighter?",
+    "Would you remove the background?",
+    "Можеш ли да смениш фона?",
+    "Махни фона, може ли?",
+    "Смени фона и махни стола",
+    "Remove the background, but keep the faces unchanged",
+    "Remove the background, but would it look better?",
+    "If you can, remove the background",
+    "Can you crop this photo if possible?",
+    "Ако може, смени фона",
+    "Make it look as if it is snowing, add snow",
+    "Махни стола. Ще изглежда ли по-добре?",
+    "Махни фона, но дали ще стане хубаво?",
+  ]) assert.equal(isImageEditRequest(message), true, message);
+});
+
+for (const [language, message] of CONDITIONAL) {
+  test(`member route: conditional „${message}“ only reads the photo`, async (t) => {
+    const run = await memberChat(t, { message, language });
+    assert.equal(run.imageCalls, 0);
+    assert.deepEqual(run.imageUnits, []);
+    assert.equal(run.done.tool, "vision");
+    assert.equal(run.done.editedImage, undefined);
+  });
+}

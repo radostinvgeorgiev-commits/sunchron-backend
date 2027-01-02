@@ -141,12 +141,27 @@ export function hasExplicitMediaIntent(message) {
 // editing action and something in the picture, in the same part of the
 // message. What a part refuses („без да променяш лицата“, „don't crop“) is cut
 // away and does not cancel another part that asks for a change.
-const EDIT_QUOTED = /[„“"«][^„“”"«»]*[“”"»]/gu;
+const EDIT_QUOTED = /[„“"«][^„“”"«»]*[“”"»]|(?<!\p{L})['‘][^'‘’]*['’](?!\p{L})/gu;
+// Asking how it is done, whether to do it or what would happen is not asking
+// to have it done. The question reaches to the end of its sentence, with every
+// action it lists, unless a clear order of its own starts: „но…“, „…, please
+// …“, or a Bulgarian imperative („…, махни го“). An English verb after a comma
+// stays part of the question.
+const ASKS_HOW = String.raw`как\s+(?:да|се|мога|може|можеш|става|бих|трябва)|как\s+(?:човек\s+)?(?:маха|сменя|изрязва|добавя|редактира)|по\s+какъв\s+начин|обясни(?:ш|те)?|научи\s+ме|инструкции|упътване|(?:стъпки(?:те)?|съвети?)\s+(?:за|как)|how(?!\s+(?:we|it|i|they)\s+(?:would|will|might)\s+look)\s+(?:to|do|does|can|could|would|should|might|i|you|one|we)|explain|instructions|teach\s+me|walk\s+me\s+through|(?:give|list|show|tell)\s+me\s+(?:the\s+)?steps|(?:tips|guide)\s+(?:on|for|to|me)|(?:what\s+is|what['’]s)\s+(?:the|a)\s+(?:best\s+)?way`;
+const ASKS_WHETHER = String.raw`дали|какво\s+(?:ще|би)\s+(?:стане|станало|се\s+случи)|какво\s+ако|какво\s+(?:мислиш|смяташ|ще\s+кажеш)|(?:мислиш|смяташ|препоръчваш|трябва|струва|по-добре|добре)\s+ли|да\s+\p{L}+\s+ли|посъветвай\p{L}*|чудя\s+се|не\s+съм\s+сигур\p{L}*|(?:искам|бих\s+искал[а]?)\s+да\s+(?:знам|разбера|науча)|(?:мнението|съвета)\s+ти|whether|(?:tell|ask)\p{L}*\s+(?:me\s+)?if|if\s+(?:i|we)\s+should|should\s+(?:i|we)|what\s+if|what\s+(?:would\s+|will\s+)?happens?|(?:want|like|need)\s+to\s+know|let\s+me\s+know|wonder(?:ing|ed)?|not\s+sure|do\s+you\s+(?:think|recommend)|would\s+you\s+(?:recommend|suggest)|is\s+it\s+(?:a\s+good|better|worth)|advice|opinion`;
+const ORDER_AGAIN_BG = "(?:махни|премахни|смени|замени|добави|сложи|направи|изрежи|изсветли|подобри|изчисти|редактирай|ретуширай)";
+const ADVICE_ENDS = String.raw`[.!?;\n]|\s(?:но|а|обаче|but|however|instead)\s|,\s*(?:(?:and|и)\s+)?(?=(?:please|just|now|then\s+please|can\s+you|could\s+you|моля|можеш|можете|а\s+сега|сега|${ORDER_AGAIN_BG})(?!\p{L}))|\s(?:и|and)\s+(?=(?:please|моля|${ORDER_AGAIN_BG})(?!\p{L}))`;
+const EDIT_ADVICE = new RegExp(
+  String.raw`(?<!\p{L})(?:${ASKS_HOW}|${ASKS_WHETHER})(?!\p{L})[\s\S]*?(?=${ADVICE_ENDS}|$)`,
+  "giu",
+);
+// „I want to crop this, how do I do that?“ is the question, not an order.
+const EDIT_OWN_WISH = /^i(?:\s+(?:want|need)|\s+would\s+like|['’]d\s+like)\s+to(?!\p{L})/iu;
 const EDIT_PART = /[,.;!?:\n]+|\s(?:но|а|обаче|but|however)\s|\sи\s(?=(?:махни|премахни|смени|замени|добави|сложи|направи|изрежи|изсветли|подобри|изчисти|редактирай|ретуширай)(?!\p{L}))/iu;
 const EDIT_REFUSED =
   /(?<!\p{L})(?:не\s+(?:искам|желая|трябва|бива|е\s+нужно|(?:я\s+|го\s+|ги\s+|ми\s+)?(?:редакт|ретуш|обработ|пром[еия]|пипа|мах|сме[ниея]|добав|изрязв|изреж|изтри|правя|прави))|недей|без\s+(?:да(?!\p{L})|редакц|промен|обработк|ретуш)|don['’]?t(?!\p{L})|do\s+not|never|no\s+need|not\s+to|without\s+(?:any\s+)?(?:\p{L}+ing|edits?|changes?))[\s\S]*$/iu;
 const EDIT_QUESTION =
-  /^(?:(?:а|и|моля|please)\s+)*(?:как(?:во|ви|ъв|ва)?|кой|коя|кое|кои|къде|кога|защо|колко|дали|опиши|прочети|преведи|what|who|where|when|why|which|how|describe|read|translate|should|is|are|does|do|did|will|(?:can|could)\s+i)(?!\p{L})/iu;
+  /^(?:(?:а|и|моля|please)\s+)*(?:как(?:во|ви|ъв|ва)?|кой|коя|кое|кои|къде|кога|защо|колко|дали|опиши|прочети|преведи|what|who|where|when|why|which|how|describe|read|translate|should|is|are|does|do|did|will|might|may|would(?!\s+you)|could(?!\s+(?:you|we))|can\s+i|could\s+i)(?!\p{L})/iu;
 // „Подобри ли се?“ asks; „Можеш ли да…“ requests.
 const EDIT_YES_NO = /(?<!\p{L})ли(?!\p{L})/iu;
 const EDIT_POLITE = /(?<!\p{L})(?:може(?:ш|те)?|бихте|би)(?!\p{L})/iu;
@@ -197,12 +212,38 @@ function asksToEdit(part) {
   return EDIT_SEEN.test(part) || (EDIT_IT.test(part) && !/(?<!\p{L})(?:изтрий|изтриеш|delete)(?!\p{L})/iu.test(part)) || (change && EDIT_TEXT.test(part) && EDIT_ON_PHOTO.test(part));
 }
 
+// An order is an imperative or a polite request. A part with a condition („if…“,
+// „ако…“) is a supposition, and a sentence that ends in „?“ asks something
+// unless it is worded as a request. When in doubt the photo is only read.
+const EDIT_POLITE_IF = /(?<!\p{L})(?:if\s+(?:you\s+(?:can|could|like)|possible)|ако\s+(?:може(?:ш|те)?|обичаш|е\s+възможно))(?=\s*(?:[,.;!?]|$))/giu;
+const EDIT_SUPPOSED = /(?<!\p{L})(?:(?<!as\s)(?<!even\s)if|unless|ако|щеше)(?!\p{L})/iu;
+const EDIT_REQUEST = /(?<!\p{L})(?:(?:can|could|will|would)\s+(?:you|we)|please|pls|моля|(?:можеш|можете|може|бихте|би)\s+ли)(?!\p{L})/iu;
+const EDIT_CONTRAST = /(\s(?:но|а|обаче|but|however|instead)\s)/iu;
+
+// The message without its suppositions and its questions.
+function withoutSuppositions(text) {
+  return (text.replace(EDIT_POLITE_IF, " ").match(/[^.!?\n]+[.!?]*|[.!?\n]+/gu) || [])
+    .map((sentence) => {
+      const parts = sentence.split(EDIT_CONTRAST);
+      return parts
+        .map((part, index) => {
+          if (index % 2) return part;
+          const asked = index === parts.length - 1 && part.includes("?") && !EDIT_REQUEST.test(part);
+          return asked || EDIT_SUPPOSED.test(part) ? "." : part;
+        })
+        .join("");
+    })
+    .join(" ");
+}
+
 export function isImageEditRequest(message) {
   if (typeof message !== "string") return false;
-  return message
-    .replace(EDIT_QUOTED, " ")
+  const quoted = withoutSuppositions(message.replace(EDIT_QUOTED, " "));
+  const ordered = quoted.replace(EDIT_ADVICE, " ");
+  return ordered
     .split(EDIT_PART)
-    .some((part) => asksToEdit(part.replace(EDIT_REFUSED, " ").trim()));
+    .map((part) => part.replace(EDIT_REFUSED, " ").trim())
+    .some((part) => !(ordered !== quoted && EDIT_OWN_WISH.test(part)) && asksToEdit(part));
 }
 
 const DIRECT_VIDEO_OR_CAMPAIGN_PATTERN =

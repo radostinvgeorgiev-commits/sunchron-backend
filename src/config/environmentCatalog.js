@@ -75,7 +75,7 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
     general(
       "CLAUDE_AGENT_REVIEWER_GITHUB_ID",
       "AI ядро",
-      "Числов номер на отделния GitHub акаунт, чийто преглед на PR се приема за независим; без него няма доверен проверяващ.",
+      "Числов номер на одобрения в кода GitHub проверяващ (Copilot: 175728472); без него няма доверен проверяващ.",
     ),
     secret(
       "OPENAI_API_KEY",

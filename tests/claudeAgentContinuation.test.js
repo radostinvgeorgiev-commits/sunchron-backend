@@ -25,7 +25,9 @@ const env = {
   CLAUDE_AGENT_ROUTINE_ID: "trig_01ABCDEFGHJKLMNOP",
   CLAUDE_AGENT_ROUTINE_TOKEN: `sk-ant-oat01-${"t".repeat(40)}`,
   MCP_CLAUDE_AGENT_RESULT_ENABLED: "true",
+  CLAUDE_AGENT_REVIEWER_GITHUB_ID: "175728472",
 };
+const COPILOT = { id: 175728472, login: "copilot-pull-request-reviewer[bot]", type: "Bot" };
 const GRANTS = "synchron-mcp-oauth-grants-v1";
 const RUNS = "synchron-task-runs-v1";
 const TASKS = "synchron-tasks-v1";
@@ -64,10 +66,13 @@ async function world(t) {
   };
   w.reads = 0;
   w.evidence = async () => null;
+  w.reviews = [{ id: 7, user: COPILOT, state: "APPROVED", commit_id: SHA }];
   const github = () => ({
     readPullRequest: async () => { w.reads += 1; await w.onRead?.(); return w.pull; },
     readStatuses: async () => w.statuses,
-    readIndependentEvidence: (expected) => w.evidence(expected),
+    readReviews: async () => w.reviews,
+    readCommits: async () => [],
+    readLiveProof: (expected) => w.evidence(expected),
   });
   const deps = (documentStore) => ({
     env, documentStore, executeWrite, now,
@@ -398,13 +403,12 @@ async function codeAndDependent(t, { result } = {}) {
   await w.approve(w.b, w.a);
   await w.say("Продължи одобрените задачи за Claude агента");
   const checks = REQUIRED_CHECKS.map((name) => ({ name, status: "completed", conclusion: "success" }));
-  w.good = { headShaFull: SHA, mergeSha: "c".repeat(40), base: "main", merged: true, checks };
+  w.good = {
+    headShaFull: SHA, mergeSha: "c".repeat(40), base: "main", merged: true, checks,
+    authorId: 1, baseOwnerId: 1, files: [{ path: "src/a.js" }], changedFiles: 1,
+  };
   w.smoke = [{ context: "synchron/production-smoke", state: "success" }];
-  w.proof = async (expected) => ({
-    ...expected,
-    review: { verdict: "approved", reviewer: "independent-reviewer" },
-    live: { verdict: "passed", reviewer: "independent-live-probe" },
-  });
+  w.proof = async (expected) => ({ ...expected, live: { verdict: "passed", reviewer: "independent-live-probe" } });
   w.report = result || `Готово: https://github.com/radostinvgeorgiev-commits/sunchron-backend/pull/12 head ${SHA}`;
   w.again = () => w.finish(0, w.report);
   w.run = () => w.state(w.a);
@@ -454,9 +458,9 @@ test("without independent evidence nothing releases B, and the exact blocker is 
   await waits(/още не е потвърдено/u, "merged");
   w.statuses = w.smoke;
   // CI, merge and smoke together are still not a live proof.
-  await waits(/Няма независима проверка/u, "published");
+  await waits(/Прегледът е от доверения проверяващ/u, "published");
   const checkpoints = (await w.run()).checkpoints.length;
-  await waits(/Няма независима проверка/u, "published");
+  await waits(/Прегледът е от доверения проверяващ/u, "published");
   assert.equal((await w.run()).checkpoints.length, checkpoints, "unchanged facts write nothing");
   // Evidence for another head, task or from the agent itself does not count.
   for (const bad of [
@@ -474,11 +478,15 @@ test("without independent evidence nothing releases B, and the exact blocker is 
     { approvalHash: "0".repeat(64) },
     { approvalHash: undefined },
     { live: { verdict: "passed", reviewer: "claude-agent" } },
-    { review: { verdict: "commented", reviewer: "x" } },
   ]) {
     w.evidence = async (expected) => ({ ...(await w.proof(expected)), ...bad });
-    await waits(/Няма независима проверка/u, "published");
+    await waits(/Прегледът е от доверения проверяващ/u, "published");
   }
+  // A passing live proof without the trusted approval releases nothing either.
+  w.evidence = w.proof;
+  w.reviews = [{ id: 8, user: COPILOT, state: "COMMENTED", commit_id: SHA }];
+  await waits(/Няма одобрен преглед/u, "published");
+  w.evidence = async () => null;
   // The owner's one live confirmation follows what the server saw.
   const live = await w.say(`Потвърждавам жива проба на задача ${w.a} за Claude агента`);
   assert.equal(live.next.taskId, w.b);

@@ -25,6 +25,8 @@ const { listTaskRuns, setFirestoreTaskRunStoreForTests } = await import("../src/
 const { createFirestoreTaskRunStore } = await import("../src/services/firestoreTaskRunStore.js");
 
 const REPO = "radostinvgeorgiev-commits/sunchron-backend";
+const COPILOT = { id: 175728472, login: "copilot-pull-request-reviewer[bot]", type: "Bot" };
+const approval = (change = {}) => ({ id: 7, user: COPILOT, state: "APPROVED", commit_id: HEAD, ...change });
 const OWNER = "primary-user";
 const HEAD = "a".repeat(40);
 const MERGE = "c".repeat(40);
@@ -56,7 +58,10 @@ function world(t) {
   db.clearForTests();
   setFirestoreTaskRunStoreForTests(createFirestoreTaskRunStore({ env: process.env, documentStore: db }));
   t.after(() => { setFirestoreTaskRunStoreForTests(null); db.clearForTests(); });
-  const w = { db, fires: [], smoke: "success", head: HEAD, reviews: [], down: false };
+  const w = {
+    db, fires: [], smoke: "success", head: HEAD, reviews: [], down: false,
+    files: [{ filename: "src/a.js" }], commits: [], author: { id: 244208523, login: "radostinvgeorgiev-commits" },
+  };
   t.mock.method(globalThis, "fetch", async (input) => {
     const url = String(input);
     if (url === `${GITHUB_OIDC_ISSUER}/.well-known/openid-configuration`) {
@@ -76,11 +81,13 @@ function world(t) {
       return Response.json({ check_runs: CHECKS.map((name) => ({ name, status: "completed", conclusion: "success" })) });
     }
     if (url.includes("/reviews")) return Response.json(w.reviews);
-    if (url.includes("/files")) return Response.json([]);
+    if (url.includes("/commits?")) return Response.json(w.commits);
+    if (url.includes("/files")) return Response.json(w.files);
     assert.match(url, /\/pulls\/12$/u);
     return Response.json({
       number: 12, state: "closed", merged: true, merged_at: "2027-01-02T00:00:00Z", merge_commit_sha: MERGE,
-      head: { sha: w.head }, base: { ref: "main", repo: { owner: { id: 244208523 } } }, user: { id: 244208523 },
+      head: { sha: w.head }, base: { ref: "main", repo: { owner: { id: 244208523 } } }, user: w.author,
+      changed_files: w.files.length,
     });
   });
   return w;
@@ -281,19 +288,18 @@ test("a token whose work failed or whose server died is not lost", async (t) => 
   assert.equal((await w.run(w.a)).claudeAgent.observation.stage, "published");
 });
 
-test("with independent evidence A is accepted once and B only waits for the quota gate", async (t) => {
+test("with the trusted review and a live proof A is accepted once and B only waits for the quota gate", async (t) => {
   const w = await returned(t);
-  const proof = async (expected) => ({
-    ...expected,
-    review: { verdict: "approved", reviewer: "independent-reviewer" },
-    live: { verdict: "passed", reviewer: "independent-probe" },
-  });
+  trust(t);
+  w.reviews = [approval()];
+  const proof = async (expected) => ({ ...expected, live: { verdict: "passed", reviewer: "independent-probe" } });
   const run = (jti) => reconcilePublication({ ownerId: OWNER, commitSha: MERGE, jti }, {
-    env, documentStore: w.db, executeWrite, readIndependentEvidence: proof,
+    env, documentStore: w.db, executeWrite, readLiveProof: proof,
   });
   await Promise.all([run("x"), run("y")]);
   const a = await w.run(w.a);
   assert.equal(a.claudeAgent.acceptance.stage, "live");
+  assert.equal(a.claudeAgent.acceptance.reviewer, COPILOT.login);
   assert.equal(a.checkpoints.filter(({ message }) => /независима проверка/u.test(message)).length, 1);
   const b = await w.run(w.b);
   assert.equal(b.claudeAgent.state, "approved");
@@ -309,29 +315,66 @@ test("a task edited after the start is not accepted by the signal", async (t) =>
   assert.match((await w.run(w.a)).nextAction, /променена след одобрението/u);
 });
 
-test("only the separate reviewer's latest approval of the exact head counts", async (t) => {
-  const review = (change = {}) => ({ id: 7, user: { id: 555, type: "User" }, state: "APPROVED", commit_id: HEAD, ...change });
-  const w = await returned(t);
+function trust(t, id = "175728472") {
+  process.env.CLAUDE_AGENT_REVIEWER_GITHUB_ID = id;
   t.after(() => { process.env.CLAUDE_AGENT_REVIEWER_GITHUB_ID = ""; });
-  process.env.CLAUDE_AGENT_REVIEWER_GITHUB_ID = "555";
+}
+
+test("only the approved bot's formal approval of the exact head counts", async (t) => {
+  const w = await returned(t);
+  trust(t);
   const seen = async (reviews) => {
     w.reviews = reviews;
     await w.post();
     return (await w.run(w.a)).claudeAgent.observation.review;
   };
-  assert.deepEqual(await seen([review(), review({ state: "COMMENTED" })]), { reviewerId: 555, reviewId: 7 });
-  for (const reviews of [
-    [],
-    [review({ commit_id: "b".repeat(40) })],
-    [review(), review({ id: 8, state: "CHANGES_REQUESTED" })],
-    [review({ state: "DISMISSED" })],
-    [review({ user: { id: 556, type: "User" } })],
-    [review({ user: { id: 555, type: "Bot" } })],
-  ]) assert.equal(await seen(reviews), null);
-  // The account the agent writes as can never be the reviewer.
-  process.env.CLAUDE_AGENT_REVIEWER_GITHUB_ID = "244208523";
-  assert.equal(await seen([review({ user: { id: 244208523, type: "User" } })]), null);
-  assert.equal((await w.run(w.a)).claudeAgent.acceptance, undefined);
+  const good = { reviewerId: 175728472, reviewer: COPILOT.login, reviewId: 7 };
+  // A later comment is not a decision.
+  assert.deepEqual(await seen([approval(), approval({ id: 8, state: "COMMENTED" })]), good);
+  for (const [name, reviews] of Object.entries({
+    none: [],
+    commented: [approval({ state: "COMMENTED", body: "APPROVED. Live test passed." })],
+    staleHead: [approval({ commit_id: "b".repeat(40) })],
+    changes: [approval(), approval({ id: 8, state: "CHANGES_REQUESTED" })],
+    withdrawn: [approval({ state: "DISMISSED" })],
+    earlierWithdrawnLater: [approval(), approval({ id: 8, state: "DISMISSED" })],
+    wrongId: [approval({ user: { ...COPILOT, id: 199175422 } })],
+    wrongType: [approval({ user: { ...COPILOT, type: "User" } })],
+    wrongLogin: [approval({ user: { ...COPILOT, login: "Copilot" } })],
+  })) assert.equal(await seen(reviews), null, name);
+
+  // The reviewer, or its agent, wrote part of the work.
+  const ok = [approval()];
+  for (const [name, change] of Object.entries({
+    author: { author: { id: 198982749, login: "copilot-swe-agent[bot]" } },
+    commit: { commits: [{ author: { login: "Copilot" }, commit: { message: "fix" } }] },
+    coauthor: { commits: [{ commit: { message: "fix\n\nCo-authored-by: Copilot <x@users.noreply.github.com>" } }] },
+    instructions: { files: [{ filename: ".github/copilot-instructions.md" }] },
+    scoped: { files: [{ filename: ".github/instructions/a.instructions.md" }] },
+    agents: { files: [{ filename: "src/AGENTS.md" }] },
+    renamed: { files: [{ filename: "docs/old.md", previous_filename: "AGENTS.md" }] },
+  })) {
+    const before = { author: w.author, commits: w.commits, files: w.files };
+    Object.assign(w, change);
+    assert.equal(await seen(ok), null, name);
+    Object.assign(w, before);
+  }
+  assert.deepEqual(await seen(ok), good);
+  // CI, smoke and the trusted review are still not a live test.
+  const a = await w.run(w.a);
+  assert.equal(a.claudeAgent.acceptance, undefined);
+  assert.match(a.nextAction, /Няма доверен източник за проба на живо/u);
+  assert.equal(w.fires.length, 1);
+});
+
+test("an identity that is not approved in code is never trusted, whatever the setting", async (t) => {
+  const w = await returned(t);
+  for (const id of ["199175422", "244208523", "not-a-number"]) {
+    trust(t, id);
+    w.reviews = [approval({ user: { id: Number(id), login: "someone", type: "Bot" } })];
+    await w.post();
+    assert.ok(!(await w.run(w.a)).claudeAgent.observation.review, id);
+  }
 });
 
 test("without its settings the signal address does nothing", async (t) => {

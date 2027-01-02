@@ -388,6 +388,26 @@ export async function listPullRequestReviews(
   throw new GitHubServiceError("Прегледите са твърде много за проверка.", 502, "GITHUB_REVIEWS_TOO_MANY");
 }
 
+// Every commit of one pull request; GitHub lists at most 250.
+export async function listPullRequestCommits(
+  number,
+  repository = configuredRepository(),
+  readOptions = {},
+) {
+  assertAllowedRepository(repository);
+  const commits = [];
+  for (let page = 1; page <= 3; page += 1) {
+    const rows = await githubRequest(
+      `/repos/${repository}/pulls/${Number(number)}/commits?per_page=100&page=${page}`,
+      {},
+      readOptions,
+    );
+    commits.push(...rows);
+    if (rows.length < 100 && commits.length < 250) return commits;
+  }
+  throw new GitHubServiceError("Commit-ите са твърде много за проверка.", 502, "GITHUB_COMMITS_TOO_MANY");
+}
+
 // The latest status of each context on one commit.
 export async function getCommitStatuses(
   sha,
@@ -438,6 +458,7 @@ export async function getPullRequestDetails(
     headShaFull: headSha.toLowerCase(),
     mergeSha: data.merged_at ? data.merge_commit_sha || null : null,
     authorId: data.user?.id ?? null,
+    authorLogin: data.user?.login ?? null,
     baseOwnerId: data.base?.repo?.owner?.id ?? null,
     url: data.html_url,
     additions: data.additions || 0,

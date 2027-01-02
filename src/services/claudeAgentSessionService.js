@@ -20,6 +20,7 @@ import {
   getCommitStatuses,
   getConfiguredRepository,
   getPullRequestDetails,
+  listPullRequestCommits,
   listPullRequestReviews,
 } from "./githubService.js";
 import {
@@ -774,45 +775,68 @@ function receiptLink(result) {
   return pulls.size === 1 && shas.length ? { pull: [...pulls][0], shas } : null;
 }
 
-// Production has no such source: pull requests, merges and reviews of this
-// repository come from one GitHub account, so nothing there is independent.
-async function noIndependentEvidence() {
+// A live proof of one exact task has no trusted machine source yet: the
+// registry has only general health checks, which do not test what a task asked
+// for. The owner's „Потвърждавам жива проба“ is the one way.
+async function noLiveProof() {
   return null;
 }
 
-// Evidence counts only when it names every identity of what was observed
+// A live proof counts only when it names every identity of what was observed
 // (repository, owner, task, run, pull request, head, merge commit and approved
-// version) exactly, with both verdicts, from someone other than the agent. A
-// value that is missing on either side is a refusal.
-function independentlyProven(evidence, expected) {
+// version) exactly, passed, by someone other than the agent and the reviewer.
+// A value that is missing on either side is a refusal.
+function liveProven(evidence, expected) {
   const known = (value) => (typeof value === "string" && value !== "") || Number.isInteger(value);
-  const passed = (part, verdict) =>
-    part?.verdict === verdict && typeof part.reviewer === "string" && part.reviewer.trim() !== "" && part.reviewer !== SOURCE;
+  const who = evidence?.live?.reviewer;
   return Boolean(
     evidence &&
       Object.entries(expected).every(([key, value]) => known(value) && evidence[key] === value) &&
-      passed(evidence.review, "approved") &&
-      passed(evidence.live, "passed"),
+      evidence.live?.verdict === "passed" &&
+      typeof who === "string" && who.trim() !== "" && who !== SOURCE,
   );
 }
 
-// A review by the one separately configured GitHub account, for exactly this
-// head. That account may not be the author of the pull request or the owner of
-// the repository, which is whom the agent writes as. Its latest decision
-// counts. Unset: there is no trusted reviewer.
-async function trustedReview(pull, { env, readReviews }) {
+// Reviewer identities the owner approved, as GitHub's API names them. One of
+// them counts only when its numeric id is also configured.
+export const TRUSTED_REVIEWERS = Object.freeze({
+  175728472: Object.freeze({ login: "copilot-pull-request-reviewer[bot]", type: "Bot" }),
+});
+
+// Files that tell the reviewer how to judge. A pull request that changes them
+// could instruct its own reviewer.
+const REVIEWER_INSTRUCTIONS =
+  /^(?:\.github\/(?:copilot-instructions\.md|instructions\/|skills\/|agents\/)|(?:.*\/)?(?:AGENTS|CLAUDE)\.md$)/iu;
+const EXECUTOR = /copilot/iu;
+
+// A formal approval of exactly this head by the approved reviewer. It does not
+// count when that account wrote any of the work, when the repository's owner
+// (whom the Claude agent writes as) is the account, or when the pull request
+// changes the reviewer's instructions. Its latest decision counts; comments
+// are not decisions, and a dismissed one leaves no approval.
+async function trustedReview(pull, { env, readReviews, readCommits }) {
   const reviewerId = Number(env.CLAUDE_AGENT_REVIEWER_GITHUB_ID || 0);
-  if (!Number.isInteger(reviewerId) || reviewerId <= 0) return undefined;
-  if (!pull.authorId || !pull.baseOwnerId || [pull.authorId, pull.baseOwnerId].includes(reviewerId)) return null;
+  if (!reviewerId) return undefined;
+  const reviewer = TRUSTED_REVIEWERS[reviewerId];
+  if (!reviewer || !pull.authorId || !pull.baseOwnerId || [pull.authorId, pull.baseOwnerId].includes(reviewerId)) return null;
+  if (!Array.isArray(pull.files) || pull.files.length < pull.changedFiles) return null;
+  if (pull.files.some(({ path, previousPath }) => [path, previousPath].some((name) => name && REVIEWER_INSTRUCTIONS.test(name)))) {
+    return null;
+  }
+  const wrote = (commit) =>
+    [commit.author?.login, commit.committer?.login].some((login) => EXECUTOR.test(login || "")) ||
+    /co-authored-by:[^\n]*copilot/iu.test(commit.commit?.message || "");
+  if (EXECUTOR.test(pull.authorLogin || "") || (await readCommits(pull.number)).some(wrote)) return null;
   const latest = (await readReviews(pull.number))
-    .filter((review) => review.user?.id === reviewerId && review.user.type === "User" && review.state !== "COMMENTED")
+    .filter(({ user, state }) => user?.id === reviewerId && state !== "COMMENTED" && state !== "PENDING")
     .at(-1);
-  return latest?.state === "APPROVED" && latest.commit_id === pull.headShaFull
-    ? { reviewerId, reviewId: latest.id }
+  return latest?.state === "APPROVED" && latest.commit_id === pull.headShaFull &&
+    latest.user.type === reviewer.type && latest.user.login === reviewer.login
+    ? { reviewerId, reviewer: reviewer.login, reviewId: latest.id }
     : null;
 }
 
-async function observe({ run, task, readPullRequest, readStatuses, readReviews, env }) {
+async function observe({ run, task, readPullRequest, readStatuses, readReviews, readCommits, env }) {
   const agent = run.data.claudeAgent;
   const waiting = (blocker, extra = {}) => ({ stage: "waiting", ...extra, blocker });
   if (resultIsStale(agent, task.data)) {
@@ -832,7 +856,7 @@ async function observe({ run, task, readPullRequest, readStatuses, readReviews, 
   if (!requiredChecksGreen(pull.checks)) return waiting(`Задължителните CI проверки на PR #${link.pull} не са всички успешни.`, seen);
   if (!pull.merged || pull.base !== "main") return waiting(`PR #${link.pull} още не е слят в main.`, seen);
   const published = await isPublished(pull.mergeSha, readStatuses);
-  const review = await trustedReview({ ...pull, number: link.pull }, { env, readReviews });
+  const review = await trustedReview({ ...pull, number: link.pull }, { env, readReviews, readCommits });
   const missing = {
     undefined: "Няма независима проверка на прегледа и на работата на живо за точно тази задача. Потвърди живата проба.",
     null: "Няма одобрен преглед от доверения проверяващ за точно този head. Няма и доверен източник за проба на живо.",
@@ -850,7 +874,8 @@ async function reconcileRun(stores, context, { runId, taskId }) {
   const {
     ownerId, now, env, readPullRequest, readStatuses,
     readReviews = (number) => listPullRequestReviews(number),
-    readIndependentEvidence = noIndependentEvidence,
+    readCommits = (number) => listPullRequestCommits(number),
+    readLiveProof = noLiveProof,
   } = context;
   const run = await stores.run(ownerId, taskId, runId);
   const agent = run?.data.claudeAgent;
@@ -858,20 +883,21 @@ async function reconcileRun(stores, context, { runId, taskId }) {
   if (agent?.state !== "completed" || !agent.approvalHash || SATISFYING_STAGES.has(agent.acceptance?.stage)) return null;
   const task = await ownTask(stores, ownerId, taskId);
   if (!task || ["completed", "cancelled", "blocked"].includes(task.data.status)) return null;
-  const observation = await observe({ run, task, readPullRequest, readStatuses, readReviews, env });
+  const observation = await observe({ run, task, readPullRequest, readStatuses, readReviews, readCommits, env });
   let acceptance;
-  if (observation.stage === "published") {
+  // Both halves: the trusted review read from GitHub and a live proof.
+  if (observation.stage === "published" && observation.review) {
     const expected = {
       repository: getConfiguredRepository(), ownerId, taskId, runId, pull: observation.pull,
       headSha: observation.headSha, mergeSha: observation.mergeSha, approvalHash: agent.approvalHash,
     };
-    const evidence = await readIndependentEvidence(expected);
-    if (independentlyProven(evidence, expected)) {
+    const evidence = await readLiveProof(expected);
+    if (liveProven(evidence, expected)) {
       acceptance = {
         stage: "live", by: "independent-evidence", at: new Date(now()).toISOString(),
         pull: observation.pull, headSha: observation.headSha, mergeSha: observation.mergeSha,
         taskHash: observation.taskHash,
-        reviewer: evidence.review.reviewer, liveReviewer: evidence.live.reviewer,
+        reviewer: observation.review.reviewer, reviewId: observation.review.reviewId, liveReviewer: evidence.live.reviewer,
       };
       observation.blocker = null;
     }
@@ -1086,7 +1112,8 @@ export async function reconcilePublication(
     readPullRequest = (number) => getPullRequestDetails(number),
     readStatuses = (sha) => getCommitStatuses(sha),
     readReviews,
-    readIndependentEvidence,
+    readCommits,
+    readLiveProof,
     quotaGate,
   } = {},
 ) {
@@ -1102,7 +1129,7 @@ export async function reconcilePublication(
     if (await isPublished(commitSha, readStatuses).catch(() => false)) {
       const next = await advanceSafely(stores, {
         ownerId, env, fetchImpl, now, executeWrite, readPullRequest, readStatuses, readReviews,
-        readIndependentEvidence, quotaGate,
+        readCommits, readLiveProof, quotaGate,
       });
       finished = !next.observed.some(({ failed }) => failed);
     }
@@ -1490,7 +1517,9 @@ export async function dispatchClaudeAgentTask(
     readPullRequest = (number) => getPullRequestDetails(number),
     readStatuses = (sha) => getCommitStatuses(sha),
     quotaGate,
-    readIndependentEvidence,
+    readReviews,
+    readCommits,
+    readLiveProof,
   } = {},
 ) {
   requireOwner(role, ownerId);
@@ -1505,7 +1534,7 @@ export async function dispatchClaudeAgentTask(
   if (intent.action) {
     return queueCommand(intent, {
       ownerId, sessionId, env, documentStore, executeWrite, now, fetchImpl, readPullRequest, readStatuses, quotaGate,
-      readIndependentEvidence,
+      readReviews, readCommits, readLiveProof,
     });
   }
   const config = configuration(env);
@@ -1745,7 +1774,9 @@ export async function completeClaudeAgentTask(
     quotaGate,
     readPullRequest = (number) => getPullRequestDetails(number),
     readStatuses = (sha) => getCommitStatuses(sha),
-    readIndependentEvidence,
+    readReviews,
+    readCommits,
+    readLiveProof,
   } = {},
 ) {
   const ownerId = identity?.memoryOwnerId;
@@ -1808,7 +1839,8 @@ export async function completeClaudeAgentTask(
   // that was missed; it cannot start the same one twice.
   const saved = async (value) => {
     await advanceSafely(stores, {
-      ownerId, env, fetchImpl, now, executeWrite, quotaGate, readPullRequest, readStatuses, readIndependentEvidence,
+      ownerId, env, fetchImpl, now, executeWrite, quotaGate, readPullRequest, readStatuses,
+      readReviews, readCommits, readLiveProof,
     });
     return value;
   };

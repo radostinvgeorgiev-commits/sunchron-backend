@@ -588,6 +588,13 @@ async function reserve(stores, { ownerId, taskId, sessionId, runId, now }) {
     if (current && !mayStartAgain(current)) return { row: current, won: false };
     const busy = (await activeHolders(stores, slot)).filter((holder) => holder.runId !== runId);
     if (busy.length) {
+      if ((await stores.runById(busy[0].runId))?.data.claudeAgent.state === "sending") {
+        throw new ClaudeAgentError(
+          `Не пускам втора сесия: задача ${busy[0].taskId} още се изпраща. ${SEND_IN_FLIGHT}`,
+          409,
+          "CLAUDE_AGENT_BUSY",
+        );
+      }
       throw new ClaudeAgentError(
         `Claude още работи по задача ${busy[0].taskId}. Не пускам втора сесия. Изчакай резултата или спри сесията в https://claude.ai/code и напиши „Потвърждавам, че сесията по задача ${busy[0].taskId} за Claude агента е спряна“.`,
         409,
@@ -1473,14 +1480,23 @@ async function acceptTask(stores, { ownerId, intent, now, readPullRequest, readS
   return receiptFor({ id: run.id, data }, { action, acceptance });
 }
 
+// Said wherever a run is still "sending": why it cannot be freed and what ends it.
+const SEND_IN_FLIGHT =
+  "Заявката към Claude се изпраща и още няма определен отговор: тя може тепърва да стигне. Затова задачата не се освобождава. Отговорът идва до половин минута. Ако сървърът е спрял по средата, няма как да се докаже какво е изпратено: задачата остава заета, докато сесията върне резултат, и втора не пускам.";
+
 // The owner's separate statement that the session at Claude is stopped. Only
 // this, a result or a definite refusal ends a turn after a start was sent. It
-// also kills the old ticket.
+// also kills the old ticket. It says nothing about a request still on its way,
+// so it is not accepted while one is: no time limit changes that.
 async function releaseTask(stores, { ownerId, intent, now }) {
   const { taskId } = intent;
   const run = await stores.run(ownerId, taskId);
   if (!run || !holdsTurn({ data: { ...run.data, status: "running" } })) {
     throw refusal("По тази задача няма сесия, която да държи реда. Не променям нищо.", "CLAUDE_AGENT_NOTHING_TO_RELEASE");
+  }
+  // The same write is conditional, so the sender's fence and this cannot both win.
+  if (run.data.claudeAgent.state === "sending") {
+    throw refusal(SEND_IN_FLIGHT, "CLAUDE_AGENT_SEND_IN_FLIGHT");
   }
   const at = new Date(now()).toISOString();
   const data = withCheckpoint(run.data, {
@@ -1692,7 +1708,9 @@ export function formatClaudeAgentDispatch(receipt) {
         : `Вече има старт на Claude по „${receipt.taskTitle}“, но още не е потвърдено дали сесията е тръгнала. Не пускам втора.`,
       task,
       ...session,
-      `Внимание: „Освободи“ при изпълнението не спира сесията в Claude и не освобождава задачата за нов старт. Първо спри сесията в https://claude.ai/code , после напиши „Потвърждавам, че сесията по задача ${receipt.taskId} за Claude агента е спряна“.`,
+      receipt.state === "sending"
+        ? SEND_IN_FLIGHT
+        : `Внимание: „Освободи“ при изпълнението не спира сесията в Claude и не освобождава задачата за нов старт. Първо спри сесията в https://claude.ai/code , после напиши „Потвърждавам, че сесията по задача ${receipt.taskId} за Claude агента е спряна“.`,
     ].join("\n");
   }
   return [
@@ -1719,6 +1737,7 @@ const ENGLISH_FAILURES = {
   CLAUDE_AGENT_BUSY: "Claude is still working on another task, so no second session was started.",
   CLAUDE_AGENT_DEPENDENCY_WAITING: "The task was approved to wait for tasks that are not accepted yet. It was not started.",
   CLAUDE_AGENT_STOPPED_BEFORE_START: "The run was stopped or could not be checked before the start. Claude was not started.",
+  CLAUDE_AGENT_SEND_IN_FLIGHT: "The request to Claude is being sent and has no definite answer yet, so the task is not released. If the server stopped midway, it stays held until the session returns a result.",
   CLAUDE_AGENT_WATCH_FULL: "Too many started tasks still await acceptance. Accept or close one before the next start.",
   CLAUDE_AGENT_PLAN_UNKNOWN: "There is no such acceptance check. Nothing was approved.",
   CLAUDE_AGENT_PAUSED: "The approved task is paused. Resume it or approve it again before it can start.",

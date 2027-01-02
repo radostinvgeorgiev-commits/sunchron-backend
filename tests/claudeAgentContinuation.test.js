@@ -53,6 +53,7 @@ async function world(t) {
   t.after(() => setFirestoreTaskRunStoreForTests(null));
   let clock = Date.parse("2026-12-31T01:00:00Z");
   const now = () => (clock += 1_000);
+  const later = (ms) => { clock += ms; };
   await db.set(GRANTS, identity.grantId, {
     ...identity,
     subject: identity.id,
@@ -61,7 +62,7 @@ async function world(t) {
   });
   const calls = [];
   // The machinery is tested with an open quota gate; production has none.
-  const w = { db, client, calls, pull: null, answer: null, statuses: [], gate: async () => ({ allowed: true }) };
+  const w = { later, db, client, calls, pull: null, answer: null, statuses: [], gate: async () => ({ allowed: true }) };
   // The live site as the server's own check reads it.
   w.site = { commit: "c".repeat(40), metadata: {
     resource: "https://novariumai.com/mcp", authorization_servers: ["https://novariumai.com"],
@@ -901,7 +902,10 @@ test("review r1: a dependency counts only for its present task and approval", as
 
 test("review r2: a release, stop or pause after a lost sending write sends nothing", async (t) => {
   const halts = {
-    release: async (w, a, runId) => { await cancelTaskRun({ ownerId, runId }); await w.say(releaseText(a)); },
+    release: async (w, a, runId) => {
+      await cancelTaskRun({ ownerId, runId });
+      await assert.rejects(w.say(releaseText(a)), { code: "CLAUDE_AGENT_SEND_IN_FLIGHT" });
+    },
     pause: async (w, a, runId) => pauseTaskRun({ ownerId, runId, reason: "Стой" }),
     stop: async (w, a, runId) => cancelTaskRun({ ownerId, runId }),
     nothing: async () => {},
@@ -977,4 +981,105 @@ test("review r7: more than 1000 signal records never hide the person's runs", as
   assert.equal(await clearTaskRuns(ownerId), 1);
   assert.equal((await w.db.queryEqual(RUNS, "mode", "claude-agent-signal", 2_000)).length, 0);
   assert.equal((await w.db.queryEqual(RUNS, "mode", "claude-agent-slot")).length, 0);
+});
+
+// While a start is on its way the task cannot be freed and nothing else starts.
+async function stillHeld(w, a, b) {
+  await assert.rejects(w.say(releaseText(a)), { code: "CLAUDE_AGENT_SEND_IN_FLIGHT" });
+  await assert.rejects(w.say(`Възложи задача ${b} на Claude агента`), {
+    code: "CLAUDE_AGENT_BUSY",
+    message: /още се изпраща/u,
+  });
+}
+
+test("review r2: a saved and acknowledged sending cannot be released before the request leaves", async (t) => {
+  const w = await world(t);
+  const [a, b] = [await w.task("А"), await w.task("Б")];
+  let checked = false;
+  // The write succeeds and answers; the request has not been made yet.
+  const store = { ...w.db, commitOperations: async (operations) => {
+    await w.db.commitOperations(operations);
+    const sending = operations.find((item) => item.data?.claudeAgent?.state === "sending");
+    if (sending && !checked) {
+      checked = true;
+      assert.equal(w.calls.length, 0);
+      await stillHeld(w, a, b);
+      // Even a local stop does not open the way.
+      await cancelTaskRun({ ownerId, runId: sending.id });
+      await stillHeld(w, a, b);
+    }
+  } };
+  await w.say(`Възложи задача ${a} на Claude агента`, store);
+  assert.equal(checked, true);
+  assert.equal(w.calls.length, 1);
+  // The answer is here: the documented release applies again.
+  assert.equal((await w.state(a)).claudeAgent.state, "started");
+  await w.say(releaseText(a));
+  await w.say(`Възложи задача ${b} на Claude агента`);
+  assert.equal(w.calls.length, 2);
+});
+
+test("review r2: a delayed request holds the turn until its answer is definite", async (t) => {
+  const answers = {
+    started: null,
+    uncertain: () => { throw Object.assign(new Error("late"), { name: "TimeoutError" }); },
+    refused: () => new Response("{}", { status: 401 }),
+  };
+  for (const [state, answer] of Object.entries(answers)) {
+    const w = await world(t);
+    const [a, b] = [await w.task("А"), await w.task("Б")];
+    const send = w.fetchImpl;
+    let entered;
+    let deliver;
+    const inFlight = new Promise((resolve) => { entered = resolve; });
+    const delayed = new Promise((resolve) => { deliver = resolve; });
+    w.fetchImpl = async (...args) => {
+      w.fetchImpl = send;
+      entered();
+      await delayed;
+      w.answer = answer;
+      return send(...args);
+    };
+    const start = w.say(`Възложи задача ${a} на Claude агента`).catch((error) => error);
+    await inFlight;
+    await stillHeld(w, a, b);
+    await cancelTaskRun({ ownerId, runId: (await w.state(a)).id });
+    await stillHeld(w, a, b);
+    assert.equal(w.calls.length, 0);
+    deliver();
+    await start;
+    w.answer = null;
+    assert.equal((await w.state(a)).claudeAgent.state, state);
+    // Started or unclear: only the owner's confirmation frees it. Refused: free.
+    if (state !== "refused") await w.say(releaseText(a));
+    await w.say(`Възложи задача ${b} на Claude агента`);
+    assert.equal(w.calls.length, 2, state);
+  }
+});
+
+test("review r2: a server that dies while sending leaves the task held; only a result ends it", async (t) => {
+  const w = await world(t);
+  const [a, b] = [await w.task("А"), await w.task("Б")];
+  const send = w.fetchImpl;
+  let entered;
+  const inFlight = new Promise((resolve) => { entered = resolve; });
+  // The request left and the server never learns the answer.
+  w.fetchImpl = (url, options) => {
+    w.fetchImpl = send;
+    w.calls.push(JSON.parse(options.body).text);
+    entered();
+    return new Promise(() => {});
+  };
+  w.say(`Възложи задача ${a} на Claude агента`);
+  await inFlight;
+  assert.equal((await w.state(a)).claudeAgent.state, "sending");
+  // No time limit frees it: a week later every command is refused the same way.
+  await stillHeld(w, a, b);
+  w.later(7 * 24 * 3_600_000);
+  await stillHeld(w, a, b);
+  assert.equal((await w.say(`Възложи задача ${a} на Claude агента`)).repeated, true);
+  assert.equal(w.calls.length, 1);
+  await w.finish(0);
+  await w.say(`Възложи задача ${b} на Claude агента`);
+  assert.equal(w.calls.length, 2);
 });

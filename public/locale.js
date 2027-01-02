@@ -10,6 +10,47 @@
   english.set("Действия за разговора", "Conversation actions");
   english.set("Хора", "People");
   english.set("Изтегли разговора", "Download conversation");
+  english.set("Свързани приложения", "Connected apps");
+  english.set("Инструменти и разрешения", "Tools and permissions");
+  english.set("Свързани AI асистенти", "Connected AI assistants");
+  english.set("Настройки на профила", "Account settings");
+  english.set("Календар", "Calendar");
+  english.set("Работно пространство на собственика", "Owner workspace");
+  english.set("Управлявай проектите", "Manage projects");
+  english.set("Работа и контролен център", "Work and control center");
+  english.set("Проекти и задачи", "Projects and tasks");
+  english.set("Връзки и разрешения", "Connections and permissions");
+  english.set("Аватар и настройки", "Avatar and settings");
+  english.set("Покажи деня ми", "Show my day");
+  english.set("Обнови задачите", "Refresh tasks");
+  english.set("Лични умения и резултати", "Personal skills and results");
+  english.set("Помощ и връзки", "Help and links");
+  english.set("Работа / Чат", "Work / Chat");
+  english.set("Провери връзките", "Check connections");
+  english.set("Зареждам…", "Loading…");
+  english.set("Зареждам задачите…", "Loading tasks…");
+  english.set("Не можах да прочета списъка", "Could not read the list");
+  english.set("Нищо за момента", "Nothing for now");
+  english.set("отворена", "open");
+  english.set("отворени", "open");
+  english.set("предстоящо", "upcoming");
+  english.set("предстоящи", "upcoming");
+  english.set("рутина", "routine");
+  english.set("рутини", "routines");
+  english.set("Фоновият работник е конфигуриран; изпълнението се доказва от резултатите.", "The background worker is configured; results verify execution.");
+  english.set("Фоновото изпълнение още не е конфигурирано.", "Background execution is not yet configured.");
+  english.set("Личните изпълними умения не са достъпни или още не са свързани.", "Personal executable skills are unavailable or not yet connected.");
+  english.set("Списъкът не можа да се зареди. Обнови или опитай отново.", "The list could not be loaded. Refresh or try again.");
+  english.set("Няма задачи в този списък.", "There are no tasks in this list.");
+  english.set("Текущи и чакащи", "Current and pending");
+  english.set("Насрочени", "Scheduled");
+  english.set("Завършени и спрени", "Completed and stopped");
+  english.set("AI задачи и резултати в „Проекти“", "AI tasks and results in Projects");
+  english.set("Агентът иска да отвори нещо вдясно", "The agent wants to open something on the right");
+  english.set("Агентът предлага да отвори вдясно:", "The agent suggests opening on the right:");
+  english.set("Не сега", "Not now");
+  english.set("Отвори проектите", "Open projects");
+  english.set("Отвори свързаните приложения", "Open connected apps");
   const shortcutPhrases = [
     ["Отвори общността", "Open the community"],
     ["Отвори чата с хора", "Open the people chat"],
@@ -60,24 +101,24 @@
   };
   // The new four-section navigation must not mix a Bulgarian label into an
   // otherwise translated rail, even for compact locale catalogs.
-  const navigationKeys = ["Chat", "My day", "People", "More", "Community"];
+  const navigationKeys = ["Chat", "My day", "People", "More", "Community", "Projects", "Account"];
   const navigationLabels = {
-    ar: ["الدردشة", "يومي", "الأشخاص", "المزيد", "المجتمع"],
-    de: ["Chat", "Mein Tag", "Personen", "Mehr", "Gemeinschaft"],
-    el: ["Συνομιλία", "Η μέρα μου", "Άνθρωποι", "Περισσότερα", "Κοινότητα"],
-    es: ["Chat", "Mi día", "Personas", "Más", "Comunidad"],
-    fr: ["Chat", "Ma journée", "Personnes", "Plus", "Communauté"],
-    hi: ["चैट", "मेरा दिन", "लोग", "और", "समुदाय"],
-    it: ["Chat", "La mia giornata", "Persone", "Altro", "Comunità"],
-    nl: ["Chat", "Mijn dag", "Mensen", "Meer", "Gemeenschap"],
-    pl: ["Czat", "Mój dzień", "Ludzie", "Więcej", "Społeczność"],
-    pt: ["Chat", "Meu dia", "Pessoas", "Mais", "Comunidade"],
-    ro: ["Chat", "Ziua mea", "Persoane", "Mai multe", "Comunitate"],
-    sr: ["Чет", "Мој дан", "Људи", "Више", "Заједница"],
-    tr: ["Sohbet", "Günüm", "Kişiler", "Daha fazla", "Topluluk"],
-    uk: ["Чат", "Мій день", "Люди", "Більше", "Спільнота"],
-    ur: ["چیٹ", "میرا دن", "لوگ", "مزید", "برادری"],
-    zh: ["聊天", "我的一天", "联系人", "更多", "社区"],
+    ar: ["الدردشة", "يومي", "الأشخاص", "المزيد", "المجتمع", "المشاريع", "الحساب"],
+    de: ["Chat", "Mein Tag", "Personen", "Mehr", "Gemeinschaft", "Projekte", "Konto"],
+    el: ["Συνομιλία", "Η μέρα μου", "Άνθρωποι", "Περισσότερα", "Κοινότητα", "Έργα", "Λογαριασμός"],
+    es: ["Chat", "Mi día", "Personas", "Más", "Comunidad", "Proyectos", "Cuenta"],
+    fr: ["Chat", "Ma journée", "Personnes", "Plus", "Communauté", "Projets", "Compte"],
+    hi: ["चैट", "मेरा दिन", "लोग", "और", "समुदाय", "प्रोजेक्ट", "खाता"],
+    it: ["Chat", "La mia giornata", "Persone", "Altro", "Comunità", "Progetti", "Account"],
+    nl: ["Chat", "Mijn dag", "Mensen", "Meer", "Gemeenschap", "Projecten", "Account"],
+    pl: ["Czat", "Mój dzień", "Ludzie", "Więcej", "Społeczność", "Projekty", "Konto"],
+    pt: ["Chat", "Meu dia", "Pessoas", "Mais", "Comunidade", "Projetos", "Conta"],
+    ro: ["Chat", "Ziua mea", "Persoane", "Mai multe", "Comunitate", "Proiecte", "Cont"],
+    sr: ["Чет", "Мој дан", "Људи", "Више", "Заједница", "Пројекти", "Налог"],
+    tr: ["Sohbet", "Günüm", "Kişiler", "Daha fazla", "Topluluk", "Projeler", "Hesap"],
+    uk: ["Чат", "Мій день", "Люди", "Більше", "Спільнота", "Проєкти", "Обліковий запис"],
+    ur: ["چیٹ", "میرا دن", "لوگ", "مزید", "برادری", "منصوبے", "اکاؤنٹ"],
+    zh: ["聊天", "我的一天", "联系人", "更多", "社区", "项目", "账户"],
   };
   const currentLabelKeys = [
     "Server online",

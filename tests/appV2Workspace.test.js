@@ -142,4 +142,9 @@ test("an agent request opens nothing until the person presses Отвори", asy
   $('[data-v2-propose-answer="yes"]').click();
   await Promise.resolve();
   assert.deepEqual(sheets, ["day"]);
+  const connections = workspace.propose({ panel: "connections" }, context);
+  assert.deepEqual(sheets, ["day"]);
+  $('[data-v2-propose-answer="yes"]').click();
+  assert.equal(await connections, true);
+  assert.deepEqual(sheets, ["day", "connections"]);
 });

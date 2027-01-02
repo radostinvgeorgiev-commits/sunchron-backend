@@ -154,11 +154,11 @@ test("последната стъпка от NovariumAI се пази като �
   );
 });
 
-test("дневникът пази напомняния, а задачите на аватара са в Моят ден", async () => {
+test("дневникът пази напомняния, а задачите на аватара са в Проекти", async () => {
   const dom = createHarness();
   const calls = [];
   let openedDay = false;
-  dom.window.NovariumV2 = { openSheet: async (name) => { openedDay = name === "day"; } };
+  dom.window.NovariumV2 = { openSheet: async (name) => { openedDay = name === "projects"; } };
   dom.window.fetch = async (url) => {
     calls.push(url);
     return { ok: true, json: async () => ({ items: [{ id: "reminder-one", title: "Провери утрешния отчет", dueAt: "2026-08-22T06:00:00.000Z", status: "scheduled" }] }) };

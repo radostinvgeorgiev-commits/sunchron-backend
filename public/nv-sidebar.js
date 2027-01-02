@@ -19,39 +19,32 @@
       run: () => globalThis.NovariumV2?.showChat?.(),
     },
     {
+      id: "nvRailProjects",
+      label: "Проекти",
+      icon: "fa-folder-tree",
+      run: () => openSheet("projects", () => document.getElementById("focusBtn")?.click()),
+    },
+    {
       id: "nvRailDay",
       label: "Моят ден",
       icon: "fa-sun",
       run: () => openSheet("day", () => event("novarium:daily-plan")),
     },
     {
-      id: "nvRailPeople",
-      label: "Общност",
-      icon: "fa-users",
-      run: () => openSheet("people", () => event("novarium:dm")),
-    },
-    {
       id: "nvRailMore",
-      label: "Още",
-      icon: "fa-ellipsis",
-      run: () => openSheet("more", () => event("novarium:services")),
+      label: "Профил",
+      icon: "fa-user",
+      run: () => openSheet("more", () => document.getElementById("brandAccountBtn")?.click()),
     },
   ];
-  // Visibility is not authority: existing server role/host gates still
-  // protect every owner operation. Never use a query or storage flag here.
-  const ownerVisible = () => /^(?:(?:www\.)?cloudaicore\.com|localhost|127\.0\.0\.1|\[::1\])\.?$/iu.test(location.hostname)
-    && document.body.dataset.userRole === "owner"
-    && !document.getElementById("appShell")?.hidden
-    && document.getElementById("projectsMenuBtn")?.hidden === false;
-  const ownerAction = (action) => () => {
-    if (ownerVisible()) return action();
+  // Platform destinations are separate from the personal avatar. The
+  // community button opens the existing five-pane shell, never a copy.
+  const PLATFORM = {
+    id: "nvRailPeople",
+    label: "Общност",
+    icon: "fa-users",
+    run: () => openSheet("people", () => event("novarium:dm")),
   };
-  const OWNER = [
-    { id: "nvRailProjects", label: "Проекти", icon: "fa-folder-tree", run: ownerAction(() => document.getElementById("projectsMenuBtn")?.click()) },
-    { id: "nvRailAssistants", label: "Асистенти", icon: "fa-briefcase", run: ownerAction(() => location.assign("/owner")) },
-    { id: "nvRailMemory", label: "Памет", icon: "fa-brain", run: ownerAction(() => openSheet("memory", () => document.getElementById("memoryBtn")?.click())) },
-    { id: "nvRailControl", label: "Контролен център", icon: "fa-sliders", run: ownerAction(() => openSheet("ownerTools")) },
-  ];
   const CHAT_ACTIONS = [
     {
       id: "nvRailNew",
@@ -91,7 +84,7 @@
     node.title = text(item.label);
     node.setAttribute("aria-label", text(item.label));
     if (item.id === "nvRailChat") node.setAttribute("aria-current", "page");
-    else if (["nvRailDay", "nvRailPeople", "nvRailMore"].includes(item.id))
+    else if (["nvRailProjects", "nvRailDay", "nvRailPeople", "nvRailMore"].includes(item.id))
       node.setAttribute("aria-haspopup", "dialog");
     const mark = document.createElement("i");
     mark.className = `fa-solid ${item.icon}`;
@@ -141,6 +134,7 @@
     const actions = document.createElement("div");
     actions.id = "nvChatActions";
     actions.className = "nv-chat-actions";
+    actions.append(button(PLATFORM, "nv-chat-action"));
     for (const item of CHAT_ACTIONS)
       actions.append(button(item, "nv-chat-action"));
     const conversationOptions = document.getElementById("chatOptions");
@@ -185,20 +179,7 @@
     const main = document.createElement("div");
     main.className = "nv-rail-main";
     for (const item of MAIN) main.append(button(item));
-    const owner = document.createElement("div");
-    owner.className = "nv-rail-owner";
-    owner.hidden = true;
-    owner.setAttribute("role", "group");
-    owner.setAttribute("aria-label", text("Работа"));
-    for (const item of OWNER) owner.append(button(item));
-    rail.append(head, main, owner);
-    const refreshOwner = () => { owner.hidden = !ownerVisible(); };
-    new MutationObserver(refreshOwner).observe(document.body, { attributes: true, attributeFilter: ["data-user-role"] });
-    const shell = document.getElementById("appShell");
-    const projects = document.getElementById("projectsMenuBtn");
-    if (shell) new MutationObserver(refreshOwner).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
-    if (projects) new MutationObserver(refreshOwner).observe(projects, { attributes: true, attributeFilter: ["hidden"] });
-    refreshOwner();
+    rail.append(head, main);
     document.body.append(rail);
     document.body.classList.add("nv-rail-on");
     let folded = false;

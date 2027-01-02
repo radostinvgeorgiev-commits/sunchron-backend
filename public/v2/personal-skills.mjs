@@ -60,7 +60,7 @@ export async function personalRequest(
     });
   } catch {
     throw new Error(
-      "Връзката прекъсна. Провери в „Моят ден“ преди повторение.",
+      "Връзката прекъсна. Провери в „Проекти“ преди повторение.",
     );
   }
   const data = await response.json().catch(() => null);
@@ -68,7 +68,7 @@ export async function personalRequest(
     const error = new Error(
       typeof data?.error === "string"
         ? data.error
-        : "Заявката не е потвърдена. Провери в „Моят ден“ преди повторение.",
+        : "Заявката не е потвърдена. Провери в „Проекти“ преди повторение.",
     );
     error.status = response.status;
     throw error;
@@ -309,7 +309,7 @@ export function renderSkillForm(skill, container, context) {
       weekLabel,
       el(
         "p",
-        "Графикът се запазва; фоновото изпълнение се доказва от резултата в „Моят ден“.",
+        "Графикът се запазва; фоновото изпълнение се доказва от резултата в „Проекти“.",
       ),
     );
   } else if (skill.recurring && !context.avatarTaskMode)
@@ -347,7 +347,7 @@ export function renderSkillForm(skill, container, context) {
   next.hidden = true;
   next.addEventListener("click", () => {
     context.close?.();
-    context.openSheet("day");
+    context.openSheet("projects");
   });
   form.append(submit, status, next);
   const doc = container.ownerDocument;
@@ -432,7 +432,7 @@ export function renderSkillForm(skill, container, context) {
       ) {
         saved = null;
         throw new Error(
-          "Създаването на точната задача не е потвърдено. Провери „Моят ден“.",
+          "Създаването на точната задача не е потвърдено. Провери „Проекти“.",
         );
       }
       if (record.avatarTaskMode) {
@@ -440,8 +440,8 @@ export function renderSkillForm(skill, container, context) {
           record,
           "done",
           saved.status === "ready"
-            ? "Аватарът подготви задачата. Отвори „Моят ден“ и натисни „Изпълни“, когато си готов."
-            : "Задачата е записана. Провери състоянието в „Моят ден“.",
+            ? "Аватарът подготви задачата. Отвори „Проекти“ и натисни „Изпълни“, когато си готов."
+            : "Задачата е записана. Провери състоянието в „Проекти“.",
         );
         scope.records.delete(skill.id);
         return;
@@ -455,7 +455,7 @@ export function renderSkillForm(skill, container, context) {
           "done",
           due && saved.status === "queued"
             ? `Графикът е записан · Следваща заявка: ${due}. Изпълнението още не е доказано.`
-            : "Задачата е записана, но графикът не е потвърден. Провери „Моят ден“.",
+            : "Задачата е записана, но графикът не е потвърден. Провери „Проекти“.",
         );
         scope.records.delete(skill.id);
         return;
@@ -464,7 +464,7 @@ export function renderSkillForm(skill, container, context) {
         publish(
           record,
           "done",
-          "Задачата вече е записана. Провери състоянието и резултата в „Моят ден“ преди повторно стартиране.",
+          "Задачата вече е записана. Провери състоянието и резултата в „Проекти“ преди повторно стартиране.",
         );
         scope.records.delete(skill.id);
         return;
@@ -478,8 +478,8 @@ export function renderSkillForm(skill, container, context) {
         ran.job?.id === saved.id &&
           ran.job.status === "completed" &&
           validPersonalResult(ran.job)
-          ? "Услугата върна резултат. Виж артефакта и доказателствата в „Моят ден“."
-          : "Изпълнението е заявено, но завършен резултат още не е потвърден. Виж статуса в „Моят ден“.",
+          ? "Услугата върна резултат. Виж артефакта и доказателствата в „Проекти“."
+          : "Изпълнението е заявено, но завършен резултат още не е потвърден. Виж статуса в „Проекти“.",
       );
       scope.records.delete(skill.id);
     } catch (error) {
@@ -499,7 +499,7 @@ export function renderSkillForm(skill, container, context) {
         publish(
           record,
           "unknown",
-          `Не е ясно дали задачата е създадена. ${detail} Повтори само същата заявка със същия ключ, след проверка в „Моят ден“.`,
+          `Не е ясно дали задачата е създадена. ${detail} Повтори само същата заявка със същия ключ, след проверка в „Проекти“.`,
         );
       }
     } finally {
@@ -580,7 +580,7 @@ export function renderSkillForm(skill, container, context) {
     next.hidden = previewOnly;
     status.textContent = previewOnly
       ? `Има непотвърдено предложение от „${original}“. Няма създадена задача. Върни се в същото меню, за да го потвърдиш или редактираш.`
-      : `Има започната заявка от „${original}“. Провери „Моят ден“ и се върни в същото меню, за да възстановиш точно тази заявка. Тук не може да бъде повторена.`;
+      : `Има започната заявка от „${original}“. Провери „Проекти“ и се върни в същото меню, за да възстановиш точно тази заявка. Тук не може да бъде повторена.`;
   } else if (previous) {
     attached = previous;
     previous.onUpdate = update;

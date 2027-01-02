@@ -5,6 +5,17 @@
 // body > .share-dialog) and the divider sets its width. Text is always set
 // with textContent, never as HTML.
 
+// Only authored navigation labels opt in; do not translate user content.
+export function navigationText(label) {
+  return globalThis.NovariumLocale?.text?.(label) ?? label;
+}
+
+export function createNavigationSheet(label) {
+  const panel = createSheet(navigationText(label));
+  panel.querySelector(".v2-sheet-close").setAttribute("aria-label", navigationText("Затвори"));
+  return panel;
+}
+
 export function sheetButton(label, icon, onClick, data = {}) {
   const item = document.createElement("button");
   item.type = "button";

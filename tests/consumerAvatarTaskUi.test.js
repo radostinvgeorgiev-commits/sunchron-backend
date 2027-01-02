@@ -148,7 +148,7 @@ for (const [workflow, fixtureInput, artifactType] of [
     assert.equal(posts[1].data.previewDigest, previewConsumerAssistantTask("fixture-owner",posts[0].data).previewDigest);
     assert.match(
       form.querySelector("[role='status']").textContent,
-      /Моят ден/u,
+      /Проекти/u,
     );
     assert.equal(input.value, "unsent message");
   } finally {

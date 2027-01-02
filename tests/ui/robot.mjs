@@ -92,8 +92,7 @@ async function clickNavigationAction(page, key) {
     await sheet.getByRole("button",{name:"Аватар",exact:true}).click();
     await sheet.getByRole("button",{name:key==="addons"?"Добавки и плъгини":"Каузи (80%)",exact:true}).click();
   } else if (key === "knowledge") {
-    if(await page.locator("#nvRailMemory").isVisible()) { await sheet.locator(".v2-sheet-close").click(); await page.locator("#nvRailMemory").click(); }
-    else await sheet.getByRole("button",{name:"Памет",exact:true}).click();
+    await sheet.getByRole("button",{name:"Памет",exact:true}).click();
     await sheet.getByRole("button",{name:"Библиотека",exact:true}).click();
   } else await sheet.getByRole("button", { name, exact: true }).click();
 }
@@ -144,8 +143,10 @@ async function withAvatarProfile(page, openMine, testProfile) {
 }
 
 async function openToolsFromSidebar(page) {
-  await page.locator("#brandAccountBtn").click();
-  await page.locator("#profileToolsBtn").click();
+  await page.locator("#nvRailMore").click();
+  const sheet = page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
+  await sheet.getByRole("button",{name:"Свързани приложения",exact:true}).click();
+  await sheet.getByRole("button",{name:"Инструменти и разрешения",exact:true}).click();
 }
 
 process.on("unhandledRejection", (error) => {
@@ -194,11 +195,8 @@ async function signedInFlows(origin, requests, label, viewport, feedback, media,
     }, selector);
   const assistantSheet = () => page.locator(".v2-sheet[open], .v2-panel:not([hidden])").first();
   const toggleWorkFromMore = async () => {
-    if (await page.locator("#nvRailControl").isVisible()) await page.locator("#nvRailControl").click();
-    else {
-      await page.locator("#nvRailMore").click();
-      await assistantSheet().getByRole("button", { name: "Работа", exact: true }).click();
-    }
+    await page.locator("#nvRailProjects").click();
+    await assistantSheet().getByRole("button", { name: "Работа и контролен център", exact: true }).click();
     await assistantSheet().getByRole("button", { name: "Работа / Чат", exact: true }).click();
   };
   const pickSpecialist = async (id) => {
@@ -1911,7 +1909,7 @@ async function leftRail(origin) {
       const { page, errors } = await openPage(origin, viewport);
       try {
         expect(await page.locator("#nvRail .nv-rail-main button").count() === 4, "първичната навигация не съдържа 4 раздела");
-        for (const id of ["#nvRailChat", "#nvRailDay", "#nvRailPeople", "#nvRailMore", "#nvRailNew", "#nvRailAll", "#nvRailSearch"]) {
+        for (const id of ["#nvRailChat", "#nvRailProjects", "#nvRailDay", "#nvRailPeople", "#nvRailMore", "#nvRailNew", "#nvRailAll", "#nvRailSearch"]) {
           expect(await page.locator(id).isVisible(), `${id} не се вижда`);
         }
         const box = await page.locator("#nvRail").boundingBox();
@@ -1944,7 +1942,7 @@ async function leftRail(origin) {
         if (!phone) {
           await page.click("#nvRailFold");
           expect((await page.locator("#nvRail").boundingBox()).width < 100, "свитата лента е прекалено широка");
-          for (const id of ["#nvRailChat", "#nvRailDay", "#nvRailPeople", "#nvRailMore"]) expect(await page.locator(`${id} span`).isVisible(), "свита лента без етикет");
+          for (const id of ["#nvRailChat", "#nvRailProjects", "#nvRailDay", "#nvRailMore"]) expect(await page.locator(`${id} span`).isVisible(), "свита лента без етикет");
           await page.click("#nvRailFold");
         }
         if (process.env.ROBOT_SHOT_DIR) await page.screenshot({path: `${process.env.ROBOT_SHOT_DIR}/nav-${viewport.width}.png`});

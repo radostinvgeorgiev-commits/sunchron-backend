@@ -1,9 +1,10 @@
-// "Моят ден" for the v2 shell: the day plan, tasks, reminders and routines in
-// one sheet. Loaded only when the tab is first pressed. The counts come from
+// Personal day and project views. The single project list is loaded on demand.
+// The counts come from
 // the person's own lists (/api/todos, /api/reminders, /api/routines); every
 // entry opens the module that already does the work.
 import {
-  createSheet,
+  createNavigationSheet,
+  navigationText,
   heading,
   note,
   sheetButton,
@@ -21,7 +22,10 @@ import {
   validPersonalResult,
 } from "./personal-skills.mjs";
 
+import { ownerAllowed } from "./owner-access.mjs";
+
 let sheet = null;
+let daySheet = null;
 let revision = 0;
 const LABELS = Object.freeze({
   queued: "Чака",
@@ -231,7 +235,7 @@ export function taskCard(run, personal, refresh) {
                   action === "pause"
                     ? {
                         reason:
-                          "Потребителят постави задачата на пауза от Моят ден.",
+                          "Потребителят постави задачата на пауза от Проекти.",
                       }
                     : {},
                 ),
@@ -250,9 +254,9 @@ export function taskCard(run, personal, refresh) {
   }
   if (personal && run.status === "waiting_permission")
     actions.append(
-      sheetButton("Провери връзките", "fa-plug", () => {
+      sheetButton(navigationText("Провери връзките"), "fa-plug", () => {
         card.closest("dialog, .v2-panel")?.close?.();
-        document.getElementById("profileToolsBtn")?.click();
+        globalThis.NovariumV2?.openSheet("connections");
       }),
     );
   card.append(actions, message);
@@ -262,12 +266,12 @@ export function taskCard(run, personal, refresh) {
 function renderRuns(target, runs, personal, refresh) {
   if (runs === null) {
     target.append(
-      note("Списъкът не можа да се зареди. Обнови или опитай отново."),
+      note(navigationText("Списъкът не можа да се зареди. Обнови или опитай отново.")),
     );
     return;
   }
   if (!runs.length) {
-    target.append(note("Няма задачи в този списък."));
+    target.append(note(navigationText("Няма задачи в този списък.")));
     return;
   }
   const scheduled = (run) =>
@@ -292,7 +296,7 @@ function renderRuns(target, runs, personal, refresh) {
     const items = runs.filter(matches);
     if (items.length)
       target.append(
-        heading(label),
+        heading(navigationText(label)),
         ...items.map((run) => taskCard(run, personal, refresh)),
       );
   }
@@ -313,9 +317,9 @@ async function readItems(url) {
 }
 
 function countText(count, one, many) {
-  if (count === null) return "Не можах да прочета списъка";
-  if (count === 0) return "Нищо за момента";
-  return count === 1 ? `1 ${one}` : `${count} ${many}`;
+  if (count === null) return navigationText("Не можах да прочета списъка");
+  if (count === 0) return navigationText("Нищо за момента");
+  return `${count} ${navigationText(count === 1 ? one : many)}`;
 }
 
 export async function summary() {
@@ -333,27 +337,65 @@ export async function summary() {
   };
 }
 
+// Calendar/day stays lightweight; the complete task dashboard lives only in
+// Projects. Both use the same existing event handlers and no new data path.
+export function open(context) {
+  if (!daySheet) {
+    daySheet = createNavigationSheet("Моят ден");
+    const go = (action) => () => {
+      daySheet.close();
+      context.closeMobileMenu();
+      action();
+    };
+    const plan = sheetButton(navigationText("Покажи деня ми"), "fa-sun",
+      go(() => context.dispatch("novarium:daily-plan")), { v2Day: "plan" });
+    plan.classList.add("v2-sheet-primary");
+    daySheet.append(
+      heading(navigationText("Моят ден")), plan,
+      sheetButton(navigationText("Моята седмица"), "fa-calendar-week",
+        go(() => context.dispatch("novarium:weekly-plan")), { v2Day: "week" }),
+      sheetButton(navigationText("Календар"), "fa-calendar-days",
+        go(() => document.getElementById("googleCalendarBtn")?.click())),
+    );
+    const shell = document.getElementById("appShell");
+    if (shell) new MutationObserver(() => { if (shell.hidden) daySheet.close(); }).observe(shell, {
+      attributes: true, attributeFilter: ["hidden"],
+    });
+  }
+  return show(daySheet);
+}
+
 function build(context) {
-  const dialog = createSheet("Моят ден");
-  const go = (action) => () => {
+  const dialog = createNavigationSheet("Проекти");
+  const ownerGroup = document.createElement("div");
+  ownerGroup.className = "v2-sheet-list";
+  ownerGroup.dataset.v2ProjectOwner = "";
+  const ownerGo = (action) => () => {
+    if (!ownerAllowed()) return;
     dialog.close();
     context.closeMobileMenu();
     action();
   };
-  const plan = sheetButton(
-    "Покажи деня ми",
-    "fa-sun",
-    go(() => context.dispatch("novarium:daily-plan")),
-    { v2Day: "plan" },
+  ownerGroup.append(
+    heading(navigationText("Работно пространство на собственика")),
+    sheetButton(navigationText("Управлявай проектите"), "fa-folder-tree",
+      ownerGo(() => document.getElementById("projectsMenuBtn")?.click())),
+    sheetButton(navigationText("Работа и контролен център"), "fa-sliders",
+      ownerGo(() => context.openSheet("ownerTools"))),
   );
-  plan.classList.add("v2-sheet-primary");
+  const refreshOwner = () => { ownerGroup.hidden = !ownerAllowed(); };
+  new MutationObserver(refreshOwner).observe(document.body, { attributes: true, attributeFilter: ["data-user-role"] });
+  const shell = document.getElementById("appShell");
+  const projects = document.getElementById("projectsMenuBtn");
+  if (shell) new MutationObserver(refreshOwner).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
+  if (projects) new MutationObserver(refreshOwner).observe(projects, { attributes: true, attributeFilter: ["hidden"] });
+  refreshOwner();
   const lists = document.createElement("div");
   lists.className = "v2-sheet-list";
   lists.dataset.v2DayLists = "";
   const runs = el("div", "", "v2-sheet-list");
   runs.dataset.v2DayRuns = "";
   runs.setAttribute("aria-live", "polite");
-  const shell = document.getElementById("appShell");
   if (shell)
     new MutationObserver(() => {
       if (!shell.hidden) return;
@@ -362,20 +404,8 @@ function build(context) {
       lists.replaceChildren();
       dialog.close();
     }).observe(shell, { attributes: true, attributeFilter: ["hidden"] });
-  const refresh = sheetButton("Обнови задачите", "fa-rotate", () =>
-    open(context),
-  );
-  dialog.append(heading("Моят ден"), plan, lists, refresh, runs);
-  dialog.append(
-    sheetButton(
-      "Моята седмица",
-      "fa-calendar-week",
-      go(() => context.dispatch("novarium:weekly-plan")),
-      {
-        v2Day: "week",
-      },
-    ),
-  );
+  const refresh = sheetButton(navigationText("Обнови задачите"), "fa-rotate", () => openProjects(context));
+  dialog.append(heading(navigationText("Проекти и задачи")), ownerGroup, lists, refresh, runs);
   return dialog;
 }
 
@@ -388,21 +418,21 @@ function fill(dialog, context, counts) {
   };
   lists.replaceChildren(
     sheetRow(
-      "Лични отметки",
+      navigationText("Лични отметки"),
       countText(counts?.todos ?? null, "отворена", "отворени"),
       "fa-list-check",
       go(() => context.dispatch("novarium:todos")),
       { v2Day: "todos" },
     ),
     sheetRow(
-      "Работни задачи и напомняния",
+      navigationText("Работни задачи и напомняния"),
       countText(counts?.reminders ?? null, "предстоящо", "предстоящи"),
       "fa-bell",
       go(() => document.getElementById("focusBtn")?.click()),
       { v2Day: "reminders" },
     ),
     sheetRow(
-      "Рутини",
+      navigationText("Рутини"),
       countText(counts?.routines ?? null, "рутина", "рутини"),
       "fa-repeat",
       go(() => context.dispatch("novarium:routines")),
@@ -411,12 +441,13 @@ function fill(dialog, context, counts) {
   );
 }
 
-export function open(context) {
+export function openProjects(context) {
   if (!sheet) sheet = build(context);
+  sheet.querySelector("[data-v2-project-owner]").hidden = !ownerAllowed();
   const lists = sheet.querySelector("[data-v2-day-lists]");
   const target = sheet.querySelector("[data-v2-day-runs]");
-  lists.replaceChildren(note("Зареждам…"));
-  target.replaceChildren(note("Зареждам задачите…"));
+  lists.replaceChildren(note(navigationText("Зареждам…")));
+  target.replaceChildren(note(navigationText("Зареждам задачите…")));
   const request = ++revision;
   show(sheet);
   return Promise.all([
@@ -426,22 +457,22 @@ export function open(context) {
   ]).then(([counts, runs, personal]) => {
     if (request !== revision) return sheet;
     fill(sheet, context, counts);
-    target.replaceChildren(heading("AI задачи на аватара"));
-    renderRuns(target, runs, false, () => open(context));
-    target.append(heading("Лични умения и резултати"));
+    target.replaceChildren(heading(navigationText("AI задачи на аватара")));
+    renderRuns(target, runs, false, () => openProjects(context));
+    target.append(heading(navigationText("Лични умения и резултати")));
     if (personal) {
       // A configured worker is not proof of actual scheduled execution.
       target.append(
         note(
-          personal.workerConfigured
+          navigationText(personal.workerConfigured
             ? "Фоновият работник е конфигуриран; изпълнението се доказва от резултатите."
-            : "Фоновото изпълнение още не е конфигурирано.",
+            : "Фоновото изпълнение още не е конфигурирано."),
         ),
       );
-      renderRuns(target, personal.jobs, true, () => open(context));
+      renderRuns(target, personal.jobs, true, () => openProjects(context));
     } else
       target.append(
-        note("Личните изпълними умения не са достъпни или още не са свързани."),
+        note(navigationText("Личните изпълними умения не са достъпни или още не са свързани.")),
       );
     return sheet;
   });

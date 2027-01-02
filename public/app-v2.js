@@ -1,17 +1,19 @@
 // NovariumAI unified interface shell: a bottom bar (mobile) / left rail
-// (desktop) with four tabs — Чат, Моят ден, Хора, Още — and the clean tokens
+// (desktop) with four avatar tabs — Чат, Проекти, Моят ден, Профил — and the clean tokens
 // of app-v2.css. Always active as the single site version (no legacy classic
 // switch).
 //
-// "Моят ден", "Хора" and "Още" are sheets (public/v2/*.mjs) loaded only when
+// Personal destinations and the separate community entry are sheets (public/v2/*.mjs) loaded only when
 // their tab is first pressed, through NovariumV2.load(name). On a computer they
 // open in the right work area instead, beside the chat (public/v2/workspace.mjs
 // sets up that three-column layout); "Хора" in turn
 // loads public/modules/{messages,calls,feed,channels}.js per section.
 (() => {
-  const VERSION = "20261227-navigation-r5";
+  const VERSION = "20270101-avatar-navigation-r3";
   const MODULES = Object.freeze({
     day: () => import(`/v2/day.mjs?v=${VERSION}`),
+    projects: () => import(`/v2/day.mjs?v=${VERSION}`).then((module) => ({ open: module.openProjects })),
+    connections: () => import(`/v2/more.mjs?v=${VERSION}`).then((module) => ({ open: module.openConnectedApps })),
     people: () => import(`/v2/people.mjs?v=${VERSION}`),
     more: () => import(`/v2/more.mjs?v=${VERSION}`),
     ownerTools: () => import(`/v2/more.mjs?v=${VERSION}`).then((module) => ({ open: module.openOwnerTools })),

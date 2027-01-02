@@ -368,6 +368,60 @@ export async function listOpenPullRequests(
   }));
 }
 
+// Every submitted review of one pull request, oldest first.
+export async function listPullRequestReviews(
+  number,
+  repository = configuredRepository(),
+  readOptions = {},
+) {
+  assertAllowedRepository(repository);
+  const reviews = [];
+  for (let page = 1; page <= 10; page += 1) {
+    const rows = await githubRequest(
+      `/repos/${repository}/pulls/${Number(number)}/reviews?per_page=100&page=${page}`,
+      {},
+      readOptions,
+    );
+    reviews.push(...rows);
+    if (rows.length < 100) return reviews;
+  }
+  throw new GitHubServiceError("Прегледите са твърде много за проверка.", 502, "GITHUB_REVIEWS_TOO_MANY");
+}
+
+// Every commit of one pull request; GitHub lists at most 250.
+export async function listPullRequestCommits(
+  number,
+  repository = configuredRepository(),
+  readOptions = {},
+) {
+  assertAllowedRepository(repository);
+  const commits = [];
+  for (let page = 1; page <= 3; page += 1) {
+    const rows = await githubRequest(
+      `/repos/${repository}/pulls/${Number(number)}/commits?per_page=100&page=${page}`,
+      {},
+      readOptions,
+    );
+    commits.push(...rows);
+    if (rows.length < 100 && commits.length < 250) return commits;
+  }
+  throw new GitHubServiceError("Commit-ите са твърде много за проверка.", 502, "GITHUB_COMMITS_TOO_MANY");
+}
+
+// The latest status of each context on one commit.
+export async function getCommitStatuses(
+  sha,
+  repository = configuredRepository(),
+  readOptions = {},
+) {
+  assertAllowedRepository(repository);
+  if (!/^[a-f0-9]{40}$/iu.test(sha)) {
+    throw new GitHubServiceError("Невалиден commit.", 400, "INVALID_COMMIT_SHA");
+  }
+  const data = await githubRequest(`/repos/${repository}/commits/${sha}/status?per_page=100`, {}, readOptions);
+  return (data.statuses || []).map(({ context, state }) => ({ context, state }));
+}
+
 // One pull request by its number: its state, its checks and its files, as
 // GitHub has them now („покажи PR 594“, item 3).
 export async function getPullRequestDetails(
@@ -401,6 +455,11 @@ export async function getPullRequestDetails(
     head: data.head?.ref || null,
     base: data.base?.ref || null,
     headSha: headSha.slice(0, 7),
+    headShaFull: headSha.toLowerCase(),
+    mergeSha: data.merged_at ? data.merge_commit_sha || null : null,
+    authorId: data.user?.id ?? null,
+    authorLogin: data.user?.login ?? null,
+    baseOwnerId: data.base?.repo?.owner?.id ?? null,
     url: data.html_url,
     additions: data.additions || 0,
     deletions: data.deletions || 0,

@@ -34,6 +34,11 @@ export const TASK_RUN_STATUSES = Object.freeze([
 ]);
 
 const STATUS_SET = new Set(TASK_RUN_STATUSES);
+// The lock record of the Claude agent queue lives beside the runs (so account
+// deletion takes it too) but is not a run of the person.
+export const AGENT_SLOT_MODE = "claude-agent-slot";
+export const AGENT_SIGNAL_MODE = "claude-agent-signal";
+const isRun = ({ data }) => ![AGENT_SLOT_MODE, AGENT_SIGNAL_MODE].includes(data?.mode);
 const TERMINAL_STATUSES = new Set(["completed", "cancelled"]);
 const TRANSITIONS = Object.freeze({
   queued: new Set(["planning", "running", "paused", "waiting_input", "cancelled"]),
@@ -457,6 +462,7 @@ export async function listTaskRuns(
     1_000,
   );
   const runs = documents
+    .filter(isRun)
     .map(({ id, data }) => taskRunFromData(id, data))
     .filter((run) => !cleanStatusValue || run.status === cleanStatusValue)
     .filter(
@@ -480,6 +486,7 @@ export async function listTaskRuns(
 export async function exportTaskRuns(ownerId, { env = process.env } = {}) {
   const documents = await getStore(env).listAllByOwner(ownerHash(ownerId));
   return documents
+    .filter(isRun)
     .map(({ id, data }) => taskRunFromData(id, data))
     .sort((left, right) =>
       String(right.updatedAt || "").localeCompare(String(left.updatedAt || "")),
@@ -596,7 +603,9 @@ export async function recordTaskRunCheckpoint(
     // Stopping here frees the task; it cannot stop a session at Claude.
     message:
       effectiveStatus === "cancelled" && current.claudeAgent
-        ? "Задачата е освободена само тук. Сесията в Claude може още да работи; спира се от claude.ai/code."
+        ? current.claudeAgent.state === "reserved"
+          ? "Спряно преди изпращането към Claude."
+          : "Спряно само тук. Сесията в Claude може още да работи; спри я в claude.ai/code и го потвърди в чата, за да се освободи задачата."
         : effectiveMessage,
     source,
     stepKey: cleanStepKey,

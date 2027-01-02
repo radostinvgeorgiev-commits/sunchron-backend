@@ -49,8 +49,12 @@ export function createFirestoreTaskRunStore({
       return listAllOwnerDocuments(store, collection, ownerHash);
     },
     // Account deletion: every run of the owner; returns how many went.
-    deleteByOwner(ownerHash) {
-      return deleteAllOwnerDocuments(store, collection, ownerHash);
+    // Server records kept beside the runs carry serviceOwnerHash, so that they
+    // never take a place in a query for runs; they go with the account too.
+    async deleteByOwner(ownerHash) {
+      const runs = await deleteAllOwnerDocuments(store, collection, ownerHash);
+      await deleteAllOwnerDocuments(store, collection, ownerHash, "serviceOwnerHash");
+      return runs;
     },
   });
 }

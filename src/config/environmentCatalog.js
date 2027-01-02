@@ -62,6 +62,21 @@ export const ENVIRONMENT_CATALOG = Object.freeze(
       "true добавя към следващото свързване на Claude правото да върне резултат по възложена задача; изключено по подразбиране.",
       { hasDefault: true },
     ),
+    general(
+      "GITHUB_SIGNAL_OIDC_AUDIENCE",
+      "AI ядро",
+      "Адресът, за който GitHub Actions издава удостоверение за сигнала „пуснато“; без него сигналът е изключен.",
+    ),
+    general(
+      "GITHUB_SIGNAL_REPOSITORY_ID",
+      "AI ядро",
+      "Числовият номер на хранилището, чийто сигнал „пуснато“ се приема.",
+    ),
+    general(
+      "CLAUDE_AGENT_REVIEWER_GITHUB_ID",
+      "AI ядро",
+      "Числов номер на одобрения в кода GitHub проверяващ (Copilot: 175728472); без него няма доверен проверяващ.",
+    ),
     secret(
       "OPENAI_API_KEY",
       "AI ядро",

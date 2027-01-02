@@ -28,6 +28,12 @@ export function resolveMemoryOwnerId(login, env = process.env) {
   return `github:${normalizedLogin}`;
 }
 
+// The namespace of the project owner, for events that no person is signed in to.
+export function primaryMemoryOwnerId(env = process.env) {
+  const configured = typeof env.MEMORY_OWNER_ID === "string" ? env.MEMORY_OWNER_ID.trim() : "";
+  return configured || "primary-user";
+}
+
 export async function resolveRequestIdentity(
   req,
   res,

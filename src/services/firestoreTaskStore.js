@@ -44,13 +44,13 @@ export async function listAllOwnerDocuments(store, collection, ownerHash) {
 
 // Deletes every document of one owner and returns how many went. Each round
 // deletes what one query finds, until a query finds less than a page.
-export async function deleteAllOwnerDocuments(store, collection, ownerHash) {
+export async function deleteAllOwnerDocuments(store, collection, ownerHash, field = "ownerHash") {
   const key = ownerKey(ownerHash);
   let deleted = 0;
   for (;;) {
     const page = await store.queryEqual(
       collection,
-      "ownerHash",
+      field,
       key,
       OWNER_PAGE_SIZE,
     );

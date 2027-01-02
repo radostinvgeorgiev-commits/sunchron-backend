@@ -6,6 +6,13 @@ import {
 } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
+import {
+  ACCEPTANCE_CONTRACTS,
+  acceptanceContractDigest,
+  runAcceptanceContract,
+  SERVER_CHECK_SOURCE,
+  withinContractScope,
+} from "./acceptanceContracts.js";
 import { claudeAgentTaskIntent } from "./claudeAgentIntent.js";
 import { buildCognitiveMemoryMetadata } from "./cognitiveMemoryRecord.js";
 import { createFirestoreDocumentStore } from "./firestoreDocumentStore.js";
@@ -461,10 +468,11 @@ async function ownTask(stores, ownerId, taskId) {
   }
 }
 
-// What the owner approved: the text that will be sent and what it waits for.
-function approvalHashFor(task, dependsOn) {
+// What the owner approved: the text that will be sent, what it waits for and,
+// when one was named, the exact definition of the live check that accepts it.
+function approvalHashFor(task, dependsOn, plan) {
   return createHash("sha256")
-    .update(JSON.stringify([assignmentFor(task), dependsOn]))
+    .update(JSON.stringify([assignmentFor(task), dependsOn, ...(plan ? [acceptanceContractDigest(plan.id)] : [])]))
     .digest("hex");
 }
 
@@ -477,7 +485,7 @@ function assignmentHashFor(task) {
 function resultIsStale(agent, task) {
   return Boolean(
     (agent.assignmentHash && agent.assignmentHash !== assignmentHashFor(task)) ||
-      (agent.approvalHash && agent.approvalHash !== approvalHashFor(task, agent.dependsOn)),
+      (agent.approvalHash && agent.approvalHash !== approvalHashFor(task, agent.dependsOn, agent.plan)),
   );
 }
 
@@ -509,7 +517,11 @@ function reservedRun({ current, ownerId, taskId, sessionId, runId, task, now }) 
   // The approval this start honours stays with the run: its result is later
   // reconciled only while the task is still the approved one.
   const approval = current && isApprovedWaiting(current.data)
-    ? { approvalHash: current.data.claudeAgent.approvalHash, dependsOn: current.data.claudeAgent.dependsOn }
+    ? {
+        approvalHash: current.data.claudeAgent.approvalHash,
+        dependsOn: current.data.claudeAgent.dependsOn,
+        ...(current.data.claudeAgent.plan ? { plan: current.data.claudeAgent.plan } : {}),
+      }
     : {};
   const agent = {
     taskId, attemptId, state: "reserved", reservedAt: at,
@@ -573,7 +585,7 @@ async function reserve(stores, { ownerId, taskId, sessionId, runId, now }) {
       now,
     });
     // Compared with the very read whose version the commit verifies.
-    if (approved && current.data.claudeAgent.approvalHash !== approvalHashFor(task.data, current.data.claudeAgent.dependsOn)) {
+    if (approved && current.data.claudeAgent.approvalHash !== approvalHashFor(task.data, current.data.claudeAgent.dependsOn, current.data.claudeAgent.plan)) {
       throw new ClaudeAgentError(
         "Задачата е променена след одобрението. Одобри я пак, преди да я пуснеш.",
         409,
@@ -775,26 +787,50 @@ function receiptLink(result) {
   return pulls.size === 1 && shas.length ? { pull: [...pulls][0], shas } : null;
 }
 
-// A live proof of one exact task has no trusted machine source yet: the
-// registry has only general health checks, which do not test what a task asked
-// for. The owner's „Потвърждавам жива проба“ is the one way.
-async function noLiveProof() {
-  return null;
-}
+// One spelling for one identity: a bot is the same with or without „[bot]“.
+const canonicalIdentity = (value) =>
+  String(value ?? "").normalize("NFKC").trim().toLowerCase().replace(/^app\//u, "").replace(/\[bot\]$/u, "");
 
 // A live proof counts only when it names every identity of what was observed
 // (repository, owner, task, run, pull request, head, merge commit and approved
-// version) exactly, passed, by someone other than the agent and the reviewer.
-// A value that is missing on either side is a refusal.
-function liveProven(evidence, expected) {
+// version) exactly, comes from the server's own check, and its verifier is
+// neither the reviewer nor an executor. A value missing on either side refuses.
+export function liveProven(evidence, expected, review) {
   const known = (value) => (typeof value === "string" && value !== "") || Number.isInteger(value);
-  const who = evidence?.live?.reviewer;
+  const who = canonicalIdentity(evidence?.live?.reviewer);
   return Boolean(
     evidence &&
       Object.entries(expected).every(([key, value]) => known(value) && evidence[key] === value) &&
       evidence.live?.verdict === "passed" &&
-      typeof who === "string" && who.trim() !== "" && who !== SOURCE,
+      evidence.live.source === SERVER_CHECK_SOURCE &&
+      review?.reviewer &&
+      who !== "" &&
+      ![canonicalIdentity(review.reviewer), canonicalIdentity(review.reviewerId)].includes(who) &&
+      !/copilot|claude/u.test(who),
   );
+}
+
+const CHECK_FAILURES = {
+  "unknown-plan": "Планът за приемане вече не е в кода. Одобри задачата отново.",
+  scope: "PR-ът променя файлове извън обхвата на проверката. Потвърди живата проба.",
+  commit: "Сайтът не отговаря с точния слят commit. Проверката не е приета.",
+  contract: "Проверката на живо не мина.",
+  unreadable: "Проверката на живо не можа да прочете сайта.",
+};
+
+// The server's own evidence: the approved contract, run now against the live
+// commit. Returns { proof } or { reason }.
+async function serverLiveProof({ plan, pull, expected, fetchImpl }) {
+  if (!withinContractScope(plan.id, pull.files, pull.changedFiles)) return { reason: "scope" };
+  const checked = await runAcceptanceContract(plan.id, { commitSha: expected.mergeSha, fetchImpl });
+  if (!checked.passed) return { reason: checked.reason };
+  return {
+    proof: {
+      ...expected,
+      live: { verdict: "passed", source: SERVER_CHECK_SOURCE, reviewer: `novarium-acceptance-check:${plan.id}` },
+    },
+    result: checked.result,
+  };
 }
 
 // Reviewer identities the owner approved, as GitHub's API names them. One of
@@ -803,10 +839,12 @@ export const TRUSTED_REVIEWERS = Object.freeze({
   175728472: Object.freeze({ login: "copilot-pull-request-reviewer[bot]", type: "Bot" }),
 });
 
-// Files that tell the reviewer how to judge. A pull request that changes them
-// could instruct its own reviewer.
+// Files that tell the reviewer how to judge or build the place it judges in.
+// Copilot reads them from the branch under review, so a pull request that
+// changes them could instruct its own reviewer.
+// https://docs.github.com/en/copilot/how-tos/use-copilot-agents/use-code-review
 const REVIEWER_INSTRUCTIONS =
-  /^(?:\.github\/(?:copilot-instructions\.md|instructions\/|skills\/|agents\/)|(?:.*\/)?(?:AGENTS|CLAUDE)\.md$)/iu;
+  /^(?:\.github\/|\.claude\/|\.agents\/|\.copilot\/)|(?:^|\/)(?:AGENTS|CLAUDE|GEMINI|REVIEW|SKILL)\.md$|\.instructions\.md$/iu;
 const EXECUTOR = /copilot/iu;
 
 // A formal approval of exactly this head by the approved reviewer. It does not
@@ -819,7 +857,8 @@ async function trustedReview(pull, { env, readReviews, readCommits }) {
   if (!reviewerId) return undefined;
   const reviewer = TRUSTED_REVIEWERS[reviewerId];
   if (!reviewer || !pull.authorId || !pull.baseOwnerId || [pull.authorId, pull.baseOwnerId].includes(reviewerId)) return null;
-  if (!Array.isArray(pull.files) || pull.files.length < pull.changedFiles) return null;
+  // Every changed path must be in hand, or nothing can be said about them.
+  if (!Array.isArray(pull.files) || pull.files.length !== pull.changedFiles) return null;
   if (pull.files.some(({ path, previousPath }) => [path, previousPath].some((name) => name && REVIEWER_INSTRUCTIONS.test(name)))) {
     return null;
   }
@@ -867,6 +906,8 @@ async function observe({ run, task, readPullRequest, readStatuses, readReviews, 
     mergeSha: pull.mergeSha || null,
     ...(review === undefined ? {} : { review }),
     blocker: published ? missing : "Пускането на слетия commit още не е потвърдено от пробата на сайта.",
+    files: pull.files,
+    changedFiles: pull.changedFiles,
   };
 }
 
@@ -875,7 +916,7 @@ async function reconcileRun(stores, context, { runId, taskId }) {
     ownerId, now, env, readPullRequest, readStatuses,
     readReviews = (number) => listPullRequestReviews(number),
     readCommits = (number) => listPullRequestCommits(number),
-    readLiveProof = noLiveProof,
+    fetchImpl,
   } = context;
   const run = await stores.run(ownerId, taskId, runId);
   const agent = run?.data.claudeAgent;
@@ -883,23 +924,33 @@ async function reconcileRun(stores, context, { runId, taskId }) {
   if (agent?.state !== "completed" || !agent.approvalHash || SATISFYING_STAGES.has(agent.acceptance?.stage)) return null;
   const task = await ownTask(stores, ownerId, taskId);
   if (!task || ["completed", "cancelled", "blocked"].includes(task.data.status)) return null;
-  const observation = await observe({ run, task, readPullRequest, readStatuses, readReviews, readCommits, env });
+  const { files, changedFiles, ...observation } =
+    await observe({ run, task, readPullRequest, readStatuses, readReviews, readCommits, env });
   let acceptance;
-  // Both halves: the trusted review read from GitHub and a live proof.
+  // Both halves: the trusted review read from GitHub, and the approved live
+  // check run by the server itself.
   if (observation.stage === "published" && observation.review) {
-    const expected = {
-      repository: getConfiguredRepository(), ownerId, taskId, runId, pull: observation.pull,
-      headSha: observation.headSha, mergeSha: observation.mergeSha, approvalHash: agent.approvalHash,
-    };
-    const evidence = await readLiveProof(expected);
-    if (liveProven(evidence, expected)) {
-      acceptance = {
-        stage: "live", by: "independent-evidence", at: new Date(now()).toISOString(),
-        pull: observation.pull, headSha: observation.headSha, mergeSha: observation.mergeSha,
-        taskHash: observation.taskHash,
-        reviewer: observation.review.reviewer, reviewId: observation.review.reviewId, liveReviewer: evidence.live.reviewer,
+    if (!agent.plan) {
+      observation.blocker = "Одобрението няма план за приемане на живо. Потвърди живата проба.";
+    } else {
+      const expected = {
+        repository: getConfiguredRepository(), ownerId, taskId, runId, pull: observation.pull,
+        headSha: observation.headSha, mergeSha: observation.mergeSha, approvalHash: agent.approvalHash,
       };
-      observation.blocker = null;
+      const checked = await serverLiveProof({ plan: agent.plan, pull: { files, changedFiles }, expected, fetchImpl });
+      if (liveProven(checked.proof, expected, observation.review)) {
+        acceptance = {
+          stage: "live", by: SERVER_CHECK_SOURCE, at: new Date(now()).toISOString(),
+          pull: observation.pull, headSha: observation.headSha, mergeSha: observation.mergeSha,
+          taskHash: observation.taskHash, approvalHash: agent.approvalHash,
+          reviewer: observation.review.reviewer, reviewId: observation.review.reviewId,
+          liveReviewer: checked.proof.live.reviewer,
+          check: { plan: agent.plan.id, ...checked.result },
+        };
+        observation.blocker = null;
+      } else {
+        observation.blocker = CHECK_FAILURES[checked.reason] || CHECK_FAILURES.contract;
+      }
     }
   }
   const { observedAt, ...known } = agent.observation || {};
@@ -976,7 +1027,7 @@ async function advanceQueue(stores, context) {
     }
     // Compared with the very read whose version the reservation verifies, so
     // an edit between two reads cannot send another assignment.
-    if (approvalHash !== approvalHashFor(ready.task.data, dependsOn)) {
+    if (approvalHash !== approvalHashFor(ready.task.data, dependsOn, current.data.claudeAgent.plan)) {
       await note(stores, current, "Задачата е променена след одобрението. Одобри я пак.", now);
       waiting.push({ taskId, reason: "changed" });
       continue;
@@ -1113,7 +1164,6 @@ export async function reconcilePublication(
     readStatuses = (sha) => getCommitStatuses(sha),
     readReviews,
     readCommits,
-    readLiveProof,
     quotaGate,
   } = {},
 ) {
@@ -1129,7 +1179,7 @@ export async function reconcilePublication(
     if (await isPublished(commitSha, readStatuses).catch(() => false)) {
       const next = await advanceSafely(stores, {
         ownerId, env, fetchImpl, now, executeWrite, readPullRequest, readStatuses, readReviews,
-        readCommits, readLiveProof, quotaGate,
+        readCommits, quotaGate,
       });
       finished = !next.observed.some(({ failed }) => failed);
     }
@@ -1141,6 +1191,14 @@ export async function reconcilePublication(
 
 async function approveTask(stores, { ownerId, sessionId, intent, now }) {
   const { taskId, dependsOn } = intent;
+  const plan = intent.plan ? { id: intent.plan } : undefined;
+  if (plan && !acceptanceContractDigest(plan.id)) {
+    throw refusal(
+      `Няма такава проверка за приемане. Налични: ${Object.keys(ACCEPTANCE_CONTRACTS).join(", ")}.`,
+      "CLAUDE_AGENT_PLAN_UNKNOWN",
+      400,
+    );
+  }
   const slot = await stores.slot(ownerId);
   const current = await stores.run(ownerId, taskId);
   if (current && !mayStartAgain(current)) return receiptFor(current, { action: "approve", repeated: true });
@@ -1170,7 +1228,7 @@ async function approveTask(stores, { ownerId, sessionId, intent, now }) {
   }
   const at = new Date(now()).toISOString();
   const runId = runIdFor(ownerId, taskId);
-  const approvalHash = approvalHashFor(task.data, dependsOn);
+  const approvalHash = approvalHashFor(task.data, dependsOn, plan);
   // The same approval again changes nothing and keeps the task's turn.
   const agent = current?.data.claudeAgent;
   if (agent?.state === "approved" && current.data.status === "queued" && agent.approvalHash === approvalHash) {
@@ -1195,7 +1253,7 @@ async function approveTask(stores, { ownerId, sessionId, intent, now }) {
       status: "queued",
       message: "Одобрена за автономно продължаване. Още не е пускана.",
       source: "user",
-      agent: { taskId, attemptId: randomUUID(), state: "approved", approvedAt: at, approvalHash, dependsOn: [...dependsOn] },
+      agent: { taskId, attemptId: randomUUID(), state: "approved", approvedAt: at, approvalHash, dependsOn: [...dependsOn], ...(plan ? { plan } : {}) },
       sessionId: sessionId || base.sessionId || "",
       nextAction: dependsOn.length ? `Чака приемане на: ${dependsOn.join(", ")}` : "Чака реда си.",
     },
@@ -1206,7 +1264,7 @@ async function approveTask(stores, { ownerId, sessionId, intent, now }) {
     { type: "set", collection: stores.collections.runs, id: runId, data,
       ...(current ? { updateTime: current.updateTime } : { createOnly: true }) },
   ]);
-  return receiptFor({ id: runId, data }, { action: "approve" });
+  return receiptFor({ id: runId, data }, { action: "approve", ...(plan ? { plan: plan.id } : {}) });
 }
 
 // The checks a pull request of this repository must show as successful; a
@@ -1291,7 +1349,7 @@ const STAGE_TEXT = {
   merged: "Кодът е прегледан и слят, CI е успешен. Още не е потвърдено пускането; зависимите задачи чакат.",
   published: "Слят и пуснат (пробата на сайта след пускане мина). Чака твоята жива проба; зависимите задачи чакат.",
   live: "Пуснат и потвърден от собственика с жива проба.",
-  live_evidence: "Приет по независима проверка на прегледа и на живата проба.",
+  live_evidence: "Приет: одобрен от проверяващия и минал проверката на живо от сървъра.",
 };
 
 async function acceptTask(stores, { ownerId, intent, now, readPullRequest, readStatuses }) {
@@ -1498,7 +1556,7 @@ function formatQueue(receipt) {
       ? receipt.queuedState === "approved"
         ? `„${receipt.taskTitle}“ вече е одобрена.`
         : `„${receipt.taskTitle}“ вече е при Claude (${receipt.queuedState}). Не я одобрявам втори път.`
-      : `Одобрих „${receipt.taskTitle}“ (${receipt.taskId}) за автономно продължаване.`,
+      : `Одобрих „${receipt.taskTitle}“ (${receipt.taskId}) за автономно продължаване.${receipt.plan ? ` Приемане на живо: ${receipt.plan}.` : ""}`,
     accept: () => `„${receipt.taskTitle}“: ${STAGE_TEXT[receipt.acceptance.stage]}`,
     live: () => `„${receipt.taskTitle}“: ${STAGE_TEXT[receipt.acceptance.stage]}`,
     continue: () => "Проверих одобрените задачи.",
@@ -1519,7 +1577,6 @@ export async function dispatchClaudeAgentTask(
     quotaGate,
     readReviews,
     readCommits,
-    readLiveProof,
   } = {},
 ) {
   requireOwner(role, ownerId);
@@ -1534,7 +1591,7 @@ export async function dispatchClaudeAgentTask(
   if (intent.action) {
     return queueCommand(intent, {
       ownerId, sessionId, env, documentStore, executeWrite, now, fetchImpl, readPullRequest, readStatuses, quotaGate,
-      readReviews, readCommits, readLiveProof,
+      readReviews, readCommits,
     });
   }
   const config = configuration(env);
@@ -1618,6 +1675,7 @@ const ENGLISH_FAILURES = {
   CLAUDE_AGENT_BUSY: "Claude is still working on another task, so no second session was started.",
   CLAUDE_AGENT_DEPENDENCY_WAITING: "The task was approved to wait for tasks that are not accepted yet. It was not started.",
   CLAUDE_AGENT_STOPPED_BEFORE_START: "The run was stopped or could not be checked before the start. Claude was not started.",
+  CLAUDE_AGENT_PLAN_UNKNOWN: "There is no such acceptance check. Nothing was approved.",
   CLAUDE_AGENT_PAUSED: "The approved task is paused. Resume it or approve it again before it can start.",
   CLAUDE_AGENT_APPROVAL_CHANGED: "The task changed after its approval. Approve it again before it can start.",
   CLAUDE_AGENT_NOTHING_TO_RELEASE: "No session holds the turn for this task. Nothing was changed.",
@@ -1776,7 +1834,6 @@ export async function completeClaudeAgentTask(
     readStatuses = (sha) => getCommitStatuses(sha),
     readReviews,
     readCommits,
-    readLiveProof,
   } = {},
 ) {
   const ownerId = identity?.memoryOwnerId;
@@ -1840,7 +1897,7 @@ export async function completeClaudeAgentTask(
   const saved = async (value) => {
     await advanceSafely(stores, {
       ownerId, env, fetchImpl, now, executeWrite, quotaGate, readPullRequest, readStatuses,
-      readReviews, readCommits, readLiveProof,
+      readReviews, readCommits,
     });
     return value;
   };

@@ -21,6 +21,7 @@ const { completeClaudeAgentTask, dispatchClaudeAgentTask, reconcilePublication }
   await import("../src/services/claudeAgentSessionService.js");
 const { getLocalDocumentStore } = await import("../src/services/localDocumentStore.js");
 const { createTaskDraft, listTasks } = await import("../src/services/taskManagementService.js");
+const { ACCEPTANCE_CONTRACTS, runAcceptanceContract } = await import("../src/services/acceptanceContracts.js");
 const { listTaskRuns, setFirestoreTaskRunStoreForTests } = await import("../src/services/taskRunService.js");
 const { createFirestoreTaskRunStore } = await import("../src/services/firestoreTaskRunStore.js");
 
@@ -60,10 +61,18 @@ function world(t) {
   t.after(() => { setFirestoreTaskRunStoreForTests(null); db.clearForTests(); });
   const w = {
     db, fires: [], smoke: "success", head: HEAD, reviews: [], down: false,
-    files: [{ filename: "src/a.js" }], commits: [], author: { id: 244208523, login: "radostinvgeorgiev-commits" },
+    files: [{ filename: "src/routes/mcpOAuthRouter.js" }], commits: [],
+    author: { id: 244208523, login: "radostinvgeorgiev-commits" }, live: MERGE,
   };
   t.mock.method(globalThis, "fetch", async (input) => {
     const url = String(input);
+    // The server's own check reads the real app, as the public host serves it.
+    if (url.startsWith("https://novariumai.com/")) {
+      const path = new URL(url).pathname;
+      if (path === "/health") return Response.json({ commit: w.live });
+      const served = await request(app).get(path).set("Host", "novariumai.com");
+      return new Response(served.text, { status: served.status });
+    }
     if (url === `${GITHUB_OIDC_ISSUER}/.well-known/openid-configuration`) {
       return Response.json({ issuer: GITHUB_OIDC_ISSUER, jwks_uri: `${GITHUB_OIDC_ISSUER}/.well-known/jwks` });
     }
@@ -87,7 +96,7 @@ function world(t) {
     return Response.json({
       number: 12, state: "closed", merged: true, merged_at: "2027-01-02T00:00:00Z", merge_commit_sha: MERGE,
       head: { sha: w.head }, base: { ref: "main", repo: { owner: { id: 244208523 } } }, user: w.author,
-      changed_files: w.files.length,
+      changed_files: w.changed ?? w.files.length,
     });
   });
   return w;
@@ -111,7 +120,7 @@ async function returned(t) {
   w.b = (await createTaskDraft({ ownerId: OWNER, title: "Б: след А" })).id;
   const deps = { env, documentStore: w.db, executeWrite };
   const say = (message) => dispatchClaudeAgentTask({ ownerId: OWNER, role: "owner", sessionId: "chat-1", message }, deps);
-  await say(`Одобри задача ${w.a} за Claude агента`);
+  await say(`Одобри задача ${w.a} за Claude агента с приемане mcp-oauth-discovery`);
   await say(`Одобри задача ${w.b} за Claude агента след задача ${w.a}`);
   let text;
   await dispatchClaudeAgentTask(
@@ -288,19 +297,41 @@ test("a token whose work failed or whose server died is not lost", async (t) => 
   assert.equal((await w.run(w.a)).claudeAgent.observation.stage, "published");
 });
 
-test("with the trusted review and a live proof A is accepted once and B only waits for the quota gate", async (t) => {
+test("the contract matches what the real app serves, for either canonical name, and nothing else", async (t) => {
+  const w = world(t);
+  const configured = process.env.MCP_RESOURCE_URL;
+  t.after(() => {
+    if (configured === undefined) delete process.env.MCP_RESOURCE_URL;
+    else process.env.MCP_RESOURCE_URL = configured;
+  });
+  const run = () => runAcceptanceContract("mcp-oauth-discovery", { commitSha: w.live, fetchImpl: fetch });
+  for (const [resource, passed] of [
+    ["https://cloudaicore.com/mcp", true],
+    ["https://novariumai.com/mcp", true],
+    ["https://other.example/mcp", false],
+  ]) {
+    process.env.MCP_RESOURCE_URL = resource;
+    assert.equal((await run()).passed, passed, resource);
+  }
+  assert.ok(Object.isFrozen(ACCEPTANCE_CONTRACTS["mcp-oauth-discovery"].expect.authorizationServers));
+});
+
+test("signal → trusted review → the server's check of the real app accepts A once", async (t) => {
   const w = await returned(t);
   trust(t);
   w.reviews = [approval()];
-  const proof = async (expected) => ({ ...expected, live: { verdict: "passed", reviewer: "independent-probe" } });
-  const run = (jti) => reconcilePublication({ ownerId: OWNER, commitSha: MERGE, jti }, {
-    env, documentStore: w.db, executeWrite, readLiveProof: proof,
-  });
-  await Promise.all([run("x"), run("y")]);
+  // The site still serves another commit: nothing is accepted.
+  w.live = "d".repeat(40);
+  assert.equal((await w.post()).status, 200);
+  assert.match((await w.run(w.a)).nextAction, /точния слят commit/u);
+  w.live = MERGE;
+  await Promise.all([w.post(), w.post()]);
   const a = await w.run(w.a);
-  assert.equal(a.claudeAgent.acceptance.stage, "live");
+  assert.equal(a.claudeAgent.acceptance?.stage, "live", a.nextAction);
+  assert.equal(a.claudeAgent.acceptance.by, "server-check");
+  assert.equal(a.claudeAgent.acceptance.check.plan, "mcp-oauth-discovery");
   assert.equal(a.claudeAgent.acceptance.reviewer, COPILOT.login);
-  assert.equal(a.checkpoints.filter(({ message }) => /независима проверка/u.test(message)).length, 1);
+  assert.equal((await listTasks({ ownerId: OWNER })).find(({ id }) => id === w.a).status, "completed");
   const b = await w.run(w.b);
   assert.equal(b.claudeAgent.state, "approved");
   assert.match(b.nextAction, /квотата/u);
@@ -323,6 +354,8 @@ function trust(t, id = "175728472") {
 test("only the approved bot's formal approval of the exact head counts", async (t) => {
   const w = await returned(t);
   trust(t);
+  // The site is behind, so only the review is judged until the end.
+  w.live = "d".repeat(40);
   const seen = async (reviews) => {
     w.reviews = reviews;
     await w.post();
@@ -352,18 +385,25 @@ test("only the approved bot's formal approval of the exact head counts", async (
     instructions: { files: [{ filename: ".github/copilot-instructions.md" }] },
     scoped: { files: [{ filename: ".github/instructions/a.instructions.md" }] },
     agents: { files: [{ filename: "src/AGENTS.md" }] },
+    gemini: { files: [{ filename: "GEMINI.md" }] },
+    reviewRules: { files: [{ filename: "docs/REVIEW.md" }] },
+    reviewWorkflow: { files: [{ filename: ".github/workflows/copilot-code-review.yml" }] },
+    setupSteps: { files: [{ filename: ".github/workflows/copilot-setup-steps.yml" }] },
+    otherWorkflow: { files: [{ filename: ".github/workflows/nodejs.yml" }] },
+    movedAway: { files: [{ filename: "x.yml", previous_filename: ".github/workflows/copilot-setup-steps.yml" }] },
+    incomplete: { changed: 5 },
     renamed: { files: [{ filename: "docs/old.md", previous_filename: "AGENTS.md" }] },
   })) {
-    const before = { author: w.author, commits: w.commits, files: w.files };
+    const before = { author: w.author, commits: w.commits, files: w.files, changed: w.changed };
     Object.assign(w, change);
     assert.equal(await seen(ok), null, name);
     Object.assign(w, before);
   }
+  // With every guard passed, the review and the server's check accept.
+  w.live = MERGE;
   assert.deepEqual(await seen(ok), good);
-  // CI, smoke and the trusted review are still not a live test.
   const a = await w.run(w.a);
-  assert.equal(a.claudeAgent.acceptance, undefined);
-  assert.match(a.nextAction, /Няма доверен източник за проба на живо/u);
+  assert.equal(a.claudeAgent.acceptance.by, "server-check");
   assert.equal(w.fires.length, 1);
 });
 

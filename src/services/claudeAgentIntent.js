@@ -21,7 +21,7 @@ const queuePatterns = [
   [
     "approve",
     new RegExp(
-      `^${PREFIX}(?:одобри|approve)\\s+${TASK}${TASK_ID}\\s+${FOR_AGENT}(?:\\s+(?:след|after)\\s+${TASKS}(?<after>${LIST}))?[.!\\s]*$`,
+      `^${PREFIX}(?:одобри|approve)\\s+${TASK}${TASK_ID}\\s+${FOR_AGENT}(?:\\s+(?:след|after)\\s+${TASKS}(?<after>${LIST}))?(?:\\s+(?:с\\s+приемане|with\\s+acceptance)\\s+(?<plan>[a-z0-9-]{3,40}?))?[.!\\s]*$`,
       "iu",
     ),
   ],
@@ -65,7 +65,7 @@ export function claudeAgentTaskIntent(message) {
   for (const [action, pattern] of queuePatterns) {
     const match = pattern.exec(text);
     if (!match) continue;
-    const { after, pull, sha, nocode } = match.groups || {};
+    const { after, pull, sha, nocode, plan } = match.groups || {};
     const taskId = match[1].toLowerCase();
     return Object.freeze({
       kind: "existing",
@@ -74,6 +74,7 @@ export function claudeAgentTaskIntent(message) {
       ...(action === "approve"
         ? { dependsOn: Object.freeze([...new Set((after || "").toLowerCase().match(new RegExp(TASK_ID, "gu")) || [])]) }
         : {}),
+      ...(plan ? { plan: plan.toLowerCase() } : {}),
       ...(pull ? { pull: Number(pull), sha: sha.toLowerCase() } : {}),
       ...(nocode ? { noCode: true } : {}),
     });

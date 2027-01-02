@@ -8,6 +8,7 @@ import {
   completeClaudeAgentTask,
   dispatchClaudeAgentTask,
   formatClaudeAgentDispatch,
+  liveProven,
   REQUIRED_CHECKS,
 } from "../src/services/claudeAgentSessionService.js";
 import { createFirestoreTaskRunStore } from "../src/services/firestoreTaskRunStore.js";
@@ -59,20 +60,28 @@ async function world(t) {
   const calls = [];
   // The machinery is tested with an open quota gate; production has none.
   const w = { db, client, calls, pull: null, answer: null, statuses: [], gate: async () => ({ allowed: true }) };
-  w.fetchImpl = async (_url, options) => {
+  // The live site as the server's own check reads it.
+  w.site = { commit: "c".repeat(40), metadata: {
+    resource: "https://novariumai.com/mcp", authorization_servers: ["https://novariumai.com"],
+    scopes_supported: ["synchron:read"],
+  } };
+  w.siteReads = [];
+  w.fetchImpl = async (url, options) => {
+    if (String(url).startsWith("https://novariumai.com/")) {
+      w.siteReads.push(String(url));
+      return Response.json(String(url).endsWith("/health") ? { commit: w.site.commit } : w.site.metadata);
+    }
     calls.push(JSON.parse(options.body).text);
     if (w.answer) return w.answer();
     return Response.json({ type: "routine_fire", claude_code_session_id: `session_01TESTSESSION${calls.length}` });
   };
   w.reads = 0;
-  w.evidence = async () => null;
   w.reviews = [{ id: 7, user: COPILOT, state: "APPROVED", commit_id: SHA }];
   const github = () => ({
     readPullRequest: async () => { w.reads += 1; await w.onRead?.(); return w.pull; },
     readStatuses: async () => w.statuses,
     readReviews: async () => w.reviews,
     readCommits: async () => [],
-    readLiveProof: (expected) => w.evidence(expected),
   });
   const deps = (documentStore) => ({
     env, documentStore, executeWrite, now,
@@ -85,6 +94,7 @@ async function world(t) {
   w.task = async (title) => (await createTaskDraft({ ownerId, title }, { client })).id;
   w.approve = (id, ...after) =>
     w.say(`Одобри задача ${id} за Claude агента${after.length ? ` след задачи ${after.join(", ")}` : ""}`);
+  w.approveWithPlan = (id) => w.say(`Одобри задача ${id} за Claude агента с приемане mcp-oauth-discovery`);
   w.accept = (id, suffix = " без код") => w.say(`Приемам задача ${id} за Claude агента${suffix}`);
   w.finish = (call, result = "Готово, без код.", documentStore = db) => {
     const field = (name) => new RegExp(`^${name}: (.+)$`, "mu").exec(calls[call])[1];
@@ -394,21 +404,21 @@ test("a direct start of an approved task honours its change, dependency and paus
 });
 
 // Two exact tasks: A's result names its PR and head, B waits for A.
-async function codeAndDependent(t, { result } = {}) {
+async function codeAndDependent(t, { result, plan = true } = {}) {
   const w = await world(t);
   w.a = await w.task("А: код");
   w.b = await w.task("Б: след А");
   w.gate = undefined;
-  await w.approve(w.a);
+  await (plan ? w.approveWithPlan(w.a) : w.approve(w.a));
   await w.approve(w.b, w.a);
   await w.say("Продължи одобрените задачи за Claude агента");
   const checks = REQUIRED_CHECKS.map((name) => ({ name, status: "completed", conclusion: "success" }));
   w.good = {
     headShaFull: SHA, mergeSha: "c".repeat(40), base: "main", merged: true, checks,
-    authorId: 1, baseOwnerId: 1, files: [{ path: "src/a.js" }], changedFiles: 1,
+    authorId: 1, baseOwnerId: 1,
+    files: [{ path: "src/routes/mcpOAuthRouter.js" }, { path: "tests/mcpOAuthRouter.test.js" }], changedFiles: 2,
   };
   w.smoke = [{ context: "synchron/production-smoke", state: "success" }];
-  w.proof = async (expected) => ({ ...expected, live: { verdict: "passed", reviewer: "independent-live-probe" } });
   w.report = result || `Готово: https://github.com/radostinvgeorgiev-commits/sunchron-backend/pull/12 head ${SHA}`;
   w.again = () => w.finish(0, w.report);
   w.run = () => w.state(w.a);
@@ -416,32 +426,32 @@ async function codeAndDependent(t, { result } = {}) {
   return w;
 }
 
-test("independent review and live evidence accept A once and make B eligible without a person", async (t) => {
+test("the trusted review and the server's own check accept A once and make B eligible", async (t) => {
   for (const gate of [undefined, async () => ({ allowed: true })]) {
     const w = await codeAndDependent(t);
-    Object.assign(w, { pull: w.good, statuses: w.smoke, evidence: w.proof, gate });
+    Object.assign(w, { pull: w.good, statuses: w.smoke, gate });
     // The same event twice at the same moment: one of them saves.
     await Promise.all([w.again(), w.again()]);
-    assert.equal((await w.run()).claudeAgent.acceptance.by, "independent-evidence");
-    assert.equal((await w.run()).checkpoints.filter(({ message }) => /независима проверка/u.test(message)).length, 1);
+    const { acceptance } = (await w.run()).claudeAgent;
+    assert.equal(acceptance.by, "server-check");
+    assert.equal(acceptance.liveReviewer, "novarium-acceptance-check:mcp-oauth-discovery");
+    assert.equal(acceptance.reviewer, COPILOT.login);
+    assert.equal(acceptance.check.commit, "c".repeat(40));
+    assert.match(acceptance.check.bodyDigest, /^[a-f0-9]{64}$/u);
     assert.equal(await w.taskStatus(), "completed");
-    const accepted = (await w.run()).claudeAgent.acceptance.at;
-    const checkpoints = (await w.run()).checkpoints.length;
-    // The same event again changes nothing and starts nothing more.
+    assert.equal((await w.run()).checkpoints.filter(({ message }) => /проверката на живо/u.test(message)).length, 1);
+    const reads = w.siteReads.length;
     await w.again();
-    await w.again();
-    assert.equal((await w.run()).claudeAgent.acceptance.at, accepted);
-    assert.equal((await w.run()).checkpoints.length, checkpoints);
+    assert.equal(w.siteReads.length, reads, "an accepted task is not checked again");
     assert.equal(w.calls.length, gate ? 2 : 1, gate ? "one start of B" : "closed gate fires nothing");
-    assert.equal((await w.state(w.b)).claudeAgent.state, gate ? "started" : "approved");
     if (!gate) assert.match((await w.state(w.b)).nextAction, /квотата/u);
   }
 });
 
-test("without independent evidence nothing releases B, and the exact blocker is kept", async (t) => {
+test("nothing but the approved check on the exact commit accepts A, and the blocker says why", async (t) => {
   const w = await codeAndDependent(t);
   w.gate = async () => ({ allowed: true });
-  const waits = async (blocker, stage) => {
+  const waits = async (blocker, stage = "published") => {
     await w.again();
     const { claudeAgent, nextAction } = await w.run();
     assert.equal(claudeAgent.observation.stage, stage);
@@ -456,46 +466,95 @@ test("without independent evidence nothing releases B, and the exact blocker is 
   await waits(/не е слят/u, "waiting");
   w.pull = w.good;
   await waits(/още не е потвърдено/u, "merged");
+  assert.equal(w.siteReads.length, 0, "nothing is checked before publication");
   w.statuses = w.smoke;
-  // CI, merge and smoke together are still not a live proof.
-  await waits(/Прегледът е от доверения проверяващ/u, "published");
-  const checkpoints = (await w.run()).checkpoints.length;
-  await waits(/Прегледът е от доверения проверяващ/u, "published");
-  assert.equal((await w.run()).checkpoints.length, checkpoints, "unchanged facts write nothing");
-  // Evidence for another head, task or from the agent itself does not count.
-  for (const bad of [
-    { headSha: "b".repeat(40) },
-    { mergeSha: "d".repeat(40) },
-    { taskId: w.b },
-    { ownerId: "owner-2" },
-    { ownerId: undefined },
-    { pull: 13 },
-    { pull: "12" },
-    { pull: undefined },
-    { runId: "run-00000000-0000-0000-0000-000000000000" },
-    { repository: "someone/else" },
-    { repository: undefined },
-    { approvalHash: "0".repeat(64) },
-    { approvalHash: undefined },
-    { live: { verdict: "passed", reviewer: "claude-agent" } },
+  // A healthy site on another commit accepts nothing.
+  w.site.commit = "d".repeat(40);
+  await waits(/точния слят commit/u);
+  w.site.commit = "c".repeat(40);
+  // A healthy site whose feature does not meet the contract accepts nothing.
+  const good = w.site.metadata;
+  for (const change of [
+    { resource: "https://evil.example/mcp" },
+    { authorization_servers: ["https://novariumai.com", "https://evil.example"] },
+    { scopes_supported: [] },
   ]) {
-    w.evidence = async (expected) => ({ ...(await w.proof(expected)), ...bad });
-    await waits(/Прегледът е от доверения проверяващ/u, "published");
+    w.site.metadata = { ...good, ...change };
+    await waits(/не мина/u);
   }
-  // A passing live proof without the trusted approval releases nothing either.
-  w.evidence = w.proof;
+  w.site.metadata = good;
+  // A change outside the feature, or a list of files that is not complete.
+  w.pull = { ...w.good, files: [...w.good.files, { path: "src/services/acceptanceContracts.js" }], changedFiles: 3 };
+  await waits(/извън обхвата/u);
+  w.pull = { ...w.good, files: [{ path: "tests/x.test.js" }], changedFiles: 1 };
+  await waits(/извън обхвата/u);
+  w.pull = { ...w.good, files: [{ path: "src/routes/mcpOAuthRouter.js", previousPath: "server.js" }], changedFiles: 1 };
+  await waits(/извън обхвата/u);
+  w.pull = { ...w.good, changedFiles: 3 };
+  await waits(/Няма одобрен преглед/u);
+  // A passing site without the trusted approval releases nothing either.
+  w.pull = w.good;
   w.reviews = [{ id: 8, user: COPILOT, state: "COMMENTED", commit_id: SHA }];
-  await waits(/Няма одобрен преглед/u, "published");
-  w.evidence = async () => null;
-  // The owner's one live confirmation follows what the server saw.
+  await waits(/Няма одобрен преглед/u);
+  // The owner's live confirmation stays possible.
   const live = await w.say(`Потвърждавам жива проба на задача ${w.a} за Claude агента`);
   assert.equal(live.next.taskId, w.b);
-  assert.equal(await w.taskStatus(), "completed");
+});
+
+test("without an approved plan nothing is checked; an unknown or health plan is refused", async (t) => {
+  const w = await codeAndDependent(t, { plan: false });
+  Object.assign(w, { pull: w.good, statuses: w.smoke });
+  await w.again();
+  assert.match((await w.run()).nextAction, /няма план за приемане/u);
+  assert.equal(w.siteReads.length, 0);
+  const c = await w.task("Трета");
+  for (const plan of ["health", "constructor", "no-such-check"]) {
+    await assert.rejects(w.say(`Одобри задача ${c} за Claude агента с приемане ${plan}`), {
+      code: "CLAUDE_AGENT_PLAN_UNKNOWN",
+    });
+  }
+  await assert.rejects(
+    w.say(`Одобри задача ${c} за Claude агента с приемане mcp-oauth-discovery`, w.db, { role: "member" }),
+    { code: "CLAUDE_AGENT_OWNER_REQUIRED" },
+  );
+});
+
+test("the plan is part of the approval: another plan or task text is not accepted", async (t) => {
+  for (const change of [
+    (w) => w.setTask(w.a, { title: "Сменено задание" }),
+    async (w) => {
+      const row = (await w.db.queryEqual(RUNS, "mode", "claude-agent")).find(({ data }) => data.claudeAgent.taskId === w.a);
+      const { plan: _plan, ...agent } = row.data.claudeAgent;
+      await w.db.set(RUNS, row.id, { ...row.data, claudeAgent: agent });
+    },
+  ]) {
+    const w = await codeAndDependent(t);
+    Object.assign(w, { pull: w.good, statuses: w.smoke });
+    await change(w);
+    await w.again();
+    assert.match((await w.run()).nextAction, /променена след одобрението/u);
+    assert.equal((await w.run()).claudeAgent.acceptance, undefined);
+    assert.equal(w.siteReads.length, 0);
+  }
+});
+
+test("a live proof from the reviewer, an executor or elsewhere than the server does not count", () => {
+  const expected = { ownerId: "o", taskId: "t", pull: 12 };
+  const review = { reviewer: COPILOT.login, reviewerId: COPILOT.id };
+  const proof = (reviewer, source = "server-check") => ({ ...expected, live: { verdict: "passed", source, reviewer } });
+  assert.equal(liveProven(proof("novarium-acceptance-check:x"), expected, review), true);
+  for (const who of [
+    COPILOT.login, " Copilot-Pull-Request-Reviewer ", "COPILOT-PULL-REQUEST-REVIEWER[BOT]",
+    "app/copilot-pull-request-reviewer", "175728472", 175728472, "Claude-Agent", "ｃｏｐｉｌｏｔ", "",
+  ]) assert.equal(liveProven(proof(who), expected, review), false, String(who));
+  assert.equal(liveProven(proof("Someone", "agent-report"), expected, review), false);
+  assert.equal(liveProven(proof("same-person"), expected, { reviewer: "Same-Person[bot]" }), false);
+  assert.equal(liveProven(proof("x"), expected, null), false);
 });
 
 test("a stale approval, an unclear result or an unclear run is never reconciled", async (t) => {
   const stale = await codeAndDependent(t);
-  Object.assign(stale, { pull: stale.good, statuses: stale.smoke, evidence: stale.proof });
+  Object.assign(stale, { pull: stale.good, statuses: stale.smoke });
   await stale.setTask(stale.a, { title: "Сменено задание" });
   await stale.again();
   assert.match((await stale.run()).nextAction, /променена след одобрението/u);
@@ -503,14 +562,14 @@ test("a stale approval, an unclear result or an unclear run is never reconciled"
   assert.equal(stale.reads, 0);
 
   const vague = await codeAndDependent(t, { result: `Готово, PR #12, head ${SHA}` });
-  Object.assign(vague, { pull: vague.good, statuses: vague.smoke, evidence: vague.proof });
+  Object.assign(vague, { pull: vague.good, statuses: vague.smoke });
   await vague.again();
   assert.match((await vague.run()).nextAction, /не назовава точно един PR/u);
   assert.equal(vague.reads, 0);
 
   // Started, no result yet: an owner command observes nothing.
   const open = await codeAndDependent(t);
-  Object.assign(open, { pull: open.good, statuses: open.smoke, evidence: open.proof });
+  Object.assign(open, { pull: open.good, statuses: open.smoke });
   await open.say("Продължи одобрените задачи за Claude агента");
   assert.equal(open.reads, 0);
   assert.equal((await open.run()).claudeAgent.observation, undefined);
@@ -519,7 +578,7 @@ test("a stale approval, an unclear result or an unclear run is never reconciled"
 test("a task edited after the check is not closed by an old live confirmation", async (t) => {
   const live = (w) => w.say(`Потвърждавам жива проба на задача ${w.a} за Claude агента`);
   const observed = async () => {
-    const w = await codeAndDependent(t);
+    const w = await codeAndDependent(t, { plan: false });
     Object.assign(w, { pull: w.good, statuses: w.smoke, gate: async () => ({ allowed: true }) });
     await w.again();
     assert.equal((await w.run()).claudeAgent.observation.stage, "published");
@@ -560,8 +619,11 @@ test("a result of a task started by hand is not accepted after the task changes"
 test("another person's evidence and events do not touch the owner's tasks", async (t) => {
   const w = await codeAndDependent(t);
   Object.assign(w, { pull: w.good, statuses: w.smoke });
+  // The site did not meet the contract when the result came.
+  const metadata = w.site.metadata;
+  w.site.metadata = { ...metadata, resource: "" };
   await w.again();
-  w.evidence = w.proof;
+  w.site.metadata = metadata;
   await assert.rejects(w.say("Продължи одобрените задачи за Claude агента", w.db, { role: "member" }), {
     code: "CLAUDE_AGENT_OWNER_REQUIRED",
   });

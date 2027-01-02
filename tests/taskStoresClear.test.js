@@ -154,6 +154,8 @@ test("clear removes every task and run of one person, page after page, and keeps
     [
       ...Array(3).fill([TASKS, [{ field: "ownerHash", value: myTaskKey }]]),
       ...Array(3).fill([RUNS, [{ field: "ownerHash", value: myRunKey }]]),
+      // The server records kept beside the runs, under the same key.
+      [RUNS, [{ field: "serviceOwnerHash", value: myRunKey }]],
     ],
   );
 

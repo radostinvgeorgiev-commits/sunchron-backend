@@ -36,7 +36,7 @@ import {
   MCP_READ_SCOPE,
 } from "./mcpOAuthService.js";
 import { executeAuditedWriteAction, isAuditSafetyError } from "./permissionService.js";
-import { ASSISTANT_RELAY_TASK_TYPE } from "./taskManagementService.js";
+import { ASSISTANT_RELAY_TASK_TYPE, boundedNotes } from "./taskManagementService.js";
 import { AGENT_SIGNAL_MODE, AGENT_SLOT_MODE, newTaskRunDocument, ownerHash } from "./taskRunService.js";
 
 // Hands one existing NovariumAI task to a real Claude Code cloud session on
@@ -57,7 +57,6 @@ const FIRE_ORIGIN = "https://api.anthropic.com";
 const API_VERSION = "2023-06-01";
 const BETA = "experimental-cc-routine-2026-04-01";
 const MAX_ATTEMPTS = 3;
-const MAX_NOTES = 50;
 const MAX_CHECKPOINTS = 100;
 // How long a session waits for the start answer to be saved before its own
 // report of the session number is accepted.
@@ -230,7 +229,7 @@ function openStores(env, documentStore) {
           type: "set",
           collection: collections.runs,
           id,
-          data: { ownerHash: hash, mode: AGENT_SLOT_MODE, turn: randomUUID(), holders, queue, watch, ...changes },
+          data: { serviceOwnerHash: hash, mode: AGENT_SLOT_MODE, turn: randomUUID(), holders, queue, watch, ...changes },
           ...(row ? { updateTime: row.updateTime } : { createOnly: true }),
         }),
       };
@@ -449,7 +448,16 @@ async function dependencyChecks(stores, ownerId, dependsOn = []) {
   for (const id of dependsOn) {
     const task = await ownTask(stores, ownerId, id);
     const run = task && (await stores.run(ownerId, id));
-    if (task?.data.status !== "completed" || !SATISFYING_STAGES.has(run?.data.claudeAgent.acceptance?.stage))
+    const agent = run?.data.claudeAgent;
+    const accepted = agent?.acceptance;
+    // The acceptance must be for the task as it is now, under the same approval.
+    if (
+      task?.data.status !== "completed" ||
+      !SATISFYING_STAGES.has(accepted?.stage) ||
+      accepted.taskHash !== assignmentHashFor(task.data) ||
+      (accepted.approvalHash && accepted.approvalHash !== agent.approvalHash) ||
+      resultIsStale(agent, task.data)
+    )
       return null;
     checks.push(
       { type: "verify", collection: stores.collections.tasks, id, updateTime: task.updateTime },
@@ -507,9 +515,34 @@ function isApprovedWaiting(data) {
   return data.claudeAgent.state === "approved" && ["queued", "running"].includes(data.status);
 }
 
-function watched(slot, runId, taskId) {
-  return [...slot.watch.filter((item) => item.runId !== runId), { runId, taskId }].slice(-MAX_QUEUE);
+// Nothing more will ever be reconciled for such a run.
+async function isFinished(stores, ownerId, { runId, taskId }) {
+  const row = await stores.runById(runId);
+  const agent = row?.data.claudeAgent;
+  if (!agent) return true;
+  if (agent.state !== "completed") return !holdsTurn(row);
+  if (SATISFYING_STAGES.has(agent.acceptance?.stage)) return true;
+  const task = await ownTask(stores, ownerId, taskId);
+  return !task || ["completed", "cancelled"].includes(task.data.status);
 }
+
+// The watch list with this run in it, or null when it is full of tasks that
+// still await acceptance. Only finished ones ever leave it.
+async function watchedWith(stores, ownerId, slot, runId, taskId) {
+  let list = slot.watch.filter((item) => item.runId !== runId);
+  if (list.length >= MAX_WATCH) {
+    const finished = await Promise.all(list.map((item) => isFinished(stores, ownerId, item)));
+    list = list.filter((_, index) => !finished[index]);
+  }
+  return list.length >= MAX_WATCH ? null : [...list, { runId, taskId }];
+}
+
+const watchFull = () =>
+  new ClaudeAgentError(
+    `${MAX_WATCH} пуснати задачи чакат приемане. Не пускам следваща, докато не приемеш или не приключиш някоя.`,
+    409,
+    "CLAUDE_AGENT_WATCH_FULL",
+  );
 
 function reservedRun({ current, ownerId, taskId, sessionId, runId, task, now }) {
   const at = new Date(now()).toISOString();
@@ -592,6 +625,8 @@ async function reserve(stores, { ownerId, taskId, sessionId, runId, now }) {
         "CLAUDE_AGENT_APPROVAL_CHANGED",
       );
     }
+    const watch = approved ? await watchedWith(stores, ownerId, slot, runId, taskId) : slot.watch;
+    if (!watch) throw watchFull();
     const { data, attemptId } = reservedRun({ current, ownerId, taskId, sessionId, runId, task, now });
     try {
       await stores.commit([
@@ -600,7 +635,7 @@ async function reserve(stores, { ownerId, taskId, sessionId, runId, now }) {
         slot.write({
           holders: [{ runId, taskId }],
           queue: slot.queue.filter((item) => item.runId !== runId),
-          ...(approved ? { watch: watched(slot, runId, taskId) } : {}),
+          watch,
         }),
         {
           type: "set",
@@ -668,10 +703,12 @@ async function markSending(stores, { ownerId, taskId, attemptId, now }) {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     const row = await stores.run(ownerId, taskId).catch(() => null);
     const agent = row?.data.claudeAgent;
-    if (agent?.attemptId !== attemptId) return false;
-    if (agent.state === "sending") return true; // our write, its answer was lost
-    if (agent.state !== "reserved") return false;
+    // Another attempt, or the owner has already confirmed there is no session.
+    if (agent?.attemptId !== attemptId || agent.released) return false;
     const stopped = ["cancelled", "paused"].includes(row.data.status);
+    // Our own write whose answer was lost: send only if nobody stopped it since.
+    if (agent.state === "sending" && !stopped) return true;
+    if (!["reserved", "sending"].includes(agent.state)) return false;
     const next = stopped ? { state: "refused" } : { state: "sending", sentAt: new Date(now()).toISOString() };
     try {
       await stores.commit([{ type: "set", collection: stores.collections.runs, id: row.id, updateTime: row.updateTime,
@@ -749,6 +786,7 @@ const TASK_LOCAL_REFUSALS = new Map([
 ]);
 const MAX_DEPENDENCIES = 5;
 const MAX_QUEUE = 20;
+const MAX_WATCH = 20;
 
 const refusal = (message, code, status = 409) => new ClaudeAgentError(message, status, code);
 
@@ -844,7 +882,7 @@ export const TRUSTED_REVIEWERS = Object.freeze({
 // changes them could instruct its own reviewer.
 // https://docs.github.com/en/copilot/how-tos/use-copilot-agents/use-code-review
 const REVIEWER_INSTRUCTIONS =
-  /^(?:\.github\/|\.claude\/|\.agents\/|\.copilot\/)|(?:^|\/)(?:AGENTS|CLAUDE|GEMINI|REVIEW|SKILL)\.md$|\.instructions\.md$/iu;
+  /^(?:\.github\/|\.claude\/|\.agents\/|\.copilot\/)|(?:^|\/)(?:AGENTS|CLAUDE|GEMINI|REVIEW|SKILL)\.md$|\.instructions\.md$|^docs\/(?:MANIFESTO|CONTEXT)\.md$/iu;
 const EXECUTOR = /copilot/iu;
 
 // A formal approval of exactly this head by the approved reviewer. It does not
@@ -1040,6 +1078,12 @@ async function advanceQueue(stores, context) {
         return { outcome: "blocked", taskId, reason };
       }
     }
+    const watch = await watchedWith(stores, ownerId, slot, runId, taskId);
+    if (!watch) {
+      const reason = watchFull().message;
+      await note(stores, current, reason, now);
+      return { outcome: "blocked", taskId, reason };
+    }
     const { sessionId } = current.data;
     return executeWrite({
       action: CLAUDE_AGENT_ACTION,
@@ -1062,7 +1106,7 @@ async function advanceQueue(stores, context) {
             slot.write({
               holders: [{ runId, taskId }],
               queue: slot.queue.filter((item) => item.runId !== runId),
-              watch: watched(slot, runId, taskId),
+              watch,
             }),
             { type: "set", collection: stores.collections.runs, id: runId, data, updateTime: current.updateTime },
           ]);
@@ -1171,7 +1215,7 @@ export async function reconcilePublication(
   const stores = openStores(env, db);
   const id = `claude-agent-signal-${createHash("sha256").update(jti).digest("hex").slice(0, 32)}`;
   const { claim, status } = await claimSignal(
-    stores, id, { ownerHash: ownerHash(ownerId), mode: AGENT_SIGNAL_MODE, commitSha }, now,
+    stores, id, { serviceOwnerHash: ownerHash(ownerId), mode: AGENT_SIGNAL_MODE, commitSha }, now,
   );
   if (!claim) return { status };
   let finished = false;
@@ -1675,6 +1719,7 @@ const ENGLISH_FAILURES = {
   CLAUDE_AGENT_BUSY: "Claude is still working on another task, so no second session was started.",
   CLAUDE_AGENT_DEPENDENCY_WAITING: "The task was approved to wait for tasks that are not accepted yet. It was not started.",
   CLAUDE_AGENT_STOPPED_BEFORE_START: "The run was stopped or could not be checked before the start. Claude was not started.",
+  CLAUDE_AGENT_WATCH_FULL: "Too many started tasks still await acceptance. Accept or close one before the next start.",
   CLAUDE_AGENT_PLAN_UNKNOWN: "There is no such acceptance check. Nothing was approved.",
   CLAUDE_AGENT_PAUSED: "The approved task is paused. Resume it or approve it again before it can start.",
   CLAUDE_AGENT_APPROVAL_CHANGED: "The task changed after its approval. Approve it again before it can start.",
@@ -1971,13 +2016,13 @@ export async function completeClaudeAgentTask(
           id: taskId,
           data: {
             ...task.data,
-            notes: [
+            notes: boundedNotes([
               ...(Array.isArray(task.data.notes) ? task.data.notes : []),
               {
                 text: `Резултат от Claude агент (${agentSessionId}): ${text.replace(/\s*\n\s*/gu, " ")}`,
                 createdAt: at,
               },
-            ].slice(-MAX_NOTES),
+            ], task.data.createdAt),
             updatedAt: at,
           },
           updateTime: task.updateTime,

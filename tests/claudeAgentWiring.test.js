@@ -319,3 +319,57 @@ test("site chat: approve → result over POST /mcp → accept starts the depende
   assert.match(next, /agentRunId/u);
   assert.equal(starts.length, 2);
 });
+
+test("review r6: stop and release work in the site chat without a valid start token", async (t) => {
+  const db = getLocalDocumentStore();
+  db.clearForTests();
+  setFirestoreMemoryStoreForTests(createFirestoreMemoryStore({ documentStore: db }));
+  const token = process.env.CLAUDE_AGENT_ROUTINE_TOKEN;
+  t.after(() => {
+    process.env.CLAUDE_AGENT_ROUTINE_TOKEN = token;
+    setFirestoreMemoryStoreForTests(null);
+    db.clearForTests();
+  });
+  const github = await createGitHubSession(
+    { access_token: "test-owner-token" },
+    async () => Response.json({ login: LOGIN }),
+  );
+  const ownerId = resolveMemoryOwnerId(LOGIN);
+  const first = await createTaskDraft({ ownerId, title: "Пусната" });
+  const second = await createTaskDraft({ ownerId, title: "Чакаща" });
+  const starts = [];
+  t.mock.method(globalThis, "fetch", async () => {
+    starts.push(1);
+    return Response.json({ type: "routine_fire", claude_code_session_id: SESSION });
+  });
+  const oauthToken = await signIn();
+  const who = oauth.verifyMcpAccessToken(`Bearer ${oauthToken.access_token}`, [], process.env);
+  await db.set("synchron-mcp-oauth-grants-v1", who.grantId, {
+    ...who, subject: who.id, issuedAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(), revokedAt: null,
+  });
+  const say = async (message, cookie = `synchron_github_session=${github.id}`) =>
+    (await request(app).post("/chat/chat").set("Cookie", cookie)
+      .send({ sessionId: "claude-agent-broken", message })).text;
+  await say(`Възложи задача ${first.id} на Claude агента`);
+  await say(`Одобри задача ${second.id} за Claude агента`);
+  assert.equal(starts.length, 1);
+
+  for (const broken of ["Bearer wrong", ""]) {
+    process.env.CLAUDE_AGENT_ROUTINE_TOKEN = broken;
+    // Starting is still refused, and a stranger gets nowhere.
+    assert.match(await say(`Възложи задача ${second.id} на Claude агента`), /Claude не е пускан/u);
+    assert.doesNotMatch(await say("Спри одобрените задачи за Claude агента", ""), /Спрях/u);
+  }
+  assert.match(await say("Спри одобрените задачи за Claude агента"), /Спрях 1 /u);
+  assert.match(await say(`Потвърждавам, че сесията по задача ${first.id} за Claude агента е спряна`), /Освободих/u);
+  assert.equal(starts.length, 1);
+  await assert.rejects(
+    executeCapability(
+      "code.claude-agent-task",
+      { ownerId, identity: { role: "owner" }, mcpRequest: true, message: "Спри одобрените задачи за Claude агента" },
+      { env: ENV },
+    ),
+    { code: "CLAUDE_AGENT_START_FORBIDDEN" },
+  );
+});

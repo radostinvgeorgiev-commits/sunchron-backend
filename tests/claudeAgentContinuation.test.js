@@ -9,14 +9,16 @@ import {
   dispatchClaudeAgentTask,
   formatClaudeAgentDispatch,
   liveProven,
+  reconcilePublication,
   REQUIRED_CHECKS,
 } from "../src/services/claudeAgentSessionService.js";
 import { createFirestoreTaskRunStore } from "../src/services/firestoreTaskRunStore.js";
 import { createFirestoreTaskStore } from "../src/services/firestoreTaskStore.js";
 import { createLocalDocumentStore } from "../src/services/localDocumentStore.js";
-import { createTaskDraft, listTasks } from "../src/services/taskManagementService.js";
+import { addTaskNote, createTaskDraft, listTasks } from "../src/services/taskManagementService.js";
 import {
   cancelTaskRun,
+  clearTaskRuns,
   listTaskRuns,
   pauseTaskRun,
   setFirestoreTaskRunStoreForTests,
@@ -868,4 +870,111 @@ test("stop, pause and cancel keep an approved task from starting; a member has n
     w.say("Продължи одобрените задачи за Claude агента", w.db, { role: "member" }),
     { code: "CLAUDE_AGENT_OWNER_REQUIRED" },
   );
+});
+
+const releaseText = (id) => `Потвърждавам, че сесията по задача ${id} за Claude агента е спряна`;
+
+test("review r1: a dependency counts only for its present task and approval", async (t) => {
+  const w = await world(t);
+  w.gate = undefined;
+  const [a, b] = [await w.task("А"), await w.task("Б")];
+  await w.say(`Възложи задача ${a} на Claude агента`);
+  await w.approve(b, a);
+  await w.finish(0);
+  await w.accept(a);
+  const go = () => w.say("Продължи одобрените задачи за Claude агента");
+  const assign = () => w.say(`Възложи задача ${b} на Claude агента`);
+  const title = async (value) => w.setTask(a, { title: value });
+  // Still completed, but it is another task now.
+  await title("Друго задание");
+  assert.equal((await go()).next.waiting[0].reason, "dependency");
+  await assert.rejects(assign(), { code: "CLAUDE_AGENT_DEPENDENCY_WAITING" });
+  await title("А");
+  const row = (await w.db.queryEqual(RUNS, "mode", "claude-agent")).find(({ data }) => data.claudeAgent.taskId === a);
+  const tampered = { ...row.data.claudeAgent, acceptance: { ...row.data.claudeAgent.acceptance, approvalHash: "0".repeat(64) } };
+  await w.db.set(RUNS, row.id, { ...row.data, claudeAgent: tampered });
+  assert.equal((await go()).next.waiting[0].reason, "dependency");
+  assert.equal(w.calls.length, 1);
+  await w.db.set(RUNS, row.id, row.data);
+  assert.equal((await go()).next.taskId, b);
+});
+
+test("review r2: a release, stop or pause after a lost sending write sends nothing", async (t) => {
+  const halts = {
+    release: async (w, a, runId) => { await cancelTaskRun({ ownerId, runId }); await w.say(releaseText(a)); },
+    pause: async (w, a, runId) => pauseTaskRun({ ownerId, runId, reason: "Стой" }),
+    stop: async (w, a, runId) => cancelTaskRun({ ownerId, runId }),
+    nothing: async () => {},
+  };
+  for (const [name, halt] of Object.entries(halts)) {
+    const w = await world(t);
+    const a = await w.task("А");
+    let first = true;
+    const store = { ...w.db, commitOperations: async (operations) => {
+      await w.db.commitOperations(operations);
+      const sending = operations.find((item) => item.data?.claudeAgent?.state === "sending");
+      if (sending && first) {
+        first = false;
+        await halt(w, a, sending.id);
+        throw Object.assign(new Error("timeout"), { code: "FIRESTORE_TIMEOUT", status: 503 });
+      }
+    } };
+    const start = w.say(`Възложи задача ${a} на Claude агента`, store);
+    if (name === "nothing") await start;
+    else await assert.rejects(start, { code: "CLAUDE_AGENT_STOPPED_BEFORE_START" }, name);
+    assert.equal(w.calls.length, name === "nothing" ? 1 : 0, name);
+  }
+});
+
+test("review r4: the note a task was created with survives any number of later notes", async (t) => {
+  const w = await world(t);
+  const a = (await createTaskDraft({ ownerId, title: "А", note: "Основно задание" }, { client: w.client })).id;
+  for (let i = 0; i < 49; i += 1) await addTaskNote({ ownerId, taskId: a, note: `бележка ${i}` }, { client: w.client });
+  await w.say(`Възложи задача ${a} на Claude агента`);
+  await w.finish(0);
+  const notes = async () => (await listTasks({ ownerId }, { client: w.client })).find(({ id }) => id === a).notes;
+  await addTaskNote({ ownerId, taskId: a, note: "последна" }, { client: w.client });
+  assert.equal((await notes()).length, 50);
+  assert.equal((await notes())[0].text, "Основно задание");
+  assert.equal((await notes()).at(-1).text, "последна");
+  assert.equal((await w.accept(a)).acceptance.stage, "reviewed");
+});
+
+test("review r5: the 21st start waits; no unaccepted task is dropped from the watch", async (t) => {
+  const w = await world(t);
+  const ids = [];
+  for (let i = 0; i < 20; i += 1) {
+    ids.push(await w.task(`Задача ${i}`));
+    await w.approve(ids[i]);
+    await w.finish(i);
+  }
+  const extra = await w.task("Двадесет и първа");
+  const approved = await w.approve(extra);
+  assert.equal(approved.next.outcome, "blocked");
+  assert.match(approved.next.reason, /чакат приемане/u);
+  await assert.rejects(w.say(`Възложи задача ${extra} на Claude агента`), { code: "CLAUDE_AGENT_WATCH_FULL" });
+  assert.equal(w.calls.length, 20);
+  const watch = async () => (await w.db.queryEqual(RUNS, "mode", "claude-agent-slot"))[0].data.watch.map((item) => item.taskId);
+  assert.deepEqual(await watch(), ids);
+  // One is closed: its place is free, the other nineteen stay.
+  await w.setTask(ids[3], { status: "completed" });
+  assert.equal((await w.say("Продължи одобрените задачи за Claude агента")).next.taskId, extra);
+  assert.deepEqual(await watch(), [...ids.filter((id) => id !== ids[3]), extra]);
+});
+
+test("review r7: more than 1000 signal records never hide the person's runs", async (t) => {
+  const w = await world(t);
+  await reconcilePublication(
+    { ownerId, commitSha: "c".repeat(40), jti: "first" },
+    { env, documentStore: w.db, executeWrite, readStatuses: async () => [{ context: "synchron/production-smoke", state: "success" }] },
+  );
+  const [record] = await w.db.queryEqual(RUNS, "mode", "claude-agent-signal");
+  for (let i = 0; i < 1_100; i += 1) await w.db.set(RUNS, `claude-agent-signal-copy-${i}`, record.data);
+  const a = await w.task("А");
+  await w.say(`Възложи задача ${a} на Claude агента`);
+  assert.equal((await listTaskRuns({ ownerId })).length, 1);
+  // Account deletion still takes the server records.
+  assert.equal(await clearTaskRuns(ownerId), 1);
+  assert.equal((await w.db.queryEqual(RUNS, "mode", "claude-agent-signal", 2_000)).length, 0);
+  assert.equal((await w.db.queryEqual(RUNS, "mode", "claude-agent-slot")).length, 0);
 });

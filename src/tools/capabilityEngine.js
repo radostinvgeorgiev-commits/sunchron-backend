@@ -93,6 +93,7 @@ import {
   dispatchClaudeAgentTask,
   formatClaudeAgentDispatch,
 } from "../services/claudeAgentSessionService.js";
+import { claudeAgentTaskIntent } from "../services/claudeAgentIntent.js";
 import { copilotExistingIssueIntent } from "../services/copilotIssueIntent.js";
 import {
   assignCopilotIssue,
@@ -240,6 +241,11 @@ export function getToolRuntimeAvailability(
         "CAPABILITY_AUTH_REQUIRED",
       );
     case "claude-code-agent":
+      // Stopping the queue and confirming a stopped session send nothing to
+      // Claude, so they must work when the start settings are missing or wrong.
+      if (["stop", "release"].includes(claudeAgentTaskIntent(input.message)?.action)) {
+        return configured(true, "");
+      }
       return configured(
         !claudeAgentConfigurationProblem(env),
         claudeAgentConfigurationProblem(env),

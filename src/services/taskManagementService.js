@@ -196,6 +196,15 @@ async function saveTaskDocument(task, { client, env }, options) {
   await taskStore({ client, env }).set(task.id, task, options);
 }
 
+// The newest notes of a task, at most 50. The note written together with the
+// task is its assignment and always stays.
+export function boundedNotes(notes, taskCreatedAt, max = 50) {
+  if (notes.length <= max) return notes;
+  return notes[0]?.createdAt === taskCreatedAt
+    ? [notes[0], ...notes.slice(1 - max)]
+    : notes.slice(-max);
+}
+
 // Changes one task as it is at the moment of the write. When something else
 // (a note, a status, an agent result) was saved in between, the change is
 // made again on the new version, so neither write is lost.
@@ -364,7 +373,7 @@ export async function addTaskNote(
 ) {
   const text = cleanText(note, 2000, "бележка", { required: true });
   return changeOwnedTask(ownerId, taskId, { client, env, now }, (task, createdAt) => ({
-    notes: [...task.notes, { text, createdAt }].slice(-50),
+    notes: boundedNotes([...task.notes, { text, createdAt }], task.createdAt),
   }));
 }
 
